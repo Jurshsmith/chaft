@@ -97,19 +97,19 @@ class ManifestContractTests(unittest.TestCase):
             {
                 "linux-x86_64": (
                     "qt-6.8.4-r3-linux-x86_64-gcc-11-"
-                    "072672a6cbb0a7e323b3"
+                    "96e2235783f2bbb8d9aa"
                 ),
                 "macos-arm64": (
                     "qt-6.8.4-r3-macos-arm64-apple-clang-"
-                    "072672a6cbb0a7e323b3"
+                    "96e2235783f2bbb8d9aa"
                 ),
                 "macos-x86_64": (
                     "qt-6.8.4-r3-macos-x86_64-apple-clang-"
-                    "072672a6cbb0a7e323b3"
+                    "96e2235783f2bbb8d9aa"
                 ),
                 "windows-x86_64": (
                     "qt-6.8.4-r3-windows-x86_64-msvc-2022-"
-                    "072672a6cbb0a7e323b3"
+                    "96e2235783f2bbb8d9aa"
                 ),
             },
         )
@@ -167,6 +167,7 @@ class ManifestContractTests(unittest.TestCase):
             [row["path"] for row in materials],
             [
                 "tools/qt/build_qt.py",
+                "tools/qt/qt_sdk_verify.py",
                 "tools/qt/install-linux-dependencies.sh",
                 "tools/qt/probe/CMakeLists.txt",
                 "tools/qt/probe/main.cpp",
@@ -358,7 +359,7 @@ class ManifestContractTests(unittest.TestCase):
         self.assertEqual(
             result.stdout,
             "qt-6.8.4-r3-windows-x86_64-msvc-2022-"
-            "072672a6cbb0a7e323b3\n",
+            "96e2235783f2bbb8d9aa\n",
         )
         self.assertEqual(result.stderr, "")
 
@@ -551,7 +552,11 @@ class VerificationContractTests(unittest.TestCase):
         qml = (PROBE / "tst_QtSdk.qml").read_text(encoding="utf-8")
         self.assertIn("import QtQuick", qml)
         self.assertIn("import QtTest", qml)
-        script = SCRIPT.read_text(encoding="utf-8")
+        script = (
+            SCRIPT.read_text(encoding="utf-8")
+            + "\n"
+            + SCRIPT.with_name("qt_sdk_verify.py").read_text(encoding="utf-8")
+        )
         self.assertIn('"--qt-version"', script)
         self.assertIn("qmltestrunner", script)
         self.assertIn('"--parallel"', script)

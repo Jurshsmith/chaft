@@ -22,8 +22,11 @@ from urllib.error import URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
-
 SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+import qt_sdk_verify  # noqa: E402
+
 MANIFEST_PATH = SCRIPT_DIR / "qt-6.8.4.json"
 PROBE_DIR = SCRIPT_DIR / "probe"
 PROVENANCE_NAME = "chaft-qt-sdk-provenance.json"
@@ -38,6 +41,7 @@ SUPPORTED_TARGETS = (
 SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")
 RECIPE_FILES = (
     ("tools/qt/build_qt.py", SCRIPT_DIR / "build_qt.py"),
+    ("tools/qt/qt_sdk_verify.py", SCRIPT_DIR / "qt_sdk_verify.py"),
     (
         "tools/qt/install-linux-dependencies.sh",
         SCRIPT_DIR / "install-linux-dependencies.sh",
@@ -616,78 +620,9 @@ def validate_toolchain_contract(
     manifest: dict[str, Any],
     target_name: str,
 ) -> None:
-    specification = target_specification(manifest, target_name)
-    platform_name = specification["platform"]
-    if not isinstance(contract, dict):
-        fail("Qt SDK toolchain contract root must be an object")
-    require_exact_keys(
-        contract,
-        {"schemaVersion", "target", "platform", "runner", "tools"},
-        "Qt SDK toolchain contract",
+    qt_sdk_verify.validate_toolchain_contract(
+        sys.modules[__name__], contract, manifest, target_name
     )
-    if (
-        type(contract["schemaVersion"]) is not int
-        or contract["schemaVersion"] != TOOLCHAIN_CONTRACT_SCHEMA
-    ):
-        fail(
-            "Qt SDK toolchain contract schemaVersion must be "
-            f"{TOOLCHAIN_CONTRACT_SCHEMA}"
-        )
-    if contract["platform"] != platform_name:
-        fail(
-            "Qt SDK toolchain contract platform mismatch: "
-            f"expected {platform_name!r}, got {contract['platform']!r}"
-        )
-    if contract["target"] != target_name:
-        fail(
-            "Qt SDK toolchain contract target mismatch: "
-            f"expected {target_name!r}, got {contract['target']!r}"
-        )
-    runner = contract["runner"]
-    if not isinstance(runner, dict):
-        fail("Qt SDK toolchain contract runner must be an object")
-    require_exact_keys(
-        runner,
-        {"os", "architecture", "imageOS", "imageVersion"},
-        "Qt SDK toolchain runner contract",
-    )
-    expected_runner_os = {
-        "linux": "Linux",
-        "macos": "macOS",
-        "windows": "Windows",
-    }[platform_name]
-    if runner["os"] != expected_runner_os:
-        fail(
-            "Qt SDK toolchain contract runner OS mismatch: "
-            f"expected {expected_runner_os!r}, got {runner['os']!r}"
-        )
-    for field in ("architecture", "imageOS", "imageVersion"):
-        if not isinstance(runner[field], str) or not runner[field].strip():
-            fail(f"Qt SDK toolchain runner {field} must be non-empty")
-    runner_architecture = normalize_architecture(runner["architecture"])
-    if runner_architecture != specification["architecture"]:
-        fail(
-            "Qt SDK toolchain contract runner architecture mismatch: "
-            f"expected {specification['architecture']!r}, "
-            f"got {runner_architecture!r}"
-        )
-
-    tools = contract["tools"]
-    if not isinstance(tools, dict):
-        fail("Qt SDK toolchain contract tools must be an object")
-    require_exact_keys(
-        tools,
-        {"cmake", "ninja", "compiler", "python"},
-        "Qt SDK toolchain tools contract",
-    )
-    for field, value in tools.items():
-        if (
-            not isinstance(value, str)
-            or not value.strip()
-            or "\n" in value
-            or "\r" in value
-        ):
-            fail(f"Qt SDK toolchain {field} version must be one non-empty line")
 
 
 def toolchain_fingerprint(
@@ -695,8 +630,9 @@ def toolchain_fingerprint(
     manifest: dict[str, Any],
     target_name: str,
 ) -> str:
-    validate_toolchain_contract(contract, manifest, target_name)
-    return sha256_bytes(canonical_json(contract))
+    return qt_sdk_verify.toolchain_fingerprint(
+        sys.modules[__name__], contract, manifest, target_name
+    )
 
 
 def load_toolchain_contract(
@@ -704,72 +640,23 @@ def load_toolchain_contract(
     manifest: dict[str, Any],
     target_name: str,
 ) -> dict[str, Any]:
-    try:
-        contract = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        fail(f"Qt SDK toolchain contract not found: {path}")
-    except json.JSONDecodeError as error:
-        fail(f"Qt SDK toolchain contract is invalid JSON: {error}")
-    validate_toolchain_contract(contract, manifest, target_name)
-    return contract
+    return qt_sdk_verify.load_toolchain_contract(
+        sys.modules[__name__], path, manifest, target_name
+    )
 
 
 def capture_toolchain_contract(
     manifest: dict[str, Any], target_name: str
 ) -> dict[str, Any]:
-    specification = target_specification(manifest, target_name)
-    platform_name = specification["platform"]
-    validate_build_host(manifest, target_name)
-    compiler_command = {
-        "linux": ["gcc", "--version"],
-        "macos": ["clang", "--version"],
-        "windows": ["cl.exe"],
-    }[platform_name]
-    github_actions = os.environ.get("GITHUB_ACTIONS") == "true"
-    image_os = os.environ.get("ImageOS")
-    image_version = os.environ.get("ImageVersion")
-    if github_actions and (not image_os or not image_version):
-        fail(
-            "GitHub-hosted Qt builds require ImageOS and ImageVersion in the "
-            "runner contract"
-        )
-    runner_os = {
-        "linux": "Linux",
-        "macos": "macOS",
-        "windows": "Windows",
-    }[platform_name]
-    contract = {
-        "schemaVersion": TOOLCHAIN_CONTRACT_SCHEMA,
-        "target": target_name,
-        "platform": platform_name,
-        "runner": {
-            "os": os.environ.get("RUNNER_OS") or runner_os,
-            "architecture": normalize_architecture(
-                os.environ.get("RUNNER_ARCH") or normalized_machine()
-            ),
-            "imageOS": image_os or host_platform.system(),
-            "imageVersion": image_version or host_platform.release(),
-        },
-        "tools": {
-            "cmake": command_version(["cmake", "--version"]),
-            "ninja": command_version(["ninja", "--version"]),
-            "compiler": command_version(compiler_command),
-            "python": host_platform.python_version(),
-        },
-    }
-    validate_toolchain_contract(contract, manifest, target_name)
-    return contract
+    return qt_sdk_verify.capture_toolchain_contract(
+        sys.modules[__name__], manifest, target_name
+    )
 
 
 def write_toolchain_contract(
     contract: dict[str, Any], path: Path | None
 ) -> None:
-    rendered = json.dumps(contract, indent=2, sort_keys=True) + "\n"
-    if path is None:
-        print(rendered, end="")
-        return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(rendered, encoding="utf-8")
+    qt_sdk_verify.write_toolchain_contract(contract, path)
 
 
 def sdk_identity(
@@ -1203,18 +1090,11 @@ def build_modules(
 
 
 def command_version(command: list[str]) -> str:
-    result = subprocess.run(
-        command,
-        check=False,
-        text=True,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-    )
-    return result.stdout.strip().splitlines()[0] if result.stdout.strip() else ""
+    return qt_sdk_verify.command_version(command)
 
 
 def utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    return qt_sdk_verify.utc_now()
 
 
 def write_provenance(
@@ -1225,42 +1105,15 @@ def write_provenance(
     commands: list[list[str]],
     toolchain_contract: dict[str, Any],
 ) -> Path:
-    specification = target_specification(manifest, target_name)
-    platform_name = specification["platform"]
-    fingerprint = toolchain_fingerprint(
-        toolchain_contract, manifest, target_name
+    return qt_sdk_verify.write_provenance(
+        sys.modules[__name__],
+        manifest,
+        target_name,
+        prefix,
+        materials,
+        commands,
+        toolchain_contract,
     )
-    provenance = {
-        "schemaVersion": 2,
-        "identity": sdk_identity(manifest, target_name, fingerprint),
-        "manifestSha256": manifest_digest(manifest),
-        "contractSha256": contract_digest(manifest),
-        "qtVersion": manifest["qtVersion"],
-        "sdkRevision": manifest["sdkRevision"],
-        "target": target_name,
-        "platform": platform_name,
-        "architecture": specification["architecture"],
-        "targetSpecification": specification,
-        "buildConfiguration": manifest["build"],
-        "generatedAt": utc_now(),
-        "host": {
-            "system": host_platform.system(),
-            "release": host_platform.release(),
-            "machine": host_platform.machine(),
-        },
-        "toolchainFingerprint": fingerprint,
-        "toolchainContract": toolchain_contract,
-        "sourceMaterials": materials,
-        "recipeMaterials": recipe_materials(),
-        "commands": commands,
-        "verification": {"completed": False, "completedAt": None},
-    }
-    path = prefix / PROVENANCE_NAME
-    path.write_text(
-        json.dumps(provenance, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
-    return path
 
 
 def validate_provenance_object(
@@ -1272,149 +1125,15 @@ def validate_provenance_object(
     expected_toolchain_fingerprint: str | None = None,
     allow_incomplete: bool = False,
 ) -> dict[str, Any]:
-    specification = target_specification(manifest, target_name)
-    platform_name = specification["platform"]
-    if not isinstance(provenance, dict):
-        fail("Qt SDK provenance root must be an object")
-    require_exact_keys(
+    return qt_sdk_verify.validate_provenance_object(
+        sys.modules[__name__],
         provenance,
-        {
-            "schemaVersion",
-            "identity",
-            "manifestSha256",
-            "contractSha256",
-            "qtVersion",
-            "sdkRevision",
-            "target",
-            "platform",
-            "architecture",
-            "targetSpecification",
-            "buildConfiguration",
-            "generatedAt",
-            "host",
-            "toolchainFingerprint",
-            "toolchainContract",
-            "sourceMaterials",
-            "recipeMaterials",
-            "commands",
-            "verification",
-        },
-        "Qt SDK provenance",
+        manifest,
+        target_name,
+        recipe_root=recipe_root,
+        expected_toolchain_fingerprint=expected_toolchain_fingerprint,
+        allow_incomplete=allow_incomplete,
     )
-    if type(provenance["schemaVersion"]) is not int or provenance["schemaVersion"] != 2:
-        fail("Qt SDK provenance schemaVersion must be 2")
-    if not json_exact_equal(
-        provenance["targetSpecification"],
-        specification,
-    ):
-        fail("Qt SDK provenance targetSpecification mismatch")
-    if not json_exact_equal(
-        provenance["buildConfiguration"], manifest["build"]
-    ):
-        fail("Qt SDK provenance buildConfiguration mismatch")
-    if (
-        not isinstance(provenance["generatedAt"], str)
-        or not provenance["generatedAt"]
-    ):
-        fail("Qt SDK provenance generatedAt is missing")
-    host = provenance["host"]
-    if (
-        not isinstance(host, dict)
-        or set(host) != {"system", "release", "machine"}
-        or not all(isinstance(value, str) and value for value in host.values())
-    ):
-        fail("Qt SDK provenance host is missing or malformed")
-    commands = provenance["commands"]
-    if not isinstance(commands, list) or not all(
-        isinstance(command, list)
-        and command
-        and all(isinstance(argument, str) and argument for argument in command)
-        for command in commands
-    ):
-        fail("Qt SDK provenance commands are malformed")
-    toolchain_contract = provenance.get("toolchainContract")
-    if not isinstance(toolchain_contract, dict):
-        fail("Qt SDK provenance toolchainContract is missing or malformed")
-    fingerprint = toolchain_fingerprint(
-        toolchain_contract, manifest, target_name
-    )
-    if provenance.get("toolchainFingerprint") != fingerprint:
-        fail(
-            "Qt SDK provenance toolchainFingerprint does not match the "
-            "canonical toolchain contract"
-        )
-    if expected_toolchain_fingerprint is not None:
-        expected_fingerprint = validate_toolchain_fingerprint(
-            expected_toolchain_fingerprint
-        )
-        if fingerprint != expected_fingerprint:
-            fail(
-                "Qt SDK provenance toolchainFingerprint mismatch: "
-                f"expected {expected_fingerprint!r}, got {fingerprint!r}"
-            )
-    expected = {
-        "identity": sdk_identity(
-            manifest,
-            target_name,
-            fingerprint,
-            recipe_root=recipe_root,
-        ),
-        "manifestSha256": manifest_digest(
-            manifest, recipe_root=recipe_root
-        ),
-        "contractSha256": contract_digest(
-            manifest, recipe_root=recipe_root
-        ),
-        "qtVersion": manifest["qtVersion"],
-        "sdkRevision": manifest["sdkRevision"],
-        "target": target_name,
-        "platform": platform_name,
-        "architecture": specification["architecture"],
-    }
-    for field, value in expected.items():
-        if not json_exact_equal(provenance.get(field), value):
-            fail(
-                f"Qt SDK provenance {field} mismatch: "
-                f"expected {value!r}, got {provenance.get(field)!r}"
-            )
-    expected_materials = expected_source_materials(manifest, target_name)
-    if not json_exact_equal(
-        provenance.get("sourceMaterials"), expected_materials
-    ):
-        fail(
-            "Qt SDK provenance sourceMaterials mismatch: expected the exact "
-            "platform-selected archives and ordered security patches"
-        )
-    if not json_exact_equal(
-        provenance.get("recipeMaterials"), recipe_materials(recipe_root)
-    ):
-        fail(
-            "Qt SDK provenance recipeMaterials mismatch: expected the exact "
-            "build driver and verification probes"
-        )
-    verification = provenance.get("verification")
-    if not isinstance(verification, dict) or set(verification) != {
-        "completed",
-        "completedAt",
-    }:
-        fail("Qt SDK provenance verification marker is missing or malformed")
-    if allow_incomplete:
-        is_provisional = (
-            verification["completed"] is False
-            and verification["completedAt"] is None
-        )
-        is_completed = (
-            verification["completed"] is True
-            and isinstance(verification["completedAt"], str)
-            and bool(verification["completedAt"])
-        )
-        if not (is_provisional or is_completed):
-            fail("Qt SDK provisional verification marker is malformed")
-    elif verification.get("completed") is not True or not isinstance(
-        verification.get("completedAt"), str
-    ) or not verification["completedAt"]:
-        fail("Qt SDK provenance does not record completed verification")
-    return provenance
 
 
 def load_and_validate_provenance(
@@ -1426,14 +1145,9 @@ def load_and_validate_provenance(
     expected_toolchain_fingerprint: str | None = None,
     allow_incomplete: bool = False,
 ) -> dict[str, Any]:
-    try:
-        provenance = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        fail(f"Qt SDK provenance not found: {path}")
-    except json.JSONDecodeError as error:
-        fail(f"Qt SDK provenance is invalid JSON: {error}")
-    return validate_provenance_object(
-        provenance,
+    return qt_sdk_verify.load_and_validate_provenance(
+        sys.modules[__name__],
+        path,
         manifest,
         target_name,
         recipe_root=recipe_root,
@@ -1443,12 +1157,7 @@ def load_and_validate_provenance(
 
 
 def prefix_tool(prefix: Path, *names: str) -> Path:
-    for name in names:
-        candidate = prefix / "bin" / name
-        if candidate.is_file():
-            return candidate
-    fail(f"Qt SDK tool not found under {prefix / 'bin'}: {', '.join(names)}")
-    raise AssertionError("fail always raises")
+    return qt_sdk_verify.prefix_tool(sys.modules[__name__], prefix, *names)
 
 
 def verify_sdk(
@@ -1460,104 +1169,19 @@ def verify_sdk(
     expected_toolchain_fingerprint: str | None = None,
     allow_incomplete_provenance: bool = False,
 ) -> None:
-    specification = target_specification(manifest, target_name)
-    platform_name = specification["platform"]
-    validate_build_host(manifest, target_name)
-    if not prefix.is_dir():
-        fail(f"Qt SDK prefix not found: {prefix}")
-    provenance_path = provenance_path or prefix / PROVENANCE_NAME
-    load_and_validate_provenance(
-        provenance_path,
+    qt_sdk_verify.verify_sdk(
+        sys.modules[__name__],
         manifest,
         target_name,
+        prefix,
+        provenance_path,
         expected_toolchain_fingerprint=expected_toolchain_fingerprint,
-        allow_incomplete=allow_incomplete_provenance,
+        allow_incomplete_provenance=allow_incomplete_provenance,
     )
-
-    executable_suffix = ".exe" if platform_name == "windows" else ""
-    qtpaths = prefix_tool(
-        prefix, f"qtpaths6{executable_suffix}", f"qtpaths{executable_suffix}"
-    )
-    version = subprocess.run(
-        [str(qtpaths), "--qt-version"],
-        check=True,
-        text=True,
-        stdout=subprocess.PIPE,
-    ).stdout.strip()
-    if version != manifest["qtVersion"]:
-        fail(
-            f"Qt SDK version mismatch: expected {manifest['qtVersion']}, got {version}"
-        )
-    platform_plugin_dir = prefix / "plugins" / "platforms"
-    missing_plugins = [
-        name
-        for name in specification["requiredPlatformPlugins"]
-        if not (platform_plugin_dir / name).is_file()
-    ]
-    if missing_plugins:
-        fail(
-            "Qt SDK is missing required platform plugin(s): "
-            + ", ".join(missing_plugins)
-        )
-
-    environment = os.environ.copy()
-    environment["QTDIR"] = str(prefix)
-    environment["CMAKE_PREFIX_PATH"] = str(prefix)
-    environment["QT_PLUGIN_PATH"] = str(prefix / "plugins")
-    environment["QML2_IMPORT_PATH"] = str(prefix / "qml")
-    environment["QT_QPA_PLATFORM"] = "offscreen"
-    with tempfile.TemporaryDirectory(prefix="chaft-qt-sdk-probe-") as temporary:
-        build_dir = Path(temporary) / "build"
-        configure = [
-            "cmake",
-            "-S",
-            str(PROBE_DIR),
-            "-B",
-            str(build_dir),
-            "-G",
-            manifest["build"]["generator"],
-            f"-DCMAKE_BUILD_TYPE={manifest['build']['buildType']}",
-            f"-DCMAKE_PREFIX_PATH={prefix}",
-        ]
-        configure.extend(specification["cmakeArguments"])
-        run(configure, env=environment)
-        run(
-            [
-                "cmake",
-                "--build",
-                str(build_dir),
-                "--parallel",
-                str(manifest["build"]["parallel"]),
-            ],
-            env=environment,
-        )
-
-        qmltestrunner = prefix_tool(
-            prefix, f"qmltestrunner{executable_suffix}"
-        )
-        run(
-            [
-                str(qmltestrunner),
-                "-input",
-                str(PROBE_DIR / "tst_QtSdk.qml"),
-                "-import",
-                str(prefix / "qml"),
-            ],
-            cwd=PROBE_DIR,
-            env=environment,
-        )
 
 
 def complete_provenance(path: Path) -> None:
-    provenance = json.loads(path.read_text(encoding="utf-8"))
-    provenance["verification"] = {
-        "completed": True,
-        "completedAt": utc_now(),
-    }
-    path.write_text(
-        json.dumps(provenance, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
+    qt_sdk_verify.complete_provenance(sys.modules[__name__], path)
 
 
 def build_sdk(
@@ -1621,54 +1245,11 @@ def build_sdk(
 def activation_values(
     manifest: dict[str, Any], prefix: Path
 ) -> dict[str, str]:
-    prefix = prefix.resolve()
-    if not prefix.is_dir():
-        fail(f"Qt SDK prefix not found: {prefix}")
-    provenance_path = prefix / PROVENANCE_NAME
-    try:
-        untrusted = json.loads(provenance_path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        fail(f"Qt SDK provenance not found: {provenance_path}")
-    except json.JSONDecodeError as error:
-        fail(f"Qt SDK provenance is invalid JSON: {error}")
-    if not isinstance(untrusted, dict):
-        fail("Qt SDK provenance root must be an object")
-    target_name = untrusted.get("target")
-    if not isinstance(target_name, str) or target_name not in manifest["targets"]:
-        fail("Qt SDK provenance target is missing or unsupported")
-    provenance = validate_provenance_object(
-        untrusted, manifest, target_name
-    )
-    specification = target_specification(manifest, target_name)
-    existing = os.environ.get("CMAKE_PREFIX_PATH")
-    cmake_prefix = (
-        os.pathsep.join((str(prefix), existing)) if existing else str(prefix)
-    )
-    return {
-        "QTDIR": str(prefix),
-        "QT_ROOT_DIR": str(prefix),
-        "CMAKE_PREFIX_PATH": cmake_prefix,
-        "CHAFT_QT_SDK_BUILD_TYPE": "Release",
-        "CHAFT_QT_SDK_TARGET": target_name,
-        "CHAFT_QT_SDK_PLATFORM": specification["platform"],
-        "CHAFT_QT_SDK_ARCHITECTURE": specification["architecture"],
-        "CHAFT_QT_SDK_VERSION": manifest["qtVersion"],
-        "CHAFT_QT_SDK_IDENTITY": provenance["identity"],
-        "CHAFT_QT_SDK_TOOLCHAIN_FINGERPRINT": provenance[
-            "toolchainFingerprint"
-        ],
-        "CHAFT_QT_SDK_PROVENANCE": str(provenance_path),
-    }
+    return qt_sdk_verify.activation_values(sys.modules[__name__], manifest, prefix)
 
 
 def append_github_file(path: Path, lines: list[str]) -> None:
-    for line in lines:
-        if "\n" in line or "\r" in line:
-            fail("GitHub environment values must not contain newlines")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8", newline="\n") as handle:
-        for line in lines:
-            handle.write(line + "\n")
+    qt_sdk_verify.append_github_file(sys.modules[__name__], path, lines)
 
 
 def activate_sdk(
@@ -1677,15 +1258,9 @@ def activate_sdk(
     github_env: Path | None,
     github_path: Path | None,
 ) -> None:
-    values = activation_values(manifest, prefix)
-    environment_lines = [f"{key}={value}" for key, value in values.items()]
-    path_line = str(prefix.resolve() / "bin")
-    if github_env is not None:
-        append_github_file(github_env, environment_lines)
-    if github_path is not None:
-        append_github_file(github_path, [path_line])
-    if github_env is None and github_path is None:
-        print("\n".join(environment_lines + [f"PATH+={path_line}"]))
+    qt_sdk_verify.activate_sdk(
+        sys.modules[__name__], manifest, prefix, github_env, github_path
+    )
 
 
 def add_target_selector(command: argparse.ArgumentParser) -> None:

@@ -4,10 +4,10 @@
   "qtVersion": "6.8.4",
   "identityHash": "sha256",
   "sdkIdentities": {
-    "linux-x86_64": "qt-6.8.4-r3-linux-x86_64-gcc-11-072672a6cbb0a7e323b3",
-    "macos-arm64": "qt-6.8.4-r3-macos-arm64-apple-clang-072672a6cbb0a7e323b3",
-    "macos-x86_64": "qt-6.8.4-r3-macos-x86_64-apple-clang-072672a6cbb0a7e323b3",
-    "windows-x86_64": "qt-6.8.4-r3-windows-x86_64-msvc-2022-072672a6cbb0a7e323b3"
+    "linux-x86_64": "qt-6.8.4-r3-linux-x86_64-gcc-11-96e2235783f2bbb8d9aa",
+    "macos-arm64": "qt-6.8.4-r3-macos-arm64-apple-clang-96e2235783f2bbb8d9aa",
+    "macos-x86_64": "qt-6.8.4-r3-macos-x86_64-apple-clang-96e2235783f2bbb8d9aa",
+    "windows-x86_64": "qt-6.8.4-r3-windows-x86_64-msvc-2022-96e2235783f2bbb8d9aa"
   },
   "build": {
     "buildType": "Release",
