@@ -189,7 +189,10 @@ fn read_secret_file(path: &Path, label: &str) -> Result<Secret> {
     if !metadata.is_file() {
         return Err(anyhow!("{label} file must be a regular file"));
     }
-    if metadata.uid() != unsafe { libc::geteuid() } {
+    #[allow(unsafe_code)]
+    // SAFETY: `libc::geteuid` is an infallible POSIX syscall with no pointer arguments or preconditions.
+    let current_uid = unsafe { libc::geteuid() };
+    if metadata.uid() != current_uid {
         return Err(anyhow!("{label} file must be owned by the current user"));
     }
     if metadata.permissions().mode() & 0o077 != 0 {

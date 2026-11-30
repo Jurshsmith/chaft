@@ -537,6 +537,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "tracing",
  "zeroize",
 ]
 
@@ -545,6 +546,7 @@ name = "chaft-identity"
 version = "0.1.0"
 dependencies = [
  "argon2",
+ "blake3",
  "chaft-crypto",
  "chaft-types",
  "ed25519-dalek 3.0.0",
@@ -580,6 +582,7 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.19",
+ "zeroize",
 ]
 
 [[package]]
@@ -611,6 +614,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -628,6 +632,7 @@ dependencies = [
  "iroh",
  "tempfile",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -685,6 +690,7 @@ dependencies = [
  "thiserror 2.0.19",
  "time",
  "tokio",
+ "tracing",
  "x25519-dalek 3.0.0",
  "zeroize",
  "zip",

@@ -48,6 +48,40 @@ set(
     "Qt compatibility policy: developer for native Homebrew builds, release for verified packages"
 )
 set_property(CACHE CHAFT_QT_POLICY PROPERTY STRINGS developer release)
+set(
+    CHAFT_RELEASE_CHANNEL
+    "canary"
+    CACHE STRING
+    "Release update channel embedded in the desktop binary (canary or stable)"
+)
+set(
+    CHAFT_RELEASE_TARGET
+    ""
+    CACHE STRING
+    "Optional explicit release target identifier embedded in the desktop binary"
+)
+set(
+    CHAFT_GIT_COMMIT
+    "local"
+    CACHE STRING
+    "Source git commit identifier embedded in the desktop binary"
+)
+option(
+    CHAFT_RELEASE_HARDENED
+    "Disable development environment overrides and CWD library probing in release builds"
+    OFF
+)
+option(
+    CHAFT_ENABLE_DESKTOP_SMOKE
+    "Compile in the desktop launch/screenshot smoke harness"
+    ON
+)
+option(
+    CHAFT_MACOS_SKIP_ADHOC_SIGN
+    "Skip macdeployqt ad-hoc signing when downstream Developer ID signing signs the bundle"
+    OFF
+)
+
 if(CHAFT_QT_POLICY STREQUAL "developer")
     if(NOT APPLE)
         message(FATAL_ERROR
@@ -56,15 +90,17 @@ if(CHAFT_QT_POLICY STREQUAL "developer")
         )
     endif()
     find_package(Qt6 6.11.1 REQUIRED COMPONENTS Network Qml Quick Widgets)
-    if(Qt6_VERSION VERSION_GREATER_EQUAL "6.12.0")
+    find_package(Qt6 6.11.1 QUIET COMPONENTS Test)
+    if(Qt6_VERSION VERSION_GREATER_EQUAL "6.13.0")
         message(FATAL_ERROR
-            "Developer Qt policy accepts Qt >=6.11.1 and <6.12.0; found "
+            "Developer Qt policy accepts Qt >=6.11.1 and <6.13.0; found "
             "${Qt6_VERSION}"
         )
     endif()
     qt_standard_project_setup(REQUIRES 6.11.1)
 elseif(CHAFT_QT_POLICY STREQUAL "release")
     find_package(Qt6 6.8.4 EXACT REQUIRED COMPONENTS Network Qml Quick Widgets)
+    find_package(Qt6 6.8.4 EXACT QUIET COMPONENTS Test)
     qt_standard_project_setup(REQUIRES 6.8.4)
 else()
     message(FATAL_ERROR
@@ -98,9 +134,87 @@ set_source_files_properties(
     PROPERTIES QT_QML_SINGLETON_TYPE TRUE
 )
 
+add_library(ChaftDesktopCore STATIC
+    src/access/AccessPayloadHelpers.cpp
+    src/access/AccessPayloadHelpers.h
+    src/async/RuntimeExecutor.cpp
+    src/async/RuntimeExecutor.h
+    src/config/DesktopConfigStore.cpp
+    src/config/DesktopConfigStore.h
+    src/controller/ChaftController.h
+    src/controller/ChaftController_access_inboxes.cpp
+    src/controller/ChaftController_access_mutations.cpp
+    src/controller/ChaftController_lifecycle.cpp
+    src/controller/ChaftController_messaging_and_search.cpp
+    src/controller/ChaftController_public_access.cpp
+    src/controller/ChaftController_public_security_sync.cpp
+    src/controller/ChaftController_public_workspace.cpp
+    src/controller/ChaftController_security_keys.cpp
+    src/controller/ChaftController_snapshot_hydration.cpp
+    src/controller/ChaftController_storage_and_peers.cpp
+    src/controller/ChaftController_sync_direct.cpp
+    src/controller/ChaftController_upgrade.cpp
+    src/controller/ChaftController_watcher_and_ffi.cpp
+    src/controller/ChaftController_workspace_ops.cpp
+    src/ffi/FfiJsonHelpers.cpp
+    src/ffi/FfiJsonHelpers.h
+    src/ffi/FfiStringPtr.h
+    src/ffi/FfiTypes.h
+    src/models/TimelineListModel.cpp
+    src/models/TimelineListModel.h
+    src/platform/PlatformIntegration.cpp
+    src/platform/PlatformIntegration.h
+    src/smoke/DesktopSmokeHarness.cpp
+    src/smoke/DesktopSmokeHarness.h
+    src/updates/UpdateController.cpp
+    src/updates/UpdateController.h
+    src/validation/PeerEndpointValidation.cpp
+    src/validation/PeerEndpointValidation.h
+)
+target_include_directories(ChaftDesktopCore PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_SOURCE_DIR}/bindings/ffi/include"
+)
+target_link_libraries(ChaftDesktopCore PUBLIC
+    Qt6::Network
+    Qt6::Qml
+    Qt6::Quick
+    Qt6::Widgets
+)
+target_compile_definitions(ChaftDesktopCore PUBLIC
+    CHAFT_DESKTOP_VERSION="${PROJECT_VERSION}"
+    CHAFT_DISTRIBUTION_VERSION="${CHAFT_DISTRIBUTION_VERSION}"
+    CHAFT_RELEASE_CHANNEL="${CHAFT_RELEASE_CHANNEL}"
+    CHAFT_RELEASE_TARGET="${CHAFT_RELEASE_TARGET}"
+    CHAFT_GIT_COMMIT="${CHAFT_GIT_COMMIT}"
+)
+if(CHAFT_ENABLE_DESKTOP_SMOKE)
+    target_compile_definitions(ChaftDesktopCore PUBLIC CHAFT_ENABLE_DESKTOP_SMOKE=1)
+endif()
+if(CHAFT_RELEASE_HARDENED)
+    target_compile_definitions(ChaftDesktopCore PUBLIC CHAFT_RELEASE_HARDENED=1)
+endif()
+if(WIN32)
+    target_compile_definitions(ChaftDesktopCore PUBLIC
+        NOMINMAX
+        WIN32_LEAN_AND_MEAN
+    )
+endif()
+if(UNIX AND NOT APPLE)
+    target_compile_definitions(ChaftDesktopCore PUBLIC
+        CHAFT_INSTALL_LIBDIR="${CMAKE_INSTALL_LIBDIR}"
+    )
+endif()
+if(MSVC)
+    target_compile_options(ChaftDesktopCore PRIVATE /W4 /bigobj)
+else()
+    target_compile_options(ChaftDesktopCore PRIVATE -Wall -Wextra)
+endif()
+
 qt_add_executable(ChaftDesktop
     src/main.cpp
 )
+target_link_libraries(ChaftDesktop PRIVATE ChaftDesktopCore)
 
 if(APPLE)
     if(CMAKE_OSX_ARCHITECTURES)
@@ -185,8 +299,14 @@ set_target_properties(ChaftDesktop PROPERTIES
     WIN32_EXECUTABLE TRUE
 )
 if(APPLE)
+    if(CMAKE_OSX_DEPLOYMENT_TARGET)
+        set(CHAFT_MACOS_MIN_SYSTEM_VERSION "${CMAKE_OSX_DEPLOYMENT_TARGET}")
+    else()
+        set(CHAFT_MACOS_MIN_SYSTEM_VERSION "12.0")
+    endif()
     set_target_properties(ChaftDesktop PROPERTIES
         OUTPUT_NAME "Chaft"
+        MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/resources/macos/Info.plist.in"
     )
 endif()
 
@@ -238,10 +358,36 @@ qt_add_qml_module(ChaftDesktop
         qml/Chaft/components/TimelineThreadChip.qml
         qml/Chaft/components/WorkspaceRailItem.qml
         qml/Chaft/features/onboarding/EmptyWorkspaceView.qml
+        qml/Chaft/features/onboarding/EntryPrimaryButton.qml
         qml/Chaft/features/onboarding/WorkspaceEntryDialog.qml
+        qml/Chaft/features/onboarding/WorkspaceEntryJoinRequestStep.qml
+        qml/Chaft/features/onboarding/WorkspaceEntryLogic.qml
         qml/Chaft/features/palette/CommandPalette.qml
         qml/Chaft/features/palette/ShortcutOverlay.qml
+        qml/Chaft/features/setup/SetupAccessLogic.qml
+        qml/Chaft/features/setup/SetupBackupSafetyPage.qml
+        qml/Chaft/features/setup/SetupDevicesKeysPage.qml
         qml/Chaft/features/setup/SetupPanel.qml
+        qml/Chaft/features/setup/SetupPanelLogic.qml
+        qml/Chaft/features/setup/SetupPeopleAccessPage.qml
+        qml/Chaft/features/setup/SetupPeopleHistoryPart.qml
+        qml/Chaft/features/setup/SetupProfilePreferencesPage.qml
+        qml/Chaft/features/shell/AppActionsLogic.qml
+        qml/Chaft/features/shell/AppControllerConnections.qml
+        qml/Chaft/features/shell/AppCredentialLogic.qml
+        qml/Chaft/features/shell/AppDialogs.qml
+        qml/Chaft/features/shell/AppIdentityLogic.qml
+        qml/Chaft/features/shell/AppLifecycleLogic.qml
+        qml/Chaft/features/shell/AppPeerLogic.qml
+        qml/Chaft/features/shell/AppProjectionLogic.qml
+        qml/Chaft/features/shell/AppShortcuts.qml
+        qml/Chaft/features/shell/AppSmokeTimers.qml
+        qml/Chaft/features/shell/AppStatusLogic.qml
+        qml/Chaft/features/shell/AppSyncTimers.qml
+        qml/Chaft/features/shell/ChannelSidebarPane.qml
+        qml/Chaft/features/shell/ConversationPane.qml
+        qml/Chaft/features/shell/InspectorPane.qml
+        qml/Chaft/features/shell/WorkspaceRailPane.qml
         qml/Chaft/features/setup/InvitePeopleDialog.qml
         qml/Chaft/features/setup/ReviewAccessRequestDialog.qml
         qml/Chaft/features/setup/SettingsView.qml
@@ -306,6 +452,28 @@ endif()
 target_link_libraries(ChaftDesktop PRIVATE Qt6::Network Qt6::Qml Qt6::Quick Qt6::Widgets)
 
 if(BUILD_TESTING)
+    if(TARGET Qt6::Test)
+        qt_add_executable(ChaftDesktopTests
+            tests/cpp/tst_DesktopCore.cpp
+        )
+        target_link_libraries(ChaftDesktopTests PRIVATE
+            ChaftDesktopCore
+            Qt6::Test
+        )
+        if(MSVC)
+            target_compile_options(ChaftDesktopTests PRIVATE /W4)
+        else()
+            target_compile_options(ChaftDesktopTests PRIVATE -Wall -Wextra)
+        endif()
+        add_test(
+            NAME ChaftDesktopCoreTests
+            COMMAND ChaftDesktopTests
+        )
+        set_tests_properties(ChaftDesktopCoreTests PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+        )
+    endif()
+
     find_package(Python3 COMPONENTS Interpreter QUIET)
     if(Python3_Interpreter_FOUND)
         add_test(
@@ -342,8 +510,34 @@ set(CHAFT_FFI_LIBRARY_PATH "" CACHE FILEPATH "Path to the built chaft-ffi dynami
 if(CHAFT_FFI_LIBRARY_PATH)
     if(APPLE)
         install(FILES "${CHAFT_FFI_LIBRARY_PATH}"
-            DESTINATION "Chaft.app/Contents/MacOS"
+            DESTINATION "Chaft.app/Contents/Frameworks"
         )
+        install(CODE "
+            set(_chaft_ffi_installed \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/Chaft.app/Contents/Frameworks/libchaft_ffi.dylib\")
+            if(EXISTS \"\${_chaft_ffi_installed}\")
+                execute_process(
+                    COMMAND /usr/bin/install_name_tool -id @rpath/libchaft_ffi.dylib \"\${_chaft_ffi_installed}\"
+                    RESULT_VARIABLE _chaft_int_res
+                )
+                if(NOT _chaft_int_res EQUAL 0)
+                    message(FATAL_ERROR \"install_name_tool failed for \${_chaft_ffi_installed}\")
+                endif()
+            endif()
+        ")
+        if(NOT CHAFT_MACOS_SKIP_ADHOC_SIGN)
+            install(CODE "
+                set(_chaft_ffi_installed \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/Chaft.app/Contents/Frameworks/libchaft_ffi.dylib\")
+                if(EXISTS \"\${_chaft_ffi_installed}\")
+                    execute_process(
+                        COMMAND /usr/bin/codesign --force --sign - \"\${_chaft_ffi_installed}\"
+                        RESULT_VARIABLE _chaft_cs_res
+                    )
+                    if(NOT _chaft_cs_res EQUAL 0)
+                        message(FATAL_ERROR \"codesign failed for \${_chaft_ffi_installed}\")
+                    endif()
+                endif()
+            ")
+        endif()
     elseif(UNIX)
         install(FILES "${CHAFT_FFI_LIBRARY_PATH}"
             DESTINATION ${CMAKE_INSTALL_LIBDIR}
@@ -440,9 +634,11 @@ install(FILES ${CHAFT_PACKAGE_DOCUMENTATION}
 if(APPLE OR WIN32)
     set(CHAFT_DEPLOY_OPTIONS)
     if(APPLE)
-        list(APPEND CHAFT_DEPLOY_OPTIONS
-            DEPLOY_TOOL_OPTIONS -codesign=-
-        )
+        if(NOT CHAFT_MACOS_SKIP_ADHOC_SIGN)
+            list(APPEND CHAFT_DEPLOY_OPTIONS
+                DEPLOY_TOOL_OPTIONS -codesign=-
+            )
+        endif()
     elseif(WIN32)
         list(APPEND CHAFT_DEPLOY_OPTIONS
             DEPLOY_TOOL_OPTIONS --include-plugins qoffscreen
@@ -454,7 +650,7 @@ if(APPLE OR WIN32)
         ${CHAFT_DEPLOY_OPTIONS}
     )
     install(SCRIPT ${chaft_desktop_deploy_script})
-    if(APPLE)
+    if(APPLE AND NOT CHAFT_MACOS_SKIP_ADHOC_SIGN)
         # macdeployqt signs nested Mach-O files inside-out after adjusting
         # their install names. Fail before DMG creation unless that final
         # deployed app has a valid ad-hoc signature.

@@ -1,9 +1,14 @@
 use std::{
+    collections::VecDeque,
+    fmt,
     fs::{self, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
     process,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use argon2::{Algorithm, Argon2, Params, Version};
@@ -14,11 +19,12 @@ use chaft_types::{
     DeviceId, EVENT_AUTHOR_PUBLIC_KEY_MAX_BYTES, EVENT_SIGNATURE_MAX_BYTES, EventBody,
     SignableEvent, SignedEvent, SignedTrustSnapshot, TrustSnapshot,
 };
-use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use getrandom::SysRng;
 use rand_core::{Rng, UnwrapErr};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -38,12 +44,43 @@ const DEVICE_IDENTITY_PASSPHRASE_MAX_BYTES: usize = 16 * 1024;
 const DEVICE_IDENTITY_PATH_MAX_BYTES: usize = 64 * 1024;
 
 static IDENTITY_FILE_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+const IDENTITY_KDF_CACHE_MAX_ENTRIES: usize = 32;
+const IDENTITY_KDF_CACHE_CONTEXT: &str = "dev.chaft.identity-kdf-cache.v1";
+
+type IdentityKdfCache =
+    Mutex<VecDeque<([u8; 32], Box<Zeroizing<[u8; ENCRYPTED_IDENTITY_KEY_LEN]>>)>>;
+static IDENTITY_KDF_CACHE: OnceLock<IdentityKdfCache> = OnceLock::new();
+
+fn identity_kdf_cache() -> &'static IdentityKdfCache {
+    IDENTITY_KDF_CACHE.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
+/// Clears all process-cached Argon2id identity wrapping keys and zeroizes them.
+pub fn clear_identity_kdf_cache() {
+    let mut cache = identity_kdf_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    cache.clear();
+}
+
+fn identity_kdf_cache_key(passphrase: &str, kdf: &EncryptedIdentityKdf) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new_derive_key(IDENTITY_KDF_CACHE_CONTEXT);
+    hasher.update(&(passphrase.len() as u64).to_le_bytes());
+    hasher.update(passphrase.as_bytes());
+    hasher.update(&(kdf.salt.len() as u64).to_le_bytes());
+    hasher.update(&kdf.salt);
+    hasher.update(&kdf.memory_cost_kib.to_le_bytes());
+    hasher.update(&kdf.time_cost.to_le_bytes());
+    hasher.update(&kdf.parallelism.to_le_bytes());
+    hasher.update(&kdf.output_len.to_le_bytes());
+    *hasher.finalize().as_bytes()
+}
 
 #[derive(Debug, Error)]
 pub enum IdentityError {
-    #[error("I/O error")]
+    #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
-    #[error("identity serialization error")]
+    #[error("identity serialization error: {0}")]
     Serde(#[from] serde_json::Error),
     #[error("invalid signing key")]
     InvalidSigningKey,
@@ -90,15 +127,32 @@ pub enum IdentityError {
     },
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct DeviceIdentity {
     device_id: DeviceId,
     signing_key: SigningKey,
 }
 
+impl fmt::Debug for DeviceIdentity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DeviceIdentity")
+            .field("device_id", &self.device_id)
+            .field("signing_key", &"[REDACTED]")
+            .finish()
+    }
+}
+
 #[derive(Clone)]
 pub struct InvitationCapability {
     signing_key: SigningKey,
+}
+
+impl fmt::Debug for InvitationCapability {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("InvitationCapability")
+            .field("signing_key", &"[REDACTED]")
+            .finish()
+    }
 }
 
 impl InvitationCapability {
@@ -279,7 +333,10 @@ impl DeviceIdentity {
         if encrypted.sealed_payload.aad != aad {
             return Err(IdentityError::InvalidEncryptedIdentity);
         }
-        let plaintext = open_aes_256_gcm_siv(&wrapping_key, &encrypted.sealed_payload)?;
+        let plaintext = Zeroizing::new(open_aes_256_gcm_siv(
+            &wrapping_key,
+            &encrypted.sealed_payload,
+        )?);
         let persisted = serde_json::from_slice::<PersistedDeviceIdentity>(&plaintext)?;
         if persisted.device_id != encrypted.device_id {
             return Err(IdentityError::InvalidEncryptedIdentity);
@@ -492,11 +549,23 @@ impl DeviceIdentity {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 struct PersistedDeviceIdentity {
+    #[zeroize(skip)]
     schema_version: u32,
+    #[zeroize(skip)]
     device_id: DeviceId,
     ed25519_signing_key_hex: String,
+}
+
+impl fmt::Debug for PersistedDeviceIdentity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PersistedDeviceIdentity")
+            .field("schema_version", &self.schema_version)
+            .field("device_id", &self.device_id)
+            .field("ed25519_signing_key_hex", &"[REDACTED]")
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -541,7 +610,7 @@ fn encrypt_persisted_identity(
         kdf.context.as_str(),
         &kdf.salt,
     );
-    let plaintext = serde_json::to_vec(persisted)?;
+    let plaintext = Zeroizing::new(serde_json::to_vec(persisted)?);
     let sealed_payload = seal_aes_256_gcm_siv(
         encrypted_identity_key_id(&persisted.device_id),
         &wrapping_key,
@@ -573,6 +642,16 @@ fn derive_encrypted_identity_key(
         return Err(IdentityError::UnsupportedEncryptedIdentity);
     }
 
+    let cache_key = identity_kdf_cache_key(passphrase, kdf);
+    {
+        let cache = identity_kdf_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((_, cached)) = cache.iter().find(|(key, _)| *key == cache_key) {
+            return Ok(ContentKey::from_bytes(***cached));
+        }
+    }
+
     let params = Params::new(
         kdf.memory_cost_kib,
         kdf.time_cost,
@@ -581,11 +660,22 @@ fn derive_encrypted_identity_key(
     )
     .map_err(|error| IdentityError::Kdf(format!("{error:?}")))?;
     let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
-    let mut bytes = [0; ENCRYPTED_IDENTITY_KEY_LEN];
+    let mut bytes = Zeroizing::new([0u8; ENCRYPTED_IDENTITY_KEY_LEN]);
     argon2
-        .hash_password_into(passphrase.as_bytes(), &kdf.salt, &mut bytes)
+        .hash_password_into(passphrase.as_bytes(), &kdf.salt, &mut *bytes)
         .map_err(|error| IdentityError::Kdf(format!("{error:?}")))?;
-    Ok(ContentKey::from_bytes(bytes))
+    {
+        let mut cache = identity_kdf_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !cache.iter().any(|(key, _)| *key == cache_key) {
+            if cache.len() >= IDENTITY_KDF_CACHE_MAX_ENTRIES {
+                cache.pop_front();
+            }
+            cache.push_back((cache_key, Box::new(bytes.clone())));
+        }
+    }
+    Ok(ContentKey::from_bytes(*bytes))
 }
 
 fn encrypted_identity_aad(
@@ -649,7 +739,7 @@ pub fn verify_event(
         Signature::from_slice(&event.signature).map_err(|_| IdentityError::InvalidSignature)?;
 
     verifying_key
-        .verify(&event.event.signing_bytes(), &signature)
+        .verify_strict(&event.event.signing_bytes(), &signature)
         .map_err(|_| IdentityError::InvalidSignature)
 }
 
@@ -666,7 +756,7 @@ pub fn verify_detached_signature(
     let signature =
         Signature::from_slice(signature_bytes).map_err(|_| IdentityError::InvalidSignature)?;
     verifying_key
-        .verify(bytes, &signature)
+        .verify_strict(bytes, &signature)
         .map_err(|_| IdentityError::InvalidSignature)
 }
 
@@ -731,7 +821,7 @@ pub fn verify_self_contained_trust_snapshot(
     let signature =
         Signature::from_slice(&snapshot.signature).map_err(|_| IdentityError::InvalidSignature)?;
     verifying_key
-        .verify(&snapshot.snapshot.signing_bytes(), &signature)
+        .verify_strict(&snapshot.snapshot.signing_bytes(), &signature)
         .map_err(|_| IdentityError::InvalidSignature)
 }
 

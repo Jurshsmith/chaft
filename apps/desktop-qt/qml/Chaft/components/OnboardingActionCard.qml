@@ -12,26 +12,35 @@ Rectangle {
     property bool actionable: true
     signal activated()
 
-    implicitHeight: cardColumn.implicitHeight + Tokens.space4 * 2
-    radius: Tokens.radiusMd
+    implicitHeight: cardRow.implicitHeight + Tokens.space5 * 2
+    radius: Tokens.radiusLg
     color: root.primary
         ? Qt.rgba(
             Tokens.accent.r,
             Tokens.accent.g,
             Tokens.accent.b,
-            cardMouse.containsMouse && root.actionable ? 0.12 : 0.07)
+            cardMouse.containsMouse && root.actionable ? 0.14 : 0.08)
         : cardMouse.containsMouse && root.actionable
-            ? Qt.rgba(Tokens.textStrong.r, Tokens.textStrong.g, Tokens.textStrong.b, 0.05)
+            ? Tokens.hoverWash
             : Tokens.surfaceRaised
     border.width: root.activeFocus ? 2 : 1
     border.color: root.activeFocus
         ? Tokens.accent
         : (cardMouse.containsMouse && root.actionable) || root.primary
             ? Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b,
-                      cardMouse.containsMouse && root.actionable ? 0.9 : 0.55)
-            : Tokens.borderSubtle
+                      cardMouse.containsMouse && root.actionable ? 0.9 : 0.5)
+            : Tokens.cardBorder
     opacity: root.actionable ? 1 : 0.55
     activeFocusOnTab: root.actionable
+
+    Behavior on color {
+        enabled: Tokens.motionEnabled
+        ColorAnimation { duration: Tokens.motionQuickMs; easing.type: Easing.OutCubic }
+    }
+    Behavior on border.color {
+        enabled: Tokens.motionEnabled
+        ColorAnimation { duration: Tokens.motionQuickMs; easing.type: Easing.OutCubic }
+    }
 
     Accessible.role: Accessible.Button
     Accessible.name: root.title
@@ -56,53 +65,75 @@ Rectangle {
         }
     }
 
-    ColumnLayout {
-        id: cardColumn
+    RowLayout {
+        id: cardRow
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.top: parent.top
-        anchors.margins: Tokens.space4
-        spacing: Tokens.space2
+        anchors.verticalCenter: parent.verticalCenter
+        anchors.leftMargin: Tokens.space5
+        anchors.rightMargin: Tokens.space5
+        spacing: Tokens.space4
 
         Rectangle {
-            Layout.preferredWidth: 40
-            Layout.preferredHeight: 40
+            Layout.preferredWidth: 44
+            Layout.preferredHeight: 44
+            Layout.alignment: Qt.AlignVCenter
             radius: Tokens.radiusMd
             color: root.primary
-                ? Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.2)
-                : Qt.rgba(Tokens.textStrong.r, Tokens.textStrong.g, Tokens.textStrong.b, 0.08)
+                ? Tokens.accentSoft
+                : Tokens.hoverWash
             border.width: 1
             border.color: root.primary
-                ? Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.55)
-                : Tokens.borderSubtle
+                ? Tokens.accentBorder
+                : Tokens.cardBorder
 
             Text {
                 anchors.centerIn: parent
                 text: root.glyph
                 color: root.primary ? Tokens.accent : Tokens.textStrong
-                font.pixelSize: Tokens.fontSizeLg
+                font.pixelSize: Tokens.fontSizeXl
                 font.weight: Font.Bold
             }
         }
 
-        Text {
+        ColumnLayout {
             Layout.fillWidth: true
-            Layout.topMargin: Tokens.space1
-            text: root.title
-            color: Tokens.textStrong
-            font.pixelSize: Tokens.fontSizeLg
-            font.weight: Font.Bold
-            elide: Text.ElideRight
+            spacing: Tokens.space1
+
+            Text {
+                Layout.fillWidth: true
+                text: root.title
+                color: Tokens.textStrong
+                font.pixelSize: Tokens.fontSizeLg
+                font.weight: Font.Bold
+                elide: Text.ElideRight
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: root.body
+                color: Tokens.textMuted
+                font.pixelSize: Tokens.fontSizeSm
+                wrapMode: Text.WordWrap
+                maximumLineCount: 3
+                elide: Text.ElideRight
+            }
         }
 
-        Text {
-            Layout.fillWidth: true
-            text: root.body
-            color: Tokens.textMuted
-            font.pixelSize: Tokens.fontSizeSm
-            wrapMode: Text.WordWrap
-            maximumLineCount: 3
-            elide: Text.ElideRight
+        Rectangle {
+            Layout.preferredWidth: 32
+            Layout.preferredHeight: 32
+            Layout.alignment: Qt.AlignVCenter
+            radius: Tokens.radiusPill
+            color: root.primary ? Tokens.accent : Tokens.hoverWash
+
+            Text {
+                anchors.centerIn: parent
+                text: "→"
+                color: root.primary ? Tokens.textOnAccent : Tokens.textStrong
+                font.pixelSize: Tokens.fontSizeMd
+                font.weight: Font.Bold
+            }
         }
     }
 

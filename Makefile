@@ -129,6 +129,14 @@ bench-check:
 rust-gates:
 	tools/ci/rust-gates.sh $(ARGS)
 
+.PHONY: guardrails guardrails-update
+guardrails:
+	$(PYTHON) tools/ci/guardrails.py
+	$(PYTHON) tools/ci/guardrails-test.py
+
+guardrails-update:
+	$(PYTHON) tools/ci/guardrails.py --update
+
 .PHONY: desktop-preflight qml-lint invite-form-contracts style-lint theme-contrast desktop-checks
 desktop-preflight:
 	tools/desktop/preflight.sh
@@ -229,8 +237,13 @@ screenshot-smoke:
 release-metadata:
 	$(PYTHON) tools/desktop/release-metadata.py $(PACKAGE_PROFILE)
 
+TARGET ?=
 release-metadata-check:
-	$(PYTHON) tools/desktop/verify-release-metadata.py $(PACKAGE_PROFILE) --platform $(PLATFORM)
+	@if [ -n "$(TARGET)" ]; then \
+		$(PYTHON) tools/desktop/verify-release-metadata.py $(PACKAGE_PROFILE) --target $(TARGET); \
+	else \
+		$(PYTHON) tools/desktop/verify-release-metadata.py $(PACKAGE_PROFILE); \
+	fi
 
 release-metadata-smoke:
 	tools/desktop/release-metadata-smoke.sh
@@ -239,6 +252,8 @@ release-promotion-test:
 	$(PYTHON) tools/desktop/export-website-release-manifest-test.py
 	tools/desktop/platform-verification-receipt-smoke.sh
 	$(PYTHON) tools/desktop/stage-website-release-assets-test.py
+	$(PYTHON) tools/desktop/macos-release-signing-test.py
+	$(PYTHON) tools/desktop/macos-selective-release-test.py
 
 .PHONY: website-pnpm-check website-install website-dev website-check website-test website-build website-validate
 website-pnpm-check:

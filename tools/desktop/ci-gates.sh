@@ -90,7 +90,19 @@ run_contracts() {
 }
 
 run_debug() {
+  chaft_desktop_add_tool_paths
   run_step "desktop debug build" "$script_dir/build.sh" debug
+  build_dir="${CHAFT_DESKTOP_BUILD_DIR:-$repo_root/build/desktop-debug}"
+  if ! chaft_desktop_path_is_absolute "$build_dir"; then
+    build_dir="$repo_root/$build_dir"
+  fi
+  if command -v ctest >/dev/null 2>&1 \
+      && ctest --test-dir "$build_dir" -N -R '^ChaftDesktopCoreTests$' 2>/dev/null \
+        | grep -q 'ChaftDesktopCoreTests'; then
+    run_step \
+      "desktop C++ unit tests" \
+      ctest --test-dir "$build_dir" -R '^ChaftDesktopCoreTests$' --output-on-failure
+  fi
   run_step \
     "desktop debug smoke" \
     env CHAFT_DESKTOP_SKIP_BUILD=1 \

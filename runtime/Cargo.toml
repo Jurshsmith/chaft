@@ -29,6 +29,7 @@ sha2.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 time.workspace = true
+tracing.workspace = true
 x25519-dalek.workspace = true
 zeroize.workspace = true
 zip.workspace = true
@@ -42,3 +43,6 @@ chaft-net-iroh = { path = "../network/iroh" }
 jsonschema.workspace = true
 rusqlite.workspace = true
 tokio.workspace = true
+
+[lints]
+workspace = true

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use chaft_core::WorkspaceState;
 use chaft_crypto::open_message_markdown;
-use chaft_search::{SearchIndex, query_has_search_terms};
+use chaft_search::{SearchIndex, SearchIndexEntry, query_has_search_terms};
 use chaft_types::{ChannelId, EventId, MessageId, WorkspaceId};
 
 use crate::{
@@ -13,7 +13,20 @@ use crate::{
 
 impl LocalRuntime {
     pub(crate) fn open_search_index(&self) -> Result<SearchIndex, RuntimeError> {
-        Ok(SearchIndex::open(&self.paths.search_index)?)
+        Ok(self.open_search_index_with_rebuild_status()?.0)
+    }
+
+    pub(crate) fn open_search_index_with_rebuild_status(
+        &self,
+    ) -> Result<(SearchIndex, bool), RuntimeError> {
+        let (index, rebuilt) = SearchIndex::open_or_rebuild(&self.paths.search_index)?;
+        if rebuilt {
+            tracing::warn!(
+                path = %self.paths.search_index.display(),
+                "rebuilt incompatible or corrupt local search index"
+            );
+        }
+        Ok((index, rebuilt))
     }
 
     pub(crate) fn index_message_plaintext(
@@ -72,7 +85,13 @@ impl LocalRuntime {
         if !query_has_search_terms(&query) {
             return Ok(SearchedWorkspace::empty(workspace_id, query));
         }
-        let mut raw_hits = self.open_search_index()?.search_limited(
+        let (mut index, rebuilt) = self.open_search_index_with_rebuild_status()?;
+        if rebuilt || !index.is_workspace_indexed(&workspace_id)? {
+            drop(index);
+            self.reindex_workspace_search_if_key_available(&workspace_id)?;
+            index = self.open_search_index()?;
+        }
+        let mut raw_hits = index.search_limited(
             &workspace_id,
             &query,
             LOCAL_SEARCH_RAW_HIT_LIMIT.saturating_add(1),
@@ -212,10 +231,7 @@ impl LocalRuntime {
             .map(|event| (&event.event_id, event.event.timestamp.physical_ms))
             .collect::<HashMap<_, _>>();
 
-        let index = self.open_search_index()?;
-        index.clear_workspace(workspace_id)?;
-        let mut indexed_message_count = 0;
-
+        let mut entries = Vec::new();
         for message in state.messages.values() {
             if message.deleted {
                 continue;
@@ -249,19 +265,21 @@ impl LocalRuntime {
                 continue;
             }
 
-            index.index_message(
-                workspace_id,
-                &message.channel_id,
-                &message.message_id,
-                &message.author_event_id,
-                physical_ms_by_event_id
+            entries.push(SearchIndexEntry {
+                channel_id: message.channel_id.clone(),
+                message_id: message.message_id.clone(),
+                event_id: message.author_event_id.clone(),
+                physical_ms: physical_ms_by_event_id
                     .get(&message.author_event_id)
                     .copied()
                     .unwrap_or_default(),
-                &markdown,
-            )?;
-            indexed_message_count += 1;
+                markdown,
+            });
         }
+
+        let index = self.open_search_index()?;
+        index.replace_workspace_messages(workspace_id, &entries)?;
+        let indexed_message_count = entries.len();
 
         Ok(IndexedWorkspaceSearch {
             workspace_id: workspace_id.0.clone(),

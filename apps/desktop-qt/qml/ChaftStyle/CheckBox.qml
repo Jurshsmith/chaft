@@ -19,22 +19,35 @@ T.CheckBox {
     hoverEnabled: true
 
     indicator: Rectangle {
-        implicitWidth: 16
-        implicitHeight: 16
+        implicitWidth: 18
+        implicitHeight: 18
         x: control.leftPadding
         y: control.topPadding + (control.availableHeight - height) / 2
         radius: Tokens.radiusXs
-        color: control.checked ? Tokens.accent : "transparent"
+        color: control.checked
+            ? Tokens.accent
+            : control.hovered && control.enabled ? Tokens.hoverWash : "transparent"
         border.width: control.visualFocus ? 2 : 1
         border.color: control.visualFocus
             ? Tokens.accent
-            : control.checked ? Tokens.accent : Tokens.borderSubtle
+            : control.checked
+                ? Tokens.accent
+                : control.hovered ? Tokens.borderSubtle : Tokens.cardBorder
+
+        Behavior on color {
+            enabled: Tokens.motionEnabled
+            ColorAnimation { duration: Tokens.motionQuickMs; easing.type: Easing.OutCubic }
+        }
+        Behavior on border.color {
+            enabled: Tokens.motionEnabled
+            ColorAnimation { duration: Tokens.motionQuickMs; easing.type: Easing.OutCubic }
+        }
 
         Text {
             anchors.centerIn: parent
             visible: control.checked
             text: "✓"
-            color: Tokens.onAccent
+            color: Tokens.textOnAccent
             font.pixelSize: Tokens.fontSizeXs
             font.weight: Font.Bold
         }

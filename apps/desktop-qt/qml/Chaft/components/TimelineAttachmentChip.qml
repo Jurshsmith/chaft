@@ -15,12 +15,26 @@ Rectangle {
     readonly property string detailText: mediaType + " - " + String(byteLen) + " bytes" + (available ? "" : " - missing on this device")
     signal saveRequested(string messageId, string selector, string displayName)
 
-    width: Math.min(220, Math.max(92, attachmentLabel.implicitWidth + 18))
-    height: 24
+    width: Math.min(256, Math.max(108, attachmentGlyph.implicitWidth + attachmentLabel.implicitWidth + 28))
+    height: 28
     radius: Tokens.radiusSm
-    color: available ? Tokens.surfaceRaised : Tokens.warningSurface
-    border.color: available ? Tokens.borderSubtle : Tokens.warning
+    color: available
+        ? (attachmentMouse.containsMouse && actionable ? Tokens.accentSoft : Tokens.surfaceRaised)
+        : Tokens.warningSurface
+    border.width: 1
+    border.color: available
+        ? (attachmentMouse.containsMouse && actionable ? Tokens.accentBorder : Tokens.cardBorder)
+        : Tokens.warning
     activeFocusOnTab: actionable
+
+    Behavior on color {
+        enabled: Tokens.motionEnabled
+        ColorAnimation { duration: Tokens.motionQuickMs; easing.type: Easing.OutCubic }
+    }
+    Behavior on border.color {
+        enabled: Tokens.motionEnabled
+        ColorAnimation { duration: Tokens.motionQuickMs; easing.type: Easing.OutCubic }
+    }
 
     Accessible.role: actionable ? Accessible.Button : Accessible.StaticText
     Accessible.name: displayName
@@ -34,13 +48,27 @@ Rectangle {
     }
 
     Text {
+        id: attachmentGlyph
+        anchors.left: parent.left
+        anchors.leftMargin: 9
+        anchors.verticalCenter: parent.verticalCenter
+        text: root.available ? "↓" : "!"
+        color: root.available ? Tokens.accent : Tokens.warningText
+        font.pixelSize: Tokens.fontSizeXs
+        font.weight: Font.Bold
+    }
+
+    Text {
         id: attachmentLabel
-        anchors.centerIn: parent
-        width: parent.width - 14
+        anchors.left: attachmentGlyph.right
+        anchors.leftMargin: 6
+        anchors.right: parent.right
+        anchors.rightMargin: 9
+        anchors.verticalCenter: parent.verticalCenter
         text: root.displayName
         color: root.available ? Tokens.textStrong : Tokens.warningText
         font.pixelSize: Tokens.fontSizeSm
-        font.weight: Font.DemiBold
+        font.weight: Font.Medium
         elide: Text.ElideMiddle
     }
 

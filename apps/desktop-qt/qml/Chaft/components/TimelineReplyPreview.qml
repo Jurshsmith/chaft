@@ -13,8 +13,8 @@ Rectangle {
     implicitHeight: 28
     visible: label.length > 0
     radius: Tokens.radiusSm
-    color: Tokens.surfaceBase
-    border.color: Tokens.borderSubtle
+    color: Tokens.hoverWash
+    border.width: 0
 
     Accessible.role: Accessible.StaticText
     Accessible.name: label
@@ -22,16 +22,16 @@ Rectangle {
     RowLayout {
         anchors.fill: parent
         anchors.leftMargin: 8
-        anchors.rightMargin: 8
+        anchors.rightMargin: 10
         spacing: 6
 
         Rectangle {
             Layout.preferredWidth: 3
             Layout.fillHeight: true
-            Layout.topMargin: 6
-            Layout.bottomMargin: 6
+            Layout.topMargin: 5
+            Layout.bottomMargin: 5
             radius: 2
-            color: Tokens.secure
+            color: Tokens.accent
         }
 
         AvatarMark {
@@ -50,8 +50,8 @@ Rectangle {
             Layout.fillWidth: true
             text: root.label
             color: Tokens.textMuted
-            font.pixelSize: Tokens.fontSizeSm
-            font.weight: Font.DemiBold
+            font.pixelSize: Tokens.fontSizeXs
+            font.weight: Font.Medium
             elide: Text.ElideRight
         }
     }

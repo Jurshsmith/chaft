@@ -1,6 +1,7 @@
 use std::{
     collections::HashMap,
-    path::Path,
+    fs,
+    path::{Component, Path, PathBuf},
     sync::{Mutex, OnceLock},
 };
 
@@ -27,7 +28,7 @@ pub(crate) fn env_identity_passphrase_is_usable(passphrase: &str) -> bool {
 
 pub(crate) fn set_runtime_identity_passphrase(
     data_dir: &Path,
-    passphrase: String,
+    passphrase: Zeroizing<String>,
 ) -> Result<(), FfiError> {
     if passphrase.trim().is_empty() {
         return Err(ffi_error(
@@ -39,7 +40,8 @@ pub(crate) fn set_runtime_identity_passphrase(
     runtime_identity_passphrase_registry()
         .lock()
         .map_err(|_| ffi_error("runtime_passphrase_registry_failed", "registry poisoned"))?
-        .insert(runtime_passphrase_key(data_dir), Zeroizing::new(passphrase));
+        .insert(runtime_passphrase_key(data_dir), passphrase);
+    chaft_runtime::clear_kdf_caches();
     Ok(())
 }
 
@@ -48,6 +50,7 @@ pub(crate) fn clear_runtime_identity_passphrase(data_dir: &Path) -> Result<(), F
         .lock()
         .map_err(|_| ffi_error("runtime_passphrase_registry_failed", "registry poisoned"))?
         .remove(&runtime_passphrase_key(data_dir));
+    chaft_runtime::clear_kdf_caches();
     Ok(())
 }
 
@@ -62,6 +65,72 @@ fn runtime_identity_passphrase_registry() -> &'static Mutex<HashMap<String, Zero
     RUNTIME_IDENTITY_PASSPHRASES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn runtime_passphrase_key(data_dir: &Path) -> String {
-    data_dir.to_string_lossy().into_owned()
+pub(crate) fn runtime_passphrase_key(data_dir: &Path) -> String {
+    let canonical = canonicalize_with_nonexistent_tail(data_dir);
+    canonical.to_string_lossy().into_owned()
+}
+
+/// Resolves symlinks on the deepest existing ancestor of `path` and appends any
+/// remaining lexical segments, ensuring `/var/folders/.../new` and
+/// `/private/var/folders/.../new` — as well as relative paths before and after
+/// directory creation — map to the exact same key.
+fn canonicalize_with_nonexistent_tail(path: &Path) -> PathBuf {
+    let anchored = if path.is_absolute() {
+        path.to_path_buf()
+    } else if let Ok(cwd) = std::env::current_dir() {
+        cwd.join(path)
+    } else {
+        path.to_path_buf()
+    };
+    let normalized = lexical_normalize(&anchored);
+    if let Ok(canonical) = fs::canonicalize(&normalized) {
+        return canonical;
+    }
+
+    let mut tail = Vec::new();
+    let mut current = normalized.clone();
+    while !current.exists() {
+        let Some(name) = current.file_name().map(|value| value.to_os_string()) else {
+            break;
+        };
+        tail.push(name);
+        if !current.pop() {
+            break;
+        }
+    }
+
+    if current.as_os_str().is_empty() {
+        return normalized;
+    }
+    let Ok(mut base) = fs::canonicalize(&current) else {
+        return normalized;
+    };
+    for segment in tail.into_iter().rev() {
+        base.push(segment);
+    }
+    base
+}
+
+pub(crate) fn lexical_normalize(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if matches!(
+                    normalized.components().next_back(),
+                    Some(Component::Normal(_))
+                ) {
+                    normalized.pop();
+                } else if !matches!(
+                    normalized.components().next_back(),
+                    Some(Component::RootDir | Component::Prefix(_))
+                ) {
+                    normalized.push(component.as_os_str());
+                }
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    normalized
 }

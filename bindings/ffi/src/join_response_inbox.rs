@@ -576,13 +576,18 @@ pub(crate) fn validate_join_response_payload(
                 ));
             }
         }
-        invitee_device_id = Some(ffi_device_id_arg(
-            object["inviteeDeviceId"]
-                .as_str()
-                .unwrap()
-                .trim()
-                .to_owned(),
-        )?);
+        let invitee = object
+            .get("inviteeDeviceId")
+            .and_then(|value| value.as_str())
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| {
+                ffi_error(
+                    "join_response_payload_invalid",
+                    "legacy invite response payload must include inviteeDeviceId",
+                )
+            })?;
+        invitee_device_id = Some(ffi_device_id_arg(invitee.to_owned())?);
     }
     if kind == "chaft.workspace-invite-response.v1" {
         let response =

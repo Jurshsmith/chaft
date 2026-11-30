@@ -85,7 +85,11 @@ if [ ! -d "$app_path" ]; then
 fi
 app_path="$(CDPATH= cd "$app_path" && pwd -P)"
 binary="$app_path/Contents/MacOS/Chaft"
-ffi_library="$app_path/Contents/MacOS/libchaft_ffi.dylib"
+if [ -s "$app_path/Contents/Frameworks/libchaft_ffi.dylib" ]; then
+  ffi_library="$app_path/Contents/Frameworks/libchaft_ffi.dylib"
+else
+  ffi_library="$app_path/Contents/MacOS/libchaft_ffi.dylib"
+fi
 plist="$app_path/Contents/Info.plist"
 icon="$app_path/Contents/Resources/Chaft.icns"
 documentation="$app_path/Contents/Resources/doc/Chaft"
@@ -158,8 +162,10 @@ notice = notice_path.read_text(encoding="utf-8")
 normalized_notice = " ".join(notice.split())
 if "Homebrew's open-source Qt" not in normalized_notice:
     raise SystemExit("Chaft local app Qt notice does not identify Homebrew Qt")
-if re.search(r"\bQt 6\.11\.[1-9][0-9]*\b", normalized_notice) is None:
-    raise SystemExit("Chaft local app Qt notice has no supported Qt 6.11 version")
+if re.search(r"\bQt 6\.(?:11\.[1-9][0-9]*|12\.[0-9]+)\b", normalized_notice) is None:
+    raise SystemExit(
+        "Chaft local app Qt notice has no supported Qt 6.11/6.12 version"
+    )
 if "verified Chaft Qt 6.8.4 release SDK provenance" not in normalized_notice:
     raise SystemExit("Chaft local app Qt notice does not distinguish release provenance")
 PY
@@ -181,9 +187,12 @@ mach_o_magics = {
     b"\xfe\xed\xfa\xcf",
     b"\xcf\xfa\xed\xfe",
 }
+ffi_candidate = app / "Contents" / "Frameworks" / "libchaft_ffi.dylib"
+if not ffi_candidate.is_file():
+    ffi_candidate = app / "Contents" / "MacOS" / "libchaft_ffi.dylib"
 required = {
     app / "Contents" / "MacOS" / "Chaft",
-    app / "Contents" / "MacOS" / "libchaft_ffi.dylib",
+    ffi_candidate,
 }
 candidate_paths = set(required)
 for path in sorted(app.rglob("*")):

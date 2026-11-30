@@ -1,0 +1,445 @@
+#include "async/RuntimeExecutor.h"
+#include "config/DesktopConfigStore.h"
+#include "ffi/FfiJsonHelpers.h"
+#include "ffi/FfiStringPtr.h"
+#include "models/TimelineListModel.h"
+#include "updates/UpdateController.h"
+#include "validation/PeerEndpointValidation.h"
+
+#include <QByteArray>
+#include <QDir>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSet>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QVariantList>
+#include <QVariantMap>
+#include <QtTest/QtTest>
+
+#include <atomic>
+#include <cstring>
+
+using namespace chaft::desktop;
+
+namespace {
+
+int gFreedCount = 0;
+void mockFreeString(char *ptr) {
+  ++gFreedCount;
+  delete[] ptr;
+}
+
+} // namespace
+
+class DesktopCoreTests : public QObject {
+  Q_OBJECT
+
+private slots:
+  void configStorePreservesUnknownKeysAndSchemaVersion() {
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+
+    const auto configPath =
+        QDir(tempDir.path()).filePath(QStringLiteral("desktop.json"));
+    {
+      QFile seed(configPath);
+      QVERIFY(seed.open(QIODevice::WriteOnly));
+      const QByteArray payload =
+          R"({"workspaceId":"wrk_seed","futureFlag":true,"futureNested":{"tier":"beta"}})";
+      QCOMPARE(seed.write(payload), static_cast<qint64>(payload.size()));
+    }
+
+    const auto loaded = loadDesktopConfigSnapshot(tempDir.path());
+    QCOMPARE(loaded.workspaceId, QStringLiteral("wrk_seed"));
+
+    QVERIFY(saveDesktopConfig(
+        tempDir.path(), QStringLiteral("wrk_updated"),
+        QStringLiteral("direct+tcp://127.0.0.1:4100"), {}, {}, true,
+        QStringLiteral("midnight"), QStringLiteral("manual"),
+        QStringLiteral("midnight"), QStringLiteral("paper"), false, false, true,
+        true, false, true, {}, {}, {}, {}, {}));
+
+    const auto reloadedObj = loadDesktopConfig(tempDir.path());
+    QCOMPARE(reloadedObj.value(QStringLiteral("schemaVersion")).toInt(),
+             kDesktopConfigSchemaVersion);
+    QCOMPARE(reloadedObj.value(QStringLiteral("workspaceId")).toString(),
+             QStringLiteral("wrk_updated"));
+    QCOMPARE(reloadedObj.value(QStringLiteral("futureFlag")).toBool(), true);
+    QCOMPARE(reloadedObj.value(QStringLiteral("futureNested"))
+                 .toObject()
+                 .value(QStringLiteral("tier"))
+                 .toString(),
+             QStringLiteral("beta"));
+  }
+
+  void runtimeExecutorRunsJobsAndDrainsOnShutdown() {
+    RuntimeExecutor executor(2);
+    std::atomic<int> completed{0};
+    for (int i = 0; i < 8; ++i) {
+      QVERIFY(executor.submit([&completed]() {
+        completed.fetch_add(1, std::memory_order_relaxed);
+      }));
+    }
+    executor.drain();
+    QCOMPARE(completed.load(), 8);
+    QVERIFY(executor.isShuttingDown());
+    QVERIFY(!executor.aliveToken()->load());
+    QVERIFY(!executor.submit([&completed]() {
+      completed.fetch_add(100, std::memory_order_relaxed);
+    }));
+    QCOMPARE(completed.load(), 8);
+  }
+
+  void timelineModelDiffsIncrementallyWithoutFullReset() {
+    TimelineListModel model;
+    QSignalSpy insertedSpy(&model, &QAbstractItemModel::rowsInserted);
+    QSignalSpy removedSpy(&model, &QAbstractItemModel::rowsRemoved);
+    QSignalSpy changedSpy(&model, &QAbstractItemModel::dataChanged);
+    QSignalSpy resetSpy(&model, &QAbstractItemModel::modelReset);
+
+    QVariantList initial = {
+        QVariantMap{{QStringLiteral("eventId"), QStringLiteral("evt_1")},
+                    {QStringLiteral("bodyText"), QStringLiteral("hello")}},
+        QVariantMap{{QStringLiteral("eventId"), QStringLiteral("evt_2")},
+                    {QStringLiteral("bodyText"), QStringLiteral("world")}},
+    };
+    model.syncFromVariantList(initial);
+    QCOMPARE(model.rowCount(), 2);
+    QCOMPARE(insertedSpy.count(), 1);
+    QCOMPARE(resetSpy.count(), 0);
+
+    // Edit row 1 + append row 3 (pure append fast path)
+    QVariantList updated = {
+        QVariantMap{{QStringLiteral("eventId"), QStringLiteral("evt_1")},
+                    {QStringLiteral("bodyText"), QStringLiteral("hello")}},
+        QVariantMap{{QStringLiteral("eventId"), QStringLiteral("evt_2")},
+                    {QStringLiteral("bodyText"), QStringLiteral("edited")}},
+        QVariantMap{{QStringLiteral("eventId"), QStringLiteral("evt_3")},
+                    {QStringLiteral("bodyText"), QStringLiteral("third")}},
+    };
+    model.syncFromVariantList(updated);
+    QCOMPARE(model.rowCount(), 3);
+    QCOMPARE(changedSpy.count(), 1);
+    QCOMPARE(insertedSpy.count(), 2);
+    QCOMPARE(removedSpy.count(), 0);
+    QCOMPARE(resetSpy.count(), 0);
+    QCOMPARE(model.rowAt(1).value(QStringLiteral("bodyText")).toString(),
+             QStringLiteral("edited"));
+
+    // Delete middle row
+    QVariantList pruned = {updated.at(0), updated.at(2)};
+    model.syncFromVariantList(pruned);
+    QCOMPARE(model.rowCount(), 2);
+    QCOMPARE(removedSpy.count(), 1);
+    QCOMPARE(resetSpy.count(), 0);
+    QCOMPARE(model.indexOfKey(QStringLiteral("evt:evt_3")), 1);
+  }
+
+  void timelineModelHandlesDuplicateKeysWithoutStaleTrailingRows() {
+    TimelineListModel model;
+    QVariantList duplicated = {
+        QVariantMap{{QStringLiteral("eventId"), QStringLiteral("evt_dup")},
+                    {QStringLiteral("bodyText"), QStringLiteral("first")}},
+        QVariantMap{{QStringLiteral("eventId"), QStringLiteral("evt_dup")},
+                    {QStringLiteral("bodyText"), QStringLiteral("second")}},
+        QVariantMap{{QStringLiteral("eventId"), QStringLiteral("evt_dup")},
+                    {QStringLiteral("bodyText"), QStringLiteral("third")}},
+    };
+    model.syncFromVariantList(duplicated);
+    QCOMPARE(model.rowCount(), 3);
+    QCOMPARE(model.rowAt(0).value(QStringLiteral("bodyText")).toString(),
+             QStringLiteral("first"));
+    QCOMPARE(model.rowAt(1).value(QStringLiteral("bodyText")).toString(),
+             QStringLiteral("second"));
+    QCOMPARE(model.rowAt(2).value(QStringLiteral("bodyText")).toString(),
+             QStringLiteral("third"));
+
+    // Shrinking duplicate list must not leave stale trailing rows behind.
+    QVariantList shrunk = {
+        QVariantMap{{QStringLiteral("eventId"), QStringLiteral("evt_dup")},
+                    {QStringLiteral("bodyText"), QStringLiteral("only-one")}},
+    };
+    model.syncFromVariantList(shrunk);
+    QCOMPARE(model.rowCount(), 1);
+    QCOMPARE(model.rowAt(0).value(QStringLiteral("bodyText")).toString(),
+             QStringLiteral("only-one"));
+  }
+
+  void timelineModelPreventsDuplicateSuffixKeyCollision() {
+    TimelineListModel model;
+    QVariantList colliding = {
+        QVariantMap{{QStringLiteral("eventId"), QStringLiteral("a")},
+                    {QStringLiteral("bodyText"), QStringLiteral("first-a")}},
+        QVariantMap{{QStringLiteral("eventId"), QStringLiteral("a#dup:1")},
+                    {QStringLiteral("bodyText"), QStringLiteral("literal-dup1")}},
+        QVariantMap{{QStringLiteral("eventId"), QStringLiteral("a")},
+                    {QStringLiteral("bodyText"), QStringLiteral("second-a")}},
+    };
+    model.syncFromVariantList(colliding);
+    QCOMPARE(model.rowCount(), 3);
+    QSet<QString> keys;
+    for (int i = 0; i < model.rowCount(); ++i) {
+      keys.insert(
+          model.data(model.index(i, 0), TimelineListModel::RowKeyRole).toString());
+    }
+    QCOMPARE(keys.size(), 3);
+    QCOMPARE(model.rowAt(0).value(QStringLiteral("bodyText")).toString(),
+             QStringLiteral("first-a"));
+    QCOMPARE(model.rowAt(1).value(QStringLiteral("bodyText")).toString(),
+             QStringLiteral("literal-dup1"));
+    QCOMPARE(model.rowAt(2).value(QStringLiteral("bodyText")).toString(),
+             QStringLiteral("second-a"));
+
+    // Also test reverse ordering where duplicate appears before literal #dup:1.
+    QVariantList reverseColliding = {
+        QVariantMap{{QStringLiteral("eventId"), QStringLiteral("a")},
+                    {QStringLiteral("bodyText"), QStringLiteral("first-a")}},
+        QVariantMap{{QStringLiteral("eventId"), QStringLiteral("a")},
+                    {QStringLiteral("bodyText"), QStringLiteral("second-a")}},
+        QVariantMap{{QStringLiteral("eventId"), QStringLiteral("a#dup:1")},
+                    {QStringLiteral("bodyText"), QStringLiteral("literal-dup1")}},
+    };
+    model.syncFromVariantList(reverseColliding);
+    QCOMPARE(model.rowCount(), 3);
+    keys.clear();
+    for (int i = 0; i < model.rowCount(); ++i) {
+      keys.insert(
+          model.data(model.index(i, 0), TimelineListModel::RowKeyRole).toString());
+    }
+    QCOMPARE(keys.size(), 3);
+    QCOMPARE(model.rowAt(0).value(QStringLiteral("bodyText")).toString(),
+             QStringLiteral("first-a"));
+    QCOMPARE(model.rowAt(1).value(QStringLiteral("bodyText")).toString(),
+             QStringLiteral("second-a"));
+    QCOMPARE(model.rowAt(2).value(QStringLiteral("bodyText")).toString(),
+             QStringLiteral("literal-dup1"));
+  }
+
+  void ffiStringPtrFreesExactlyOnceAndSecureWipes() {
+    gFreedCount = 0;
+    const char *sample = "hello-ffi";
+    const auto sampleLen = std::strlen(sample) + 1;
+    char *heapBuf = new char[sampleLen];
+    std::memcpy(heapBuf, sample, sampleLen);
+
+    QString err;
+    const auto bytes = takeFfiString(heapBuf, mockFreeString, &err);
+    QCOMPARE(bytes, QByteArray("hello-ffi"));
+    QVERIFY(err.isEmpty());
+    QCOMPARE(gFreedCount, 1);
+
+    QString secret = QStringLiteral("top-secret-passphrase");
+    secureWipeString(secret);
+    QVERIFY(secret.isEmpty());
+  }
+
+  void peerEndpointValidationRejectsInvalidRoutes() {
+    QString err;
+    QVERIFY(validatePeerEndpointForUse(
+        QStringLiteral("direct+tcp://127.0.0.1:4100"), &err));
+    QVERIFY(!validatePeerEndpointForUse(
+        QStringLiteral("http://example.com:80"), &err));
+    QVERIFY(!err.isEmpty());
+  }
+
+  void updateControllerComparesSemVerAndParsesFeed() {
+    QVERIFY(UpdateController::compareSemVer(QStringLiteral("0.1.0-canary.4"),
+                                            QStringLiteral("0.1.0-canary.5")) <
+            0);
+    QVERIFY(UpdateController::compareSemVer(QStringLiteral("0.1.0-canary.10"),
+                                            QStringLiteral("0.1.0-canary.2")) >
+            0);
+    QVERIFY(UpdateController::compareSemVer(QStringLiteral("0.1.0-canary.9"),
+                                            QStringLiteral("0.1.0")) < 0);
+    QCOMPARE(UpdateController::compareSemVer(QStringLiteral("0.1.0"),
+                                             QStringLiteral("0.1.0")),
+             0);
+    // Equal numeric prerelease identifiers must continue comparing instead of
+    // returning > 0.
+    QCOMPARE(UpdateController::compareSemVer(QStringLiteral("0.1.0-canary.01"),
+                                             QStringLiteral("0.1.0-canary.1")),
+             0);
+    QVERIFY(UpdateController::compareSemVer(QStringLiteral("0.1.0-canary.01.a"),
+                                            QStringLiteral("0.1.0-canary.1.b")) <
+            0);
+    // Huge numeric prerelease identifiers overflowing 64-bit integers.
+    QVERIFY(UpdateController::compareSemVer(
+                QStringLiteral("0.1.0-canary.99999999999999999999998"),
+                QStringLiteral("0.1.0-canary.99999999999999999999999")) < 0);
+    // Malformed versions must never fall back to lexicographic QString compare.
+    QCOMPARE(UpdateController::compareSemVer(QStringLiteral("0.1.0"),
+                                             QStringLiteral("zzz-not-semver")),
+             0);
+
+    UpdateController updater;
+    const auto target = updater.releaseTarget();
+    const auto channel = updater.releaseChannel();
+    const auto buildFeed = [](const QString &feedChannel,
+                              const QJsonObject &targetsObj) {
+      return QJsonDocument(
+                 QJsonObject{{QStringLiteral("schemaVersion"), 1},
+                             {QStringLiteral("channel"), feedChannel},
+                             {QStringLiteral("targets"), targetsObj}})
+          .toJson(QJsonDocument::Compact);
+    };
+
+    const QJsonObject validEntry{
+        {QStringLiteral("version"), QStringLiteral("9.9.9")},
+        {QStringLiteral("signingStatus"), QStringLiteral("notarized")},
+        {QStringLiteral("downloadUrl"),
+         QStringLiteral("https://chaft.ai/releases/download/v9.9.9/Chaft.dmg")},
+        {QStringLiteral("releasePageUrl"),
+         QStringLiteral("https://chaft.ai/releases")},
+        {QStringLiteral("sha256"), QStringLiteral("deadbeef")},
+    };
+
+    // Reject channel mismatch.
+    QString parseError;
+    const auto wrongChannel =
+        channel == QStringLiteral("canary") ? QStringLiteral("stable")
+                                            : QStringLiteral("canary");
+    QVERIFY(!updater.applyUpdateFeedPayload(
+        buildFeed(wrongChannel, QJsonObject{{target, validEntry}}),
+        &parseError));
+    QVERIFY(!parseError.isEmpty());
+    QVERIFY(!updater.updateAvailable());
+
+    // Reject invalid SemVer version.
+    parseError.clear();
+    auto badVersionEntry = validEntry;
+    badVersionEntry.insert(QStringLiteral("version"),
+                           QStringLiteral("zzz-invalid"));
+    QVERIFY(!updater.applyUpdateFeedPayload(
+        buildFeed(channel, QJsonObject{{target, badVersionEntry}}),
+        &parseError));
+    QVERIFY(!parseError.isEmpty());
+    QVERIFY(!updater.updateAvailable());
+
+    // Reject untrusted downloadUrl.
+    parseError.clear();
+    auto untrustedDownloadEntry = validEntry;
+    untrustedDownloadEntry.insert(
+        QStringLiteral("downloadUrl"),
+        QStringLiteral("https://evil.example/Chaft.dmg"));
+    QVERIFY(!updater.applyUpdateFeedPayload(
+        buildFeed(channel, QJsonObject{{target, untrustedDownloadEntry}}),
+        &parseError));
+    QVERIFY(!parseError.isEmpty());
+    QVERIFY(!updater.updateAvailable());
+
+    // Reject untrusted releasePageUrl.
+    parseError.clear();
+    auto untrustedReleaseEntry = validEntry;
+    untrustedReleaseEntry.insert(
+        QStringLiteral("releasePageUrl"),
+        QStringLiteral("https://evil.example/releases"));
+    QVERIFY(!updater.applyUpdateFeedPayload(
+        buildFeed(channel, QJsonObject{{target, untrustedReleaseEntry}}),
+        &parseError));
+    QVERIFY(!parseError.isEmpty());
+    QVERIFY(!updater.updateAvailable());
+
+    // Reject arbitrary attacker GitHub repository paths.
+    parseError.clear();
+    auto attackerGithubEntry = validEntry;
+    attackerGithubEntry.insert(
+        QStringLiteral("downloadUrl"),
+        QStringLiteral(
+            "https://github.com/attacker/repo/releases/download/v0.2.0/Chaft.dmg"));
+    QVERIFY(!updater.applyUpdateFeedPayload(
+        buildFeed(channel, QJsonObject{{target, attackerGithubEntry}}),
+        &parseError));
+    QVERIFY(!parseError.isEmpty());
+    QVERIFY(!updater.updateAvailable());
+
+    // Reject GitHub repository prefix collisions and path traversal.
+    parseError.clear();
+    auto prefixCollisionGithubEntry = validEntry;
+    prefixCollisionGithubEntry.insert(
+        QStringLiteral("downloadUrl"),
+        QStringLiteral(
+            "https://github.com/Jurshsmith/chaft-evil/releases/download/v0.2.0/Chaft.dmg"));
+    QVERIFY(!updater.applyUpdateFeedPayload(
+        buildFeed(channel, QJsonObject{{target, prefixCollisionGithubEntry}}),
+        &parseError));
+    QVERIFY(!parseError.isEmpty());
+    QVERIFY(!updater.updateAvailable());
+
+    // Reject URLs containing embedded userinfo credentials.
+    parseError.clear();
+    auto userInfoReleaseEntry = validEntry;
+    userInfoReleaseEntry.insert(
+        QStringLiteral("releasePageUrl"),
+        QStringLiteral("https://user:pass@chaft.ai/releases"));
+    QVERIFY(!updater.applyUpdateFeedPayload(
+        buildFeed(channel, QJsonObject{{target, userInfoReleaseEntry}}),
+        &parseError));
+    QVERIFY(!parseError.isEmpty());
+    QVERIFY(!updater.updateAvailable());
+
+    parseError.clear();
+    auto userInfoDownloadEntry = validEntry;
+    userInfoDownloadEntry.insert(
+        QStringLiteral("downloadUrl"),
+        QStringLiteral(
+            "https://user:pass@chaft.ai/releases/download/v9.9.9/Chaft.dmg"));
+    QVERIFY(!updater.applyUpdateFeedPayload(
+        buildFeed(channel, QJsonObject{{target, userInfoDownloadEntry}}),
+        &parseError));
+    QVERIFY(!parseError.isEmpty());
+    QVERIFY(!updater.updateAvailable());
+
+    // Accept valid feed with official GitHub release download URL.
+    parseError.clear();
+    auto githubReleaseDownloadEntry = validEntry;
+    githubReleaseDownloadEntry.insert(
+        QStringLiteral("downloadUrl"),
+        QStringLiteral(
+            "https://github.com/Jurshsmith/chaft/releases/download/v9.9.9/Chaft.dmg"));
+    githubReleaseDownloadEntry.insert(
+        QStringLiteral("releasePageUrl"),
+        QStringLiteral("https://github.com/Jurshsmith/chaft/releases"));
+    QVERIFY(updater.applyUpdateFeedPayload(
+        buildFeed(channel, QJsonObject{{target, githubReleaseDownloadEntry}}),
+        &parseError));
+    QVERIFY(parseError.isEmpty());
+    QVERIFY(updater.updateAvailable());
+    QCOMPARE(updater.latestDownloadUrl(),
+             QStringLiteral(
+                 "https://github.com/Jurshsmith/chaft/releases/download/v9.9.9/Chaft.dmg"));
+
+    // Accept valid feed with trusted host (also verify github/subdomain hosts).
+    parseError.clear();
+    auto githubEntry = validEntry;
+    githubEntry.insert(
+        QStringLiteral("downloadUrl"),
+        QStringLiteral(
+            "https://objects.githubusercontent.com/chaft/Chaft.dmg"));
+    githubEntry.insert(
+        QStringLiteral("releasePageUrl"),
+        QStringLiteral("https://github.com/Jurshsmith/chaft/releases"));
+    QVERIFY(updater.applyUpdateFeedPayload(
+        buildFeed(channel, QJsonObject{{target, githubEntry}}), &parseError));
+    QVERIFY(parseError.isEmpty());
+    QVERIFY(updater.updateAvailable());
+    QCOMPARE(updater.latestVersion(), QStringLiteral("9.9.9"));
+    QCOMPARE(updater.latestSigningStatus(), QStringLiteral("notarized"));
+
+    // When target entry is absent, stale latest* fields must be cleared.
+    parseError.clear();
+    QVERIFY(updater.applyUpdateFeedPayload(buildFeed(channel, QJsonObject{}),
+                                           &parseError));
+    QVERIFY(parseError.isEmpty());
+    QVERIFY(!updater.updateAvailable());
+    QVERIFY(updater.latestVersion().isEmpty());
+    QVERIFY(updater.latestSigningStatus().isEmpty());
+    QVERIFY(updater.latestDownloadUrl().isEmpty());
+    QVERIFY(updater.latestReleasePageUrl().isEmpty());
+    QVERIFY(updater.latestSha256().isEmpty());
+  }
+};
+
+QTEST_MAIN(DesktopCoreTests)
+#include "tst_DesktopCore.moc"

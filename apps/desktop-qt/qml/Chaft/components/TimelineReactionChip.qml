@@ -14,12 +14,20 @@ Rectangle {
     readonly property bool canRemove: actionsEnabled && mine && reaction.length > 0 && messageId.length > 0 && !messageDeleted && !warningRow
     signal removeRequested(string messageId, string reaction)
 
-    width: Math.max(44, reactionLabel.implicitWidth + countPill.width + 20)
-    height: 24
-    radius: Tokens.radiusSm
-    color: mine ? (reactionMouse.containsMouse && canRemove ? Tokens.surfaceRaised : Tokens.secureSurface) : Tokens.surfaceRaised
-    border.color: mine && reactionMouse.containsMouse && canRemove ? Tokens.secure : (mine ? Tokens.secure : Tokens.borderSubtle)
+    width: Math.max(48, reactionLabel.implicitWidth + countPill.width + 22)
+    height: 26
+    radius: Tokens.radiusPill
+    color: mine
+        ? (reactionMouse.containsMouse && canRemove ? Tokens.accentSoft : Tokens.secureSurface)
+        : (reactionMouse.containsMouse && canRemove ? Tokens.hoverWash : Tokens.surfaceRaised)
+    border.width: 1
+    border.color: mine ? Tokens.accentBorder : Tokens.cardBorder
     activeFocusOnTab: canRemove
+
+    Behavior on color {
+        enabled: Tokens.motionEnabled
+        ColorAnimation { duration: Tokens.motionQuickMs; easing.type: Easing.OutCubic }
+    }
 
     Accessible.role: canRemove ? Accessible.Button : Accessible.StaticText
     Accessible.name: reaction + " " + String(count)
@@ -48,9 +56,9 @@ Rectangle {
         anchors.right: parent.right
         anchors.rightMargin: 4
         anchors.verticalCenter: parent.verticalCenter
-        width: countLabel.implicitWidth + 8
-        height: 16
-        radius: Tokens.radiusXs
+        width: countLabel.implicitWidth + 10
+        height: 18
+        radius: Tokens.radiusPill
         color: root.mine
             ? Qt.rgba(Tokens.secure.r, Tokens.secure.g, Tokens.secure.b, 0.18)
             : Qt.rgba(Tokens.textMuted.r, Tokens.textMuted.g, Tokens.textMuted.b, 0.14)

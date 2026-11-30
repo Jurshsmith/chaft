@@ -11,16 +11,17 @@ T.TextField {
                              contentHeight + topPadding + bottomPadding,
                              placeholder.implicitHeight + topPadding + bottomPadding)
 
-    padding: 6
-    leftPadding: 10
-    rightPadding: 10
+    padding: 7
+    leftPadding: 11
+    rightPadding: 11
 
     font.pixelSize: Tokens.fontSizeSm
     color: Tokens.textStrong
     placeholderTextColor: Tokens.textMuted
     selectionColor: Tokens.accent
-    selectedTextColor: Tokens.onAccent
+    selectedTextColor: Tokens.textOnAccent
     verticalAlignment: TextInput.AlignVCenter
+    hoverEnabled: true
 
     Text {
         id: placeholder
@@ -39,10 +40,23 @@ T.TextField {
 
     background: Rectangle {
         implicitWidth: 120
-        implicitHeight: 28
+        implicitHeight: 34
         radius: Tokens.radiusSm
-        color: Qt.rgba(Tokens.textStrong.r, Tokens.textStrong.g, Tokens.textStrong.b, 0.06)
+        color: control.activeFocus
+            ? Tokens.surfaceBase
+            : Qt.rgba(Tokens.textStrong.r, Tokens.textStrong.g, Tokens.textStrong.b, Tokens.isDark ? 0.05 : 0.03)
         border.width: control.activeFocus ? 2 : 1
-        border.color: control.activeFocus ? Tokens.accent : Tokens.borderSubtle
+        border.color: control.activeFocus
+            ? Tokens.accent
+            : control.hovered ? Tokens.borderSubtle : Tokens.cardBorder
+
+        Behavior on border.color {
+            enabled: Tokens.motionEnabled
+            ColorAnimation { duration: Tokens.motionQuickMs; easing.type: Easing.OutCubic }
+        }
+        Behavior on color {
+            enabled: Tokens.motionEnabled
+            ColorAnimation { duration: Tokens.motionQuickMs; easing.type: Easing.OutCubic }
+        }
     }
 }

@@ -30,11 +30,16 @@ T.MenuItem {
     }
 
     background: Rectangle {
-        implicitWidth: 160
-        implicitHeight: 28
-        radius: Tokens.radiusXs
+        implicitWidth: 164
+        implicitHeight: 30
+        radius: Tokens.radiusSm
         color: control.highlighted || (control.hovered && control.enabled)
-            ? Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.2)
+            ? Tokens.accentSoft
             : "transparent"
+
+        Behavior on color {
+            enabled: Tokens.motionEnabled
+            ColorAnimation { duration: Tokens.motionQuickMs; easing.type: Easing.OutCubic }
+        }
     }
 }

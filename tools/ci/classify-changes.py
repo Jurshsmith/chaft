@@ -124,7 +124,11 @@ ROOT_RUST_RELEASE_INPUTS = frozenset(
         "rust-toolchain.toml",
     }
 )
+ROOT_RUST_QUALITY_CONFIGS = frozenset({"clippy.toml", "deny.toml"})
 ROOT_DESKTOP_INPUTS = frozenset({"CMakeLists.txt", "CMakePresets.json"})
+ROOT_DESKTOP_QUALITY_CONFIGS = frozenset(
+    {".clang-format", ".clang-tidy", ".qmllint.ini"}
+)
 
 DESKTOP_CONTRACT_TOOLS = frozenset(
     {
@@ -179,22 +183,28 @@ RELEASE_TOOLS = frozenset(
         "tools/desktop/linux-appimage-contract-test.py",
         "tools/desktop/linux-release-signing-test.py",
         "tools/desktop/linux_signing_policy.py",
-        "tools/desktop/sign-linux-release.py",
         "tools/desktop/macos-adhoc-verify.cmake",
         "tools/desktop/macos-dmg-smoke-test.py",
         "tools/desktop/macos-dmg-smoke.sh",
+        "tools/desktop/macos-release-signing-test.py",
+        "tools/desktop/macos-selective-release-test.py",
         "tools/desktop/macos-unsigned-canary-smoke-test.py",
         "tools/desktop/macos-unsigned-canary-smoke.sh",
+        "tools/desktop/macos_signing_policy.py",
         "tools/desktop/package-linux-appimage.sh",
         "tools/desktop/package-smoke.sh",
         "tools/desktop/package.sh",
         "tools/desktop/platform-verification-receipt-smoke.sh",
+        "tools/desktop/platform_verifiers.py",
         "tools/desktop/qt-release-binding-test.py",
-        "tools/desktop/release_targets.py",
         "tools/desktop/release-metadata-smoke.sh",
         "tools/desktop/release-metadata.py",
         "tools/desktop/release-version-test.py",
         "tools/desktop/release-version.py",
+        "tools/desktop/release_manifest_helpers.py",
+        "tools/desktop/release_targets.py",
+        "tools/desktop/sign-linux-release.py",
+        "tools/desktop/sign-macos-release.py",
         "tools/desktop/stage-website-release-assets-test.py",
         "tools/desktop/stage-website-release-assets.py",
         "tools/desktop/unsigned_canary_policy.py",
@@ -301,6 +311,8 @@ def classify_path(path: str) -> PathImpact:
         )
     if path == "rustfmt.toml":
         return PathImpact(frozenset({"rust"}))
+    if path in ROOT_RUST_QUALITY_CONFIGS:
+        return PathImpact(frozenset({"rust", "rust_test"}))
 
     if path.startswith("benchmarks/"):
         return PathImpact(frozenset({"rust", "benchmark"}))
@@ -326,6 +338,8 @@ def classify_path(path: str) -> PathImpact:
                 }
             )
         )
+    if path in ROOT_DESKTOP_QUALITY_CONFIGS:
+        return PathImpact(frozenset({"desktop_contract", "desktop"}))
 
     if path == "apps/desktop-qt/resources/branding/README.md":
         return PathImpact(frozenset())

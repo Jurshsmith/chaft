@@ -27,7 +27,7 @@ pub enum CryptoError {
     SealFailed,
     #[error("authenticated decryption failed")]
     OpenFailed,
-    #[error("decrypted payload is not valid UTF-8")]
+    #[error("decrypted payload is not valid UTF-8: {0}")]
     InvalidUtf8(#[from] FromUtf8Error),
 }
 

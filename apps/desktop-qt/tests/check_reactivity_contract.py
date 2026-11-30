@@ -6,8 +6,21 @@ import re
 
 
 ROOT = Path(__file__).resolve().parents[1]
-MAIN = (ROOT / "src/main.cpp").read_text(encoding="utf-8")
-APP = (ROOT / "qml/Chaft/App.qml").read_text(encoding="utf-8")
+SRC_DIR = ROOT / "src"
+MAIN = "\n".join(
+    path.read_text(encoding="utf-8")
+    for path in sorted(list(SRC_DIR.rglob("*.h")) + list(SRC_DIR.rglob("*.cpp")))
+)
+QML_DIR = ROOT / "qml" / "Chaft"
+APP = "\n".join(
+    path.read_text(encoding="utf-8")
+    for path in sorted(
+        [QML_DIR / "App.qml"]
+        + list((QML_DIR / "features" / "shell").rglob("*.qml"))
+        + list((QML_DIR / "features" / "shell").rglob("*.mjs"))
+    )
+    if path.is_file()
+)
 COMPOSER = (ROOT / "qml/Chaft/features/composer/ComposerBar.qml").read_text(
     encoding="utf-8"
 )
@@ -28,8 +41,8 @@ require(
     "emit localWorkspaceMutationCommitted();" in MAIN,
     "confirmed local mutations must wake outbound sync",
 )
-watcher_start = MAIN.index("void handleRuntimeStorePathChanged(")
-watcher_end = MAIN.index("void acknowledgeRuntimeStoreSnapshot(", watcher_start)
+watcher_start = MAIN.index("void ChaftController::handleRuntimeStorePathChanged(")
+watcher_end = MAIN.index("void ChaftController::acknowledgeRuntimeStoreSnapshot(", watcher_start)
 watcher = MAIN[watcher_start:watcher_end]
 require(
     "emit localWorkspaceMutationCommitted();" not in watcher,
@@ -44,9 +57,9 @@ require(
     "late watcher signals from access maintenance must not defeat backoff",
 )
 
-friendly_start = MAIN.index("QString friendlyRuntimeStatusText(")
-friendly_end = MAIN.index("QString desktopConfigPath(", friendly_start)
-friendly_status = MAIN[friendly_start:friendly_end]
+ffi_json_helpers = (SRC_DIR / "ffi/FfiJsonHelpers.cpp").read_text(encoding="utf-8")
+friendly_start = ffi_json_helpers.index("QString friendlyRuntimeStatusText(")
+friendly_status = ffi_json_helpers[friendly_start:]
 friendly_rendered = re.sub(r'"\s*"', "", friendly_status)
 for runtime_marker in (
     "openmlschannelrevocationpending",
@@ -87,8 +100,8 @@ require(
     "the controller mutation signal must reach the immediate-sync scheduler",
 )
 
-reconcile_start = MAIN.index("void runRuntimeSnapshotReconcile(")
-reconcile_end = MAIN.index("void runDeviceKeyPackagePublish(", reconcile_start)
+reconcile_start = MAIN.index("void ChaftController::runRuntimeSnapshotReconcile(")
+reconcile_end = MAIN.index("void ChaftController::runDeviceKeyPackagePublish(", reconcile_start)
 reconcile = MAIN[reconcile_start:reconcile_end]
 require(
     "m_reconcileOpenMlsAccessJson" in reconcile,
@@ -125,9 +138,9 @@ require(
     "access maintenance status must state the actual retry timing",
 )
 
-peer_state_start = MAIN.index("void setPeerUpdateState(")
+peer_state_start = MAIN.index("void ChaftController::setPeerUpdateState(")
 peer_state_end = MAIN.index(
-    "void resetOpenMlsAccessReconcileBackoff(", peer_state_start
+    "void ChaftController::resetOpenMlsAccessReconcileBackoff(", peer_state_start
 )
 peer_state = MAIN[peer_state_start:peer_state_end]
 require(

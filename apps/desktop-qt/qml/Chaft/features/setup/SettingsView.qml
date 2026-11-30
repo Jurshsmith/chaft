@@ -12,6 +12,8 @@ Item {
     property alias approvalInviteModeEnabled: setupPanel.approvalInviteModeEnabled
     readonly property bool settingsDestination: destination === "settings"
     readonly property bool wideNavigation: width >= 860
+    readonly property bool hasDevice: chaftController.deviceId.length > 0
+    readonly property bool hasWorkspace: chaftController.hasRuntimeWorkspace
     readonly property var personalCategories: [
         { id: "profile", label: "Profile" },
         { id: "preferences", label: "Preferences" }
@@ -23,9 +25,11 @@ Item {
         { id: "data", label: "Data & portability" },
         { id: "advanced", label: "Advanced" }
     ]
-    readonly property var availableCategories: chaftController.hasRuntimeWorkspace
-        ? personalCategories.concat(workspaceCategories)
-        : personalCategories
+    readonly property var availableCategories: root.hasWorkspace
+        ? root.personalCategories.concat(root.workspaceCategories)
+        : (root.hasDevice
+            ? root.personalCategories.concat([{ id: "backup", label: "Backup" }])
+            : [{ id: "backup", label: "Backup" }])
 
     signal closeRequested
     signal categoryRequested(string categoryId)
@@ -42,6 +46,10 @@ Item {
 
     function startPendingWorkspaceInviteReplacement(inviteId) {
         return setupPanel.startPendingWorkspaceInviteReplacement(inviteId)
+    }
+
+    function discardSecureInviteResponse() {
+        return setupPanel.discardSecureInviteResponse()
     }
 
     function openPeopleAccessSection() {
@@ -112,6 +120,7 @@ Item {
                 }
 
                 Button {
+                    flat: true
                     text: "Close"
                     implicitWidth: 68
                     implicitHeight: 34
@@ -129,7 +138,7 @@ Item {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 height: 1
-                color: Tokens.borderSubtle
+                color: Tokens.hairlineBorder
             }
         }
 
@@ -143,15 +152,15 @@ Item {
             Rectangle {
                 visible: root.settingsDestination && root.wideNavigation
                 Layout.fillHeight: true
-                Layout.preferredWidth: visible ? 184 : 0
-                color: Tokens.surfaceRaised
+                Layout.preferredWidth: visible ? 200 : 0
+                color: Tokens.surfaceBase
 
                 ColumnLayout {
                     anchors.top: parent.top
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.margins: Tokens.space3
-                    spacing: Tokens.space1
+                    spacing: 3
 
                     Repeater {
                         model: root.availableCategories
@@ -162,13 +171,14 @@ Item {
 
                             Layout.fillWidth: true
                             Layout.topMargin: String(categoryGroup.modelData.id || "") === "workspace"
-                                ? Tokens.space3
+                                ? Tokens.space4
                                 : 0
                             spacing: Tokens.space1
 
                             Text {
                                 Layout.fillWidth: true
                                 Layout.leftMargin: Tokens.space2
+                                Layout.bottomMargin: 2
                                 visible: String(categoryGroup.modelData.id || "") === "profile"
                                     || String(categoryGroup.modelData.id || "") === "workspace"
                                 text: String(categoryGroup.modelData.id || "") === "workspace"
@@ -177,28 +187,61 @@ Item {
                                 color: Tokens.textMuted
                                 font.pixelSize: Tokens.fontSizeXs
                                 font.weight: Font.DemiBold
+                                font.capitalization: Font.AllUppercase
+                                font.letterSpacing: 0.7
                             }
 
                             Button {
                                 id: categoryButton
+                                readonly property bool isCurrentCategory:
+                                    root.category === String(categoryGroup.modelData.id || "")
                                 Layout.fillWidth: true
                                 implicitHeight: 36
-                                checkable: true
-                                checked: root.category === String(categoryGroup.modelData.id || "")
+                                checkable: false
                                 text: String(categoryGroup.modelData.label || "")
                                 Accessible.name: text + " settings"
-                                Accessible.description: checked
+                                Accessible.description: categoryButton.isCurrentCategory
                                     ? "Current settings category"
                                     : "Open settings category"
                                 onClicked: root.categoryRequested(
                                     String(categoryGroup.modelData.id || ""))
 
+                                background: Rectangle {
+                                    radius: Tokens.radiusMd
+                                    color: categoryButton.isCurrentCategory
+                                        ? Tokens.accentSoft
+                                        : categoryButton.hovered
+                                            ? Tokens.hoverWash
+                                            : "transparent"
+                                    border.width: categoryButton.visualFocus ? 2 : 0
+                                    border.color: Tokens.accent
+
+                                    Behavior on color {
+                                        enabled: Tokens.motionEnabled
+                                        ColorAnimation { duration: Tokens.motionQuickMs; easing.type: Easing.OutCubic }
+                                    }
+
+                                    Rectangle {
+                                        visible: categoryButton.isCurrentCategory
+                                        anchors.left: parent.left
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        width: 3
+                                        height: 18
+                                        radius: 2
+                                        color: Tokens.accent
+                                    }
+                                }
+
                                 contentItem: Text {
+                                    leftPadding: 4
                                     text: categoryButton.text
-                                    color: categoryButton.enabled
+                                    color: categoryButton.isCurrentCategory
                                         ? Tokens.textStrong
-                                        : Tokens.textMuted
-                                    font: categoryButton.font
+                                        : (categoryButton.enabled
+                                            ? Tokens.textMuted
+                                            : Tokens.textMuted)
+                                    font.pixelSize: Tokens.fontSizeSm
+                                    font.weight: categoryButton.isCurrentCategory ? Font.DemiBold : Font.Medium
                                     horizontalAlignment: Text.AlignLeft
                                     verticalAlignment: Text.AlignVCenter
                                     elide: Text.ElideRight
@@ -213,7 +256,7 @@ Item {
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
                     width: 1
-                    color: Tokens.borderSubtle
+                    color: Tokens.hairlineBorder
                 }
             }
 

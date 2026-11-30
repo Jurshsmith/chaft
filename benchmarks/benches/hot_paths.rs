@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::panic)]
+
 use std::{
     ffi::{CStr, CString},
     hint::black_box,
@@ -224,9 +226,12 @@ fn direct_sync_fixture(rt: &Runtime, messages: usize, include_blob: bool) -> Dir
     }
 }
 
+#[allow(unsafe_code)]
 fn take_ffi_string(value: *mut c_char) -> String {
     assert!(!value.is_null(), "FFI returned null string");
+    // SAFETY: `value` was allocated by a Chaft FFI entrypoint returning an owned NUL-terminated string.
     let text = unsafe { CStr::from_ptr(value).to_string_lossy().into_owned() };
+    // SAFETY: `value` is owned by this caller and released exactly once via `chaft_string_free`.
     unsafe { chaft_string_free(value) };
     text
 }
@@ -445,6 +450,8 @@ fn bench_ffi_json(c: &mut Criterion) {
         CString::new(fixture.workspace_id.0.clone()).expect("workspace ID has no interior nul");
     c.bench_function("ffi_json/decrypted_latest_snapshot_256_events", |b| {
         b.iter(|| {
+            #[allow(unsafe_code)]
+            // SAFETY: `data_dir` and `workspace_id` are valid NUL-terminated UTF-8 CStrings.
             let json = unsafe {
                 chaft_decrypted_workspace_snapshot_from_runtime_latest_result_json(
                     data_dir.as_ptr(),

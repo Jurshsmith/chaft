@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "defaultMaxSourceLoc": 1500,
+  "oversizedSourceFiles": {
+    "tools/qt/build_qt.py": 1839
+  }
+}

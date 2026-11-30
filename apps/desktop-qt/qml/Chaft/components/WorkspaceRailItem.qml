@@ -15,12 +15,43 @@ Rectangle {
 
     width: 40
     height: 40
-    radius: Tokens.radiusMd
+    radius: selected ? Tokens.radiusLg : (railMouse.containsMouse && railMouse.enabled ? Tokens.radiusLg : Tokens.radiusMd)
     color: selected ? Tokens.accent : Tokens.railElevated
     opacity: railMouse.enabled ? 1 : 0.58
-    border.width: root.activeFocus ? 2 : 0
-    border.color: Tokens.railText
+    border.width: root.activeFocus ? 2 : (selected ? 0 : 1)
+    border.color: root.activeFocus ? Tokens.railText : Tokens.sidebarDivider
     activeFocusOnTab: railMouse.enabled
+
+    Behavior on radius {
+        enabled: Tokens.motionEnabled
+        NumberAnimation { duration: Tokens.motionQuickMs; easing.type: Easing.OutCubic }
+    }
+    Behavior on color {
+        enabled: Tokens.motionEnabled
+        ColorAnimation { duration: Tokens.motionQuickMs; easing.type: Easing.OutCubic }
+    }
+
+    // Active / hover left-edge rail indicator pill
+    Rectangle {
+        anchors.verticalCenter: parent.verticalCenter
+        x: -11
+        width: 3
+        height: root.selected
+            ? 22
+            : (railMouse.containsMouse && railMouse.enabled ? 12 : 0)
+        radius: 2
+        color: Tokens.accent
+        opacity: root.selected || (railMouse.containsMouse && railMouse.enabled) ? 1 : 0
+
+        Behavior on height {
+            enabled: Tokens.motionEnabled
+            NumberAnimation { duration: Tokens.motionQuickMs; easing.type: Easing.OutCubic }
+        }
+        Behavior on opacity {
+            enabled: Tokens.motionEnabled
+            NumberAnimation { duration: Tokens.motionQuickMs; easing.type: Easing.OutCubic }
+        }
+    }
 
     Accessible.role: Accessible.Button
     Accessible.name: root.unreadCount > 0
@@ -43,7 +74,7 @@ Rectangle {
     Text {
         anchors.centerIn: parent
         text: root.initial
-        color: root.selected ? Tokens.onAccent : Tokens.railText
+        color: root.selected ? Tokens.textOnAccent : Tokens.railText
         font.pixelSize: Tokens.fontSizeLg
         font.weight: Font.DemiBold
     }
@@ -76,7 +107,7 @@ Rectangle {
             id: unreadBadgeText
             anchors.centerIn: parent
             text: root.unreadLabel
-            color: Tokens.onAccent
+            color: Tokens.textOnAccent
             font.pixelSize: Tokens.fontSizeXs
             font.weight: Font.DemiBold
         }

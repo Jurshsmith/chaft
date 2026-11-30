@@ -1,0 +1,146 @@
+use super::*;
+
+#[tokio::test]
+async fn pull_workspace_from_peer_auto_joins_openmls_channel_group() {
+    let alice_dir = tempfile::tempdir().unwrap();
+    let bob_dir = tempfile::tempdir().unwrap();
+    let alice = LocalRuntime::open(alice_dir.path(), None).unwrap();
+    let bob = LocalRuntime::open(bob_dir.path(), None).unwrap();
+    let created = alice
+        .create_workspace("OpenMLS Channel Auto Join", "general")
+        .unwrap();
+    let workspace_id = WorkspaceId(created.workspace_id.clone());
+    let private_channel = alice
+        .create_channel(workspace_id.clone(), "vault", true)
+        .unwrap();
+    let private_channel_id = ChannelId(private_channel.channel_id.clone());
+
+    alice
+        .invite_member(
+            workspace_id.clone(),
+            bob.device_id().clone(),
+            WorkspaceRole::Member,
+        )
+        .unwrap();
+    alice
+        .add_channel_member(
+            workspace_id.clone(),
+            private_channel_id.clone(),
+            bob.device_id().clone(),
+        )
+        .unwrap();
+    for event in alice.workspace_events(&workspace_id).unwrap() {
+        bob.store.append_event(&event).unwrap();
+    }
+
+    let bob_package = bob
+        .publish_openmls_device_key_package(workspace_id.clone())
+        .unwrap();
+    for event in bob.workspace_events(&workspace_id).unwrap() {
+        alice.store.append_event(&event).unwrap();
+    }
+
+    alice
+        .create_openmls_channel_group(workspace_id.clone(), private_channel_id.clone())
+        .unwrap();
+    let added = alice
+        .add_openmls_channel_group_member(
+            workspace_id.clone(),
+            private_channel_id.clone(),
+            DeviceKeyPackageId(bob_package.key_package_id),
+        )
+        .unwrap();
+    alice
+        .send_message(
+            workspace_id.clone(),
+            private_channel_id.clone(),
+            "private pull after automatic MLS join",
+        )
+        .unwrap();
+
+    let alice_store = EventStore::open(alice_dir.path().join("events.db")).unwrap();
+    let server = DirectPeerServer::bind("127.0.0.1:0", alice_store)
+        .await
+        .unwrap();
+    let peer = PeerAddress {
+        peer_id: PeerId("alice".to_owned()),
+        endpoint: server.local_addr().unwrap().to_string(),
+    };
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let server_task = tokio::spawn(async move { server.serve_until_shutdown(shutdown_rx).await });
+    let transport = DirectTransport;
+
+    let pulled = bob
+        .pull_workspace_from_peer(&transport, &peer, workspace_id.clone())
+        .await
+        .unwrap();
+    assert_eq!(pulled.openmls_catchup.channel_groups.len(), 1);
+    assert_eq!(
+        pulled.openmls_catchup.channel_groups[0].channel_id,
+        private_channel_id.0
+    );
+    assert_eq!(
+        pulled.openmls_catchup.channel_groups[0].joined_event_id,
+        Some(added.event_id)
+    );
+
+    let snapshot = bob
+        .decrypted_workspace_snapshot(workspace_id.clone())
+        .unwrap();
+    let search = bob
+        .search_workspace_messages(workspace_id, "private pull")
+        .unwrap();
+    assert_eq!(
+        snapshot.timeline[0].body,
+        "private pull after automatic MLS join"
+    );
+    assert_eq!(search.hits.len(), 1);
+    assert_eq!(search.hits[0].body, "private pull after automatic MLS join");
+
+    shutdown_tx.send(()).unwrap();
+    server_task.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn uninvited_member_reply_is_rejected_by_local_runtime() {
+    let alice_dir = tempfile::tempdir().unwrap();
+    let bob_dir = tempfile::tempdir().unwrap();
+    let alice = LocalRuntime::open(alice_dir.path(), None).unwrap();
+    let bob = LocalRuntime::open(bob_dir.path(), None).unwrap();
+    let created = alice.create_workspace("No Invite", "general").unwrap();
+    let workspace_id = WorkspaceId(created.workspace_id.clone());
+    let channel_id = ChannelId(created.channel_id.clone());
+    let exported_key = alice.export_workspace_key(workspace_id.clone()).unwrap();
+
+    let alice_store = EventStore::open(alice_dir.path().join("events.db")).unwrap();
+    let server = DirectPeerServer::bind("127.0.0.1:0", alice_store)
+        .await
+        .unwrap();
+    let peer = PeerAddress {
+        peer_id: PeerId("node".to_owned()),
+        endpoint: server.local_addr().unwrap().to_string(),
+    };
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let server_task = tokio::spawn(async move { server.serve_until_shutdown(shutdown_rx).await });
+    let transport = DirectTransport;
+
+    bob.pull_workspace_from_peer(&transport, &peer, workspace_id.clone())
+        .await
+        .unwrap();
+    bob.import_workspace_key(exported_key).unwrap();
+    let error = bob
+        .send_message(workspace_id.clone(), channel_id, "uninvited reply")
+        .unwrap_err();
+    let events = bob.workspace_events(&workspace_id).unwrap();
+
+    assert!(error.to_string().contains("not a workspace member"));
+    assert_eq!(events.len(), 2);
+    assert!(
+        !serde_json::to_string(&events)
+            .unwrap()
+            .contains("uninvited reply")
+    );
+
+    shutdown_tx.send(()).unwrap();
+    server_task.await.unwrap().unwrap();
+}

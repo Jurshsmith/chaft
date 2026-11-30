@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::panic)]
+
 use async_trait::async_trait;
 use chaft_core::WorkspaceState;
 use chaft_crypto::{ContentKey, seal_message_markdown};

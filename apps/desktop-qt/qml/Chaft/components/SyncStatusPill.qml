@@ -10,13 +10,26 @@ Rectangle {
     property bool expanded: false
     signal toggled()
 
-    implicitHeight: 26
-    implicitWidth: pillRow.implicitWidth + 20
-    radius: height / 2
-    color: Qt.rgba(tone.r, tone.g, tone.b, 0.14)
+    implicitHeight: 28
+    implicitWidth: pillRow.implicitWidth + 22
+    radius: Tokens.radiusPill
+    color: pillMouse.containsMouse
+        ? Qt.rgba(tone.r, tone.g, tone.b, 0.22)
+        : Qt.rgba(tone.r, tone.g, tone.b, 0.13)
     border.width: 1
-    border.color: Qt.rgba(tone.r, tone.g, tone.b, 0.5)
+    border.color: pillMouse.containsMouse
+        ? Qt.rgba(tone.r, tone.g, tone.b, 0.65)
+        : Qt.rgba(tone.r, tone.g, tone.b, 0.42)
     activeFocusOnTab: true
+
+    Behavior on color {
+        enabled: Tokens.motionEnabled
+        ColorAnimation { duration: Tokens.motionQuickMs; easing.type: Easing.OutCubic }
+    }
+    Behavior on border.color {
+        enabled: Tokens.motionEnabled
+        ColorAnimation { duration: Tokens.motionQuickMs; easing.type: Easing.OutCubic }
+    }
 
     Accessible.role: Accessible.Button
     Accessible.name: "Update status: " + label

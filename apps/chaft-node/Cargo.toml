@@ -26,3 +26,6 @@ tokio.workspace = true
 chaft-crypto = { path = "../../security/crypto" }
 rusqlite.workspace = true
 tempfile.workspace = true
+
+[lints]
+workspace = true

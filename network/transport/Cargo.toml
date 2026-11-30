@@ -11,3 +11,6 @@ async-trait.workspace = true
 chaft-types = { path = "../../domain/types" }
 serde.workspace = true
 thiserror.workspace = true
+
+[lints]
+workspace = true

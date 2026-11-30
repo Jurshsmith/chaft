@@ -237,7 +237,10 @@ developer_qt_version() {
     awk '
       /^[0-9]+\.[0-9]+\.[0-9]+$/ {
         split($0, part, ".");
-        if (part[1] == 6 && part[2] == 11 && part[3] >= 1) exit 0;
+        major = part[1] + 0;
+        minor = part[2] + 0;
+        patch = part[3] + 0;
+        if (major == 6 && ((minor == 11 && patch >= 1) || minor == 12)) exit 0;
       }
       { exit 1 }
     '
@@ -386,7 +389,7 @@ fi
 qt_version="$(chaft_desktop_qt_version || true)"
 if [ -z "$qt_version" ] || ! developer_qt_version "$qt_version"; then
   printf \
-    'Homebrew Qt >=6.11.1 and <6.12.0 is required, found %s\n' \
+    'Homebrew Qt >=6.11.1 and <6.13.0 is required, found %s\n' \
     "${qt_version:-unknown}" >&2
   exit 1
 fi
@@ -564,7 +567,7 @@ fi
 trap - EXIT HUP INT TERM
 
 if [ "$skip_launch" -eq 0 ] && [ "$skip_open" -eq 0 ]; then
-  open -n "$final_app"
+  open "$final_app"
 fi
 
 printf '\nChaft local build installed successfully.\n'
@@ -574,7 +577,7 @@ printf 'Qt policy: developer (Homebrew)\n'
 printf 'Qt version: %s\n' "$qt_version"
 printf 'architecture: %s\n' "$architecture"
 printf 'app path: %s\n' "$final_app"
-printf 'launch command: open -n "%s"\n' "$final_app"
+printf 'launch command: open "%s"\n' "$final_app"
 printf '%s\n' \
   'Signing: local ad-hoc signature only; this is not Apple Developer ID signing or notarization.'
 printf '%s\n' \

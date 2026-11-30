@@ -3,11 +3,22 @@ import { currentRelease, type ReleaseManifest } from "../data/releases";
 interface Props { release?: ReleaseManifest; }
 const { release = currentRelease } = Astro.props;
 const hasSignedLinux = release.assets.some((asset) => asset.os === "linux" && asset.signingStatus === "signed");
+const hasNotarizedMacos = release.assets.some((asset) => asset.os === "macos" && asset.signingStatus === "notarized");
+const allSignedOrNotarized =
+  release.assets.length > 0 &&
+  release.assets.every(
+    (asset) => asset.signingStatus === "signed" || asset.signingStatus === "notarized",
+  );
+const leadLabel = allSignedOrNotarized
+  ? "Canary release."
+  : hasSignedLinux || hasNotarizedMacos
+    ? "Canary."
+    : "Unsigned canary.";
 ---
 
 <aside class="release-safety" role="note" data-release-warning>
   <strong>Preview safety</strong>
-  <p><span>{hasSignedLinux ? "Canary." : "Unsigned canary."}</span> Unaudited. Do not use Chaft canary builds for sensitive or production communication.</p>
+  <p><span>{leadLabel}</span> Unaudited. Do not use Chaft canary builds for sensitive or production communication.</p>
 </aside>
 
 <style>

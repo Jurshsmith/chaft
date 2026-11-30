@@ -103,7 +103,7 @@ def common_contract_problems(source: str) -> list[str]:
 
     require('launcher = bin/"chaft"', "launcher")
     require(
-        'exec /usr/bin/open -n "#{opt_libexec}/Applications/Chaft.app"',
+        'exec /usr/bin/open "#{opt_libexec}/Applications/Chaft.app"',
         "launcher command",
     )
     require("local ad-hoc signature", "local-signing disclosure")

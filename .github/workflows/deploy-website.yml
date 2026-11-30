@@ -211,10 +211,14 @@ jobs:
           const release = JSON.parse(bytes.toString("utf8"));
           const canary =
             /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-canary\.([1-9]\d*)$/;
+          const stable =
+            /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+          const versionMatchesChannel =
+            (release.channel === "canary" && canary.test(release.version)) ||
+            (release.channel === "stable" && stable.test(release.version));
           if (
             release.schemaVersion !== 2 ||
-            release.channel !== "canary" ||
-            !canary.test(release.version) ||
+            !versionMatchesChannel ||
             !["coming-soon", "published"].includes(release.status)
           ) {
             throw new Error("candidate release manifest has an unsupported identity");

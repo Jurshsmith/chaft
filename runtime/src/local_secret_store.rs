@@ -75,7 +75,7 @@ impl LocalRuntime {
         path.strip_prefix(&self.paths.data_dir)
             .unwrap_or(path)
             .to_string_lossy()
-            .into_owned()
+            .replace('\\', "/")
     }
 
     pub(crate) fn read_local_secret_file(
@@ -204,7 +204,7 @@ impl LocalRuntime {
     where
         T: Serialize,
     {
-        let bytes = serde_json::to_vec_pretty(persisted)?;
+        let bytes = zeroize::Zeroizing::new(serde_json::to_vec_pretty(persisted)?);
         self.write_local_secret_file(path, secret_kind, &bytes)
     }
 }

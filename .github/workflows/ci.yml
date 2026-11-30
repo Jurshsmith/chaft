@@ -64,6 +64,10 @@ jobs:
       - name: Validate CI classifier contracts
         run: |
           python3 tools/ci/classify-changes-test.py
+          python3 tools/ci/guardrails.py
+          python3 tools/ci/guardrails-test.py
+          python3 tools/ci/check-ffi-header.py
+          python3 tools/ci/check-wire-proto-sync.py
           python3 tools/ci/qt-toolchain-compatibility-test.py
           python3 tools/ci/required-check-test.py
           python3 tools/ci/required-platform-check-test.py
@@ -557,6 +561,8 @@ jobs:
         run: |
           python3 tools/desktop/canary-release-assets-test.py
           python3 tools/desktop/linux-release-signing-test.py
+          python3 tools/desktop/macos-release-signing-test.py
+          python3 tools/desktop/macos-selective-release-test.py
           python3 tools/desktop/export-website-release-manifest-test.py
           python3 tools/desktop/generate-unsigned-canary-receipt-test.py
           python3 tools/desktop/linux-appimage-contract-test.py

@@ -13,3 +13,6 @@
 
 /releases/*.json
   Cache-Control: public, max-age=0, must-revalidate
+
+/releases/updates/v1/*.json
+  Cache-Control: public, max-age=0, must-revalidate

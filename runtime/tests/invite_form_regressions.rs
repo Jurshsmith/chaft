@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::panic)]
+
 use std::path::Path;
 
 use chaft_net::{PeerAddress, PeerId};

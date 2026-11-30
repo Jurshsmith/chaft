@@ -1,0 +1,116 @@
+import QtQuick
+import Chaft
+
+Item {
+    required property var root
+    visible: false
+    property alias searchDebounce: searchDebounce
+    property alias markReadDebounce: markReadDebounce
+    property alias pendingEntryDisplayNameRetryTimer: pendingEntryDisplayNameRetryTimer
+    property alias immediateSyncDebounce: immediateSyncDebounce
+    property alias autoSyncTimer: autoSyncTimer
+    property alias hostedRuntimeReconcileTimer: hostedRuntimeReconcileTimer
+    property alias autoBackupTimer: autoBackupTimer
+    property alias autoBackupDebounce: autoBackupDebounce
+    property alias hostedPeerHintRefreshTimer: hostedPeerHintRefreshTimer
+    property alias pendingAccessResponseAutoCheckTimer: pendingAccessResponseAutoCheckTimer
+
+    Timer {
+        id: searchDebounce
+        interval: 250
+        repeat: false
+        onTriggered: {
+            if (!root.runtimeWorkReady) {
+                return
+            }
+            if (root.indexedSearchHasTerms) {
+                chaftController.searchWorkspaceMessages(root.searchQuery)
+                chaftController.searchWorkspaceChannels(root.searchQuery)
+            } else {
+                chaftController.searchWorkspaceMessages("")
+                chaftController.searchWorkspaceChannels("")
+            }
+        }
+    }
+
+    Timer {
+        id: markReadDebounce
+        interval: 900
+        repeat: false
+        onTriggered: root.markSelectedChannelRead()
+    }
+
+    Timer {
+        id: pendingEntryDisplayNameRetryTimer
+        interval: 1000
+        repeat: false
+        onTriggered: {
+            if (root.pendingEntryDisplayNameWriteSucceeded) {
+                root.reconcilePendingEntryDisplayName()
+            } else {
+                root.applyPendingEntryDisplayName()
+            }
+        }
+    }
+
+    Timer {
+        id: immediateSyncDebounce
+        interval: 180
+        repeat: false
+        onTriggered: root.flushImmediatePeerSync()
+    }
+
+    Timer {
+        id: autoSyncTimer
+        // Recovery fallback. Confirmed local mutations sync through the
+        // debounce above instead of waiting for this timer.
+        interval: 3000
+        repeat: true
+        running: root.runtimeWorkReady && root.autoSyncEnabled
+        onTriggered: root.syncSelectedPeerIfReady()
+    }
+
+    Timer {
+        id: hostedRuntimeReconcileTimer
+        // QFileSystemWatcher drives normal hosted refreshes. This protects
+        // against dropped platform notifications and removable WAL files.
+        interval: 30000
+        repeat: true
+        running: root.runtimeWorkReady && chaftController.peerHosting
+        onTriggered: root.reconcileHostedRuntimeIfReady()
+    }
+
+    Timer {
+        id: autoBackupTimer
+        interval: 15000
+        repeat: true
+        running: root.autoBackupEnabled && root.runtimeWorkReady
+            && root.hasAutoBackupTargets
+        onTriggered: root.backupConfiguredPeerIfReady()
+    }
+
+    Timer {
+        id: autoBackupDebounce
+        interval: 1200
+        repeat: false
+        onTriggered: root.backupConfiguredPeerIfReady()
+    }
+
+    Timer {
+        id: hostedPeerHintRefreshTimer
+        interval: 300000
+        repeat: true
+        running: chaftController.peerHosting && root.runtimeWorkReady
+        onTriggered: chaftController.refreshHostedPeerEndpointHint()
+    }
+
+    Timer {
+        id: pendingAccessResponseAutoCheckTimer
+        interval: 5000
+        repeat: true
+        running: root.runtimeAccessReady
+            && root.pendingAccessRequests.length > 0
+            && !chaftController.accessEnvelopePullInFlight
+        onTriggered: root.autoCheckPendingAccessRequestResponse()
+    }
+}

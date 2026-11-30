@@ -35,13 +35,23 @@ QtObject {
     readonly property color textStrong: activeTheme.textStrong
     readonly property color textMuted: activeTheme.textMuted
     readonly property color accent: activeTheme.accent
-    readonly property color onAccent: activeTheme.onAccent
+    // Named textOnAccent rather than onAccent because QML treats `on[A-Z]*:`
+    // property bindings as signal handlers, silently leaving the property #000000.
+    readonly property color textOnAccent: activeTheme.onAccent
     readonly property color success: activeTheme.success
     readonly property color secure: activeTheme.secure
     readonly property color secureSurface: activeTheme.secureSurface
     readonly property color warning: activeTheme.warning
     readonly property color warningSurface: activeTheme.warningSurface
     readonly property color warningText: activeTheme.warningText
+    readonly property bool isDark: activeTheme.dark === true
+    readonly property color hairlineBorder: Qt.rgba(borderSubtle.r, borderSubtle.g, borderSubtle.b, isDark ? 0.52 : 0.72)
+    readonly property color cardBorder: Qt.rgba(borderSubtle.r, borderSubtle.g, borderSubtle.b, isDark ? 0.68 : 0.86)
+    readonly property color hoverWash: Qt.rgba(textStrong.r, textStrong.g, textStrong.b, isDark ? 0.06 : 0.05)
+    readonly property color pressedWash: Qt.rgba(textStrong.r, textStrong.g, textStrong.b, isDark ? 0.12 : 0.09)
+    readonly property color accentSoft: Qt.rgba(accent.r, accent.g, accent.b, isDark ? 0.15 : 0.11)
+    readonly property color accentBorder: Qt.rgba(accent.r, accent.g, accent.b, isDark ? 0.48 : 0.56)
+    readonly property color sidebarDivider: Qt.rgba(sidebarTextMuted.r, sidebarTextMuted.g, sidebarTextMuted.b, 0.24)
     readonly property string fontUi: "Space Grotesk"
     readonly property string fontMono: "JetBrains Mono"
     readonly property int fontSizeXs: 11
@@ -50,13 +60,19 @@ QtObject {
     readonly property int fontSizeLg: 15
     readonly property int fontSizeXl: 18
     readonly property int fontSizeDisplay: 42
-    readonly property int radiusXs: 3
+    readonly property int radiusXs: 4
     readonly property int radiusSm: 6
     readonly property int radiusMd: 8
+    readonly property int radiusLg: 12
+    readonly property int radiusXl: 16
+    readonly property int radiusPill: 999
     readonly property int space1: 4
     readonly property int space2: 8
     readonly property int space3: 12
     readonly property int space4: 16
+    readonly property int space5: 20
+    readonly property int space6: 24
     property bool motionEnabled: true
     readonly property int motionQuickMs: 140
+    readonly property int motionSlowMs: 220
 }

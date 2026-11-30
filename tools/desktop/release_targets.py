@@ -102,6 +102,12 @@ TARGETS = (
 TARGET_BY_NAME = {target.name: target for target in TARGETS}
 TARGET_NAMES = tuple(target.name for target in TARGETS)
 PLATFORMS = ("windows", "macos", "linux")
+TARGET_PRESETS: dict[str, tuple[str, ...]] = {
+    "all": TARGET_NAMES,
+    "macos-all": ("macos-x86_64", "macos-arm64"),
+    "macos-arm64": ("macos-arm64",),
+}
+TARGET_PRESET_NAMES = tuple(TARGET_PRESETS)
 
 
 def normalize_platform(value: object) -> str:
@@ -209,3 +215,76 @@ def metadata_names(target: ReleaseTarget | str) -> dict[str, str]:
 
 def target_names(targets: Iterable[ReleaseTarget] = TARGETS) -> tuple[str, ...]:
     return tuple(target.name for target in targets)
+
+
+def resolve_target_selection(
+    selection: str | Iterable[str] | None = None,
+) -> tuple[ReleaseTarget, ...]:
+    """Resolve a target preset name or comma/iterable target list into canonical order."""
+
+    if selection is None:
+        return TARGETS
+    if isinstance(selection, str):
+        raw = selection.strip().lower()
+        if not raw:
+            raise ReleaseTargetError("release target selection must not be empty")
+        if raw in TARGET_PRESETS:
+            chosen = TARGET_PRESETS[raw]
+        else:
+            chosen = tuple(item.strip().lower() for item in raw.split(",") if item.strip())
+    else:
+        chosen = tuple(str(item).strip().lower() for item in selection if str(item).strip())
+        if len(chosen) == 1 and chosen[0] in TARGET_PRESETS:
+            chosen = TARGET_PRESETS[chosen[0]]
+
+    if not chosen:
+        raise ReleaseTargetError("release target selection must contain at least one target")
+    seen: set[str] = set()
+    for name in chosen:
+        if name not in TARGET_BY_NAME:
+            raise ReleaseTargetError(
+                f"unsupported desktop release target {name!r}; expected a preset "
+                f"({', '.join(TARGET_PRESET_NAMES)}) or targets from {', '.join(TARGET_NAMES)}"
+            )
+        if name in seen:
+            raise ReleaseTargetError(f"duplicate desktop release target {name!r}")
+        seen.add(name)
+    # Return targets in canonical TARGETS order for deterministic manifests/matrices.
+    return tuple(target for target in TARGETS if target.name in seen)
+
+
+def preset_for_targets(targets: Iterable[ReleaseTarget | str]) -> str | None:
+    resolved_names = tuple(
+        item.name if isinstance(item, ReleaseTarget) else str(item).strip().lower()
+        for item in targets
+    )
+    ordered = tuple(name for name in TARGET_NAMES if name in set(resolved_names))
+    if len(ordered) != len(resolved_names):
+        return None
+    for preset_name, preset_targets in TARGET_PRESETS.items():
+        if ordered == preset_targets:
+            return preset_name
+    return None
+
+
+def canary_asset_counts(
+    targets: Iterable[ReleaseTarget | str] = TARGETS,
+    *,
+    signed_linux: bool = False,
+) -> dict[str, int]:
+    """Compute exact base, prefinal, and complete asset counts for a canary release."""
+
+    resolved = resolve_target_selection(
+        tuple(item.name if isinstance(item, ReleaseTarget) else str(item) for item in targets)
+    )
+    target_count = len(resolved)
+    has_linux = any(target.name == "linux-x86_64" for target in resolved)
+    linux_extras = 2 if (signed_linux and has_linux) else 0
+    base = (target_count * 4) + 2 + linux_extras
+    prefinal = base + target_count
+    complete = prefinal + 2
+    return {
+        "base": base,
+        "prefinal": prefinal,
+        "complete": complete,
+    }

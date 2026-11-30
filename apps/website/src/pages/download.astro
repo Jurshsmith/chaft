@@ -1,13 +1,19 @@
 ---
 import DownloadGrid from "../components/DownloadGrid.astro";
 import ReleaseSafetyNotice from "../components/ReleaseSafetyNotice.astro";
-import { currentRelease } from "../data/releases";
+import {
+  currentRelease,
+  describeReleaseTargetCoverage,
+} from "../data/releases";
 import BaseLayout from "../layouts/BaseLayout.astro";
 import { sitePath } from "../lib/site-path";
 
 const description =
   "Download the Chaft desktop preview for Windows, macOS, or Linux, with checksums and release evidence.";
 const hasPublishedDownloads = currentRelease.assets.some((asset) => asset.available);
+const targetCoverage = describeReleaseTargetCoverage(currentRelease);
+const currentPlatforms = targetCoverage.targetSummary;
+const hasSelectiveTargets = targetCoverage.isPartial;
 const publishedDate = currentRelease.publishedAt
   ? new Intl.DateTimeFormat("en", {
       day: "numeric",
@@ -40,7 +46,7 @@ const publishedDate = currentRelease.publishedAt
         </div>
         <dl>
           <div><dt>Published</dt><dd>{publishedDate}</dd></div>
-          <div><dt>Platforms</dt><dd>Windows · macOS · Linux</dd></div>
+          <div><dt>Platforms</dt><dd>{currentPlatforms}</dd></div>
         </dl>
         <a href={sitePath(`/releases/${currentRelease.version}/`)}>
           View release details <span aria-hidden="true">→</span>
@@ -63,6 +69,13 @@ const publishedDate = currentRelease.publishedAt
       </div>
 
       <ReleaseSafetyNotice />
+      {hasSelectiveTargets && (
+        <p>
+          <strong>v{currentRelease.version}</strong> targets {currentPlatforms}.
+          Downloads for {targetCoverage.missingSummary} remain available below from
+          release history, clearly labeled with their own release versions.
+        </p>
+      )}
       <p>
         Windows code signing through SignPath Foundation is planned, subject to
         acceptance into its program. Current Windows canary downloads are unsigned.

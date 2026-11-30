@@ -38,6 +38,9 @@ ${withDeploymentBase(base, "/_astro/*")}
 
 ${withDeploymentBase(base, "/releases/*.json")}
   Cache-Control: public, max-age=0, must-revalidate
+
+${withDeploymentBase(base, "/releases/updates/v1/*.json")}
+  Cache-Control: public, max-age=0, must-revalidate
 `;
 }
 

@@ -1,0 +1,1220 @@
+import QtQuick
+import Chaft
+
+QtObject {
+    id: statusLogicRoot
+    required property var root
+
+    function channelAccessHistoryToggleText(limit, expanded) {
+        var rows = root.selectedChannelAccessHistory || []
+        if (expanded) {
+            return "Show less"
+        }
+        return "Show all " + String(rows.length)
+    }
+
+    function channelAccessHistoryActorText(row) {
+        var actor = String((row || {}).actorDisplayName || "").trim()
+        if (actor.length === 0) {
+            var deviceId = String((row || {}).actorDeviceId || "").trim()
+            actor = deviceId.length > 0 ? root.unnamedPersonLabel(deviceId) : "Unknown"
+        }
+        var time = root.physicalMsTimeLabel((row || {}).physicalMs)
+        return time.length > 0 ? "By " + actor + " - " + time : "By " + actor
+    }
+
+    function privateChannelGrantCandidates() {
+        if (!root.selectedChannelPrivate || root.selectedChannelDirectMessage) {
+            return []
+        }
+        var rows = []
+        var existing = root.selectedChannelMemberDeviceIds || []
+        for (var i = 0; i < root.members.length; i += 1) {
+            var member = root.members[i]
+            var deviceId = String(member.deviceId || "").trim()
+            if (deviceId.length > 0 && !root.deviceIdListContains(existing, deviceId)) {
+                rows.push(root.memberAccessRow(member, deviceId))
+            }
+        }
+        var unnamedCount = 0
+        for (var j = 0; j < rows.length; j += 1) {
+            if (String(rows[j].supportLabel || "").length > 0) {
+                unnamedCount += 1
+            }
+        }
+        if (unnamedCount > 1) {
+            var unnamedIndex = 0
+            for (var k = 0; k < rows.length; k += 1) {
+                if (String(rows[k].supportLabel || "").length > 0) {
+                    unnamedIndex += 1
+                    rows[k].grantDisplayLabel = "Unnamed teammate " + String(unnamedIndex)
+                }
+            }
+        }
+        return rows
+    }
+
+    function peopleCountLabel(count) {
+        var parsed = Number(count || 0)
+        var value = (!isNaN(parsed) && parsed >= 0) ? Math.floor(parsed) : 0
+        return String(value) + " " + (value === 1 ? "person" : "people")
+    }
+
+    function humanList(labels) {
+        var rows = labels || []
+        if (rows.length === 0) {
+            return ""
+        }
+        if (rows.length === 1) {
+            return String(rows[0] || "")
+        }
+        if (rows.length === 2) {
+            return String(rows[0] || "") + " and " + String(rows[1] || "")
+        }
+        return String(rows.slice(0, rows.length - 1).join(", "))
+            + ", and "
+            + String(rows[rows.length - 1] || "")
+    }
+
+    function privateRoomAccessMemberLabels(limit, includeLocal) {
+        var rows = root.selectedChannelAccessMembers || []
+        var labels = []
+        var max = Number(limit || 0)
+        var localDeviceId = String(chaftController.deviceId || "").trim()
+        for (var i = 0; i < rows.length; i += 1) {
+            var row = rows[i] || ({})
+            var deviceId = String(row.deviceId || "").trim()
+            if (!includeLocal && deviceId.length > 0 && deviceId === localDeviceId) {
+                continue
+            }
+            var label = String(row.displayLabel || "").trim()
+            if (label.length === 0 && deviceId.length > 0) {
+                label = root.unnamedPersonLabel(deviceId)
+            }
+            if (label.length === 0) {
+                continue
+            }
+            labels.push(label)
+            if (max > 0 && labels.length >= max) {
+                break
+            }
+        }
+        return labels
+    }
+
+    function privateRoomAccessPeopleText() {
+        var rows = root.selectedChannelAccessMembers || []
+        var labels = []
+        var localDeviceId = String(chaftController.deviceId || "").trim()
+        for (var i = 0; i < rows.length; i += 1) {
+            var row = rows[i] || ({})
+            var deviceId = String(row.deviceId || "").trim()
+            var label = String(row.displayLabel || "").trim()
+            if (label.length === 0 && deviceId.length > 0) {
+                label = root.unnamedPersonLabel(deviceId)
+            }
+            if (label.length === 0) {
+                continue
+            }
+            if (deviceId.length > 0 && deviceId === localDeviceId) {
+                label += " (you)"
+            }
+            var role = String(row.roleLabel || "").trim()
+            if (role.length > 0) {
+                label += " - " + role
+            }
+            labels.push(label)
+        }
+        return labels.length > 0
+            ? labels.join(", ")
+            : "No room members are listed in this snapshot."
+    }
+
+    function privateRoomHistoryHelperLabel() {
+        var labels = root.privateRoomAccessMemberLabels(2, false)
+        if (labels.length > 0) {
+            return root.humanList(labels)
+        }
+        return "someone with this room's history"
+    }
+
+    function selectedChannelPeopleSummary() {
+        var count = root.selectedChannelMemberCount
+        if (root.selectedChannelDirectMessage) {
+            return root.peopleCountLabel(count) + " in this conversation"
+        }
+        if (root.selectedChannelPrivate) {
+            return root.peopleCountLabel(count) + " can read this private room"
+        }
+        if (count === 1) {
+            return "1 person in the workspace can read this room"
+        }
+        return "All " + root.peopleCountLabel(count) + " in the workspace can read this room"
+    }
+
+    function selectedConversationNoun() {
+        return root.selectedChannelDirectMessage ? "conversation" : "room"
+    }
+
+    function selectedMuteAccessibleName() {
+        return (root.selectedChannelMuted ? "Unmute " : "Mute ")
+            + root.selectedConversationNoun()
+    }
+
+    function selectedMuteTooltip() {
+        if (root.selectedChannelMuted) {
+            return "Let this " + root.selectedConversationNoun()
+                + " count toward notifications again"
+        }
+        return root.selectedChannelDirectMessage
+            ? "Keep unread in this conversation quiet"
+            : "Keep unread here quiet"
+    }
+
+    function selectedTimelineEmptyText() {
+        var name = String(root.selectedChannelDisplayName || "").trim()
+        if (root.normalizedSearchQuery.length > 0) {
+            return root.selectedChannelDirectMessage && name.length > 0
+                ? "No matching messages with " + name
+                : "No matching messages"
+        }
+        if (root.selectedChannelDirectMessage) {
+            return name.length > 0
+                ? "No messages with " + name + " yet"
+                : "No messages in this conversation yet"
+        }
+        if (root.selectedChannelPrivate) {
+            return "No messages in this private room yet"
+        }
+        if (root.selectedChannelArchived) {
+            return "No messages in this archived room yet"
+        }
+        return "No messages in this room yet"
+    }
+
+    function privateRoomReadabilityTitle() {
+        if (root.smokePrivateRoomRepairFailureActive) {
+            return "Waiting for room history"
+        }
+        if (root.selectedChannelLockedMessageCount > 0) {
+            return "Needs room access here"
+        }
+        if (root.selectedChannelLoadedMessageCount > 0) {
+            return "Loaded messages readable"
+        }
+        return "Waiting for room history"
+    }
+
+    function privateRoomReadabilityText() {
+        if (root.smokePrivateRoomRepairFailureActive) {
+            return "History did not load here yet. Ask someone with access to keep Chaft open, then fetch again."
+        }
+        var locked = Number(root.selectedChannelLockedMessageCount || 0)
+        if (locked > 0) {
+            return String(locked) + " loaded "
+                + (locked === 1 ? "message is" : "messages are")
+                + " locked here. Fetch history from a teammate who can read "
+                + (locked === 1 ? "it" : "them")
+                + ", or ask an admin to add you again."
+        }
+        if (root.selectedChannelLoadedMessageCount > 0) {
+            return "Messages already loaded in this private room are readable here. "
+                + "Older history may still arrive when a teammate is reachable."
+        }
+        return "No messages are loaded in this private room yet. "
+            + "Fetch history from a teammate to check what can load here."
+    }
+
+    function privateRoomKeyRefreshText() {
+        if (root.canManageWorkspaceAccess()) {
+            return "Use after adding or removing access."
+        }
+        return "Admins can protect new messages after access changes."
+    }
+
+    function privateRoomHistoryHelpText() {
+        var helper = root.privateRoomHistoryHelperLabel()
+        if (root.selectedChannelLockedMessageCount > 0) {
+            return "Copy a note for " + helper
+                + " to keep Chaft open. If it stays locked, ask an admin to add you again."
+        }
+        if (root.selectedChannelLoadedMessageCount === 0) {
+            return "Copy a note for " + helper
+                + " to keep Chaft open while you fetch history."
+        }
+        return "Copy a note for a teammate if older private history is missing."
+    }
+
+    function privateRoomHistoryRepairActionVisible() {
+        return root.smokePrivateRoomRepairFailureActive
+            || (root.selectedChannelPrivate
+            && !root.selectedChannelDirectMessage
+            && (root.selectedChannelLockedMessageCount > 0
+                || root.selectedChannelLoadedMessageCount === 0))
+    }
+
+    function privateRoomHistoryRepairFailedVisible() {
+        return root.privateRoomHistoryRepairActionVisible()
+            && root.selectedChannelKey.length > 0
+            && (root.smokePrivateRoomRepairFailureActive
+                || root.lastPrivateRoomHistoryRepairFailedChannelId === root.selectedChannelKey)
+    }
+
+    function privateRoomHistoryRepairFailedText() {
+        if (!root.privateRoomHistoryRepairFailedVisible()) {
+            return ""
+        }
+        var helper = root.privateRoomHistoryHelperLabel()
+        if (root.preferredSyncPeerEndpoint().length === 0
+                && !root.smokePrivateRoomRepairSavedAddressActive) {
+            return "No teammate address is saved yet. Add one from someone with this room's history, or open People & Access to message someone who can help."
+        }
+        if (chaftController.syncInFlight) {
+            return "Checking the saved teammate address now. If history still does not load, ask "
+                + helper + " to keep Chaft open."
+        }
+        return "The saved teammate address did not answer. Ask " + helper
+            + " to keep Chaft open, or open People & Access to message someone who can help."
+    }
+
+    function privateRoomHistoryRepairActionLabel() {
+        if (root.preferredSyncPeerEndpoint().length > 0 && chaftController.syncInFlight) {
+            return "Fetching..."
+        }
+        if (root.privateRoomHistoryRepairFailedVisible()
+                && root.preferredSyncPeerEndpoint().length > 0) {
+            return "Fetch again"
+        }
+        return root.preferredSyncPeerEndpoint().length > 0 ? "Fetch history" : "Add address"
+    }
+
+    function privateRoomHistoryRepairChangeAddressVisible() {
+        return root.privateRoomHistoryRepairFailedVisible()
+            && root.preferredSyncPeerEndpoint().length > 0
+    }
+
+    function privateRoomHistoryRepairActionEnabled() {
+        return root.preferredSyncPeerEndpoint().length === 0
+            || !root.workspaceOperationInFlight
+    }
+
+    function privateRoomHistoryRepairActionTooltip() {
+        if (root.preferredSyncPeerEndpoint().length > 0 && chaftController.syncInFlight) {
+            return "Chaft is already fetching history"
+        }
+        return root.preferredSyncPeerEndpoint().length > 0
+            ? "Fetch history from a reachable teammate"
+            : "Add a teammate address"
+    }
+
+    function handlePrivateRoomHistoryRepairAction() {
+        if (root.preferredSyncPeerEndpoint().length === 0) {
+            return root.focusPeerAddressField()
+        }
+        root.lastPrivateRoomHistoryRepairFailedChannelId = ""
+        if (root.pullWorkspaceFromPreferredPeer()) {
+            root.pendingPrivateRoomHistoryRepairCompletion = true
+            root.pendingPrivateRoomHistoryRepairChannelId = root.selectedChannelKey
+            root.pendingPrivateRoomHistoryRepairRoomName = root.selectedChannelDisplayName
+            root.toastHost.show("info", "Fetching room history", "", "", 3000)
+            return true
+        }
+        root.lastPrivateRoomHistoryRepairFailedChannelId = root.selectedChannelKey
+        root.toastHost.show(
+            "warning",
+            "History could not fetch yet. Ask someone with room access to keep Chaft open, then fetch again.",
+            "Copy help",
+            "copy-private-room-help",
+            7000)
+        return false
+    }
+
+    function handlePrivateRoomHistoryRepairCompletion() {
+        if (!root.pendingPrivateRoomHistoryRepairCompletion
+                || chaftController.syncInFlight) {
+            return
+        }
+        var status = String(chaftController.syncStatus || "").trim()
+        if (status.length === 0) {
+            return
+        }
+        var channelId = String(root.pendingPrivateRoomHistoryRepairChannelId || "").trim()
+        var roomName = String(root.pendingPrivateRoomHistoryRepairRoomName || "private room").trim()
+        root.pendingPrivateRoomHistoryRepairCompletion = false
+        root.pendingPrivateRoomHistoryRepairChannelId = ""
+        root.pendingPrivateRoomHistoryRepairRoomName = ""
+        if (root.historySyncStatusSucceeded(status)) {
+            if (channelId.length > 0
+                    && root.lastPrivateRoomHistoryRepairFailedChannelId === channelId) {
+                root.lastPrivateRoomHistoryRepairFailedChannelId = ""
+            }
+            root.toastHost.show(
+                "success",
+                "History fetch finished. Check #" + roomName + " for newly loaded messages.",
+                "",
+                "",
+                4500)
+            return
+        }
+        root.lastPrivateRoomHistoryRepairFailedChannelId = channelId.length > 0
+            ? channelId
+            : root.selectedChannelKey
+        root.toastHost.show(
+            "warning",
+            "History still needs a reachable teammate. Ask someone with room access to keep Chaft open, then fetch again.",
+            "Copy help",
+            "copy-private-room-help",
+            8000)
+    }
+
+    function privateRoomHelpCopyText() {
+        var workspaceName = String(root.workspaceSnapshot.name || "Workspace").trim()
+        var roomName = String(root.selectedChannelDisplayName || "room").trim()
+        var helper = root.privateRoomHistoryHelperLabel()
+        var nextStep = root.selectedChannelLockedMessageCount > 0
+            ? "Keep Chaft open while I fetch history. If it stays locked, an admin may need to add me again."
+            : "Keep Chaft open while I fetch history."
+        var lines = [
+            "Please help me fetch private-room history in Chaft.",
+            nextStep,
+            "",
+            "Workspace: " + workspaceName,
+            "Room: #" + roomName,
+            "Status: " + root.privateRoomReadabilityTitle(),
+            "What I see: " + root.privateRoomReadabilityText(),
+            "Who can help: " + helper,
+            "People with room access: " + root.privateRoomAccessPeopleText(),
+            "This device: " + root.supportDeviceCodeLabel(chaftController.deviceId)
+        ]
+        var endpoint = root.preferredSyncPeerEndpoint()
+        if (endpoint.length > 0) {
+            lines.push("Saved teammate address: " + endpoint)
+        }
+        if (root.privateRoomHistoryRepairFailedVisible()) {
+            lines.push(root.preferredSyncPeerEndpoint().length > 0
+                ? "Last fetch: the saved teammate address did not answer. Send a fresh address if this one changed."
+                : "Last fetch: no reachable teammate address was saved.")
+        }
+        return lines.join("\n")
+    }
+
+    function copyPrivateRoomHelpNote() {
+        return root.copyTextToClipboard(
+            root.privateRoomHelpCopyText(),
+            "private room help"
+        )
+    }
+
+    function privateRoomKeyRefreshUnavailableReason() {
+        if (!root.runtimeWorkReady) {
+            return "Open a workspace to protect new messages."
+        }
+        if (!root.canManageWorkspaceAccess()) {
+            return root.workspaceAccessUnavailableReason()
+        }
+        if (chaftController.keyTransferInFlight) {
+            return "Finish the current access change first."
+        }
+        if (root.selectedChannelKey.length === 0) {
+            return "Choose a room first."
+        }
+        return "Protect new messages in this private room."
+    }
+
+    function confirmRefreshSelectedPrivateRoomKey() {
+        if (!root.selectedChannelPrivate || root.selectedChannelDirectMessage
+                || root.selectedChannelKey.length === 0) {
+            return false
+        }
+        root.confirmDialog.ask(
+            "Protect new messages",
+            "Protect future messages in #" + root.selectedChannelDisplayName
+                + "? People who still have room access keep access.",
+            "Protect",
+            "rotate-channel-key:" + root.selectedChannelKey,
+            false)
+        return true
+    }
+
+    function grantSelectedPrivateRoomAccess(comboBox) {
+        if (!root.runtimeWorkReady || !root.canManageWorkspaceAccess()
+                || root.selectedChannelKey.length === 0) {
+            return false
+        }
+        var candidates = root.selectedChannelGrantCandidates || []
+        var index = comboBox ? comboBox.currentIndex : 0
+        if (index < 0 || index >= candidates.length) {
+            return false
+        }
+        var deviceId = String(candidates[index].deviceId || "").trim()
+        return deviceId.length > 0
+            && chaftController.addChannelMember(root.selectedChannelKey, deviceId)
+    }
+
+    function confirmRevokeSelectedChannelMember(deviceId, displayLabel) {
+        var normalizedDeviceId = String(deviceId || "").trim()
+        if (normalizedDeviceId.length === 0 || root.selectedChannelKey.length === 0) {
+            return false
+        }
+        var label = String(displayLabel || "").trim()
+        if (label.length === 0) {
+            label = "this person"
+        }
+        root.confirmDialog.ask(
+            "Remove private-room access",
+            "Remove " + label + " from this private room? New messages here will be protected from them after the access refresh completes.",
+            "Remove",
+            "revoke-channel-member:" + root.selectedChannelKey + "::" + normalizedDeviceId,
+            true)
+        return true
+    }
+
+    function toggleSelectedChannelMuted() {
+        if (!root.runtimeWorkReady || root.selectedChannelKey.length === 0) {
+            return false
+        }
+        return chaftController.setChannelMuted(
+            root.currentWorkspaceId(),
+            root.selectedChannelKey,
+            !root.selectedChannelMuted)
+    }
+
+    function toggleSelectedChannelArchived() {
+        if (!root.runtimeWorkReady || root.selectedChannelKey.length === 0
+                || root.selectedChannelDirectMessage) {
+            return false
+        }
+        return chaftController.updateChannelArchive(
+            root.selectedChannelKey,
+            !root.selectedChannelArchived)
+    }
+
+    function confirmLeaveSelectedPrivateRoom() {
+        if (!root.selectedChannelCanLeave) {
+            return false
+        }
+        root.confirmDialog.ask(
+            "Leave room",
+            "Leave this private room? It will disappear from your sidebar on this device. Ask an admin to add you again if you need access later.",
+            "Leave",
+            "leave-private-room:" + root.selectedChannelKey,
+            true)
+        return true
+    }
+
+    function composerDraftKey(workspaceId, channelId) {
+        var normalizedWorkspaceId = String(workspaceId || "")
+        var normalizedChannelId = String(channelId || "")
+        return normalizedWorkspaceId.length > 0 && normalizedChannelId.length > 0
+            ? normalizedWorkspaceId + "::" + normalizedChannelId
+            : ""
+    }
+
+    function selectedComposerDraftKey() {
+        return root.composerDraftKey(root.currentWorkspaceId(), root.selectedChannel.channelId)
+    }
+
+    function draftTextForChannel(channelId) {
+        var key = root.composerDraftKey(root.currentWorkspaceId(), channelId)
+        return key.length > 0 ? String(root.composerDrafts[key] || "") : ""
+    }
+
+    function draftPreviewForChannel(channelId) {
+        var draft = root.draftTextForChannel(channelId).replace(/\s+/g, " ").trim()
+        if (draft.length === 0) {
+            return ""
+        }
+        return "Draft: " + (draft.length > 46 ? draft.slice(0, 43) + "..." : draft)
+    }
+
+    function channelSidebarLabel(channel) {
+        var draft = root.draftPreviewForChannel(channel.channelId)
+        return draft.length > 0 ? draft : root.channelActivityLabel(channel)
+    }
+
+    function channelIsDirectMessage(channel) {
+        var row = channel || {}
+        if (row.directMessage === true) {
+            return true
+        }
+        var name = String(row.name || "").trim().toLowerCase()
+        return Boolean(row.isPrivate) && name.indexOf("dm-") === 0
+    }
+
+    function channelDisplayName(channel) {
+        var row = channel || {}
+        var name = String(row.name || "").trim()
+        if (!root.channelIsDirectMessage(row)) {
+            return name.length > 0 ? name : "general"
+        }
+        var participantLabel = root.directMessageParticipantLabel(row)
+        if (participantLabel.length > 0) {
+            return participantLabel
+        }
+        if (name.toLowerCase().indexOf("dm-") !== 0) {
+            if (name.length > 0) {
+                return name
+            }
+            var fallbackDeviceLabel = root.directMessageParticipantDeviceLabel(row)
+            return fallbackDeviceLabel.length > 0 ? fallbackDeviceLabel : "Direct message"
+        }
+        var label = name.slice(3).replace(/-/g, " ").trim()
+        if (label.length > 0) {
+            return root.titleCaseLabel(label)
+        }
+        var deviceLabel = root.directMessageParticipantDeviceLabel(row)
+        return deviceLabel.length > 0 ? deviceLabel : "Direct message"
+    }
+
+    function directMessageParticipantLabel(channel) {
+        var ids = root.channelDirectMessageParticipantDeviceIds(channel)
+        var localDeviceId = String(chaftController.deviceId || "").trim()
+        var fallbackDeviceId = ""
+        for (var i = 0; i < ids.length; i += 1) {
+            var deviceId = String(ids[i] || "").trim()
+            if (deviceId.length === 0) {
+                continue
+            }
+            if (deviceId !== localDeviceId) {
+                var member = root.memberByDeviceId(deviceId)
+                if (member !== null) {
+                    var displayName = String(member.displayName || "").trim()
+                    if (displayName.length > 0) {
+                        return displayName
+                    }
+                }
+                return ""
+            }
+            fallbackDeviceId = deviceId
+        }
+        if (ids.length === 1 && fallbackDeviceId.length > 0) {
+            return "You"
+        }
+        return ""
+    }
+
+    function directMessageParticipantDeviceLabel(channel) {
+        var ids = root.channelDirectMessageParticipantDeviceIds(channel)
+        var localDeviceId = String(chaftController.deviceId || "").trim()
+        for (var i = 0; i < ids.length; i += 1) {
+            var deviceId = String(ids[i] || "").trim()
+            if (deviceId.length > 0 && deviceId !== localDeviceId) {
+                return root.unnamedPersonLabel(deviceId)
+            }
+        }
+        return ""
+    }
+
+    function startDirectMessage(deviceId, displayLabel) {
+        var normalizedDeviceId = String(deviceId || "").trim()
+        var localDeviceId = String(chaftController.deviceId || "").trim()
+        var normalizedDisplayLabel = normalizedDeviceId.length > 0
+                && normalizedDeviceId === localDeviceId
+            ? "You"
+            : displayLabel
+        var existing = root.existingDirectMessageChannel(
+            normalizedDeviceId, normalizedDisplayLabel)
+        if (String(existing.channelId || "").length > 0) {
+            return root.selectChannelId(existing.channelId, true)
+        }
+        return root.runtimeWorkReady
+            && chaftController.createDirectMessage(
+                normalizedDeviceId, normalizedDisplayLabel)
+    }
+
+    function titleCaseLabel(label) {
+        return String(label || "").split(/\s+/).filter(function(part) {
+            return part.length > 0
+        }).map(function(part) {
+            return part.slice(0, 1).toUpperCase() + part.slice(1)
+        }).join(" ")
+    }
+
+    function directMessageSlug(displayLabel, deviceId) {
+        var source = String(displayLabel || "").trim().toLowerCase()
+        if (source.length === 0) {
+            source = String(deviceId || "").trim().slice(0, 12).toLowerCase()
+        }
+        var slug = ""
+        var lastDash = false
+        for (var i = 0; i < source.length; i += 1) {
+            var ch = source.charAt(i)
+            var isDigit = ch >= "0" && ch <= "9"
+            var isLetter = ch.toLowerCase() !== ch.toUpperCase()
+            if (isLetter || isDigit) {
+                slug += ch
+                lastDash = false
+            } else if (!lastDash && slug.length > 0) {
+                slug += "-"
+                lastDash = true
+            }
+        }
+        while (slug.charAt(slug.length - 1) === "-") {
+            slug = slug.slice(0, -1)
+        }
+        return slug.length > 0 ? slug : "person"
+    }
+
+    function existingDirectMessageChannel(deviceId, displayLabel) {
+        var expectedName = "dm-" + root.directMessageSlug(displayLabel, deviceId)
+        var source = root.channels || []
+        var targetDeviceId = String(deviceId || "").trim()
+        for (var i = 0; i < source.length; i += 1) {
+            var channel = source[i] || {}
+            var participantIds = root.channelDirectMessageParticipantDeviceIds(channel)
+            for (var participantIndex = 0; participantIndex < participantIds.length; participantIndex += 1) {
+                if (String(participantIds[participantIndex] || "").trim() === targetDeviceId) {
+                    return channel
+                }
+            }
+            if (root.channelIsDirectMessage(channel)
+                    && String(channel.name || "").trim().toLowerCase() === expectedName) {
+                return channel
+            }
+        }
+        return ({})
+    }
+
+    function syncStatusColor(status) {
+        var normalized = String(status || "").toLowerCase()
+        if (normalized.indexOf("failed") !== -1 || normalized.indexOf("error") !== -1
+                || normalized.indexOf("rejected") !== -1 || normalized.indexOf("suspect") !== -1
+                || normalized.indexOf("invalid") !== -1) {
+            return Tokens.warningText
+        }
+        if (normalized.indexOf("synced") !== -1 || normalized.indexOf("published") !== -1
+                || normalized.indexOf("backed up") !== -1 || normalized.indexOf("complete") !== -1
+                || normalized.indexOf("verified") !== -1) {
+            return Tokens.success
+        }
+        return Tokens.textMuted
+    }
+
+    function positiveUnreadCount(value) {
+        var count = Number(value || 0)
+        return isFinite(count) && count > 0 ? count : 0
+    }
+
+    function unreadCountFromRows(rows, workspaceId) {
+        var total = 0
+        var source = rows || []
+        var sourceWorkspaceId = String(workspaceId || root.currentWorkspaceId())
+        for (var i = 0; i < source.length; i += 1) {
+            var row = source[i] || {}
+            if (root.channelIdMuted(sourceWorkspaceId, row.channelId)
+                    || root.channelArchived(row)) {
+                continue
+            }
+            total += root.positiveUnreadCount(row.unreadCount)
+        }
+        return total
+    }
+
+    function workspaceSummaryUnreadCount(summary) {
+        var row = summary || {}
+        var workspaceId = String(row.workspaceId || "")
+        var unreadChannels = row.unreadChannels || []
+        if (unreadChannels.length > 0 && workspaceId.length > 0) {
+            return root.unreadCountFromRows(unreadChannels, workspaceId)
+        }
+        return root.positiveUnreadCount(row.unreadCount)
+    }
+
+    function workspaceRailUnreadCount(workspace) {
+        var row = workspace || {}
+        var workspaceId = String(row.workspaceId || "")
+        var selectedWorkspaceId = String(chaftController.selectedWorkspaceId
+            || root.workspaceSnapshot.workspaceId
+            || "")
+        if (workspaceId.length > 0 && workspaceId === selectedWorkspaceId) {
+            return root.unreadCountFromRows(root.channels, selectedWorkspaceId)
+        }
+        return root.workspaceSummaryUnreadCount(row)
+    }
+
+    function windowUnreadCount() {
+        var selectedWorkspaceId = String(chaftController.selectedWorkspaceId
+            || root.workspaceSnapshot.workspaceId
+            || "")
+        var total = root.unreadCountFromRows(root.channels, selectedWorkspaceId)
+        var summaries = chaftController.workspaceSummaries || []
+        for (var i = 0; i < summaries.length; i += 1) {
+            var summary = summaries[i] || {}
+            var summaryId = String(summary.workspaceId || "")
+            if (summaryId.length > 0 && summaryId === selectedWorkspaceId) {
+                continue
+            }
+            total += root.workspaceSummaryUnreadCount(summary)
+        }
+        return total
+    }
+
+    function unreadCountTitleLabel(count) {
+        var value = root.positiveUnreadCount(count)
+        return value > 99 ? "99+" : String(value)
+    }
+
+    function notificationWorkspaceScopeLabel() {
+        var count = (root.workspaceRailItems || []).length
+        if (count > 1) {
+            return "all " + String(count) + " workspaces"
+        }
+        return "this workspace"
+    }
+
+    function notificationScopeText() {
+        if (!chaftController.notificationsEnabled) {
+            return "Notifications are off. Chaft still catches up when opened."
+        }
+        return "Alerts cover unmuted rooms in "
+            + root.notificationWorkspaceScopeLabel()
+            + " while Chaft is open."
+    }
+
+    function notificationQuietRoomsText() {
+        return "Muted and archived rooms stay quiet. Add Chaft to startup for live alerts after sign-in."
+    }
+
+    function unreadNotificationMessage(count) {
+        var value = root.positiveUnreadCount(count)
+        if (value === 1) {
+            return "1 unread message"
+        }
+        return String(value) + " unread messages"
+    }
+
+    function unreadNotificationPreviewMessage(count) {
+        if (!chaftController.notificationPreviewEnabled) {
+            return root.unreadNotificationMessage(count)
+                + (root.positiveUnreadCount(count) === 1
+                    ? ". Open Chaft to read it."
+                    : ". Open Chaft to read them.")
+        }
+        var channels = root.channels || []
+        for (var i = 0; i < channels.length; i += 1) {
+            var channel = channels[i] || {}
+            if (root.channelMuted(channel)
+                    || root.channelArchived(channel)
+                    || root.positiveUnreadCount(channel.unreadCount) <= 0) {
+                continue
+            }
+            var label = root.channelDisplayName(channel)
+            var activity = root.channelActivityLabel(channel)
+            if (activity.length > 0) {
+                return label + " - " + activity
+            }
+            if (label.length > 0) {
+                return root.unreadNotificationMessage(count) + " in " + label
+            }
+        }
+        var selectedWorkspaceId = String(chaftController.selectedWorkspaceId
+            || root.workspaceSnapshot.workspaceId
+            || "")
+        var summaries = chaftController.workspaceSummaries || []
+        for (var j = 0; j < summaries.length; j += 1) {
+            var summary = summaries[j] || {}
+            var summaryId = String(summary.workspaceId || "")
+            if (summaryId.length > 0 && summaryId === selectedWorkspaceId) {
+                continue
+            }
+            var summaryUnread = root.workspaceSummaryUnreadCount(summary)
+            if (summaryUnread <= 0) {
+                continue
+            }
+            var workspaceName = root.workspaceDisplayName(summary)
+            if (workspaceName.length > 0) {
+                return root.unreadNotificationMessage(summaryUnread)
+                    + " in " + workspaceName
+            }
+        }
+        return root.unreadNotificationMessage(count)
+    }
+
+    function updateUnreadNotificationBaseline() {
+        root.lastNotificationUnreadCount = root.totalUnreadCount
+    }
+
+    function handleUnreadNotificationCountChanged() {
+        var count = root.totalUnreadCount
+        if (!root.unreadNotificationsReady) {
+            root.lastNotificationUnreadCount = count
+            return
+        }
+        if (count > root.lastNotificationUnreadCount
+                && !root.active
+                && root.runtimeWorkReady
+                && chaftController.notificationsEnabled) {
+            chaftController.showDesktopNotification(
+                "Chaft",
+                root.unreadNotificationPreviewMessage(count),
+                chaftController.notificationSoundEnabled)
+        }
+        root.lastNotificationUnreadCount = count
+    }
+
+    function restoredWindowDimension(key, fallback, minimum, maximum) {
+        var geometry = chaftController.windowGeometry || {}
+        var value = Number(geometry[key] || fallback)
+        if (!isFinite(value)) {
+            return fallback
+        }
+        return Math.max(minimum, Math.min(maximum, Math.round(value)))
+    }
+
+    function restoredWindowWidth() {
+        return root.restoredWindowDimension("width", 1440, root.minimumWidth, 7680)
+    }
+
+    function restoredWindowHeight() {
+        return root.restoredWindowDimension("height", 820, root.minimumHeight, 4320)
+    }
+
+    function persistWindowGeometry() {
+        if (root.width < root.minimumWidth || root.height < root.minimumHeight) {
+            return
+        }
+        chaftController.windowGeometry = ({
+            width: Math.round(root.width),
+            height: Math.round(root.height)
+        })
+    }
+
+    function scheduleWindowGeometryPersist() {
+        root.windowGeometryPersistTimer.restart()
+    }
+
+    function loadPersistedComposerDrafts() {
+        if (!root.runtimeAccessReady) {
+            root.clearPersistedDrafts()
+            return
+        }
+        root.composerDrafts = chaftController.composerDrafts || ({})
+    }
+
+    function persistComposerDrafts() {
+        if (!root.runtimeAccessReady) {
+            chaftController.composerDrafts = ({})
+            return
+        }
+        chaftController.composerDrafts = root.composerDrafts || ({})
+    }
+
+    function scheduleComposerDraftPersist() {
+        if (!root.runtimeAccessReady) {
+            root.clearPersistedDrafts()
+            return
+        }
+        root.composerDraftPersistTimer.restart()
+    }
+
+    function clearPersistedDrafts() {
+        root.composerDraftPersistTimer.stop()
+        root.composerDrafts = ({})
+        chaftController.composerDrafts = ({})
+    }
+
+    function startDemoTour() {
+        if (chaftController.hasRuntimeWorkspace || chaftController.rawEventStoreMode) {
+            return
+        }
+        root.demoTourActive = true
+    }
+
+    function exitDemoTour() {
+        root.demoTourActive = false
+    }
+
+    function applyThemeChoice(themeId) {
+        var id = String(themeId || "")
+        if (id.length === 0) {
+            return
+        }
+        if (root.systemThemeMode) {
+            if (Themes.themeById(id).dark) {
+                chaftController.darkThemeId = id
+            } else {
+                chaftController.lightThemeId = id
+            }
+        } else {
+            chaftController.themeId = id
+        }
+    }
+
+    function applyPendingSmokeArchivedChannelSelection() {
+        if (!root.pendingSmokeArchivedChannelSelection) {
+            return
+        }
+        var rows = root.channels || []
+        for (var i = 0; i < rows.length; i += 1) {
+            if (String(rows[i].name || "") === "design"
+                    && rows[i].archived === true) {
+                root.pendingSmokeArchivedChannelSelection = false
+                root.selectChannelId(rows[i].channelId, true)
+                Qt.callLater(function() {
+                    if (root.selectedChannelArchived) {
+                        root.channelDetailsPopup.open()
+                    }
+                })
+                return
+            }
+        }
+    }
+
+    function applyPendingSmokePrivateChannelDetailsSelection() {
+        if (!root.pendingSmokePrivateChannelDetailsSelection
+                && !root.pendingSmokePrivateChannelRepairFailedSelection) {
+            return
+        }
+        var repairFailed = root.pendingSmokePrivateChannelRepairFailedSelection
+        var savedAddress = root.pendingSmokePrivateChannelRepairFailedSavedAddress
+        var rows = root.channels || []
+        for (var i = 0; i < rows.length; i += 1) {
+            if (String(rows[i].name || "") === "vault"
+                    && rows[i].isPrivate === true) {
+                root.pendingSmokePrivateChannelDetailsSelection = false
+                root.pendingSmokePrivateChannelRepairFailedSelection = false
+                root.pendingSmokePrivateChannelRepairFailedSavedAddress = false
+                if (repairFailed) {
+                    root.lastPrivateRoomHistoryRepairFailedChannelId = rows[i].channelId
+                }
+                root.selectChannelId(rows[i].channelId, true)
+                Qt.callLater(function() {
+                    if (root.selectedChannelPrivate) {
+                        root.channelDetailsPopup.open()
+                    }
+                })
+                return
+            }
+        }
+    }
+
+    function applyPendingSmokeSetupRoomAccessSelection() {
+        if (!root.pendingSmokeSetupRoomAccessSelection) {
+            return
+        }
+        var rows = root.channels || []
+        for (var i = 0; i < rows.length; i += 1) {
+            if (String(rows[i].name || "") === "vault"
+                    && rows[i].isPrivate === true) {
+                root.pendingSmokeSetupRoomAccessSelection = false
+                root.selectChannelId(rows[i].channelId, true)
+                Qt.callLater(function() {
+                    if (root.selectedChannelPrivate) {
+                        root.channelDetailsPopup.open()
+                    }
+                })
+                return
+            }
+        }
+    }
+
+    function applyPendingSmokePrivateChannelInspectorSelection() {
+        if (!root.pendingSmokePrivateChannelInspectorSelection) {
+            return
+        }
+        var rows = root.channels || []
+        for (var i = 0; i < rows.length; i += 1) {
+            if (String(rows[i].name || "") === "vault"
+                    && rows[i].isPrivate === true) {
+                root.pendingSmokePrivateChannelInspectorSelection = false
+                root.syncDrawerOpen = false
+                chaftController.inspectorPinned = true
+                root.inspectorSmokeScrollOffsetY = 0
+                root.selectChannelId(rows[i].channelId, true)
+                return
+            }
+        }
+    }
+
+    function syncDrawerSummaryText() {
+        if (chaftController.syncInFlight) {
+            return "Checking for newer messages..."
+        }
+        if (root.preferredSyncPeerEndpoint().length === 0) {
+            return "Messages stay on this device until you add a teammate address."
+        }
+        if (root.autoSyncEnabled) {
+            return "Chaft checks the saved teammate address automatically."
+        }
+        return "A teammate address is saved. Update whenever you are ready."
+    }
+
+    readonly property bool macosShortcuts: Qt.platform.os === "osx"
+    readonly property string primaryKeyLabel: macosShortcuts ? "⌘" : "Ctrl+"
+    readonly property string altKeyLabel: macosShortcuts ? "⌥" : "Alt+"
+    readonly property string shiftKeyLabel: macosShortcuts ? "⇧" : "Shift+"
+
+    // Single source for the command palette entries. Each entry:
+    // { id, label, shortcut, enabled(), run() }. The palette evaluates
+    // enabled() while building rows, so state stays live while it is open.
+    readonly property var paletteActions: [
+        {
+            id: "toggle-setup",
+            label: "Open settings",
+            shortcut: "",
+            enabled: function () {
+                return chaftController.deviceId.length > 0
+                    || chaftController.hasRuntimeWorkspace
+            },
+            run: function () { root.openSettings(root.settingsCategory) }
+        },
+        {
+            id: "toggle-sync-drawer",
+            label: "Toggle updates and backup",
+            shortcut: "",
+            enabled: function () { return chaftController.hasRuntimeWorkspace },
+            run: function () { root.syncDrawerOpen = !root.syncDrawerOpen }
+        },
+        {
+            id: "join-workspace",
+            label: "Join workspace",
+            shortcut: "",
+            enabled: function () { return root.runtimeAccessReady },
+            run: function () { root.openWorkspaceEntry("join") }
+        },
+        {
+            id: "create-workspace",
+            label: "Create workspace",
+            shortcut: "",
+            enabled: function () { return root.runtimeAccessReady },
+            run: function () { root.openWorkspaceEntry("create") }
+        },
+        {
+            id: "new-channel",
+            label: "New room",
+            shortcut: "",
+            enabled: function () { return root.runtimeWorkReady },
+            run: function () { root.newChannelPopup.open() }
+        },
+        {
+            id: "focus-composer",
+            label: "Focus composer",
+            shortcut: statusLogicRoot.primaryKeyLabel + "M",
+            enabled: function () { return root.runtimeWorkReady },
+            run: function () { root.focusComposer() }
+        },
+        {
+            id: "focus-search",
+            label: "Focus search",
+            shortcut: statusLogicRoot.primaryKeyLabel + "F",
+            enabled: function () { return root.hasWorkspaceContent },
+            run: function () { root.focusSearch() }
+        },
+        {
+            id: "jump-latest",
+            label: "Jump to latest messages",
+            shortcut: statusLogicRoot.altKeyLabel + "End",
+            enabled: function () { return true },
+            run: function () { root.timelineView.scrollToLatest() }
+        },
+        {
+            id: "toggle-live-sync",
+            label: "Toggle automatic updates",
+            shortcut: "",
+            enabled: function () {
+                return root.runtimeWorkReady
+                    && root.preferredSyncPeerEndpoint().length > 0
+            },
+            run: function () { root.autoSyncEnabled = !root.autoSyncEnabled }
+        },
+        {
+            id: "sync-now",
+            label: "Update with teammate",
+            shortcut: "",
+            enabled: function () {
+                return root.runtimeWorkReady
+                    && !root.workspaceOperationInFlight
+                    && root.preferredSyncPeerEndpoint().length > 0
+            },
+            run: function () { root.syncWorkspaceFromPreferredPeer() }
+        },
+        {
+            id: "backup-now",
+            label: "Back up to saved address",
+            shortcut: "",
+            enabled: function () {
+                return root.runtimeWorkReady
+                    && !root.workspaceOperationInFlight
+                    && root.preferredManualBackupPeerEndpoint().length > 0
+            },
+            run: function () { root.backupWorkspaceToPreferredPeer() }
+        },
+        {
+            id: "pull-peer",
+            label: "Fetch from teammate",
+            shortcut: "",
+            enabled: function () {
+                return root.runtimeWorkReady
+                    && !root.workspaceOperationInFlight
+                    && root.preferredSyncPeerEndpoint().length > 0
+            },
+            run: function () { root.pullWorkspaceFromPreferredPeer() }
+        },
+        {
+            id: "push-peer",
+            label: "Share with teammate",
+            shortcut: "",
+            enabled: function () {
+                return root.runtimeWorkReady
+                    && !root.workspaceOperationInFlight
+                    && root.preferredSyncPeerEndpoint().length > 0
+            },
+            run: function () { root.publishWorkspaceToPreferredPeer() }
+        },
+        {
+            id: "lock-runtime",
+            label: "Lock workspace",
+            shortcut: "",
+            enabled: function () {
+                return chaftController.hasRuntimeWorkspace
+                    && chaftController.runtimeUnlocked
+                    && chaftController.runtimeUnlockClearable
+                    && !chaftController.keyTransferInFlight
+                    && !root.workspaceOperationInFlight
+                    && !root.composerContextBusy
+            },
+            run: function () { root.lockWorkspace() }
+        },
+        {
+            id: "reindex-search",
+            label: "Refresh search",
+            shortcut: "",
+            enabled: function () {
+                return root.runtimeWorkReady && !chaftController.keyTransferInFlight
+            },
+            run: function () { chaftController.reindexWorkspaceSearch() }
+        },
+        {
+            id: "shortcut-overlay",
+            label: "Keyboard shortcuts",
+            shortcut: statusLogicRoot.primaryKeyLabel + "/",
+            enabled: function () { return true },
+            run: function () { root.shortcutOverlay.open() }
+        }
+    ]
+
+    // Single registry behind the Ctrl/Cmd+/ overlay. Keep in sync with the
+    // Shortcut elements below and the paletteActions shortcut labels.
+    readonly property var shortcutRows: [
+        { label: "Open command palette", keys: statusLogicRoot.primaryKeyLabel + "K" },
+        { label: "Focus search", keys: statusLogicRoot.primaryKeyLabel + "F" },
+        { label: "Focus composer", keys: statusLogicRoot.primaryKeyLabel + "M" },
+        { label: "Attach file to draft", keys: statusLogicRoot.primaryKeyLabel + "O" },
+        {
+            label: "Copy selected message text",
+            keys: statusLogicRoot.primaryKeyLabel + statusLogicRoot.shiftKeyLabel + "C"
+        },
+        {
+            label: "Previous or next conversation",
+            keys: statusLogicRoot.altKeyLabel + "↑ " + statusLogicRoot.altKeyLabel + "↓"
+        },
+        {
+            label: "Previous or next workspace",
+            keys: statusLogicRoot.altKeyLabel + "← " + statusLogicRoot.altKeyLabel + "→"
+        },
+        { label: "Jump to oldest messages", keys: statusLogicRoot.altKeyLabel + "Home" },
+        { label: "Jump to latest messages", keys: statusLogicRoot.altKeyLabel + "End" },
+        { label: "Keyboard shortcuts overlay", keys: statusLogicRoot.primaryKeyLabel + "/" },
+        { label: "Close, cancel edit or reply, clear search", keys: "Esc" }
+    ]
+}

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Mapping, Sequence
 
 import linux_signing_policy as linux_signing
+import macos_signing_policy as macos_signing
 import release_targets
 import unsigned_canary_policy as policy
 
@@ -61,7 +62,12 @@ def generate_receipt(
     smoke_command: str,
     verified_at: str | None = None,
     linux_signing_receipt: Path | None = None,
+    macos_signing_receipt: Path | None = None,
 ) -> dict[str, object]:
+    if linux_signing_receipt is not None and macos_signing_receipt is not None:
+        policy.fail(
+            "cannot combine --linux-signing-receipt and --macos-signing-receipt"
+        )
     try:
         target_contract = release_targets.resolve_target(
             target_name=target,
@@ -170,6 +176,9 @@ def generate_receipt(
     if linux_signing_receipt is not None:
         native = json.loads(Path(linux_signing_receipt).read_text(encoding="utf-8"))
         receipt = linux_signing.bind_smoke(native, receipt)
+    elif macos_signing_receipt is not None:
+        native = json.loads(Path(macos_signing_receipt).read_text(encoding="utf-8"))
+        receipt = macos_signing.bind_smoke(native, receipt)
     atomic_write_json(output, receipt)
     return receipt
 
@@ -182,6 +191,7 @@ def argument_parser() -> argparse.ArgumentParser:
         )
     )
     parser.add_argument("--linux-signing-receipt", type=Path)
+    parser.add_argument("--macos-signing-receipt", type=Path)
     parser.add_argument("--target", required=True, choices=policy.TARGETS)
     parser.add_argument("--package", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
@@ -224,6 +234,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             smoke_command=args.smoke_command,
             verified_at=args.verified_at,
             linux_signing_receipt=args.linux_signing_receipt,
+            macos_signing_receipt=args.macos_signing_receipt,
         )
     except policy.UnsignedCanaryPolicyError as error:
         parser.exit(2, f"unsigned-canary receipt generation failed: {error}\n")

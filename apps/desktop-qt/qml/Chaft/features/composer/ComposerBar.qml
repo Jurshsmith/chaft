@@ -80,21 +80,43 @@ Rectangle {
         return true
     }
 
-    height: ((root.editMode || root.replyMode) ? 70 : 50) + root.inputHeight
+    height: ((root.editMode || root.replyMode) ? 74 : 56) + root.inputHeight
         + (root.blocked ? 34 : 0)
     color: Tokens.surfaceBase
 
     Rectangle {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        height: 1
+        color: Tokens.hairlineBorder
+        opacity: 0.5
+    }
+
+    Rectangle {
         anchors.fill: parent
-        anchors.margins: 14
-        radius: Tokens.radiusMd
+        anchors.topMargin: 12
+        anchors.bottomMargin: 14
+        anchors.leftMargin: 18
+        anchors.rightMargin: 18
+        radius: Tokens.radiusLg
         color: Tokens.surfaceRaised
-        border.color: Tokens.borderSubtle
+        border.width: messageField.activeFocus ? 2 : 1
+        border.color: root.blocked
+            ? Tokens.warning
+            : (messageField.activeFocus ? Tokens.accent : Tokens.cardBorder)
+
+        Behavior on border.color {
+            enabled: Tokens.motionEnabled
+            ColorAnimation { duration: Tokens.motionQuickMs; easing.type: Easing.OutCubic }
+        }
 
         ColumnLayout {
             anchors.fill: parent
-            anchors.leftMargin: 12
-            anchors.rightMargin: 12
+            anchors.leftMargin: 14
+            anchors.rightMargin: 10
+            anchors.topMargin: 4
+            anchors.bottomMargin: 4
             spacing: 4
 
             RowLayout {
@@ -229,11 +251,13 @@ Rectangle {
 
                 Button {
                     id: attachButton
+                    flat: true
                     visible: !root.editMode
                     text: "Attach"
-                    implicitWidth: 72
+                    implicitWidth: 68
                     enabled: root.enabled && !root.blocked && !root.operationPending
                     Layout.alignment: Qt.AlignBottom
+                    Layout.bottomMargin: 3
                     Accessible.name: "Attach file"
                     Accessible.description: "Choose a file to attach to this draft"
                     onClicked: root.attachDraft()
@@ -243,13 +267,15 @@ Rectangle {
 
                 Button {
                     id: submitButton
+                    highlighted: true
                     text: root.operationPending
                         ? (root.editMode ? "Saving..." : "Sending...")
                         : (root.editMode ? "Save" : "Send")
-                    implicitWidth: root.operationPending ? 92 : 78
+                    implicitWidth: root.operationPending ? 92 : 76
                     enabled: root.enabled && !root.blocked && !root.operationPending
                         && messageField.text.trim().length > 0
                     Layout.alignment: Qt.AlignBottom
+                    Layout.bottomMargin: 3
                     Accessible.name: root.editMode ? "Save edited message" : "Send message"
                     Accessible.description: root.editMode
                         ? "Save changes to this message"

@@ -14,14 +14,14 @@ T.Dialog {
                              + (implicitHeaderHeight > 0 ? implicitHeaderHeight + spacing : 0)
                              + (implicitFooterHeight > 0 ? implicitFooterHeight + spacing : 0))
 
-    padding: 16
-    spacing: 10
+    padding: 20
+    spacing: 12
 
     background: Rectangle {
-        radius: Tokens.radiusMd
+        radius: Tokens.radiusLg
         color: Tokens.surfaceRaised
         border.width: 1
-        border.color: Tokens.borderSubtle
+        border.color: Tokens.cardBorder
     }
 
     header: Text {
@@ -31,7 +31,7 @@ T.Dialog {
         font.pixelSize: Tokens.fontSizeLg
         font.weight: Font.Bold
         color: Tokens.textStrong
-        padding: 16
+        padding: 20
         bottomPadding: 0
     }
 

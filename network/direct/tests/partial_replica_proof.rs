@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::panic)]
+
 use chaft_core::WorkspaceState;
 use chaft_crypto::{ContentKey, seal_message_markdown};
 use chaft_identity::DeviceIdentity;

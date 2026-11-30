@@ -57,10 +57,10 @@ if policy == "release":
             f"Qt {version} is unsupported by the release policy; "
             "official builds require exactly Qt 6.8.4"
         )
-elif not ((6, 11, 1) <= parsed < (6, 12, 0)):
+elif not ((6, 11, 1) <= parsed < (6, 13, 0)):
     raise SystemExit(
         f"Qt {version} is unsupported by the developer policy; "
-        "macOS Homebrew builds require Qt >=6.11.1 and <6.12.0"
+        "macOS Homebrew builds require Qt >=6.11.1 and <6.13.0"
     )
 PY
 

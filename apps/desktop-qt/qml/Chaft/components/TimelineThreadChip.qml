@@ -9,12 +9,18 @@ Rectangle {
     readonly property string tooltip: latestReplyLabel.length > 0 ? "Latest: " + latestReplyLabel : "Thread replies"
     signal openRequested
 
-    width: Math.max(70, threadReplyText.implicitWidth + 18)
-    height: 24
-    radius: Tokens.radiusSm
-    color: Tokens.secureSurface
-    border.color: Tokens.borderSubtle
+    width: Math.max(76, threadReplyText.implicitWidth + 22)
+    height: 26
+    radius: Tokens.radiusPill
+    color: threadReplyMouse.containsMouse ? Tokens.accentSoft : Tokens.secureSurface
+    border.width: 1
+    border.color: threadReplyMouse.containsMouse ? Tokens.accentBorder : Tokens.cardBorder
     activeFocusOnTab: visible
+
+    Behavior on color {
+        enabled: Tokens.motionEnabled
+        ColorAnimation { duration: Tokens.motionQuickMs; easing.type: Easing.OutCubic }
+    }
 
     Accessible.role: Accessible.Button
     Accessible.name: label

@@ -62,11 +62,20 @@ Item {
                     || toastDelegate.modelData.severity === "error"
 
                 width: toastColumn.width
-                implicitHeight: toastRow.implicitHeight + Tokens.space2 * 2
-                radius: Tokens.radiusMd
+                implicitHeight: toastRow.implicitHeight + Tokens.space3 * 2
+                radius: Tokens.radiusLg
                 color: warningLike ? Tokens.warningSurface : Tokens.surfaceRaised
                 border.width: 1
-                border.color: warningLike ? Tokens.warning : Tokens.borderSubtle
+                border.color: warningLike ? Tokens.warning : Tokens.cardBorder
+                clip: true
+
+                Rectangle {
+                    anchors.left: parent.left
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    width: 3
+                    color: toastDelegate.warningLike ? Tokens.warning : Tokens.accent
+                }
 
                 NumberAnimation on opacity {
                     running: Tokens.motionEnabled
@@ -121,6 +130,7 @@ Item {
 
                     Button {
                         id: toastClose
+                        flat: true
                         text: "✕"
                         width: 28
                         anchors.verticalCenter: parent.verticalCenter

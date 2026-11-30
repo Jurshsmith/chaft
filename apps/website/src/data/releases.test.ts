@@ -3,10 +3,16 @@ import { describe, expect, it } from "vitest";
 import legacyCanaryManifest from "./release-history/0.1.0-canary.1.json";
 import rawManifest from "./release-manifest.json";
 import {
+  allReleases,
   buildReleaseCollection,
+  buildUpdateFeed,
+  compareSemVer,
   currentRelease,
+  describeReleaseTargetCoverage,
   formatBytes,
+  formatReleasePlatforms,
   operatingSystems,
+  resolveLatestDownloadsByTarget,
   type ReleaseAsset,
   validateReleaseManifest,
 } from "./releases";
@@ -20,11 +26,46 @@ interface PublishedReleaseOptions {
   channel?: "canary" | "stable";
 }
 
+const CANONICAL_SOURCE_URL = "https://github.com/Jurshsmith/chaft";
+
+function canonicalBaseAssets() {
+  return [
+    {
+      id: "windows-x86_64-zip",
+      os: "windows" as const,
+      platformLabel: "Windows",
+      arch: "x86_64",
+      format: "zip",
+    },
+    {
+      id: "macos-x86_64-dmg",
+      os: "macos" as const,
+      platformLabel: "macOS Intel",
+      arch: "x86_64",
+      format: "dmg",
+    },
+    {
+      id: "macos-arm64-dmg",
+      os: "macos" as const,
+      platformLabel: "macOS Apple Silicon",
+      arch: "arm64",
+      format: "dmg",
+    },
+    {
+      id: "linux-x86_64-appimage",
+      os: "linux" as const,
+      platformLabel: "Linux",
+      arch: "x86_64",
+      format: "appimage",
+    },
+  ];
+}
+
 function comingSoonCanaryRelease(version = rawManifest.version): any {
-  const sourceUrl = rawManifest.sourceUrl.replace(/\/$/, "");
+  const sourceUrl = CANONICAL_SOURCE_URL;
   const releaseUrl = `${sourceUrl}/releases`;
   const release = {
-    ...structuredClone(rawManifest),
+    schemaVersion: 2,
     channel: "canary",
     status: "coming-soon",
     version,
@@ -34,7 +75,7 @@ function comingSoonCanaryRelease(version = rawManifest.version): any {
     releaseUrl,
     sourceUrl,
     releaseEvidence: null,
-    assets: rawManifest.assets.map((asset) => ({
+    assets: canonicalBaseAssets().map((asset) => ({
       ...asset,
       filename: null,
       url: releaseUrl,
@@ -63,21 +104,24 @@ function publishedRelease({
   channel = "stable",
 }: PublishedReleaseOptions = {}): any {
   const release = {
-    ...structuredClone(rawManifest),
+    schemaVersion: 2,
     channel,
     status: "published",
     version,
     tag,
     publishedAt,
     commit: "a".repeat(40),
-    releaseUrl: `https://github.com/Jurshsmith/chaft/releases/tag/${tag ?? "missing"}`,
+    releaseUrl: `${CANONICAL_SOURCE_URL}/releases/tag/${tag ?? "missing"}`,
+    sourceUrl: CANONICAL_SOURCE_URL,
     releaseEvidence: null,
-    assets: rawManifest.assets.map((asset) => {
+    assets: canonicalBaseAssets().map((asset) => {
+      const target = `${asset.os}-${asset.arch}`;
       const filename = {
-        windows: `Chaft-${artifactVersion}-Windows.zip`,
-        macos: `Chaft-${artifactVersion}-macOS.dmg`,
-        linux: `Chaft-${artifactVersion}-Linux.AppImage`,
-      }[asset.os]!;
+        "windows-x86_64": `Chaft-${artifactVersion}-Windows-x86_64.zip`,
+        "macos-x86_64": `Chaft-${artifactVersion}-macOS-x86_64.dmg`,
+        "macos-arm64": `Chaft-${artifactVersion}-macOS-arm64.dmg`,
+        "linux-x86_64": `Chaft-${artifactVersion}-Linux-x86_64.AppImage`,
+      }[target]!;
       const signingStatus = {
         windows: "signed",
         macos: "notarized",
@@ -85,7 +129,7 @@ function publishedRelease({
       }[asset.os]!;
       const evidenceFile = (evidenceFilename: string) => ({
         filename: evidenceFilename,
-        url: `https://github.com/Jurshsmith/chaft/releases/download/${artifactTag}/${evidenceFilename}`,
+        url: `${CANONICAL_SOURCE_URL}/releases/download/${artifactTag}/${evidenceFilename}`,
         sizeBytes: 512,
         sha256: "c".repeat(64),
       });
@@ -93,19 +137,19 @@ function publishedRelease({
         ...asset,
         available: true,
         filename,
-        url: `https://github.com/Jurshsmith/chaft/releases/download/${artifactTag}/${filename}`,
+        url: `${CANONICAL_SOURCE_URL}/releases/download/${artifactTag}/${filename}`,
         sizeBytes: 1024,
         sha256: "b".repeat(64),
         signingStatus,
         evidence: {
-          checksums: evidenceFile(`chaft-desktop-${asset.os}-SHA256SUMS`),
-          sbom: evidenceFile(`chaft-desktop-${asset.os}-sbom.cdx.json`),
-          provenance: evidenceFile(`chaft-desktop-${asset.os}-provenance.json`),
+          checksums: evidenceFile(`chaft-desktop-${target}-SHA256SUMS`),
+          sbom: evidenceFile(`chaft-desktop-${target}-sbom.cdx.json`),
+          provenance: evidenceFile(`chaft-desktop-${target}-provenance.json`),
           signature: null,
           verification:
             asset.os === "linux"
               ? null
-              : evidenceFile(`chaft-desktop-${asset.os}-verification.json`),
+              : evidenceFile(`chaft-desktop-${target}-verification.json`),
         },
       };
     }),
@@ -123,7 +167,7 @@ function publishedCanaryRelease(version = "0.1.0-canary.1"): any {
   });
   const evidenceFile = (filename: string) => ({
     filename,
-    url: `https://github.com/Jurshsmith/chaft/releases/download/${tag}/${filename}`,
+    url: `${CANONICAL_SOURCE_URL}/releases/download/${tag}/${filename}`,
     sizeBytes: 512,
     sha256: "d".repeat(64),
   });
@@ -160,15 +204,17 @@ function currentTargetRelease(input: any): any {
   const appleSiliconIndex = release.assets.findIndex(
     (asset: any) => asset.os === "macos" && asset.arch === "arm64",
   );
-  release.assets[intelIndex].platformLabel = "macOS Intel";
-  if (appleSiliconIndex === -1) {
-    const appleSilicon = {
-      ...structuredClone(release.assets[intelIndex]),
-      id: "macos-arm64-dmg",
-      arch: "arm64",
-      platformLabel: "macOS Apple Silicon",
-    };
-    release.assets.splice(intelIndex + 1, 0, appleSilicon);
+  if (intelIndex !== -1) {
+    release.assets[intelIndex].platformLabel = "macOS Intel";
+    if (appleSiliconIndex === -1) {
+      const appleSilicon = {
+        ...structuredClone(release.assets[intelIndex]),
+        id: "macos-arm64-dmg",
+        arch: "arm64",
+        platformLabel: "macOS Apple Silicon",
+      };
+      release.assets.splice(intelIndex + 1, 0, appleSilicon);
+    }
   }
 
   const packageNames: Record<string, string> = {
@@ -217,9 +263,11 @@ describe("release manifest", () => {
     expect(release.channel).toBe("canary");
     if (release.status === "published") {
       expect(release.tag).toBe(`v${release.version}`);
+      expect(release.assets.every((asset) => asset.available)).toBe(true);
+      const latest = resolveLatestDownloadsByTarget(allReleases);
       expect(
         operatingSystems.every((os) =>
-          release.assets.some((asset) => asset.os === os && asset.available),
+          latest.some((entry) => entry.asset.os === os && entry.asset.available),
         ),
       ).toBe(true);
     } else {
@@ -234,8 +282,9 @@ describe("release manifest", () => {
     ).toEqual([currentRelease.version]);
   });
 
-  it("contains a statically rendered option for every supported platform", () => {
-    expect(new Set(currentRelease.assets.map((asset) => asset.os))).toEqual(
+  it("contains a statically rendered option for every supported platform across release history", () => {
+    const latest = resolveLatestDownloadsByTarget(allReleases);
+    expect(new Set(latest.map((entry) => entry.asset.os))).toEqual(
       new Set(operatingSystems),
     );
   });
@@ -355,7 +404,7 @@ describe("release manifest", () => {
   });
 
   it("rejects a package format that is unsupported for its operating system", () => {
-    const invalid = structuredClone(rawManifest);
+    const invalid = publishedCanaryRelease();
     invalid.assets[0]!.format = "dmg";
     expect(() => validateReleaseManifest(invalid)).toThrow(/format must be one of/);
   });
@@ -471,6 +520,134 @@ describe("release manifest", () => {
 
     linux.evidence.signature = null;
     expect(() => validateReleaseManifest(mixed)).toThrow(/signature is required for signed Linux/);
+  });
+
+  it("accepts macos-all and macos-arm64 notarized canary manifests", () => {
+    const macosAll = publishedCanaryRelease("0.1.0-canary.4");
+    macosAll.assets = macosAll.assets
+      .filter((asset: ReleaseAsset) => asset.os === "macos")
+      .map((asset: ReleaseAsset) => ({ ...asset, signingStatus: "notarized" }));
+    const parsedAll = validateReleaseManifest(macosAll);
+    expect(parsedAll.assets.map((asset) => `${asset.os}-${asset.arch}`)).toEqual([
+      "macos-x86_64",
+      "macos-arm64",
+    ]);
+    expect(parsedAll.assets.every((asset) => asset.signingStatus === "notarized")).toBe(true);
+    expect(formatReleasePlatforms(parsedAll)).toBe("macOS");
+
+    const macosArm64 = publishedCanaryRelease("0.1.0-canary.5");
+    macosArm64.assets = macosArm64.assets
+      .filter(
+        (asset: ReleaseAsset) => asset.os === "macos" && asset.arch === "arm64",
+      )
+      .map((asset: ReleaseAsset) => ({ ...asset, signingStatus: "notarized" }));
+    const parsedArm64 = validateReleaseManifest(macosArm64);
+    expect(parsedArm64.assets.map((asset) => `${asset.os}-${asset.arch}`)).toEqual([
+      "macos-arm64",
+    ]);
+    expect(formatReleasePlatforms(parsedArm64)).toBe("macOS");
+  });
+
+  it("merges macOS-only current canary with historical Windows and Linux downloads and feeds", () => {
+    const previousFull = publishedCanaryRelease("0.1.0-canary.3");
+    previousFull.publishedAt = "2026-07-30T04:56:00Z";
+    const currentMacosOnly = publishedCanaryRelease("0.1.0-canary.4");
+    currentMacosOnly.publishedAt = "2026-08-05T12:00:00Z";
+    currentMacosOnly.assets = currentMacosOnly.assets
+      .filter((asset: ReleaseAsset) => asset.os === "macos")
+      .map((asset: ReleaseAsset) => ({ ...asset, signingStatus: "notarized" }));
+
+    const releases = buildReleaseCollection(currentMacosOnly, {
+      "./release-history/0.1.0-canary.3.json": previousFull,
+    });
+    const latest = resolveLatestDownloadsByTarget(releases);
+    const byTarget = Object.fromEntries(latest.map((item) => [item.target, item]));
+
+    expect(byTarget["macos-arm64"]?.releaseVersion).toBe("0.1.0-canary.4");
+    expect(byTarget["macos-arm64"]?.isFromCurrentRelease).toBe(true);
+    expect(byTarget["macos-arm64"]?.asset.signingStatus).toBe("notarized");
+    expect(byTarget["macos-x86_64"]?.releaseVersion).toBe("0.1.0-canary.4");
+    expect(byTarget["windows-x86_64"]?.releaseVersion).toBe("0.1.0-canary.3");
+    expect(byTarget["windows-x86_64"]?.isFromCurrentRelease).toBe(false);
+    expect(byTarget["linux-x86_64"]?.releaseVersion).toBe("0.1.0-canary.3");
+    expect(byTarget["linux-x86_64"]?.isFromCurrentRelease).toBe(false);
+
+    const feed = buildUpdateFeed("canary", releases);
+    expect(feed.schemaVersion).toBe(1);
+    expect(feed.channel).toBe("canary");
+    expect(feed.generatedAt).toBe("2026-08-05T12:00:00Z");
+    expect(feed.targets["macos-arm64"]?.version).toBe("0.1.0-canary.4");
+    expect(feed.targets["macos-arm64"]?.signingStatus).toBe("notarized");
+    expect(feed.targets["macos-arm64"]?.releasePageUrl).toBe(
+      "https://chaft.ai/releases/0.1.0-canary.4/",
+    );
+    expect(feed.targets["macos-arm64"]?.storageFormatVersion).toBe(2);
+    expect(feed.targets["windows-x86_64"]?.version).toBe("0.1.0-canary.3");
+    expect(feed.targets["linux-x86_64"]?.version).toBe("0.1.0-canary.3");
+
+    const stableFeed = buildUpdateFeed("stable", releases);
+    expect(stableFeed.targets).toEqual({});
+    expect(stableFeed.generatedAt).toBeNull();
+  });
+
+  it("orders update feed candidates by SemVer precedence descending with publishedAt tie-break", () => {
+    expect(compareSemVer("0.1.0", "0.1.0-canary.9")).toBeGreaterThan(0);
+    expect(compareSemVer("0.1.0-canary.10", "0.1.0-canary.2")).toBeGreaterThan(0);
+    expect(compareSemVer("0.1.0-canary.2", "0.1.0-canary.2")).toBe(0);
+    expect(compareSemVer("0.2.0-canary.1", "0.1.9")).toBeGreaterThan(0);
+
+    const olderCanaryWithLaterTimestamp = validateReleaseManifest({
+      ...publishedCanaryRelease("0.1.0-canary.2"),
+      publishedAt: "2026-09-01T12:00:00Z",
+    });
+    const newerCanaryWithEarlierTimestamp = validateReleaseManifest({
+      ...publishedCanaryRelease("0.1.0-canary.10"),
+      publishedAt: "2026-08-10T12:00:00Z",
+    });
+    const feed = buildUpdateFeed("canary", [
+      olderCanaryWithLaterTimestamp,
+      newerCanaryWithEarlierTimestamp,
+    ]);
+    expect(feed.targets["macos-arm64"]?.version).toBe("0.1.0-canary.10");
+    expect(feed.targets["windows-x86_64"]?.version).toBe("0.1.0-canary.10");
+
+    const olderStable = validateReleaseManifest(
+      publishedRelease({ version: "0.1.0", publishedAt: "2026-10-01T00:00:00Z" }),
+    );
+    const newerStable = validateReleaseManifest(
+      publishedRelease({ version: "0.2.0", publishedAt: "2026-09-15T00:00:00Z" }),
+    );
+    const stableFeed = buildUpdateFeed("stable", [olderStable, newerStable]);
+    expect(stableFeed.targets["macos-arm64"]?.version).toBe("0.2.0");
+  });
+
+  it("describes selective macOS target coverage accurately", () => {
+    const full = validateReleaseManifest(publishedCanaryRelease("0.1.0-canary.4"));
+    expect(describeReleaseTargetCoverage(full)).toEqual({
+      isPartial: false,
+      targetSummary: "Windows · macOS · Linux",
+      missingSummary: "",
+    });
+
+    const macosAll = publishedCanaryRelease("0.1.0-canary.5");
+    macosAll.assets = macosAll.assets
+      .filter((asset: ReleaseAsset) => asset.os === "macos")
+      .map((asset: ReleaseAsset) => ({ ...asset, signingStatus: "notarized" }));
+    expect(describeReleaseTargetCoverage(validateReleaseManifest(macosAll))).toEqual({
+      isPartial: true,
+      targetSummary: "macOS",
+      missingSummary: "Windows and Linux",
+    });
+
+    const macosArm64 = publishedCanaryRelease("0.1.0-canary.6");
+    macosArm64.assets = macosArm64.assets
+      .filter((asset: ReleaseAsset) => asset.os === "macos" && asset.arch === "arm64")
+      .map((asset: ReleaseAsset) => ({ ...asset, signingStatus: "notarized" }));
+    expect(describeReleaseTargetCoverage(validateReleaseManifest(macosArm64))).toEqual({
+      isPartial: true,
+      targetSummary: "macOS (Apple Silicon)",
+      missingSummary: "macOS Intel, Windows, and Linux",
+    });
   });
 
   it("keeps unsigned-canary outside the stable channel", () => {

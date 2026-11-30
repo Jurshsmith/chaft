@@ -1,6 +1,10 @@
 ---
 import ReleaseSafetyNotice from "../../components/ReleaseSafetyNotice.astro";
-import { allReleases, currentRelease } from "../../data/releases";
+import {
+  allReleases,
+  currentRelease,
+  formatReleasePlatforms,
+} from "../../data/releases";
 import BaseLayout from "../../layouts/BaseLayout.astro";
 import { sitePath } from "../../lib/site-path";
 
@@ -96,7 +100,7 @@ function packageLabel(assetCount: number): string {
                   </td>
                   <td>
                     <span>{packageLabel(availableAssets.length)}</span>
-                    <small>Windows · macOS · Linux</small>
+                    <small>{formatReleasePlatforms(release)}</small>
                   </td>
                   <td>
                     <div class="release-actions">

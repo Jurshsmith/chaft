@@ -50,7 +50,8 @@ pub(crate) fn runtime_start_direct_peer_result(
         let (shutdown_tx, shutdown_rx) = oneshot::channel();
         let (ready_tx, ready_rx) = mpsc::channel::<Result<String, String>>();
         let thread = thread::spawn(move || {
-            let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+            let Ok(runtime) = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
                 .enable_all()
                 .build()
             else {
@@ -115,6 +116,7 @@ pub(crate) fn runtime_start_direct_peer_result(
             }
         };
 
+        tracing::info!(peer_id = %peer_id, endpoint = %endpoint, "started hosted direct peer");
         register_hosted_peer(
             peer_id,
             endpoint,
@@ -132,7 +134,7 @@ pub(crate) fn runtime_start_iroh_peer_result(
     runtime_start_iroh_peer_with_config_result(
         data_dir,
         identity_file,
-        IrohTransportConfig::from_environment(),
+        IrohTransportConfig::from_environment,
     )
 }
 
@@ -142,18 +144,24 @@ pub(crate) fn runtime_start_iroh_peer_with_policy_result(
     allow_public_relays: bool,
     allow_public_discovery: bool,
 ) -> FfiResult<HostedPeer> {
-    let mut config = IrohTransportConfig::from_environment();
-    config.allow_public_relays = allow_public_relays;
-    config.allow_public_discovery = allow_public_discovery;
-    runtime_start_iroh_peer_with_config_result(data_dir, identity_file, config)
+    runtime_start_iroh_peer_with_config_result(data_dir, identity_file, move || {
+        let mut config = IrohTransportConfig::from_environment();
+        config.allow_public_relays = allow_public_relays;
+        config.allow_public_discovery = allow_public_discovery;
+        config
+    })
 }
 
-fn runtime_start_iroh_peer_with_config_result(
+fn runtime_start_iroh_peer_with_config_result<F>(
     data_dir: *const c_char,
     identity_file: *const c_char,
-    config: IrohTransportConfig,
-) -> FfiResult<HostedPeer> {
+    build_config: F,
+) -> FfiResult<HostedPeer>
+where
+    F: FnOnce() -> IrohTransportConfig,
+{
     result_envelope(|| {
+        let config = build_config();
         let runtime = open_runtime_from_ffi(data_dir, identity_file)?;
         let iroh_secret_key = runtime.iroh_endpoint_secret_key_bytes();
         let paths = runtime.paths().clone();
@@ -161,7 +169,8 @@ fn runtime_start_iroh_peer_with_config_result(
         let (shutdown_tx, shutdown_rx) = oneshot::channel();
         let (ready_tx, ready_rx) = mpsc::channel::<Result<String, String>>();
         let thread = thread::spawn(move || {
-            let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+            let Ok(runtime) = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
                 .enable_all()
                 .build()
             else {
@@ -221,6 +230,7 @@ fn runtime_start_iroh_peer_with_config_result(
             }
         };
 
+        tracing::info!(peer_id = %peer_id, endpoint = %endpoint, "started hosted iroh peer");
         register_hosted_peer(
             peer_id,
             endpoint,
@@ -234,6 +244,9 @@ fn runtime_start_iroh_peer_with_config_result(
 pub(crate) fn runtime_stop_direct_peer_result(peer_id: *const c_char) -> FfiResult<StoppedPeer> {
     result_envelope(|| {
         let peer_id = read_c_string(peer_id, "peer_id")?;
-        stop_hosted_peer(peer_id)
+        let logged_peer_id = peer_id.clone();
+        let stopped = stop_hosted_peer(peer_id)?;
+        tracing::info!(peer_id = %logged_peer_id, "stopped hosted peer");
+        Ok(stopped)
     })
 }

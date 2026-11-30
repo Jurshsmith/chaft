@@ -15,8 +15,12 @@ chaft-types = { path = "../../domain/types" }
 chaft-media = { path = "../../storage/media" }
 iroh = "1.0.0"
 tokio.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 chaft-identity = { path = "../../security/identity" }
 chaft-store = { path = "../../storage/store" }
 tempfile.workspace = true
+
+[lints]
+workspace = true

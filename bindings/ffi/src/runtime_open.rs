@@ -4,6 +4,7 @@ use std::{
 };
 
 use chaft_runtime::LocalRuntime;
+use zeroize::Zeroizing;
 
 use crate::{
     envelope::{FfiError, ffi_error},
@@ -45,7 +46,7 @@ pub(crate) fn set_runtime_identity_passphrase_result(
     passphrase: *const c_char,
 ) -> Result<(), FfiError> {
     let data_dir = read_c_string(data_dir, "data_dir")?;
-    let passphrase = read_c_string(passphrase, "passphrase")?;
+    let passphrase = Zeroizing::new(read_c_string(passphrase, "passphrase")?);
     set_runtime_identity_passphrase(Path::new(&data_dir), passphrase)
 }
 

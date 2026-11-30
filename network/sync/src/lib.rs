@@ -10,13 +10,13 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum SyncError {
-    #[error("network error")]
+    #[error("network error: {0}")]
     Net(#[from] NetError),
-    #[error("store error")]
+    #[error("store error: {0}")]
     Store(#[from] StoreError),
-    #[error("identity verification error")]
+    #[error("identity verification error: {0}")]
     Identity(#[from] IdentityError),
-    #[error("materialization error")]
+    #[error("materialization error: {0}")]
     Core(#[from] CoreError),
 }
 

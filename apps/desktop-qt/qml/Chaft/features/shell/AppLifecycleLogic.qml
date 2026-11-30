@@ -1,0 +1,937 @@
+import QtQuick
+import Chaft
+
+QtObject {
+    required property var root
+
+    function recordPendingAccessRequestFromArtifact(status, artifactText,
+                                                    selectedAvatarId) {
+        var normalizedArtifactText = String(artifactText || "").trim()
+        var request = root.parsedCredentialObject(normalizedArtifactText)
+        var kind = String((request && request.kind) || "")
+        if (kind !== "chaft.workspace-join-request.v1"
+                && kind !== "chaft.workspace-invite-claim.v1") {
+            return false
+        }
+        var normalizedStatus = String(status || "ready_to_send").trim()
+        if (normalizedStatus !== "sent"
+                && normalizedStatus !== "send_failed"
+                && normalizedStatus !== "copied"
+                && normalizedStatus !== "file_ready"
+                && normalizedStatus !== "sending") {
+            normalizedStatus = "ready_to_send"
+        }
+        var workspaceId = String(request.workspaceId || "").trim()
+        var requestId = String(request.requestId || "").trim()
+        // A workspace can have more than one access handoff in flight. The
+        // cryptographic request ID is the correlation key; workspace-keyed
+        // entries are read and migrated only for compatibility with older
+        // saved state.
+        var key = requestId.length > 0 ? requestId : workspaceId
+        if (key.length === 0) {
+            return false
+        }
+        if (normalizedArtifactText.length === 0) {
+            return false
+        }
+        var next = root.copyMap(chaftController.pendingJoinRequests || ({}))
+        var existingKey = Object.prototype.hasOwnProperty.call(next, key)
+            ? key
+            : ""
+        if (existingKey.length === 0 && requestId.length > 0) {
+            for (var candidateKey in next) {
+                if (Object.prototype.hasOwnProperty.call(next, candidateKey)
+                        && String((next[candidateKey] || {}).requestId || "").trim()
+                            === requestId) {
+                    existingKey = candidateKey
+                    break
+                }
+            }
+        }
+        var existing = root.copyMap(
+            existingKey.length > 0 ? next[existingKey] : ({}))
+        if (existingKey.length > 0 && existingKey !== key) {
+            delete next[existingKey]
+        }
+        var now = (new Date()).toISOString()
+        var avatarId = String(selectedAvatarId || "").trim()
+        if (!AvatarCatalog.isValid(avatarId)) {
+            avatarId = String(existing.avatarId || "").trim()
+        }
+        if (!AvatarCatalog.isValid(avatarId)
+                && root.workspaceEntryDialog.visible
+                && String(request.displayName || "").trim()
+                    === root.workspaceEntryDialog.displayNameText.trim()
+                && AvatarCatalog.isValid(
+                    root.workspaceEntryDialog.avatarIdText)) {
+            avatarId = root.workspaceEntryDialog.avatarIdText.trim()
+        }
+        next[key] = {
+            requestId: requestId,
+            workspaceId: workspaceId,
+            workspaceName: String(request.workspaceName || "").trim(),
+            displayName: String(request.displayName || "").trim(),
+            avatarId: AvatarCatalog.isValid(avatarId) ? avatarId : "",
+            deliveryDisplayName: String(request.deliveryDisplayName || "").trim(),
+            deliveryDeviceId: String(request.deliveryDeviceId || "").trim(),
+            deliveryPeerEndpoint: String(request.deliveryPeerEndpoint || "").trim(),
+            sourceType: String(request.sourceType || "").trim(),
+            sourceInviteId: String(request.sourceInviteId || "").trim(),
+            sourceDisplayName: String(request.sourceDisplayName || "").trim(),
+            sourceApprovalPolicy: String(request.sourceApprovalPolicy || "").trim(),
+            status: normalizedStatus,
+            createdAt: String(existing.createdAt || now),
+            sentAt: normalizedStatus === "sent"
+                ? now
+                : String(existing.sentAt || ""),
+            lastAttemptAt: normalizedStatus === "send_failed"
+                    || normalizedStatus === "sending"
+                ? now
+                : String(existing.lastAttemptAt || ""),
+            artifact: normalizedArtifactText
+        }
+        return chaftController.storePendingJoinRequests(next)
+    }
+
+    function recordPendingAccessRequestFromCurrentJoinRequest(status) {
+        if (!root.keyTransferIsJoinRequest()) {
+            return false
+        }
+        return root.recordPendingAccessRequestFromArtifact(
+            status, root.keyTransferFileText(),
+            root.workspaceEntryDialog.avatarIdText)
+    }
+
+    function pendingAccessRequestCopyText(row) {
+        var artifactText = String((row && row.artifact) || "").trim()
+        var artifact = root.parsedCredentialObject(artifactText)
+        if (artifact !== null) {
+            return root.artifactLink("chaft-request:", artifact)
+        }
+        return artifactText
+    }
+
+    function copyPendingAccessRequest(row) {
+        if ((row && row.isTerminalStatus) || !(row && row.canShareRequest)) {
+            return false
+        }
+        var text = root.pendingAccessRequestCopyText(row)
+        if (text.length === 0) {
+            return false
+        }
+        var secureClaim = String((row && row.sourceType) || "").trim()
+            === "invite_claim"
+        if (!root.copyTextToClipboard(
+                text, secureClaim ? "join request" : "access request")) {
+            return false
+        }
+        if (String((row && row.status) || "").trim() !== "sent") {
+            root.updatePendingAccessRequestStatus(row, "copied", "")
+        }
+        return true
+    }
+
+    function openSavePendingAccessRequestDialog(row) {
+        if ((row && row.isTerminalStatus) || !(row && row.canShareRequest)) {
+            return false
+        }
+        var artifactText = String((row && row.artifact) || "").trim()
+        if (artifactText.length === 0) {
+            return false
+        }
+        root.pendingAccessRequestSaveText = artifactText
+        root.pendingAccessRequestSaveKey = String(
+            (row && (row.key || row.workspaceId || row.requestId)) || "").trim()
+        root.pendingAccessRequestSaveLabel = String(
+            (row && row.sourceType) || "").trim() === "invite_claim"
+            ? "join request"
+            : "access request"
+        root.pendingAccessRequestSaveDialog.selectedFile =
+            root.credentialSuggestedFileUrl(
+                artifactText, root.pendingAccessRequestSaveLabel)
+        root.pendingAccessRequestSaveDialog.open()
+        return true
+    }
+
+    function pendingAccessRequestPayload(row) {
+        var artifactText = String((row && row.artifact) || "").trim()
+        if (artifactText.length === 0) {
+            return null
+        }
+        var parsed = root.parsedCredentialObject(artifactText)
+        return parsed !== null
+            && (String(parsed.kind || "") === "chaft.workspace-join-request.v1"
+                || String(parsed.kind || "") === "chaft.workspace-invite-claim.v1")
+            && String(parsed.deviceId || "").trim().length > 0
+            ? parsed
+            : null
+    }
+
+    function updatePendingAccessRequestStatus(row, status, error) {
+        var key = String((row && row.key) || (row && row.workspaceId) || "").trim()
+        if (key.length === 0) {
+            return false
+        }
+        var next = root.copyMap(chaftController.pendingJoinRequests || ({}))
+        if (!Object.prototype.hasOwnProperty.call(next, key)) {
+            return false
+        }
+        var updated = root.copyMap(next[key])
+        updated.status = String(status || "ready_to_send").trim()
+        if (updated.status === "sent") {
+            updated.sentAt = (new Date()).toISOString()
+            updated.lastAttemptAt = updated.sentAt
+        } else if (updated.status === "send_failed") {
+            updated.lastAttemptAt = (new Date()).toISOString()
+        } else if (updated.status === "ready_to_send"
+                   && root.pendingAccessRequestSendingKey === key) {
+            updated.lastAttemptAt = (new Date()).toISOString()
+        }
+        if (String(error || "").trim().length > 0) {
+            updated.error = String(error || "").trim()
+        } else {
+            delete updated.error
+        }
+        next[key] = updated
+        var stored = chaftController.storePendingJoinRequests(next)
+        if (stored && key === root.pendingAccessRequestSentUnpersistedKey) {
+            root.pendingAccessRequestSentUnpersistedKey = ""
+        }
+        return stored
+    }
+
+    function sendPendingAccessRequest(row) {
+        if ((row && row.isTerminalStatus) || !(row && row.canSendDirect)) {
+            return false
+        }
+        var key = String((row && row.key) || (row && row.workspaceId) || "").trim()
+        var endpoint = String((row && row.deliveryPeerEndpoint) || "").trim()
+        var payload = root.pendingAccessRequestPayload(row)
+        if (key.length === 0 || endpoint.length === 0 || payload === null) {
+            return false
+        }
+        if (chaftController.joinRequestSubmitInFlight) {
+            return false
+        }
+        root.pendingAccessRequestSendingKey = key
+        if (!root.updatePendingAccessRequestStatus(row, "ready_to_send", "")) {
+            root.pendingAccessRequestSendingKey = ""
+            root.toastHost.show(
+                "warning",
+                "Could not save the access handoff. Free disk space or restore write access, then try again.",
+                "",
+                "",
+                6000)
+            return false
+        }
+        if (!chaftController.submitWorkspaceJoinRequestDirect(
+                    endpoint,
+                    String(payload.workspaceId || row.workspaceId || "").trim(),
+                    JSON.stringify(payload))) {
+            root.pendingAccessRequestSendingKey = ""
+            root.updatePendingAccessRequestStatus(row, "send_failed",
+                                                  chaftController.syncStatus)
+            var secureClaim = String((row && row.sourceType) || "").trim()
+                === "invite_claim"
+            root.toastHost.show(
+                "warning",
+                secureClaim
+                    ? "Join request not sent. Copy or save it, or try again when "
+                        + row.deliveryLabel + " is reachable."
+                    : "Request not sent. Copy the request link or try again when "
+                        + row.deliveryLabel + " is reachable.",
+                "",
+                "",
+                6000)
+            return false
+        }
+        return true
+    }
+
+    function pullPendingAccessRequestResponse(row, userInitiated) {
+        if (!(row && row.canCheckResponse)) {
+            return false
+        }
+        if (chaftController.accessEnvelopePullInFlight) {
+            return false
+        }
+        var endpoint = String((row && row.deliveryPeerEndpoint) || "").trim()
+        var workspaceId = String((row && row.workspaceId) || "").trim()
+        if (endpoint.length === 0 || workspaceId.length === 0) {
+            return false
+        }
+        var requestId = String((row && row.requestId) || "").trim()
+        if (String((row && row.status) || "") === "sent_unpersisted") {
+            // Retry the durable status write, but do not block a response
+            // check: the request artifact and correlation ID were saved before
+            // network submission.
+            root.updatePendingAccessRequestStatus(row, "sent", "")
+        }
+        if (requestId.length === 0
+                || !chaftController.pullAccessResponsesFromPeer(
+                    endpoint, workspaceId, requestId)) {
+            return false
+        }
+        if (userInitiated) {
+            root.toastHost.show(
+                "info",
+                "Checking for approval from " + String(row.deliveryLabel || "the workspace admin") + ".",
+                "",
+                "",
+                3000)
+        }
+        return true
+    }
+
+    function checkPendingAccessRequestResponse(row) {
+        return root.pullPendingAccessRequestResponse(row, true)
+    }
+
+    function autoCheckPendingAccessRequestResponse() {
+        if (!root.runtimeAccessReady || chaftController.accessEnvelopePullInFlight) {
+            return false
+        }
+        var rows = root.pendingAccessRequests || []
+        if (rows.length === 0) {
+            root.pendingAccessResponseAutoCheckLastKey = ""
+            return false
+        }
+        var startIndex = 0
+        for (var i = 0; i < rows.length; i++) {
+            if (String((rows[i] || {}).key || "").trim()
+                    === root.pendingAccessResponseAutoCheckLastKey) {
+                startIndex = i + 1
+                break
+            }
+        }
+        for (var offset = 0; offset < rows.length; offset++) {
+            var row = rows[(startIndex + offset) % rows.length] || ({})
+            if (!row.canCheckResponse) {
+                continue
+            }
+            root.pendingAccessResponseAutoCheckLastKey =
+                String(row.key || row.workspaceId || "").trim()
+            return root.pullPendingAccessRequestResponse(row, false)
+        }
+        return false
+    }
+
+    function dismissPendingAccessRequest(row) {
+        var key = String((row && row.key) || (row && row.workspaceId) || "").trim()
+        if (key.length === 0) {
+            return false
+        }
+        var next = root.copyMap(chaftController.pendingJoinRequests || ({}))
+        if (!Object.prototype.hasOwnProperty.call(next, key)) {
+            return false
+        }
+        delete next[key]
+        var stored = chaftController.storePendingJoinRequests(next)
+        if (stored && key === root.pendingAccessRequestSentUnpersistedKey) {
+            root.pendingAccessRequestSentUnpersistedKey = ""
+        }
+        return stored
+    }
+
+    function confirmDismissPendingAccessRequest(row) {
+        var key = String((row && row.key) || (row && row.workspaceId) || "").trim()
+        if (key.length === 0) {
+            return false
+        }
+        var workspace = String((row && row.workspaceLabel) || "this workspace").trim()
+        var secureClaim = String((row && row.sourceType) || "").trim()
+            === "invite_claim"
+        root.confirmDialog.ask(
+            secureClaim ? "Hide join request" : "Hide access request",
+            secureClaim
+                ? "Hide the join request reminder for " + workspace
+                    + "? Keep the copied request or saved file before hiding. You can still open encrypted access here when it arrives."
+                : "Hide the access request reminder for " + workspace
+                    + "? Keep the copied link or saved file before hiding. You can still open an invite here after an admin approves.",
+            "Hide",
+            "dismiss-pending-access-request:" + key,
+            false)
+        return true
+    }
+
+    function clearPendingAccessRequestForRequestId(requestId) {
+        var normalizedRequestId = String(requestId || "").trim()
+        if (normalizedRequestId.length === 0) {
+            return false
+        }
+        var next = root.copyMap(chaftController.pendingJoinRequests || ({}))
+        var removedKeys = []
+        for (var key in next) {
+            if (Object.prototype.hasOwnProperty.call(next, key)
+                    && (String(key).trim() === normalizedRequestId
+                        || String((next[key] || {}).requestId || "").trim()
+                            === normalizedRequestId)) {
+                removedKeys.push(key)
+                delete next[key]
+            }
+        }
+        if (removedKeys.length === 0) {
+            return false
+        }
+        var stored = chaftController.storePendingJoinRequests(next)
+        if (stored) {
+            for (var index = 0; index < removedKeys.length; index++) {
+                if (removedKeys[index] === root.pendingAccessRequestSentUnpersistedKey) {
+                    root.pendingAccessRequestSentUnpersistedKey = ""
+                    break
+                }
+            }
+        }
+        return stored
+    }
+
+    function clearPendingAccessRequestForWorkspace(workspaceId) {
+        var workspaceKey = String(workspaceId || "").trim()
+        if (workspaceKey.length === 0) {
+            return false
+        }
+        var next = root.copyMap(chaftController.pendingJoinRequests || ({}))
+        var removedKeys = []
+        if (Object.prototype.hasOwnProperty.call(next, workspaceKey)) {
+            // Legacy state used workspaceId as the storage key. This is an
+            // exact compatibility match and is safe to remove.
+            removedKeys.push(workspaceKey)
+        } else {
+            for (var key in next) {
+                if (Object.prototype.hasOwnProperty.call(next, key)
+                        && String((next[key] || {}).workspaceId || "").trim()
+                            === workspaceKey) {
+                    removedKeys.push(key)
+                }
+            }
+        }
+        // Without a request ID, never guess between concurrent handoffs for
+        // the same workspace.
+        if (removedKeys.length !== 1) {
+            return false
+        }
+        delete next[removedKeys[0]]
+        var stored = chaftController.storePendingJoinRequests(next)
+        if (stored) {
+            for (var index = 0; index < removedKeys.length; index++) {
+                if (removedKeys[index] === root.pendingAccessRequestSentUnpersistedKey) {
+                    root.pendingAccessRequestSentUnpersistedKey = ""
+                    break
+                }
+            }
+        }
+        return stored
+    }
+
+    function outputPathWithExtension(path, extension) {
+        var value = String(path || "").trim()
+        if (value.length === 0) {
+            return value
+        }
+        var slashIndex = Math.max(value.lastIndexOf("/"), value.lastIndexOf("\\"))
+        var fileName = value.slice(slashIndex + 1)
+        if (fileName.indexOf(".") >= 0) {
+            return value
+        }
+        return value + String(extension || ".json")
+    }
+
+    function copyKeyTransferArtifact(label) {
+        return root.copyTextToClipboard(
+            root.keyTransferCopyText(),
+            String(label || root.keyTransferCopyLabel()))
+    }
+
+    function nextKeyTransferFileSaveToken() {
+        root.keyTransferFileSaveSequence += 1
+        return "key-transfer-save-" + String(Date.now()) + "-"
+            + String(root.keyTransferFileSaveSequence)
+    }
+
+    function openSaveKeyTransferDialog(label, operationToken,
+                                       trackPendingAccessRequest) {
+        if (root.saveKeyTransferDialog.visible
+                || chaftController.keyTransferJson.length === 0) {
+            return false
+        }
+        var transferText = root.keyTransferFileText()
+        if (String(transferText || "").trim().length === 0) {
+            return false
+        }
+        var transfer = root.keyTransferObject()
+        root.saveKeyTransferDialog.transferText = transferText
+        root.saveKeyTransferDialog.transferKind = String(
+            (transfer && transfer.kind) || "")
+        root.saveKeyTransferDialog.operationToken = String(
+            operationToken || root.nextKeyTransferFileSaveToken())
+        root.saveKeyTransferDialog.trackPendingAccessRequest =
+            trackPendingAccessRequest === true
+        root.saveKeyTransferDialog.transferLabel = String(label || root.keyTransferLabel())
+        root.saveKeyTransferDialog.selectedFile = root.credentialSuggestedFileUrl(
+            transferText, root.saveKeyTransferDialog.transferLabel)
+        root.saveKeyTransferDialog.open()
+        return true
+    }
+
+    function inspectorBodyCopyText() {
+        return String(root.inspectorItem.body || "").trim()
+    }
+
+    function copyInspectorBody() {
+        return root.copyTextToClipboard(
+            root.inspectorBodyCopyText(),
+            Boolean(root.inspectorItem.bodyTruncated) ? "message preview" : "message text"
+        )
+    }
+
+    function copyInspectorEventId() {
+        return root.copyTextToClipboard(root.inspectorItem.eventId || "", "support ID")
+    }
+
+    function copyInspectorMessageId() {
+        return root.copyTextToClipboard(root.inspectorItem.messageId || "", "message support ID")
+    }
+
+    function attachmentSelectorFor(attachment) {
+        var attachmentId = String((attachment && attachment.attachmentId) || "")
+        if (attachmentId.length > 0) {
+            return attachmentId
+        }
+        return String((attachment && attachment.blobHash) || "")
+    }
+
+    function copyAttachmentSelector(attachment) {
+        var selector = root.attachmentSelectorFor(attachment)
+        if (selector.length === 0) {
+            return false
+        }
+        return root.copyTextToClipboard(selector, "file support ID")
+    }
+
+    function attachmentPreviewsForItem(item) {
+        var attachments = (item && item.attachments) || []
+        return attachments.slice(0, root.inspectorAttachmentPreviewLimit)
+    }
+
+    function attachmentTotalCountForItem(item) {
+        var attachments = (item && item.attachments) || []
+        var count = Number((item && item.attachmentCount) === undefined
+            ? attachments.length
+            : item.attachmentCount)
+        if (!isFinite(count)) {
+            count = attachments.length
+        }
+        return Math.max(attachments.length, Math.max(0, count))
+    }
+
+    function attachmentOverflowLabelForItem(item) {
+        var attachments = (item && item.attachments) || []
+        var hidden = root.attachmentTotalCountForItem(item)
+            - Math.min(attachments.length, root.inspectorAttachmentPreviewLimit)
+        if (hidden <= 0) {
+            return ""
+        }
+        return String(hidden) + (hidden === 1 ? " more file on message" : " more files on message")
+    }
+
+    function openSaveAttachmentDialog(messageId, attachment) {
+        var selector = root.attachmentSelectorFor(attachment)
+        if (selector.length === 0) {
+            return false
+        }
+        root.saveAttachmentDialog.messageId = String(messageId || "")
+        root.saveAttachmentDialog.attachmentSelector = selector
+        root.saveAttachmentDialog.displayName = String((attachment && attachment.displayName) || "attachment")
+        root.saveAttachmentDialog.open()
+        return true
+    }
+
+    function syncSelectedPeerIfReady() {
+        if (!root.runtimeWorkReady
+                || root.workspaceOperationInFlight
+                || root.pendingEntryDisplayNameUpdateInFlight
+                || root.pendingJoinPeerEndpointTargetsCurrentWorkspace()
+                || !root.autoSyncEnabled) {
+            return
+        }
+        if (chaftController.peerHosting
+                && root.hostedRuntimeReconcileDue) {
+            if (root.reconcileHostedRuntimeIfReady()) {
+                return
+            }
+            root.hostedRuntimeReconcileDue = false
+        }
+        var endpoint = root.preferredSyncPeerEndpoint()
+        if (endpoint.length > 0) {
+            if (chaftController.syncWorkspaceIfIdle(endpoint)
+                    && chaftController.peerHosting) {
+                // Ensure inbound writes are materialized before another
+                // network sync can occupy the serialized workspace worker.
+                root.hostedRuntimeReconcileDue = true
+            }
+        }
+    }
+
+    function scheduleImmediatePeerSync() {
+        if (!root.runtimeWorkReady || !root.autoSyncEnabled
+                || root.preferredSyncPeerEndpoint().length === 0) {
+            root.immediateSyncPending = false
+            return false
+        }
+        root.immediateSyncPending = true
+        root.immediateSyncDebounce.interval = 180
+        root.immediateSyncDebounce.restart()
+        return true
+    }
+
+    function flushImmediatePeerSync() {
+        if (!root.immediateSyncPending) {
+            return false
+        }
+        var endpoint = root.preferredSyncPeerEndpoint()
+        if (!root.runtimeWorkReady || !root.autoSyncEnabled
+                || endpoint.length === 0) {
+            root.immediateSyncPending = false
+            return false
+        }
+        if (root.workspaceOperationInFlight
+                || root.pendingEntryDisplayNameUpdateInFlight
+                || root.pendingJoinPeerEndpointTargetsCurrentWorkspace()) {
+            root.immediateSyncDebounce.interval = 250
+            root.immediateSyncDebounce.restart()
+            return false
+        }
+        if (chaftController.syncWorkspaceIfIdle(endpoint)) {
+            root.immediateSyncPending = false
+            root.immediateSyncDebounce.interval = 180
+            return true
+        }
+        root.immediateSyncDebounce.interval = 750
+        root.immediateSyncDebounce.restart()
+        return false
+    }
+
+    function reconcileHostedRuntimeIfReady() {
+        if (root.runtimeWorkReady
+                && chaftController.peerHosting
+                && !root.workspaceOperationInFlight
+                && !root.pendingEntryDisplayNameUpdateInFlight) {
+            if (chaftController.reconcileRuntimeSnapshotIfIdle()) {
+                root.hostedRuntimeReconcileDue = false
+                return true
+            }
+        }
+        return false
+    }
+
+    function rememberJoinWaitingForPeer(workspaceId, notify, source, privateRoomCount) {
+        root.pendingJoinAwaitingWorkspaceId = String(workspaceId || "").trim()
+        root.pendingJoinAwaitingSource = String(source || "access").trim()
+        root.pendingJoinRecoveryPrivateRoomCount = root.pendingJoinAwaitingSource === "recovery"
+            ? Number(privateRoomCount === undefined ? -1 : privateRoomCount)
+            : -1
+        root.pendingJoinAwaitingReachablePeer = true
+        if (notify !== false) {
+            var toastMessage = root.pendingJoinAwaitingSource === "recovery"
+                ? "Decryption keys imported. " + root.recoveryPrivateRoomRestoreText()
+                    + " Membership and missing history may still require an invite or reachable teammate."
+                : "Workspace joined. Waiting for a reachable teammate to fetch history."
+            root.toastHost.show(
+                "info",
+                toastMessage,
+                "",
+                "",
+                5000)
+        }
+    }
+
+    function clearJoinWaitingForPeer() {
+        root.pendingJoinAwaitingReachablePeer = false
+        root.pendingJoinAwaitingWorkspaceId = ""
+        root.pendingJoinAwaitingSource = ""
+        root.pendingJoinRecoveryPrivateRoomCount = -1
+    }
+
+    function historySyncStatusSucceeded(status) {
+        var normalized = String(status || "").trim().toLowerCase()
+        return normalized.indexOf("fetched ") === 0
+            || normalized.indexOf("synced ") === 0
+    }
+
+    function maybeClearJoinWaitingForPeerFromStatus() {
+        var targetWorkspaceId = String(
+            root.pendingJoinAwaitingWorkspaceId || "").trim()
+        if (root.pendingJoinAwaitingReachablePeer
+                && targetWorkspaceId.length > 0
+                && root.currentWorkspaceId() === targetWorkspaceId
+                && String(root.pendingJoinPeerEndpoint || "").trim().length === 0
+                && root.historySyncStatusSucceeded(chaftController.syncStatus)) {
+            root.clearJoinWaitingForPeer()
+        }
+    }
+
+    function firstSyncWaitingTitleText() {
+        return root.pendingJoinAwaitingSource === "recovery"
+            ? "Keys imported"
+            : "History not here yet"
+    }
+
+    function recoveryPrivateRoomRestoreText() {
+        var count = Number(root.pendingJoinRecoveryPrivateRoomCount)
+        if (count > 0) {
+            return "Keys imported for " + String(count) + " private "
+                + (count === 1 ? "room" : "rooms")
+                + "."
+        }
+        if (count === 0) {
+            return "No private-room keys were included in this key kit."
+        }
+        return "Private rooms may need a reachable teammate."
+    }
+
+    function firstSyncWaitingDetailText() {
+        if (root.pendingJoinAwaitingSource === "recovery") {
+            return root.preferredSyncPeerEndpoint().length > 0
+                ? root.recoveryPrivateRoomRestoreText()
+                    + " Fetch history from a teammate who has access."
+                : root.recoveryPrivateRoomRestoreText()
+                    + " Add a teammate address to fetch history."
+        }
+        return root.preferredSyncPeerEndpoint().length > 0
+            ? "Your teammate address is saved. Fetch when they are online."
+            : "Add an address from a teammate who has this workspace history."
+    }
+
+    function firstSyncWaitingActionLabel() {
+        return root.preferredSyncPeerEndpoint().length > 0 ? "Fetch history" : "Add address"
+    }
+
+    function firstSyncWaitingHelpNeedText() {
+        if (root.preferredSyncPeerEndpoint().length > 0) {
+            return "Please keep Chaft open while I fetch history from your saved address."
+        }
+        return "Please open Chaft, send me your address, and keep Chaft open while I fetch history."
+    }
+
+    function firstSyncWaitingHelpCopyText() {
+        var lines = [
+            "Chaft history help",
+            "Workspace: " + String(root.workspaceSnapshot.name || "Workspace").trim(),
+            "Status: " + root.firstSyncWaitingTitleText(),
+            "What Chaft sees: " + root.firstSyncWaitingDetailText(),
+            "What I need: " + root.firstSyncWaitingHelpNeedText(),
+            "This device: " + root.supportDeviceCodeLabel(chaftController.deviceId)
+        ]
+        var endpoint = root.preferredSyncPeerEndpoint()
+        if (endpoint.length > 0) {
+            lines.push("Saved teammate address: " + endpoint)
+        }
+        return lines.join("\n")
+    }
+
+    function copyFirstSyncWaitingHelpNote() {
+        return root.copyTextToClipboard(
+            root.firstSyncWaitingHelpCopyText(),
+            "history help"
+        )
+    }
+
+    function confirmHideFirstSyncWaiting() {
+        root.confirmDialog.ask(
+            "Hide history reminder",
+            "Hide this history reminder? You can still add a teammate address and fetch history later.",
+            "Hide",
+            "hide-first-sync-waiting",
+            false)
+        return true
+    }
+
+    function focusPeerAddressField() {
+        if (root.channelDetailsPopup.opened) {
+            root.channelDetailsPopup.close()
+        }
+        root.syncDrawerOpen = true
+        Qt.callLater(function() {
+            root.peerEndpointField.forceActiveFocus()
+            root.peerEndpointField.selectAll()
+        })
+        root.toastHost.show(
+            "info",
+            "Ask someone with this history to open Chaft, then paste the address they share.",
+            "",
+            "",
+            4500)
+        return true
+    }
+
+    function openPeopleAccessForPrivateRoomHelp() {
+        if (root.channelDetailsPopup.opened) {
+            root.channelDetailsPopup.close()
+        }
+        root.openPeopleAccess(false)
+        root.toastHost.show(
+            "info",
+            "Message someone with this room's history, or ask an admin to add you again.",
+            "",
+            "",
+            4500)
+        return true
+    }
+
+    function handleFirstSyncWaitingAction() {
+        return root.preferredSyncPeerEndpoint().length > 0
+            ? root.pullWorkspaceFromPreferredPeer()
+            : root.focusPeerAddressField()
+    }
+
+    function pendingJoinPeerEndpointTargetsCurrentWorkspace() {
+        var endpoint = String(root.pendingJoinPeerEndpoint || "").trim()
+        var targetWorkspaceId = String(
+            root.pendingJoinAwaitingWorkspaceId || "").trim()
+        return endpoint.length > 0
+            && targetWorkspaceId.length > 0
+            && root.currentWorkspaceId() === targetWorkspaceId
+    }
+
+    function pullPendingJoinPeerIfReady() {
+        var endpoint = String(root.pendingJoinPeerEndpoint || "").trim()
+        if (!root.pendingJoinPeerEndpointTargetsCurrentWorkspace()
+                || !root.runtimeWorkReady
+                || root.workspaceOperationInFlight
+                || root.pendingEntryDisplayNameUpdateInFlight) {
+            return false
+        }
+        root.peerEndpointField.text = endpoint
+        root.toastHost.show("info", "Fetching workspace history", "", "", 3000)
+        root.pendingJoinPullCompletion = true
+        if (chaftController.pullWorkspace(endpoint)) {
+            root.pendingJoinPeerEndpoint = ""
+            root.autoSyncEnabled = true
+            return true
+        }
+        root.pendingJoinPullCompletion = false
+        return false
+    }
+
+    function handlePendingJoinPullStatus() {
+        if (!root.pendingJoinPullCompletion
+                || String(root.pendingJoinPeerEndpoint || "").trim().length > 0
+                || root.workspaceOperationInFlight) {
+            return
+        }
+        var status = String(chaftController.syncStatus || "").trim()
+        if (status.length === 0) {
+            return
+        }
+        root.pendingJoinPullCompletion = false
+        if (status.toLowerCase().indexOf("fetched ") === 0) {
+            root.clearJoinWaitingForPeer()
+            if (chaftController.peerHosting) {
+                chaftController.refreshHostedPeerEndpointHint()
+            }
+            root.toastHost.show("success", "History fetched from invite", "", "", 4000)
+        } else {
+            root.toastHost.show("warning", "History could not fetch yet. Try again when a teammate is reachable.", "", "", 5000)
+        }
+    }
+
+    function repairHistoryFromPeer() {
+        if (!root.runtimeWorkReady || root.workspaceOperationInFlight) {
+            return false
+        }
+        var endpoint = root.preferredSyncPeerEndpoint()
+        if (endpoint.length === 0) {
+            return false
+        }
+        return chaftController.pullWorkspace(endpoint)
+    }
+
+    function syncWorkspaceFromPreferredPeer() {
+        var endpoint = root.preferredSyncPeerEndpoint()
+        return root.runtimeWorkReady
+            && !root.workspaceOperationInFlight
+            && endpoint.length > 0
+            && chaftController.syncWorkspace(endpoint)
+    }
+
+    function checkSelectedPrivateRoomKey() {
+        var endpoint = root.preferredSyncPeerEndpoint()
+        if (endpoint.length === 0) {
+            root.syncDrawerOpen = true
+            root.toastHost.show(
+                "warning",
+                "Add a reachable teammate address from someone who can open this private room.",
+                "",
+                "",
+                6000)
+            return false
+        }
+        if (root.workspaceOperationInFlight) {
+            root.immediateSyncPending = true
+            root.immediateSyncDebounce.restart()
+            return true
+        }
+        return chaftController.syncWorkspace(endpoint)
+    }
+
+    function publishWorkspaceToPreferredPeer() {
+        var endpoint = root.preferredSyncPeerEndpoint()
+        return root.runtimeWorkReady
+            && !root.workspaceOperationInFlight
+            && endpoint.length > 0
+            && chaftController.publishWorkspace(endpoint)
+    }
+
+    function backupWorkspaceToPreferredPeer() {
+        var endpoint = root.preferredManualBackupPeerEndpoint()
+        return root.runtimeWorkReady
+            && !root.workspaceOperationInFlight
+            && endpoint.length > 0
+            && chaftController.backupWorkspace(endpoint)
+    }
+
+    function pullWorkspaceFromPreferredPeer() {
+        var endpoint = root.preferredSyncPeerEndpoint()
+        return root.runtimeWorkReady
+            && !root.workspaceOperationInFlight
+            && endpoint.length > 0
+            && chaftController.pullWorkspace(endpoint)
+    }
+
+    function retryBlobTransfersWithPreferredPeers() {
+        var endpoint = root.preferredRetryPeerEndpoint()
+        return root.runtimeWorkReady
+            && !root.workspaceOperationInFlight
+            && chaftController.retryBlobTransfers(endpoint)
+    }
+
+    function repairStorageMetadata() {
+        return root.runtimeWorkReady
+            && root.storageMetadataRepairSuggested
+            && chaftController.repairWorkspaceStorageMetadata()
+    }
+
+    function publishEventWithTrustSnapshotToPreferredPeer(eventId) {
+        var endpoint = root.preferredSyncPeerEndpoint()
+        return root.runtimeWorkReady
+            && !root.workspaceOperationInFlight
+            && endpoint.length > 0
+            && chaftController.publishEventWithTrustSnapshot(eventId, endpoint)
+    }
+
+    function backupConfiguredPeerIfReady() {
+        var backupPeers = chaftController.backupPeerEndpoints || []
+        if (!root.autoBackupEnabled || !root.runtimeWorkReady
+                || root.workspaceOperationInFlight || !root.hasAutoBackupTargets) {
+            return
+        }
+        if (backupPeers.length > 0 && chaftController.backupConfiguredPeersIfIdle()) {
+            return
+        }
+
+        var discoveredBackup = root.preferredBackupPeerEndpoint()
+        if (discoveredBackup.length > 0) {
+            chaftController.backupWorkspaceIfIdle(discoveredBackup)
+        }
+    }
+}
