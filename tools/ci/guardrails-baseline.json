@@ -1,10 +1,5 @@
 {
   "schemaVersion": 1,
   "defaultMaxSourceLoc": 1500,
-  "oversizedSourceFiles": {
-    "tools/ci/workflow-contract-test.py": 2136,
-    "tools/desktop/export-website-release-manifest.py": 2029,
-    "tools/desktop/generate-platform-verification-receipt.py": 1681,
-    "tools/qt/build_qt.py": 1839
-  }
+  "oversizedSourceFiles": {}
 }

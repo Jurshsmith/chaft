@@ -1,0 +1,31 @@
+name: Setup Chaft website toolchain
+description: Install pinned pnpm and Node.js and restore frozen website dependencies.
+inputs:
+  pnpm-version:
+    description: Exact pnpm version matching apps/website/package.json
+    required: false
+    default: "11.17.0"
+  install:
+    description: Run frozen-lockfile install in apps/website
+    required: false
+    default: "true"
+runs:
+  using: composite
+  steps:
+    - name: Install pnpm
+      uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
+      with:
+        version: ${{ inputs.pnpm-version }}
+
+    - name: Install Node.js
+      uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      with:
+        node-version-file: .node-version
+        cache: pnpm
+        cache-dependency-path: apps/website/pnpm-lock.yaml
+
+    - name: Install website dependencies
+      if: inputs.install == 'true'
+      shell: bash
+      working-directory: apps/website
+      run: pnpm install --frozen-lockfile

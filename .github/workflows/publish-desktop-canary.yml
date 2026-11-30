@@ -11,13 +11,27 @@ on:
         description: Exact reviewed main commit to build and tag
         required: true
         type: string
+      release_targets:
+        description: Desktop targets to build, verify, publish, and promote (macos-all = Apple Silicon + Intel, macos-arm64 = Apple Silicon test run, all = Windows + macOS + Linux)
+        required: true
+        default: macos-all
+        type: choice
+        options:
+          - macos-all
+          - macos-arm64
+          - all
+      sign_macos:
+        description: Developer ID sign, notarize, and staple macOS DMGs via the protected macos-release-signing environment
+        required: true
+        default: true
+        type: boolean
       sign_linux:
-        description: Sign Linux AppImage with the protected OpenPGP release key
+        description: Sign Linux AppImage with the protected OpenPGP release key when Linux is included
         required: true
         default: true
         type: boolean
       confirm_unsigned_canary:
-        description: Confirm Windows and macOS are unsigned and all packages are canary builds
+        description: Confirm canary prerelease status (and any unsigned platforms included in release_targets)
         required: true
         default: false
         type: boolean
@@ -50,9 +64,16 @@ jobs:
       distribution_version: ${{ steps.release.outputs.distribution_version }}
       source_version: ${{ steps.release.outputs.source_version }}
       tag: ${{ steps.release.outputs.tag }}
-      base_asset_count: ${{ inputs.sign_linux && '20' || '18' }}
-      prefinal_asset_count: ${{ inputs.sign_linux && '24' || '22' }}
-      complete_asset_count: ${{ inputs.sign_linux && '26' || '24' }}
+      selected_targets: ${{ steps.targets.outputs.selected_targets }}
+      build_matrix: ${{ steps.targets.outputs.build_matrix }}
+      macos_matrix: ${{ steps.targets.outputs.macos_matrix }}
+      has_linux: ${{ steps.targets.outputs.has_linux }}
+      has_macos: ${{ steps.targets.outputs.has_macos }}
+      sign_linux_effective: ${{ steps.targets.outputs.sign_linux_effective }}
+      sign_macos_effective: ${{ steps.targets.outputs.sign_macos_effective }}
+      base_asset_count: ${{ steps.targets.outputs.base_asset_count }}
+      prefinal_asset_count: ${{ steps.targets.outputs.prefinal_asset_count }}
+      complete_asset_count: ${{ steps.targets.outputs.complete_asset_count }}
     steps:
       - name: Checkout the current protected main revision
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -73,7 +94,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "${CONFIRM_UNSIGNED_CANARY}" != "true" ]]; then
-            echo "::error::Explicit unsigned-canary confirmation is required."
+            echo "::error::Explicit canary prerelease confirmation is required."
             exit 1
           fi
           if [[ "${CONFIRM_IMMUTABLE_RELEASES}" != "true" ]]; then
@@ -162,6 +183,79 @@ jobs:
             --output build/canary-release-context.json \
             --github-output "${GITHUB_OUTPUT}"
 
+      - name: Compute canonical target matrix and exact asset counts
+        id: targets
+        env:
+          DISTRIBUTION_VERSION: ${{ steps.release.outputs.distribution_version }}
+          RELEASE_TARGETS: ${{ inputs.release_targets }}
+          SIGN_LINUX: ${{ inputs.sign_linux }}
+          SIGN_MACOS: ${{ inputs.sign_macos }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "${GITHUB_OUTPUT}"
+          import json
+          import os
+          import sys
+
+          sys.path.insert(0, "tools/desktop")
+          import release_targets
+
+          selection = release_targets.resolve_target_selection(os.environ["RELEASE_TARGETS"])
+          version = os.environ["DISTRIBUTION_VERSION"]
+          sign_linux_req = os.environ["SIGN_LINUX"] == "true"
+          sign_macos_req = os.environ["SIGN_MACOS"] == "true"
+
+          has_linux = any(t.name == "linux-x86_64" for t in selection)
+          has_macos = any(t.platform == "macos" for t in selection)
+          sign_linux_eff = sign_linux_req and has_linux
+          sign_macos_eff = sign_macos_req and has_macos
+
+          platform_labels = {"windows": "Windows", "macos": "macOS", "linux": "Linux"}
+          smoke_timeouts = {"windows": "60000", "macos": "", "linux": ""}
+
+          def smoke_cmd(target):
+              if target.platform == "windows":
+                  return "tools/desktop/windows-zip-smoke.ps1"
+              if target.platform == "linux":
+                  return "tools/desktop/appimage-smoke.sh"
+              if sign_macos_eff:
+                  return (
+                      "tools/desktop/macos-dmg-smoke.sh + "
+                      "tools/desktop/generate-platform-verification-receipt.py"
+                  )
+              return (
+                  "tools/desktop/macos-dmg-smoke.sh + "
+                  "tools/desktop/macos-unsigned-canary-smoke.sh"
+              )
+
+          build_rows = [
+              {
+                  "target": t.name,
+                  "display-name": t.display_name,
+                  "runner": t.runner,
+                  "architecture": t.architecture,
+                  "package-platform": platform_labels[t.platform],
+                  "smoke-timeout-ms": smoke_timeouts[t.platform],
+                  "package": t.package_name(version),
+                  "smoke-command": smoke_cmd(t),
+              }
+              for t in selection
+          ]
+          macos_rows = [row for row in build_rows if row["package-platform"] == "macOS"]
+          counts = release_targets.canary_asset_counts(selection, signed_linux=sign_linux_eff)
+
+          print("selected_targets=" + ",".join(t.name for t in selection))
+          print("build_matrix=" + json.dumps({"include": build_rows}, separators=(",", ":")))
+          print("macos_matrix=" + json.dumps({"include": macos_rows}, separators=(",", ":")))
+          print(f"has_linux={'true' if has_linux else 'false'}")
+          print(f"has_macos={'true' if has_macos else 'false'}")
+          print(f"sign_linux_effective={'true' if sign_linux_eff else 'false'}")
+          print(f"sign_macos_effective={'true' if sign_macos_eff else 'false'}")
+          print(f"base_asset_count={counts['base']}")
+          print(f"prefinal_asset_count={counts['prefinal']}")
+          print(f"complete_asset_count={counts['complete']}")
+          PY
+
       - name: Show validated canary context
         run: cat build/canary-release-context.json
 
@@ -235,32 +329,7 @@ jobs:
     timeout-minutes: 180
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - target: windows-x86_64
-            display-name: Windows x86-64
-            runner: windows-2022
-            architecture: x86_64
-            package-platform: Windows
-            smoke-timeout-ms: "60000"
-          - target: macos-x86_64
-            display-name: macOS Intel
-            runner: macos-15-intel
-            architecture: x86_64
-            package-platform: macOS
-            smoke-timeout-ms: ""
-          - target: macos-arm64
-            display-name: macOS Apple Silicon
-            runner: macos-15
-            architecture: arm64
-            package-platform: macOS
-            smoke-timeout-ms: ""
-          - target: linux-x86_64
-            display-name: Linux x86-64
-            runner: ubuntu-22.04
-            architecture: x86_64
-            package-platform: Linux
-            smoke-timeout-ms: ""
+      matrix: ${{ fromJson(needs.preflight.outputs.build_matrix) }}
     steps:
       - name: Checkout validated commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -440,12 +509,12 @@ jobs:
 
       - name: Build, smoke, and verify canary package
         env:
-          # The macOS canary deliberately uses only an ad-hoc app-bundle
-          # signature. The draft-download gate below proves there is no Apple
-          # team identity, DMG signature, or notarization ticket.
           CHAFT_DESKTOP_SKIP_CODESIGN: "0"
           CHAFT_EXPECTED_ARCHITECTURE: ${{ matrix.architecture }}
           CHAFT_DISTRIBUTION_VERSION: ${{ needs.preflight.outputs.distribution_version }}
+          CHAFT_RELEASE_CHANNEL: canary
+          CHAFT_RELEASE_TARGET: ${{ matrix.target }}
+          CHAFT_RELEASE_HARDENED: "1"
           CHAFT_RELEASE_COMMIT: ${{ needs.preflight.outputs.commit }}
           CHAFT_DESKTOP_SMOKE_TIMEOUT_MS: ${{ matrix.smoke-timeout-ms }}
           CHAFT_QT_SOURCE_BUNDLE_SHA256: ${{ needs.qt_source.outputs.bundle_sha256 }}
@@ -464,8 +533,83 @@ jobs:
       - name: Upload non-publishing canary input
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: ${{ matrix.target == 'linux-x86_64' && 'canary-unsigned' || 'canary' }}-${{ matrix.target }}-${{ needs.preflight.outputs.distribution_version }}-${{ needs.preflight.outputs.commit }}
+          name: ${{ (matrix.target == 'linux-x86_64' || (matrix.package-platform == 'macOS' && needs.preflight.outputs.sign_macos_effective == 'true')) && 'canary-unsigned' || 'canary' }}-${{ matrix.target }}-${{ needs.preflight.outputs.distribution_version }}-${{ needs.preflight.outputs.commit }}
           path: build/desktop-release/package/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+          archive: true
+
+  sign_macos:
+    name: Developer ID sign and notarize ${{ matrix.display-name }}
+    if: needs.preflight.outputs.sign_macos_effective == 'true'
+    needs:
+      - preflight
+      - build
+    runs-on: ${{ matrix.runner }}
+    environment: macos-release-signing
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.preflight.outputs.macos_matrix) }}
+    steps:
+      - name: Checkout validated signing policy
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.preflight.outputs.commit }}
+          persist-credentials: false
+
+      - name: Set up Python for signing policy
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.13.3"
+
+      - name: Download unsigned macOS input
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: canary-unsigned-${{ matrix.target }}-${{ needs.preflight.outputs.distribution_version }}-${{ needs.preflight.outputs.commit }}
+          path: build/macos-signing
+          digest-mismatch: error
+
+      - name: Verify original build metadata
+        run: |
+          python3 tools/desktop/verify-release-metadata.py release \
+            --package-dir build/macos-signing \
+            --target "${{ matrix.target }}" \
+            --expected-commit "${{ needs.preflight.outputs.commit }}" \
+            --expected-source-version "${{ needs.preflight.outputs.source_version }}" \
+            --expected-distribution-version "${{ needs.preflight.outputs.distribution_version }}" \
+            --require-clean
+
+      - name: Sign, notarize, staple, and refresh post-staple checksums
+        env:
+          CHAFT_MACOS_SIGNING_P12_BASE64: ${{ secrets.CHAFT_MACOS_SIGNING_P12_BASE64 }}
+          CHAFT_MACOS_SIGNING_P12_PASSWORD: ${{ secrets.CHAFT_MACOS_SIGNING_P12_PASSWORD }}
+          CHAFT_APPLE_ID: ${{ secrets.CHAFT_APPLE_ID }}
+          CHAFT_APPLE_TEAM_ID: ${{ secrets.CHAFT_APPLE_TEAM_ID }}
+          CHAFT_APPLE_NOTARY_PASSWORD: ${{ secrets.CHAFT_APPLE_NOTARY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          python3 tools/desktop/sign-macos-release.py \
+            --package-dir build/macos-signing \
+            --target "${{ matrix.target }}" \
+            --entitlements apps/desktop-qt/resources/macos/Chaft.entitlements \
+            --expected-team-id "${CHAFT_APPLE_TEAM_ID}"
+          python3 tools/desktop/verify-release-metadata.py release \
+            --package-dir build/macos-signing \
+            --target "${{ matrix.target }}" \
+            --expected-commit "${{ needs.preflight.outputs.commit }}" \
+            --expected-source-version "${{ needs.preflight.outputs.source_version }}" \
+            --expected-distribution-version "${{ needs.preflight.outputs.distribution_version }}" \
+            --require-clean
+
+      - name: Upload signed and notarized macOS input
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: canary-${{ matrix.target }}-${{ needs.preflight.outputs.distribution_version }}-${{ needs.preflight.outputs.commit }}
+          path: build/macos-signing/*
           if-no-files-found: error
           compression-level: 0
           retention-days: 14
@@ -473,6 +617,7 @@ jobs:
 
   sign_linux:
     name: Prepare Linux release signing
+    if: needs.preflight.outputs.has_linux == 'true'
     needs:
       - preflight
       - build
@@ -509,7 +654,7 @@ jobs:
             --require-clean
 
       - name: Sign Linux AppImage and verify final evidence
-        if: inputs.sign_linux
+        if: needs.preflight.outputs.sign_linux_effective == 'true'
         env:
           CHAFT_LINUX_SIGNING_PRIVATE_KEY_BASE64: ${{ secrets.CHAFT_LINUX_SIGNING_PRIVATE_KEY_BASE64 }}
           CHAFT_LINUX_SIGNING_PASSPHRASE: ${{ secrets.CHAFT_LINUX_SIGNING_PASSPHRASE }}
@@ -540,10 +685,17 @@ jobs:
 
   actions_smoke:
     name: Smoke downloaded ${{ matrix.display-name }} input
+    if: >-
+      always() &&
+      needs.preflight.result == 'success' &&
+      needs.build.result == 'success' &&
+      (needs.sign_linux.result == 'success' || needs.sign_linux.result == 'skipped') &&
+      (needs.sign_macos.result == 'success' || needs.sign_macos.result == 'skipped')
     needs:
       - preflight
       - build
       - sign_linux
+      - sign_macos
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     env:
@@ -551,24 +703,7 @@ jobs:
       CHAFT_DISTRIBUTION_VERSION: ${{ needs.preflight.outputs.distribution_version }}
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - target: windows-x86_64
-            display-name: Windows x86-64
-            runner: windows-2022
-            architecture: x86_64
-          - target: macos-x86_64
-            display-name: macOS Intel
-            runner: macos-15-intel
-            architecture: x86_64
-          - target: macos-arm64
-            display-name: macOS Apple Silicon
-            runner: macos-15
-            architecture: arm64
-          - target: linux-x86_64
-            display-name: Linux x86-64
-            runner: ubuntu-22.04
-            architecture: x86_64
+      matrix: ${{ fromJson(needs.preflight.outputs.build_matrix) }}
     steps:
       - name: Checkout validated commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -595,8 +730,25 @@ jobs:
         if: runner.os == 'macOS'
         run: tools/desktop/macos-dmg-smoke.sh build/canary-input
 
+      - name: Verify downloaded macOS Developer ID signature, Gatekeeper, and stapled DMG
+        if: runner.os == 'macOS' && needs.preflight.outputs.sign_macos_effective == 'true'
+        env:
+          CHAFT_APPLE_TEAM_ID: ${{ secrets.CHAFT_APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          test -n "${CHAFT_APPLE_TEAM_ID}"
+          python3 tools/desktop/generate-platform-verification-receipt.py \
+            --target "${{ matrix.target }}" \
+            --package-dir build/canary-input \
+            --output "${RUNNER_TEMP}/chaft-desktop-${{ matrix.target }}-verification.json" \
+            --version "${{ needs.preflight.outputs.distribution_version }}" \
+            --source-version "${{ needs.preflight.outputs.source_version }}" \
+            --tag "${{ needs.preflight.outputs.tag }}" \
+            --commit "${{ needs.preflight.outputs.commit }}" \
+            --trusted-apple-team-id "${CHAFT_APPLE_TEAM_ID}"
+
       - name: Verify downloaded macOS unsigned-canary state
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && needs.preflight.outputs.sign_macos_effective != 'true'
         run: tools/desktop/macos-unsigned-canary-smoke.sh build/canary-input
 
       - name: Smoke downloaded Windows ZIP
@@ -623,6 +775,7 @@ jobs:
           persist-credentials: false
 
       - name: Download Windows x86-64 canary input
+        if: contains(needs.preflight.outputs.selected_targets, 'windows-x86_64')
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: canary-windows-x86_64-${{ needs.preflight.outputs.distribution_version }}-${{ needs.preflight.outputs.commit }}
@@ -630,6 +783,7 @@ jobs:
           digest-mismatch: error
 
       - name: Download macOS Intel canary input
+        if: contains(needs.preflight.outputs.selected_targets, 'macos-x86_64')
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: canary-macos-x86_64-${{ needs.preflight.outputs.distribution_version }}-${{ needs.preflight.outputs.commit }}
@@ -637,6 +791,7 @@ jobs:
           digest-mismatch: error
 
       - name: Download macOS Apple Silicon canary input
+        if: contains(needs.preflight.outputs.selected_targets, 'macos-arm64')
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: canary-macos-arm64-${{ needs.preflight.outputs.distribution_version }}-${{ needs.preflight.outputs.commit }}
@@ -644,6 +799,7 @@ jobs:
           digest-mismatch: error
 
       - name: Download Linux x86-64 canary input
+        if: contains(needs.preflight.outputs.selected_targets, 'linux-x86_64')
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: canary-linux-x86_64-${{ needs.preflight.outputs.distribution_version }}-${{ needs.preflight.outputs.commit }}
@@ -677,6 +833,7 @@ jobs:
           )" -eq ${{ needs.preflight.outputs.base_asset_count }}
           python3 tools/desktop/canary-release-assets.py verify-base \
             --assets-dir build/canary-base \
+            --targets "${{ needs.preflight.outputs.selected_targets }}" \
             --version "${{ needs.preflight.outputs.distribution_version }}" \
             --tag "${{ needs.preflight.outputs.tag }}" \
             --commit "${{ needs.preflight.outputs.commit }}"
@@ -748,6 +905,7 @@ jobs:
           fi
           python3 tools/desktop/canary-release-assets.py verify-base \
             --assets-dir build/canary-base \
+            --targets "${{ needs.preflight.outputs.selected_targets }}" \
             --version "${{ needs.preflight.outputs.distribution_version }}" \
             --tag "${RELEASE_TAG}" \
             --commit "${TARGET_COMMIT}"
@@ -755,32 +913,45 @@ jobs:
       - name: Create one no-clobber draft prerelease
         id: draft
         env:
-          SIGN_LINUX: ${{ inputs.sign_linux }}
+          HAS_LINUX: ${{ needs.preflight.outputs.has_linux }}
+          HAS_MACOS: ${{ needs.preflight.outputs.has_macos }}
+          SELECTED_TARGETS: ${{ needs.preflight.outputs.selected_targets }}
+          SIGN_LINUX: ${{ needs.preflight.outputs.sign_linux_effective }}
+          SIGN_MACOS: ${{ needs.preflight.outputs.sign_macos_effective }}
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
           TARGET_COMMIT: ${{ needs.preflight.outputs.commit }}
         run: |
           set -euo pipefail
-          cat > "${RUNNER_TEMP}/canary-notes.md" <<'NOTES'
+          cat > "${RUNNER_TEMP}/canary-notes.md" <<NOTES
           ## Chaft canary
 
-          This is an early cross-platform canary for testing and feedback.
+          Targets included in this release: \`${SELECTED_TARGETS}\`.
 
-          **The Windows and macOS packages are unsigned canary builds.**
           **Canary. Do not use Chaft canary builds for sensitive or production communication.**
 
-          Windows may show an unknown-publisher warning; macOS may require an
-          explicit user override. The macOS app bundle has only an ad-hoc
-          signature for local bundle consistency: it has no Apple team
-          identity, the DMG is unsigned, and neither is notarized. Package
-          integrity and repository provenance are documented by the immutable
-          GitHub Release, SHA-256 files, SBOMs, provenance, and native
-          packaged-app verification receipts.
-
-          Stable-release signing and notarization requirements are unchanged.
+          Package integrity and repository provenance are documented by the immutable
+          GitHub Release, SHA-256 files, SBOMs, provenance, and native verification
+          receipts. Earlier downloads for other platforms remain available in release
+          history under their own versions.
           NOTES
-          if [[ "${SIGN_LINUX}" == "true" ]]; then
-            cat >> "${RUNNER_TEMP}/canary-notes.md" <<'NOTES'
+          if [[ "${HAS_MACOS}" == "true" ]]; then
+            if [[ "${SIGN_MACOS}" == "true" ]]; then
+              cat >> "${RUNNER_TEMP}/canary-notes.md" <<'NOTES'
+
+          macOS DMGs in this release are **Signed and notarized** with Apple Developer ID,
+          Hardened Runtime, secure timestamps, and a stapled notarization ticket.
+          NOTES
+            else
+              cat >> "${RUNNER_TEMP}/canary-notes.md" <<'NOTES'
+
+          macOS packages in this release are unsigned canary builds (ad-hoc bundle signature only, not notarized).
+          NOTES
+            fi
+          fi
+          if [[ "${HAS_LINUX}" == "true" ]]; then
+            if [[ "${SIGN_LINUX}" == "true" ]]; then
+              cat >> "${RUNNER_TEMP}/canary-notes.md" <<'NOTES'
 
           Linux is OpenPGP signed. Download the AppImage, its `.asc` signature,
           and `chaft-linux-release-signing-key.gpg` from this release. Check
@@ -792,8 +963,9 @@ jobs:
           gpg --no-default-keyring --keyring ./chaft-linux-release-signing-key.gpg --verify Chaft-*-Linux-x86_64.AppImage.asc Chaft-*-Linux-x86_64.AppImage
           ```
           NOTES
-          else
-            echo 'Linux is also an unsigned canary build.' >> "${RUNNER_TEMP}/canary-notes.md"
+            else
+              echo 'Linux is an unsigned canary build.' >> "${RUNNER_TEMP}/canary-notes.md"
+            fi
           fi
           draft="$(
             gh api \
@@ -848,32 +1020,7 @@ jobs:
       contents: write
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - target: windows-x86_64
-            display-name: Windows x86-64
-            runner: windows-2022
-            architecture: x86_64
-            package: Chaft-${{ needs.preflight.outputs.distribution_version }}-Windows-x86_64.zip
-            smoke-command: tools/desktop/windows-zip-smoke.ps1
-          - target: macos-x86_64
-            display-name: macOS Intel
-            runner: macos-15-intel
-            architecture: x86_64
-            package: Chaft-${{ needs.preflight.outputs.distribution_version }}-macOS-x86_64.dmg
-            smoke-command: tools/desktop/macos-dmg-smoke.sh + tools/desktop/macos-unsigned-canary-smoke.sh
-          - target: macos-arm64
-            display-name: macOS Apple Silicon
-            runner: macos-15
-            architecture: arm64
-            package: Chaft-${{ needs.preflight.outputs.distribution_version }}-macOS-arm64.dmg
-            smoke-command: tools/desktop/macos-dmg-smoke.sh + tools/desktop/macos-unsigned-canary-smoke.sh
-          - target: linux-x86_64
-            display-name: Linux x86-64
-            runner: ubuntu-22.04
-            architecture: x86_64
-            package: Chaft-${{ needs.preflight.outputs.distribution_version }}-Linux-x86_64.AppImage
-            smoke-command: tools/desktop/appimage-smoke.sh
+      matrix: ${{ fromJson(needs.preflight.outputs.build_matrix) }}
     steps:
       - name: Checkout trusted canary verification code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -941,9 +1088,28 @@ jobs:
 
       - name: Smoke macOS release download
         if: runner.os == 'macOS'
+        run: tools/desktop/macos-dmg-smoke.sh build/release-download
+
+      - name: Verify downloaded macOS Developer ID signature, Gatekeeper, and stapled DMG
+        if: runner.os == 'macOS' && needs.preflight.outputs.sign_macos_effective == 'true'
+        env:
+          CHAFT_APPLE_TEAM_ID: ${{ secrets.CHAFT_APPLE_TEAM_ID }}
         run: |
-          tools/desktop/macos-dmg-smoke.sh build/release-download
-          tools/desktop/macos-unsigned-canary-smoke.sh build/release-download
+          set -euo pipefail
+          test -n "${CHAFT_APPLE_TEAM_ID}"
+          python3 tools/desktop/generate-platform-verification-receipt.py \
+            --target "${{ matrix.target }}" \
+            --package-dir build/release-download \
+            --output "${RUNNER_TEMP}/chaft-desktop-${{ matrix.target }}-verification.json" \
+            --version "${{ needs.preflight.outputs.distribution_version }}" \
+            --source-version "${{ needs.preflight.outputs.source_version }}" \
+            --tag "${{ needs.preflight.outputs.tag }}" \
+            --commit "${{ needs.preflight.outputs.commit }}" \
+            --trusted-apple-team-id "${CHAFT_APPLE_TEAM_ID}"
+
+      - name: Verify downloaded macOS unsigned-canary state
+        if: runner.os == 'macOS' && needs.preflight.outputs.sign_macos_effective != 'true'
+        run: tools/desktop/macos-unsigned-canary-smoke.sh build/release-download
 
       - name: Smoke Windows release download
         if: runner.os == 'Windows'
@@ -955,7 +1121,7 @@ jobs:
             -ExpectedDistributionVersion "${{ needs.preflight.outputs.distribution_version }}"
 
       - name: Download Linux signature evidence from draft
-        if: runner.os == 'Linux' && inputs.sign_linux
+        if: runner.os == 'Linux' && needs.preflight.outputs.sign_linux_effective == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ needs.create_draft.outputs.release_id }}
@@ -974,7 +1140,7 @@ jobs:
           done
 
       - name: Verify downloaded Linux signing identity
-        if: runner.os == 'Linux' && inputs.sign_linux
+        if: runner.os == 'Linux' && needs.preflight.outputs.sign_linux_effective == 'true'
         env:
           CHAFT_LINUX_SIGNING_KEYRING_BASE64: ${{ secrets.CHAFT_LINUX_SIGNING_KEYRING_BASE64 }}
           CHAFT_LINUX_SIGNING_FINGERPRINT: ${{ secrets.CHAFT_LINUX_SIGNING_FINGERPRINT }}
@@ -999,8 +1165,10 @@ jobs:
         run: |
           mkdir -p build/canary-receipt
           signing_args=()
-          if [[ "${{ matrix.target }}" == "linux-x86_64" && "${{ inputs.sign_linux }}" == "true" ]]; then
+          if [[ "${{ matrix.target }}" == "linux-x86_64" && "${{ needs.preflight.outputs.sign_linux_effective }}" == "true" ]]; then
             signing_args+=(--linux-signing-receipt "${RUNNER_TEMP}/chaft-desktop-linux-x86_64-verification.json")
+          elif [[ "${{ matrix.package-platform }}" == "macOS" && "${{ needs.preflight.outputs.sign_macos_effective }}" == "true" ]]; then
+            signing_args+=(--macos-signing-receipt "${RUNNER_TEMP}/chaft-desktop-${{ matrix.target }}-verification.json")
           fi
           python3 tools/desktop/generate-unsigned-canary-receipt.py "${signing_args[@]}" \
             --target "${{ matrix.target }}" \
@@ -1091,6 +1259,7 @@ jobs:
           )" -eq ${{ needs.preflight.outputs.prefinal_asset_count }}
           python3 tools/desktop/canary-release-assets.py finalize \
             --assets-dir "${assets}" \
+            --targets "${{ needs.preflight.outputs.selected_targets }}" \
             --version "${{ needs.preflight.outputs.distribution_version }}" \
             --tag "${RELEASE_TAG}" \
             --commit "${{ needs.preflight.outputs.commit }}" \
@@ -1098,6 +1267,7 @@ jobs:
             --release-id "${RELEASE_ID}"
           python3 tools/desktop/canary-release-assets.py verify-complete \
             --assets-dir "${assets}" \
+            --targets "${{ needs.preflight.outputs.selected_targets }}" \
             --version "${{ needs.preflight.outputs.distribution_version }}" \
             --tag "${RELEASE_TAG}" \
             --commit "${{ needs.preflight.outputs.commit }}" \
@@ -1170,6 +1340,7 @@ jobs:
           )
           python3 tools/desktop/canary-release-assets.py verify-complete \
             --assets-dir "${assets}" \
+            --targets "${{ needs.preflight.outputs.selected_targets }}" \
             --version "${{ needs.preflight.outputs.distribution_version }}" \
             --tag "${{ needs.preflight.outputs.tag }}" \
             --commit "${{ needs.preflight.outputs.commit }}" \
@@ -1292,6 +1463,7 @@ jobs:
           )
           python3 tools/desktop/canary-release-assets.py verify-complete \
             --assets-dir "${assets}" \
+            --targets "${{ needs.preflight.outputs.selected_targets }}" \
             --version "${{ needs.preflight.outputs.distribution_version }}" \
             --tag "${RELEASE_TAG}" \
             --commit "${{ needs.preflight.outputs.commit }}" \
@@ -1320,10 +1492,11 @@ jobs:
             echo "- Tag: \`${{ needs.preflight.outputs.tag }}\`"
             echo "- Commit: \`${{ needs.preflight.outputs.commit }}\`"
             echo "- Release ID: \`${{ needs.create_draft.outputs.release_id }}\`"
+            echo "- Targets: \`${{ needs.preflight.outputs.selected_targets }}\`"
             echo "- State: immutable prerelease, never latest"
             echo "- Assets: ${{ needs.preflight.outputs.complete_asset_count }} verified files"
-            echo "- Linux signing requested: ${{ inputs.sign_linux }}"
-            echo "- Windows and macOS: unsigned-canary"
+            echo "- macOS signing & notarization active: ${{ needs.preflight.outputs.sign_macos_effective }}"
+            echo "- Linux OpenPGP signing active: ${{ needs.preflight.outputs.sign_linux_effective }}"
           } >> "${GITHUB_STEP_SUMMARY}"
 
   promote_website:
@@ -1352,5 +1525,6 @@ jobs:
             echo
             echo "- Workflow: \`promote-desktop-canary.yml\`"
             echo "- Tag: \`${RELEASE_TAG}\`"
+            echo "- Targets: \`${{ needs.preflight.outputs.selected_targets }}\`"
             echo "- Branch: \`${DEFAULT_BRANCH}\`"
           } >> "${GITHUB_STEP_SUMMARY}"

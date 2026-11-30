@@ -20,8 +20,8 @@ env:
   RELEASE_TAG: ${{ inputs.tag }}
 
 jobs:
-  prepare:
-    name: Verify the immutable canary and stage website data
+  inspect:
+    name: Inspect published canary targets and signing state
     runs-on: ubuntu-22.04
     permissions:
       attestations: read
@@ -29,8 +29,12 @@ jobs:
       pull-requests: read
     outputs:
       policy_commit: ${{ steps.release.outputs.policy_commit }}
+      release_id: ${{ steps.release.outputs.release_id }}
       release_version: ${{ steps.release.outputs.release_version }}
       tag_commit: ${{ steps.release.outputs.tag_commit }}
+      selected_targets: ${{ steps.release.outputs.selected_targets }}
+      notarized_macos_matrix: ${{ steps.release.outputs.notarized_macos_matrix }}
+      has_notarized_macos: ${{ steps.release.outputs.has_notarized_macos }}
     steps:
       - name: Checkout the current protected default branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -40,7 +44,7 @@ jobs:
           fetch-tags: true
           persist-credentials: false
 
-      - name: Inspect the published immutable canary
+      - name: Validate published canary metadata and target preset
         id: release
         shell: bash
         env:
@@ -88,13 +92,45 @@ jobs:
             "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" \
             > "${release_json}"
 
-          RELEASE_JSON="${release_json}" python3 - <<'PY'
+          inventory_asset_id="$(
+            jq -cer '
+              .assets | map(select(.name == "chaft-desktop-release-inventory.json"))
+              | if length == 1 then .[0].id else error("missing release inventory") end
+            ' "${release_json}"
+          )"
+          inventory_json="${RUNNER_TEMP}/inventory.json"
+          gh api \
+            -H "Accept: application/octet-stream" \
+            -H "X-GitHub-Api-Version: 2026-03-10" \
+            "repos/${GITHUB_REPOSITORY}/releases/assets/${inventory_asset_id}" \
+            > "${inventory_json}"
+
+          gh release verify "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}"
+          gh release verify-asset "${RELEASE_TAG}" "${inventory_json}" --repo "${GITHUB_REPOSITORY}" >/dev/null
+
+          tag_commit="$(git rev-parse --verify "refs/tags/${RELEASE_TAG}^{commit}")"
+          policy_commit="$(git rev-parse HEAD)"
+          if [[ ! "${tag_commit}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Release tag did not resolve to a full commit."
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "${tag_commit}" "${policy_commit}"; then
+            echo "::error::Release tag commit must be an ancestor of the protected default branch."
+            exit 1
+          fi
+
+          RELEASE_JSON="${release_json}" INVENTORY_JSON="${inventory_json}" python3 - <<'PY' >> "${GITHUB_OUTPUT}"
           import json
           import os
           import re
+          import sys
           from pathlib import Path
 
+          sys.path.insert(0, "tools/desktop")
+          import release_targets
+
           release = json.loads(Path(os.environ["RELEASE_JSON"]).read_text(encoding="utf-8"))
+          inventory = json.loads(Path(os.environ["INVENTORY_JSON"]).read_text(encoding="utf-8"))
           tag = os.environ["RELEASE_TAG"]
           required = {
               "tag_name": tag,
@@ -108,16 +144,39 @@ jobs:
                       f"published canary release {key} must be {expected!r}, "
                       f"found {release.get(key)!r}"
                   )
-          if not isinstance(release.get("id"), int) or release["id"] <= 0:
+          release_id = release.get("id")
+          if not isinstance(release_id, int) or release_id <= 0:
               raise SystemExit("published canary release ID must be a positive integer")
-          published_at = release.get("published_at")
-          if not isinstance(published_at, str) or not published_at:
+          if not isinstance(release.get("published_at"), str) or not release["published_at"]:
               raise SystemExit("published canary release must have published_at")
 
+          package_targets = [
+              row["target"]
+              for row in inventory.get("assets", [])
+              if isinstance(row, dict) and row.get("kind") == "package"
+          ]
+          preset = release_targets.preset_for_targets(package_targets)
+          if preset is None:
+              raise SystemExit(
+                  f"published canary target set is not a canonical preset: {package_targets!r}"
+              )
+          selected = release_targets.resolve_target_selection(preset)
           assets = release.get("assets")
-          if not isinstance(assets, list) or len(assets) not in {24, 26}:
-              count = len(assets) if isinstance(assets, list) else "non-array"
-              raise SystemExit(f"published canary must contain exactly 24 unsigned or 26 Linux-signed assets, found {count}")
+          if not isinstance(assets, list):
+              raise SystemExit("published canary release assets must be an array")
+          has_linux_key = any(
+              isinstance(asset, dict) and asset.get("name") == "chaft-linux-release-signing-key.gpg"
+              for asset in assets
+          )
+          expected_counts = release_targets.canary_asset_counts(
+              selected, signed_linux=has_linux_key
+          )
+          if len(assets) != expected_counts["complete"]:
+              raise SystemExit(
+                  f"published canary for preset {preset!r} must contain exactly "
+                  f"{expected_counts['complete']} assets, found {len(assets)}"
+              )
+
           names: set[str] = set()
           folded_names: set[str] = set()
           asset_ids: set[int] = set()
@@ -148,11 +207,7 @@ jobs:
                   or asset_id in asset_ids
               ):
                   raise SystemExit(f"release asset {name} has an invalid or duplicate ID")
-              if (
-                  not isinstance(size, int)
-                  or isinstance(size, bool)
-                  or size <= 0
-              ):
+              if not isinstance(size, int) or isinstance(size, bool) or size <= 0:
                   raise SystemExit(f"release asset {name} has an invalid byte size")
               if not isinstance(digest, str) or digest_pattern.fullmatch(digest) is None:
                   raise SystemExit(f"release asset {name} lacks an exact SHA-256 API digest")
@@ -161,20 +216,32 @@ jobs:
               names.add(name)
               folded_names.add(name.casefold())
               asset_ids.add(asset_id)
+
+          notarized_macos_rows = []
+          version = tag.removeprefix("v")
+          for row in inventory.get("assets", []):
+              if (
+                  isinstance(row, dict)
+                  and row.get("kind") == "apple-notarization-verification"
+                  and row.get("platform") == "macos"
+              ):
+                  target = release_targets.TARGET_BY_NAME[row["target"]]
+                  notarized_macos_rows.append(
+                      {
+                          "target": target.name,
+                          "runner": target.runner,
+                          "package": target.package_name(version),
+                      }
+                  )
+
+          print(f"release_id={release_id}")
+          print("selected_targets=" + ",".join(t.name for t in selected))
+          print(
+              "notarized_macos_matrix="
+              + json.dumps({"include": notarized_macos_rows}, separators=(",", ":"))
+          )
+          print(f"has_notarized_macos={'true' if notarized_macos_rows else 'false'}")
           PY
-
-          gh release verify "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}"
-
-          tag_commit="$(git rev-parse --verify "refs/tags/${RELEASE_TAG}^{commit}")"
-          policy_commit="$(git rev-parse HEAD)"
-          if [[ ! "${tag_commit}" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::Release tag did not resolve to a full commit."
-            exit 1
-          fi
-          if ! git merge-base --is-ancestor "${tag_commit}" "${policy_commit}"; then
-            echo "::error::Release tag commit must be an ancestor of the protected default branch."
-            exit 1
-          fi
 
           {
             echo "policy_commit=${policy_commit}"
@@ -182,12 +249,123 @@ jobs:
             echo "tag_commit=${tag_commit}"
           } >> "${GITHUB_OUTPUT}"
 
+  verify_macos:
+    name: Independent native Apple verification (${{ matrix.target }})
+    if: needs.inspect.outputs.has_notarized_macos == 'true'
+    needs: inspect
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      attestations: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.inspect.outputs.notarized_macos_matrix) }}
+    steps:
+      - name: Checkout reviewed verification policy
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.inspect.outputs.policy_commit }}
+          persist-credentials: false
+
+      - name: Download immutable published macOS DMG and verify natively
+        env:
+          CHAFT_APPLE_TEAM_ID: ${{ secrets.CHAFT_APPLE_TEAM_ID }}
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE_NAME: ${{ matrix.package }}
+          RELEASE_ID: ${{ needs.inspect.outputs.release_id }}
+        run: |
+          set -euo pipefail
+          test -n "${CHAFT_APPLE_TEAM_ID}"
+          mkdir -p build/macos-verify build/trusted-receipt
+          release="$(
+            gh api \
+              -H "X-GitHub-Api-Version: 2026-03-10" \
+              "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}"
+          )"
+          asset="$(
+            jq -cer --arg name "${PACKAGE_NAME}" \
+              '.assets | map(select(.name == $name)) |
+               if length == 1 then .[0] else error("macOS DMG asset is not unique") end' \
+              <<<"${release}"
+          )"
+          asset_id="$(jq -er '.id | numbers | select(. > 0)' <<<"${asset}")"
+          asset_size="$(jq -er '.size | numbers | select(. > 0)' <<<"${asset}")"
+          asset_digest="$(jq -er '.digest | strings | select(test("^sha256:[a-f0-9]{64}$"))' <<<"${asset}")"
+          destination="build/macos-verify/${PACKAGE_NAME}"
+          gh api \
+            -H "Accept: application/octet-stream" \
+            -H "X-GitHub-Api-Version: 2026-03-10" \
+            "repos/${GITHUB_REPOSITORY}/releases/assets/${asset_id}" \
+            > "${destination}"
+          test "$(wc -c < "${destination}" | tr -d '[:space:]')" = "${asset_size}"
+          test "sha256:$(shasum -a 256 "${destination}" | awk '{print $1}')" = "${asset_digest}"
+          gh release verify-asset "${RELEASE_TAG}" "${destination}" --repo "${GITHUB_REPOSITORY}" >/dev/null
+          python3 tools/desktop/generate-platform-verification-receipt.py \
+            --target "${{ matrix.target }}" \
+            --package-dir build/macos-verify \
+            --output "build/trusted-receipt/chaft-desktop-${{ matrix.target }}-verification.json" \
+            --version "${{ needs.inspect.outputs.release_version }}" \
+            --tag "${RELEASE_TAG}" \
+            --commit "${{ needs.inspect.outputs.tag_commit }}" \
+            --trusted-apple-team-id "${CHAFT_APPLE_TEAM_ID}"
+
+      - name: Upload independent trusted macOS receipt
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: trusted-macos-receipt-${{ matrix.target }}-${{ needs.inspect.outputs.release_version }}
+          path: build/trusted-receipt/chaft-desktop-${{ matrix.target }}-verification.json
+          if-no-files-found: error
+          retention-days: 7
+          archive: true
+
+  prepare:
+    name: Verify the immutable canary and stage website data
+    if: >-
+      always() &&
+      needs.inspect.result == 'success' &&
+      (needs.verify_macos.result == 'success' || needs.verify_macos.result == 'skipped')
+    needs:
+      - inspect
+      - verify_macos
+    runs-on: ubuntu-22.04
+    permissions:
+      attestations: read
+      contents: read
+      pull-requests: read
+    outputs:
+      policy_commit: ${{ needs.inspect.outputs.policy_commit }}
+      release_version: ${{ needs.inspect.outputs.release_version }}
+      tag_commit: ${{ needs.inspect.outputs.tag_commit }}
+    steps:
+      - name: Checkout the exact reviewed policy commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.inspect.outputs.policy_commit }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Download independent trusted macOS receipts
+        if: needs.inspect.outputs.has_notarized_macos == 'true'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: trusted-macos-receipt-*-${{ needs.inspect.outputs.release_version }}
+          path: ${{ runner.temp }}/trusted-macos-receipts
+          merge-multiple: true
+          digest-mismatch: error
+
       - name: Download every release asset by immutable asset ID
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          release_json="${RUNNER_TEMP}/release.json"
+          gh api \
+            -H "X-GitHub-Api-Version: 2026-03-10" \
+            "repos/${GITHUB_REPOSITORY}/releases/tags/${RELEASE_TAG}" \
+            > "${release_json}"
           assets="${RUNNER_TEMP}/release-assets"
           mkdir "${assets}"
           while IFS=$'\t' read -r asset_id filename _size _digest; do
@@ -201,7 +379,7 @@ jobs:
               '.assets[]
                 | [.id, .name, .size, (.digest | sub("^sha256:"; ""))]
                 | @tsv' \
-              "${RUNNER_TEMP}/release.json"
+              "${release_json}"
           )
 
       - name: Rehash and authenticate the exact local asset set
@@ -210,6 +388,7 @@ jobs:
           ASSETS_DIR: ${{ runner.temp }}/release-assets
           GH_TOKEN: ${{ github.token }}
           RELEASE_JSON: ${{ runner.temp }}/release.json
+          SELECTED_TARGETS: ${{ needs.inspect.outputs.selected_targets }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
@@ -245,12 +424,7 @@ jobs:
                       f"downloaded asset differs from GitHub API metadata: {path.name}"
                   )
 
-          targets = (
-              "windows-x86_64",
-              "macos-x86_64",
-              "macos-arm64",
-              "linux-x86_64",
-          )
+          targets = [t.strip() for t in os.environ["SELECTED_TARGETS"].split(",") if t.strip()]
           for target in targets:
               receipt_path = (
                   assets_dir / f"chaft-desktop-{target}-verification.json"
@@ -295,13 +469,15 @@ jobs:
       - name: Verify and stage the exact canary namespace
         shell: bash
         env:
-          RELEASE_COMMIT: ${{ steps.release.outputs.tag_commit }}
-          RELEASE_VERSION: ${{ steps.release.outputs.release_version }}
+          RELEASE_COMMIT: ${{ needs.inspect.outputs.tag_commit }}
+          RELEASE_VERSION: ${{ needs.inspect.outputs.release_version }}
+          SELECTED_TARGETS: ${{ needs.inspect.outputs.selected_targets }}
         run: |
           set -euo pipefail
           release_id="$(jq -er '.id' "${RUNNER_TEMP}/release.json")"
           python3 tools/desktop/canary-release-assets.py verify-complete \
             --assets-dir "${RUNNER_TEMP}/release-assets" \
+            --targets "${SELECTED_TARGETS}" \
             --version "${RELEASE_VERSION}" \
             --tag "${RELEASE_TAG}" \
             --commit "${RELEASE_COMMIT}" \
@@ -309,14 +485,18 @@ jobs:
             --release-id "${release_id}"
           python3 tools/desktop/stage-website-release-assets.py \
             --channel canary \
+            --targets "${SELECTED_TARGETS}" \
             --assets-dir "${RUNNER_TEMP}/release-assets" \
             --output-dir "${RUNNER_TEMP}/release-staged"
 
       - name: Export the verified canary website manifest
         shell: bash
         env:
-          RELEASE_COMMIT: ${{ steps.release.outputs.tag_commit }}
-          RELEASE_VERSION: ${{ steps.release.outputs.release_version }}
+          RELEASE_COMMIT: ${{ needs.inspect.outputs.tag_commit }}
+          RELEASE_VERSION: ${{ needs.inspect.outputs.release_version }}
+          SELECTED_TARGETS: ${{ needs.inspect.outputs.selected_targets }}
+          HAS_NOTARIZED_MACOS: ${{ needs.inspect.outputs.has_notarized_macos }}
+          CHAFT_APPLE_TEAM_ID: ${{ secrets.CHAFT_APPLE_TEAM_ID }}
           CHAFT_LINUX_SIGNING_KEYRING_BASE64: ${{ secrets.CHAFT_LINUX_SIGNING_KEYRING_BASE64 }}
           CHAFT_LINUX_SIGNING_FINGERPRINT: ${{ secrets.CHAFT_LINUX_SIGNING_FINGERPRINT }}
         run: |
@@ -325,77 +505,68 @@ jobs:
           receipts="${staged}/verification-receipts"
           release_source="${RUNNER_TEMP}/release-source"
           git worktree add --detach "${release_source}" "${RELEASE_COMMIT}"
-
-          windows_x86_64_arch="$(
-            jq -er '.architecture | strings | select(length > 0)' \
-              "${receipts}/chaft-desktop-windows-x86_64-verification.json"
-          )"
-          macos_x86_64_arch="$(
-            jq -er '.architecture | strings | select(length > 0)' \
-              "${receipts}/chaft-desktop-macos-x86_64-verification.json"
-          )"
-          macos_arm64_arch="$(
-            jq -er '.architecture | strings | select(length > 0)' \
-              "${receipts}/chaft-desktop-macos-arm64-verification.json"
-          )"
-          linux_x86_64_arch="$(
-            jq -er '.architecture | strings | select(length > 0)' \
-              "${receipts}/chaft-desktop-linux-x86_64-verification.json"
-          )"
           published_at="$(jq -er '.published_at | strings | select(length > 0)' \
             "${RUNNER_TEMP}/release.json")"
 
-          linux_signing_state="unsigned-canary"
-          linux_signing_args=()
-          if [[ -f "${staged}/release-evidence/chaft-linux-release-signing-key.gpg" ]]; then
-            test -n "${CHAFT_LINUX_SIGNING_KEYRING_BASE64}"
-            test -n "${CHAFT_LINUX_SIGNING_FINGERPRINT}"
-            keyring="${RUNNER_TEMP}/chaft-linux-release-signing-key.gpg"
-            printf '%s' "${CHAFT_LINUX_SIGNING_KEYRING_BASE64}" | base64 --decode > "${keyring}"
-            cmp "${keyring}" "${staged}/release-evidence/chaft-linux-release-signing-key.gpg"
-            mkdir "${RUNNER_TEMP}/trusted-linux-receipt"
-            trusted_receipt="${RUNNER_TEMP}/trusted-linux-receipt/chaft-desktop-linux-x86_64-verification.json"
-            python3 tools/desktop/generate-platform-verification-receipt.py \
-              --target linux-x86_64 --package-dir "${staged}/linux-x86_64-package" \
-              --output "${trusted_receipt}" --version "${RELEASE_VERSION}" \
-              --tag "${RELEASE_TAG}" --commit "${RELEASE_COMMIT}" \
-              --trusted-keyring "${keyring}" \
-              --trusted-fingerprint "${CHAFT_LINUX_SIGNING_FINGERPRINT}"
-            linux_signing_state="signed"
-            linux_signing_args+=(
-              --trusted-linux-signing-fingerprint "${CHAFT_LINUX_SIGNING_FINGERPRINT}"
-              --linux-x86_64-trusted-verification-receipt "${trusted_receipt}"
-            )
+          export_args=(
+            --repository "${GITHUB_REPOSITORY}"
+            --tag "${RELEASE_TAG}"
+            --source-root "${release_source}"
+            --published-at "${published_at}"
+            --channel canary
+            --targets "${SELECTED_TARGETS}"
+            --release-evidence-dir "${staged}/release-evidence"
+            --output apps/website/src/data/release-manifest.json
+            --history-dir apps/website/src/data/release-history
+          )
+
+          if [[ "${HAS_NOTARIZED_MACOS}" == "true" ]]; then
+            test -n "${CHAFT_APPLE_TEAM_ID}"
+            export_args+=(--trusted-apple-team-id "${CHAFT_APPLE_TEAM_ID}")
           fi
-          python3 tools/desktop/export-website-release-manifest.py "${linux_signing_args[@]}" \
-            --repository "${GITHUB_REPOSITORY}" \
-            --tag "${RELEASE_TAG}" \
-            --source-root "${release_source}" \
-            --published-at "${published_at}" \
-            --channel canary \
-            --release-evidence-dir "${staged}/release-evidence" \
-            --output apps/website/src/data/release-manifest.json \
-            --history-dir apps/website/src/data/release-history \
-            --windows-x86_64-package-dir "${staged}/windows-x86_64-package" \
-            --windows-x86_64-arch "${windows_x86_64_arch}" \
-            --windows-x86_64-signing-state unsigned-canary \
-            --windows-x86_64-verification-receipt \
-              "${receipts}/chaft-desktop-windows-x86_64-verification.json" \
-            --macos-x86_64-package-dir "${staged}/macos-x86_64-package" \
-            --macos-x86_64-arch "${macos_x86_64_arch}" \
-            --macos-x86_64-signing-state unsigned-canary \
-            --macos-x86_64-verification-receipt \
-              "${receipts}/chaft-desktop-macos-x86_64-verification.json" \
-            --macos-arm64-package-dir "${staged}/macos-arm64-package" \
-            --macos-arm64-arch "${macos_arm64_arch}" \
-            --macos-arm64-signing-state unsigned-canary \
-            --macos-arm64-verification-receipt \
-              "${receipts}/chaft-desktop-macos-arm64-verification.json" \
-            --linux-x86_64-package-dir "${staged}/linux-x86_64-package" \
-            --linux-x86_64-arch "${linux_x86_64_arch}" \
-            --linux-x86_64-signing-state "${linux_signing_state}" \
-            --linux-x86_64-verification-receipt \
-              "${receipts}/chaft-desktop-linux-x86_64-verification.json"
+
+          IFS=',' read -r -a targets <<< "${SELECTED_TARGETS}"
+          for target in "${targets[@]}"; do
+            receipt_file="${receipts}/chaft-desktop-${target}-verification.json"
+            target_arch="$(
+              jq -er '.architecture | strings | select(length > 0)' "${receipt_file}"
+            )"
+            signing_state="unsigned-canary"
+            if [[ "${target}" == "linux-x86_64" && -f "${staged}/release-evidence/chaft-linux-release-signing-key.gpg" ]]; then
+              test -n "${CHAFT_LINUX_SIGNING_KEYRING_BASE64}"
+              test -n "${CHAFT_LINUX_SIGNING_FINGERPRINT}"
+              keyring="${RUNNER_TEMP}/chaft-linux-release-signing-key.gpg"
+              printf '%s' "${CHAFT_LINUX_SIGNING_KEYRING_BASE64}" | base64 --decode > "${keyring}"
+              cmp "${keyring}" "${staged}/release-evidence/chaft-linux-release-signing-key.gpg"
+              mkdir -p "${RUNNER_TEMP}/trusted-linux-receipt"
+              trusted_receipt="${RUNNER_TEMP}/trusted-linux-receipt/chaft-desktop-linux-x86_64-verification.json"
+              python3 tools/desktop/generate-platform-verification-receipt.py \
+                --target linux-x86_64 --package-dir "${staged}/linux-x86_64-package" \
+                --output "${trusted_receipt}" --version "${RELEASE_VERSION}" \
+                --tag "${RELEASE_TAG}" --commit "${RELEASE_COMMIT}" \
+                --trusted-keyring "${keyring}" \
+                --trusted-fingerprint "${CHAFT_LINUX_SIGNING_FINGERPRINT}"
+              signing_state="signed"
+              export_args+=(
+                --trusted-linux-signing-fingerprint "${CHAFT_LINUX_SIGNING_FINGERPRINT}"
+                --linux-x86_64-trusted-verification-receipt "${trusted_receipt}"
+              )
+            elif [[ "${target}" == macos-* && "$(jq -r '.verificationType // empty' "${receipt_file}")" == "apple-notarization" ]]; then
+              signing_state="notarized"
+              export_args+=(
+                "--${target}-trusted-verification-receipt"
+                "${RUNNER_TEMP}/trusted-macos-receipts/chaft-desktop-${target}-verification.json"
+              )
+            fi
+            export_args+=(
+              "--${target}-package-dir" "${staged}/${target}-package"
+              "--${target}-arch" "${target_arch}"
+              "--${target}-signing-state" "${signing_state}"
+              "--${target}-verification-receipt" "${receipt_file}"
+            )
+          done
+
+          python3 tools/desktop/export-website-release-manifest.py "${export_args[@]}"
 
       - name: Install pnpm
         uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
@@ -420,8 +591,8 @@ jobs:
       - name: Build a bounded website data payload
         shell: bash
         env:
-          RELEASE_COMMIT: ${{ steps.release.outputs.tag_commit }}
-          RELEASE_VERSION: ${{ steps.release.outputs.release_version }}
+          RELEASE_COMMIT: ${{ needs.inspect.outputs.tag_commit }}
+          RELEASE_VERSION: ${{ needs.inspect.outputs.release_version }}
         run: |
           set -euo pipefail
           BUNDLE_DIR="${RUNNER_TEMP}/website-release-data" python3 - <<'PY'
@@ -529,7 +700,7 @@ jobs:
       - name: Upload the validated bounded payload
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          name: canary-website-release-data-${{ steps.release.outputs.release_version }}
+          name: canary-website-release-data-${{ needs.inspect.outputs.release_version }}
           path: ${{ runner.temp }}/website-release-data
           if-no-files-found: error
           retention-days: 7
