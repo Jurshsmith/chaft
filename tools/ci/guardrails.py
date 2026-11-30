@@ -166,6 +166,15 @@ def run_checks(root: Path = ROOT, baseline_path: Path = BASELINE_PATH) -> tuple[
     findings.extend(check_tracked_artifacts(files, root))
     findings.extend(check_rust_production_hygiene(files, root))
     findings.extend(check_workflow_release_outputs(files, root))
+    wire_sync_script = root / "tools/ci/check-wire-proto-sync.py"
+    if wire_sync_script.is_file():
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("check_wire_proto_sync", wire_sync_script)
+        if spec and spec.loader:
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            findings.extend(module.check_parity(root / "proto/chaft/v1/event.proto", root / "network/wire/src/lib.rs"))
     oversized = collect_oversized_files(files, root)
     if baseline_path.is_file():
         baseline_doc = json.loads(baseline_path.read_text(encoding="utf-8"))

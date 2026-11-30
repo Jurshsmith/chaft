@@ -15,6 +15,10 @@ message EventEnvelope {
   bytes signature = 9;
   bytes author_public_key = 10;
   EventBody body = 11;
+  // Defaults to 1 when omitted by older peers.
+  optional uint32 schema_version = 12;
+  // Optional canonical signable bytes for forward-compatible verification.
+  optional bytes raw_signable_bytes = 13;
 }
 
 enum WorkspaceRole {
@@ -23,6 +27,25 @@ enum WorkspaceRole {
   WORKSPACE_ROLE_ADMIN = 2;
   WORKSPACE_ROLE_MEMBER = 3;
   WORKSPACE_ROLE_GUEST = 4;
+}
+
+enum WorkspaceAccessPolicy {
+  WORKSPACE_ACCESS_POLICY_UNSPECIFIED = 0;
+  WORKSPACE_ACCESS_POLICY_INVITE_ONLY = 1;
+  WORKSPACE_ACCESS_POLICY_REQUEST_ACCESS = 2;
+  WORKSPACE_ACCESS_POLICY_DISCOVERABLE = 3;
+}
+
+enum WorkspaceJoinRequestResolution {
+  WORKSPACE_JOIN_REQUEST_RESOLUTION_UNSPECIFIED = 0;
+  WORKSPACE_JOIN_REQUEST_RESOLUTION_APPROVED = 1;
+  WORKSPACE_JOIN_REQUEST_RESOLUTION_DECLINED = 2;
+  WORKSPACE_JOIN_REQUEST_RESOLUTION_REVOKED = 3;
+}
+
+enum WorkspaceInviteResolution {
+  WORKSPACE_INVITE_RESOLUTION_UNSPECIFIED = 0;
+  WORKSPACE_INVITE_RESOLUTION_REVOKED = 1;
 }
 
 enum PayloadEncryption {
@@ -75,8 +98,41 @@ message MemberInvited {
   WorkspaceRole role = 2;
 }
 
-message MemberRemoved {
-  string removed_device_id = 1;
+message MemberRoleUpdated {
+  string member_device_id = 1;
+  WorkspaceRole role = 2;
+}
+
+message WorkspaceAccessPolicyUpdated {
+  WorkspaceAccessPolicy policy = 1;
+}
+
+message WorkspaceJoinRequestRecorded {
+  string request_id = 1;
+  string requester_device_id = 2;
+  string display_name = 3;
+  string note = 4;
+  string source_type = 5;
+  string source_invite_id = 6;
+  string source_display_name = 7;
+  string source_approval_policy = 8;
+  string response_peer_endpoint = 9;
+}
+
+message WorkspaceInviteRecorded {
+  string invite_id = 1;
+  string invitee_device_id = 2;
+  string display_name = 3;
+  WorkspaceRole role = 4;
+  optional string request_id = 5;
+  string expires_at = 6;
+  string approval_policy = 7;
+  string sync_expectation = 8;
+}
+
+message WorkspaceInviteResolved {
+  string invite_id = 1;
+  WorkspaceInviteResolution resolution = 2;
 }
 
 message WorkspaceInviteCapabilityCreated {
@@ -86,6 +142,7 @@ message WorkspaceInviteCapabilityCreated {
   string expires_at = 4;
   string capability_public_key = 5;
   string sync_expectation = 6;
+  optional uint32 max_claims = 7;
 }
 
 message WorkspaceInviteClaimed {
@@ -94,10 +151,32 @@ message WorkspaceInviteClaimed {
   string request_id = 3;
 }
 
+message WorkspaceJoinRequestResolved {
+  string request_id = 1;
+  WorkspaceJoinRequestResolution resolution = 2;
+}
+
+message MemberRemoved {
+  string removed_device_id = 1;
+}
+
 message ChannelCreated {
   string channel_id = 1;
   string name = 2;
   bool is_private = 3;
+}
+
+message DirectMessageChannelCreated {
+  string channel_id = 1;
+  string name = 2;
+  repeated string participant_device_ids = 3;
+}
+
+message ChannelDetailsUpdated {
+  string channel_id = 1;
+  optional string name = 2;
+  optional string topic = 3;
+  optional bool archived = 4;
 }
 
 message ChannelMemberChanged {
@@ -108,6 +187,11 @@ message ChannelMemberChanged {
 message DeviceProfileUpdated {
   string display_name = 1;
   string avatar_id = 2;
+}
+
+message PersonDeviceLinked {
+  string person_id = 1;
+  string device_id = 2;
 }
 
 message PersonProfileUpdated {
@@ -290,6 +374,15 @@ message EventBody {
     MessageReplyCreatedEncrypted message_reply_created_encrypted = 24;
     ReactionRemoved reaction_removed = 25;
     PeerEndpointPublished peer_endpoint_published = 26;
+    DirectMessageChannelCreated direct_message_channel_created = 27;
+    ChannelDetailsUpdated channel_details_updated = 28;
+    MemberRoleUpdated member_role_updated = 29;
+    WorkspaceJoinRequestRecorded workspace_join_request_recorded = 30;
+    WorkspaceJoinRequestResolved workspace_join_request_resolved = 31;
+    WorkspaceInviteRecorded workspace_invite_recorded = 32;
+    WorkspaceInviteResolved workspace_invite_resolved = 33;
+    WorkspaceAccessPolicyUpdated workspace_access_policy_updated = 34;
+    PersonDeviceLinked person_device_linked = 35;
     PersonProfileUpdated person_profile_updated = 36;
     WorkspaceInviteCapabilityCreated workspace_invite_capability_created = 37;
     WorkspaceInviteClaimed workspace_invite_claimed = 38;
@@ -319,6 +412,11 @@ message TrustSnapshotEventChannel {
   string channel_id = 2;
 }
 
+message TrustSnapshotPersonDeviceLink {
+  string person_id = 1;
+  string device_id = 2;
+}
+
 message TrustSnapshot {
   uint32 schema_version = 1;
   string workspace_id = 2;
@@ -328,6 +426,7 @@ message TrustSnapshot {
   repeated TrustSnapshotChannel channels = 6;
   repeated TrustSnapshotMessage messages = 7;
   repeated TrustSnapshotEventChannel event_channels = 8;
+  repeated TrustSnapshotPersonDeviceLink person_device_links = 9;
 }
 
 message SignedTrustSnapshot {
@@ -344,6 +443,11 @@ enum SyncRequestKind {
   SYNC_REQUEST_KIND_PUBLISH_EVENTS = 3;
   SYNC_REQUEST_KIND_PUT_BLOBS = 4;
   SYNC_REQUEST_KIND_FETCH_BLOBS = 5;
+  SYNC_REQUEST_KIND_FETCH_BLOB_AVAILABILITY = 6;
+  SYNC_REQUEST_KIND_SUBMIT_JOIN_REQUEST = 7;
+  SYNC_REQUEST_KIND_SUBMIT_JOIN_RESPONSE = 8;
+  SYNC_REQUEST_KIND_FETCH_JOIN_REQUESTS = 9;
+  SYNC_REQUEST_KIND_FETCH_JOIN_RESPONSES = 10;
 }
 
 message BlobEnvelope {
