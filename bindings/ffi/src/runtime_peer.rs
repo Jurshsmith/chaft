@@ -116,6 +116,7 @@ pub(crate) fn runtime_start_direct_peer_result(
             }
         };
 
+        tracing::info!(peer_id = %peer_id, endpoint = %endpoint, "started hosted direct peer");
         register_hosted_peer(
             peer_id,
             endpoint,
@@ -223,6 +224,7 @@ fn runtime_start_iroh_peer_with_config_result(
             }
         };
 
+        tracing::info!(peer_id = %peer_id, endpoint = %endpoint, "started hosted iroh peer");
         register_hosted_peer(
             peer_id,
             endpoint,
@@ -236,6 +238,9 @@ fn runtime_start_iroh_peer_with_config_result(
 pub(crate) fn runtime_stop_direct_peer_result(peer_id: *const c_char) -> FfiResult<StoppedPeer> {
     result_envelope(|| {
         let peer_id = read_c_string(peer_id, "peer_id")?;
-        stop_hosted_peer(peer_id)
+        let logged_peer_id = peer_id.clone();
+        let stopped = stop_hosted_peer(peer_id)?;
+        tracing::info!(peer_id = %logged_peer_id, "stopped hosted peer");
+        Ok(stopped)
     })
 }

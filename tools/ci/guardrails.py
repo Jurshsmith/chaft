@@ -174,7 +174,39 @@ def run_checks(root: Path = ROOT, baseline_path: Path = BASELINE_PATH) -> tuple[
         if spec and spec.loader:
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
-            findings.extend(module.check_parity(root / "proto/chaft/v1/event.proto", root / "network/wire/src/lib.rs"))
+            findings.extend(
+                module.check_parity(
+                    root / "proto/chaft/v1/event.proto",
+                    root / "network/wire/src/messages.rs",
+                )
+            )
+    ffi_header_script = root / "tools/ci/check-ffi-header.py"
+    if ffi_header_script.is_file() and (root / "bindings/ffi/src/lib.rs").is_file():
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("check_ffi_header", ffi_header_script)
+        if spec and spec.loader:
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[spec.name] = module
+            spec.loader.exec_module(module)
+            try:
+                exports = module.collect_all_exports()
+                findings.extend(
+                    module.check_text_matches(
+                        root / "bindings/ffi/ffi-exports.txt",
+                        module.render_exports_txt(exports),
+                        "ffi-exports.txt",
+                    )
+                )
+                findings.extend(
+                    module.check_text_matches(
+                        root / "bindings/ffi/include/chaft_ffi.h",
+                        module.render_header(exports),
+                        "chaft_ffi.h",
+                    )
+                )
+            except Exception as exc:  # noqa: BLE001
+                findings.append(f"ffi-header: {exc}")
     oversized = collect_oversized_files(files, root)
     if baseline_path.is_file():
         baseline_doc = json.loads(baseline_path.read_text(encoding="utf-8"))
