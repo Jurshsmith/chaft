@@ -516,12 +516,17 @@ ListView {
         Accessible.description: "Scroll to newest messages"
 
         background: Rectangle {
-            radius: Tokens.radiusMd
+            radius: Tokens.radiusPill
             color: latestJump.hovered || latestJump.activeFocus
-                ? Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.14)
+                ? Tokens.accentSoft
                 : Tokens.surfaceRaised
-            border.color: Tokens.accent
+            border.color: Tokens.accentBorder
             border.width: latestJump.activeFocus ? 2 : 1
+
+            Behavior on color {
+                enabled: Tokens.motionEnabled
+                ColorAnimation { duration: Tokens.motionQuickMs; easing.type: Easing.OutCubic }
+            }
         }
 
         contentItem: Text {
@@ -562,8 +567,8 @@ ListView {
         readonly property bool pendingDelete: row.rowMessageId.length > 0
             && root.pendingDeleteMessageIds.indexOf(row.rowMessageId) !== -1
         readonly property bool rowHovered: rowHover.hovered
-        readonly property int dayOffset: row.dayBoundary ? 28 : 0
-        readonly property int unreadOffset: (row.unreadDividerBefore ? 32 : 0) + row.dayOffset
+        readonly property int dayOffset: row.dayBoundary ? 34 : 0
+        readonly property int unreadOffset: (row.unreadDividerBefore ? 34 : 0) + row.dayOffset
         readonly property int bodyLineLimit: row.warningRow ? 1 : 8
         readonly property real bodyCollapsedMaxHeight: Math.ceil(
             Tokens.fontSizeMd * 1.35 * row.bodyLineLimit
@@ -572,23 +577,40 @@ ListView {
         readonly property bool bodyOverflowing: !row.warningRow
             && bodyText.contentHeight > row.bodyCollapsedMaxHeight + 1
         readonly property real contentAreaHeight: Math.max(
-            row.warningRow ? 52 : (row.grouped ? 40 : 68),
-            contentColumn.implicitHeight + 24
+            row.warningRow ? 52 : (row.grouped ? 38 : 66),
+            contentColumn.implicitHeight + 22
         )
         activeFocusOnTab: !row.pendingDelete
         visible: !row.pendingDelete
-        color: row.warningRow
-            ? Tokens.warningSurface
-            : row.pendingLocal
-                ? Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.08)
-            : row.selectedRow
-                ? Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.12)
-                : row.rowHovered
-                    ? Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.06)
-                    : Tokens.surfaceBase
-        border.color: row.selectedRow || row.activeFocus ? Tokens.accent : "transparent"
-        border.width: row.activeFocus ? 2 : (row.selectedRow ? 1 : 0)
+        color: Tokens.surfaceBase
         height: row.pendingDelete ? 0 : row.unreadOffset + row.contentAreaHeight
+
+        Rectangle {
+            id: rowBackdrop
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: row.unreadOffset + 2
+            width: Math.min(root.width - 16, root.readingWidth + 28)
+            height: Math.max(0, row.contentAreaHeight - 4)
+            radius: Tokens.radiusMd
+            color: row.warningRow
+                ? Tokens.warningSurface
+                : row.pendingLocal
+                    ? Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.08)
+                : row.selectedRow
+                    ? Tokens.accentSoft
+                    : row.rowHovered
+                        ? Tokens.hoverWash
+                        : "transparent"
+            border.color: row.selectedRow || row.activeFocus
+                ? Tokens.accentBorder
+                : (row.warningRow ? Tokens.warning : "transparent")
+            border.width: row.activeFocus ? 2 : (row.selectedRow || row.warningRow ? 1 : 0)
+
+            Behavior on color {
+                enabled: Tokens.motionEnabled
+                ColorAnimation { duration: Tokens.motionQuickMs; easing.type: Easing.OutCubic }
+            }
+        }
 
         Accessible.role: Accessible.ListItem
         Accessible.name: root.accessibleMessageLabel(row.modelData)
@@ -646,32 +668,43 @@ ListView {
             anchors.top: parent.top
             anchors.left: parent.left
             anchors.right: parent.right
-            height: 28
+            height: 34
 
             RowLayout {
                 width: root.readingWidth
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 8
+                spacing: 10
 
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 1
-                    color: Tokens.borderSubtle
+                    color: Tokens.hairlineBorder
                 }
 
-                Text {
-                    text: root.dayLabel(row.modelData.physicalMs)
-                    color: Tokens.textMuted
-                    font.family: Tokens.fontMono
-                    font.pixelSize: Tokens.fontSizeXs
-                    font.weight: Font.DemiBold
+                Rectangle {
+                    implicitWidth: dayDividerText.implicitWidth + 20
+                    implicitHeight: 22
+                    radius: Tokens.radiusPill
+                    color: Tokens.surfaceRaised
+                    border.width: 1
+                    border.color: Tokens.hairlineBorder
+
+                    Text {
+                        id: dayDividerText
+                        anchors.centerIn: parent
+                        text: root.dayLabel(row.modelData.physicalMs)
+                        color: Tokens.textMuted
+                        font.family: Tokens.fontMono
+                        font.pixelSize: Tokens.fontSizeXs
+                        font.weight: Font.Medium
+                    }
                 }
 
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 1
-                    color: Tokens.borderSubtle
+                    color: Tokens.hairlineBorder
                 }
             }
         }
@@ -682,33 +715,44 @@ ListView {
             anchors.topMargin: row.dayOffset
             anchors.left: parent.left
             anchors.right: parent.right
-            height: 32
+            height: 34
 
             RowLayout {
                 width: root.readingWidth
                 anchors.horizontalCenter: parent.horizontalCenter
                 anchors.verticalCenter: parent.verticalCenter
-                spacing: 8
+                spacing: 10
 
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 1
                     color: Tokens.accent
-                    opacity: 0.55
+                    opacity: 0.45
                 }
 
-                Text {
-                    text: "New messages"
-                    color: Tokens.accent
-                    font.pixelSize: Tokens.fontSizeSm
-                    font.weight: Font.DemiBold
+                Rectangle {
+                    implicitWidth: unreadDividerText.implicitWidth + 18
+                    implicitHeight: 22
+                    radius: Tokens.radiusPill
+                    color: Tokens.accentSoft
+                    border.width: 1
+                    border.color: Tokens.accentBorder
+
+                    Text {
+                        id: unreadDividerText
+                        anchors.centerIn: parent
+                        text: "New messages"
+                        color: Tokens.accent
+                        font.pixelSize: Tokens.fontSizeXs
+                        font.weight: Font.DemiBold
+                    }
                 }
 
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 1
                     color: Tokens.accent
-                    opacity: 0.55
+                    opacity: 0.45
                 }
             }
         }
@@ -861,8 +905,11 @@ ListView {
                                 || !root.messageCanUseMarkdown(row.modelData.body)
                             ? TextEdit.PlainText
                             : TextEdit.MarkdownText
-                        color: row.warningRow ? Tokens.warningText : Tokens.textStrong
+                        color: row.warningRow
+                            ? Tokens.warningText
+                            : (row.messageDeleted ? Tokens.textMuted : Tokens.textStrong)
                         font.pixelSize: Tokens.fontSizeMd
+                        font.italic: row.messageDeleted
                         wrapMode: TextEdit.Wrap
                         readOnly: true
                         selectByMouse: true
@@ -1015,13 +1062,13 @@ ListView {
         Rectangle {
             id: hoverActions
             anchors.right: contentRow.right
-            y: row.unreadOffset + 6
+            y: row.unreadOffset + 4
             width: hoverActionsRow.implicitWidth + 12
-            height: 30
-            radius: Tokens.radiusSm
+            height: 32
+            radius: Tokens.radiusMd
             color: Tokens.surfaceRaised
             border.width: 1
-            border.color: Tokens.borderSubtle
+            border.color: Tokens.cardBorder
             readonly property bool shown: !row.warningRow && !row.pendingLocal
                 && root.actionsEnabled && !row.pendingDelete
                 && (row.rowHovered || row.activeFocus

@@ -78,6 +78,15 @@ Rectangle {
                 : 0
             color: Tokens.surfaceBase
 
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: 1
+                color: Tokens.hairlineBorder
+                z: 2
+            }
+
             ColumnLayout {
                 anchors.fill: parent
                 spacing: 0
@@ -85,22 +94,33 @@ Rectangle {
                 RowLayout {
                     Layout.fillWidth: true
                     Layout.preferredHeight: root.channelHeaderHeight
-                    Layout.leftMargin: 18
-                    Layout.rightMargin: 18
+                    Layout.leftMargin: 20
+                    Layout.rightMargin: 20
                     spacing: 10
 
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 2
 
-                        Text {
+                        RowLayout {
                             Layout.fillWidth: true
-                            text: (root.selectedChannelDirectMessage ? "@ " : "# ")
-                                + root.selectedChannelDisplayName
-                            color: Tokens.textStrong
-                            font.pixelSize: Tokens.fontSizeXl
-                            font.weight: Font.Bold
-                            elide: Text.ElideRight
+                            spacing: 6
+
+                            Text {
+                                text: root.selectedChannelDirectMessage ? "@" : "#"
+                                color: root.selectedChannelDirectMessage ? Tokens.accent : Tokens.textMuted
+                                font.pixelSize: Tokens.fontSizeXl
+                                font.weight: Font.Bold
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: root.selectedChannelDisplayName
+                                color: Tokens.textStrong
+                                font.pixelSize: Tokens.fontSizeXl
+                                font.weight: Font.Bold
+                                elide: Text.ElideRight
+                            }
                         }
 
                         Text {
@@ -116,6 +136,7 @@ Rectangle {
 
                     Button {
                         id: channelDetailsButton
+                        flat: true
                         visible: root.runtimeWorkReady
                             && root.selectedChannelKey.length > 0
                         text: root.selectedChannelDirectMessage ? "Chat" : "Room"

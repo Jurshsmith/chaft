@@ -25,10 +25,10 @@ Popup {
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
     background: Rectangle {
-        radius: Tokens.radiusMd
+        radius: Tokens.radiusLg
         color: Tokens.surfaceRaised
         border.width: 1
-        border.color: Tokens.borderSubtle
+        border.color: Tokens.cardBorder
     }
 
     onOpened: {
