@@ -1,18 +1,36 @@
 ---
 import {
+  allReleases,
   currentRelease,
   formatBytes,
   unsignedCanaryWarning,
 } from "../../data/releases";
-import { buildDownloadPlatforms } from "../../lib/download-options";
+import { buildLatestDownloadPlatforms } from "../../lib/download-options";
 import { sitePath } from "../../lib/site-path";
 import PlatformIcon from "./PlatformIcon.astro";
 
-const platforms = buildDownloadPlatforms(currentRelease);
+const platforms = buildLatestDownloadPlatforms(allReleases);
 const defaultPlatform = platforms[0]?.id ?? "windows";
-const hasPublishedDownloads = currentRelease.assets.some(
-  (asset) => asset.available,
+const hasPublishedDownloads = platforms.some((platform) =>
+  platform.options.some((option) => option.asset.available),
 );
+const currentHasNotarizedMacos = currentRelease.assets.some(
+  (asset) => asset.os === "macos" && asset.signingStatus === "notarized",
+);
+const currentAllNotarized =
+  currentRelease.assets.length > 0 &&
+  currentRelease.assets.every((asset) => asset.signingStatus === "notarized");
+const currentHasAnySigned = currentRelease.assets.some(
+  (asset) =>
+    asset.signingStatus === "signed" || asset.signingStatus === "notarized",
+);
+const releaseStatusBadge = !hasPublishedDownloads
+  ? "Packages pending"
+  : currentAllNotarized
+    ? "Signed and notarized canary"
+    : currentHasNotarizedMacos || currentHasAnySigned
+      ? "Canary release"
+      : "Unsigned canary";
 const platformDescriptions = {
   windows: "Portable package for 64-bit Windows.",
   macos: "Choose the build that matches your Mac.",
@@ -42,9 +60,7 @@ const platformDescriptions = {
       </p>
 
       <div class="landing-download__status" aria-label="Current desktop release">
-        <span class="status">
-          {hasPublishedDownloads ? "Unsigned canary" : "Packages pending"}
-        </span>
+        <span class="status">{releaseStatusBadge}</span>
         <span class="mono">v{currentRelease.version}</span>
       </div>
 
@@ -135,9 +151,15 @@ const platformDescriptions = {
                     data-initial-visible={optionIndex === 0 ? "" : undefined}
                   >
                     <p class="availability-state">
-                      {option.asset.available ? "Package available" : "Package pending"}
+                      {option.asset.available
+                        ? `${option.signingLabel}${option.isFromCurrentRelease ? "" : ` · v${option.releaseVersion} (release history)`}`
+                        : "Package pending"}
                     </p>
                     <dl class="artifact-meta">
+                      <div>
+                        <dt>Version</dt>
+                        <dd>v{option.releaseVersion}</dd>
+                      </div>
                       <div>
                         <dt>Architecture</dt>
                         <dd>{option.asset.arch}</dd>
@@ -675,7 +697,8 @@ const platformDescriptions = {
 
   .artifact-meta {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 0.75rem;
     margin: 0 0 1.1rem;
     border-block: 1px solid var(--border-subtle);
   }

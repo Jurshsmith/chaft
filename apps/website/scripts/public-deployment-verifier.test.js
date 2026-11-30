@@ -389,6 +389,30 @@ describe("public deployment verifier", () => {
     expect(report.releaseFilesVerified).toBe(19);
   });
 
+  it("accepts macos-all and macos-arm64 notarized canary releases", async () => {
+    const macosAllFixture = releaseFixture((manifest) => {
+      manifest.assets = manifest.assets
+        .filter((asset) => asset.os === "macos")
+        .map((asset) => ({ ...asset, signingStatus: "notarized" }));
+    });
+    const macosAllReport = await verifyPublicDeployment(
+      verificationOptions(macosAllFixture),
+    );
+    expect(macosAllReport.result).toBe("passed");
+    expect(macosAllReport.releaseFilesVerified).toBe(14);
+
+    const macosArm64Fixture = releaseFixture((manifest) => {
+      manifest.assets = manifest.assets
+        .filter((asset) => asset.os === "macos" && asset.arch === "arm64")
+        .map((asset) => ({ ...asset, signingStatus: "notarized" }));
+    });
+    const macosArm64Report = await verifyPublicDeployment(
+      verificationOptions(macosArm64Fixture),
+    );
+    expect(macosArm64Report.result).toBe("passed");
+    expect(macosArm64Report.releaseFilesVerified).toBe(9);
+  });
+
   it("rejects current target-qualified evidence masquerading as legacy", async () => {
     const fixture = releaseFixture((manifest) => {
       manifest.assets.splice(2, 1);

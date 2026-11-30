@@ -1,10 +1,9 @@
 ---
 import {
-  currentRelease,
+  allReleases,
   formatBytes,
-  formatSigningStatus,
 } from "../data/releases";
-import { buildDownloadPlatforms } from "../lib/download-options";
+import { buildLatestDownloadPlatforms } from "../lib/download-options";
 import { sitePath } from "../lib/site-path";
 
 interface Props {
@@ -12,7 +11,7 @@ interface Props {
 }
 
 const { compact = false } = Astro.props;
-const platforms = buildDownloadPlatforms(currentRelease);
+const platforms = buildLatestDownloadPlatforms(allReleases);
 ---
 
 <div
@@ -42,12 +41,25 @@ const platforms = buildDownloadPlatforms(currentRelease);
       </header>
 
       <div class="download-options">
-        {platform.options.map(({ asset, accessibleName, formatLabel, variantLabel }) => (
+        {platform.options.map(({
+          asset,
+          accessibleName,
+          formatLabel,
+          variantLabel,
+          releaseVersion,
+          isFromCurrentRelease,
+          signingLabel,
+        }) => (
           <div class="download-option" data-download-option={asset.id}>
             <div class="download-option__summary">
               <div>
                 <strong>{variantLabel}</strong>
-                <span>{formatLabel} · {formatBytes(asset.sizeBytes)}</span>
+                <span>{formatLabel} · {formatBytes(asset.sizeBytes)} · {signingLabel}</span>
+                {!isFromCurrentRelease && (
+                  <span class="download-option__version">
+                    v{releaseVersion} · from release history
+                  </span>
+                )}
               </div>
               {asset.available ? (
                 <a
@@ -70,12 +82,16 @@ const platforms = buildDownloadPlatforms(currentRelease);
                 <summary>Verify this package</summary>
                 <dl>
                   <div>
+                    <dt>Release</dt>
+                    <dd>v{releaseVersion}</dd>
+                  </div>
+                  <div>
                     <dt>File</dt>
                     <dd>{asset.filename ?? "Not published"}</dd>
                   </div>
                   <div>
                     <dt>Signing</dt>
-                    <dd>{formatSigningStatus(asset.signingStatus)}</dd>
+                    <dd>{signingLabel}</dd>
                   </div>
                   <div class="package-evidence__digest">
                     <dt>SHA-256</dt>
@@ -86,7 +102,7 @@ const platforms = buildDownloadPlatforms(currentRelease);
                   {asset.evidence.checksums && (
                     <a href={asset.evidence.checksums.url}>Checksums</a>
                   )}
-                  <a href={sitePath(`/releases/${currentRelease.version}/#${asset.id}`)}>
+                  <a href={sitePath(`/releases/${releaseVersion}/#${asset.id}`)}>
                     All evidence
                   </a>
                 </div>
@@ -241,6 +257,10 @@ const platforms = buildDownloadPlatforms(currentRelease);
     color: var(--text-faint);
     font-family: var(--font-mono);
     font-size: 0.71rem;
+  }
+
+  .download-option__version {
+    color: var(--accent) !important;
   }
 
   .download-action {

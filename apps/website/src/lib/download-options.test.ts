@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { currentRelease } from "../data/releases";
+import { currentRelease, type ReleaseManifest } from "../data/releases";
 import {
   buildDownloadPlatforms,
+  buildLatestDownloadPlatforms,
   formatArtifactLabel,
   formatVariantLabel,
 } from "./download-options";
@@ -60,5 +61,35 @@ describe("download options", () => {
       ["x86_64", true],
       ["arm64", false],
     ]);
+  });
+
+  it("keeps historical Windows and Linux downloads labeled with their own versions alongside a macOS-only current release", () => {
+    const macosOnlyCurrent: ReleaseManifest = {
+      ...structuredClone(currentRelease),
+      version: "0.1.0-canary.99",
+      tag: "v0.1.0-canary.99",
+      assets: currentRelease.assets
+        .filter((asset) => asset.os === "macos")
+        .map((asset) => ({ ...asset, signingStatus: "notarized" as const })),
+    };
+
+    const platforms = buildLatestDownloadPlatforms([
+      macosOnlyCurrent,
+      currentRelease,
+    ]);
+    expect(platforms.map(({ id }) => id)).toEqual(["windows", "macos", "linux"]);
+
+    const macosOptions = platforms.find(({ id }) => id === "macos")?.options ?? [];
+    expect(macosOptions.every((opt) => opt.releaseVersion === "0.1.0-canary.99")).toBe(true);
+    expect(macosOptions.every((opt) => opt.isFromCurrentRelease)).toBe(true);
+    expect(macosOptions.every((opt) => opt.signingLabel === "Signed and notarized")).toBe(true);
+
+    const windowsOption = platforms.find(({ id }) => id === "windows")?.options[0];
+    expect(windowsOption?.releaseVersion).toBe(currentRelease.version);
+    expect(windowsOption?.isFromCurrentRelease).toBe(false);
+
+    const linuxOption = platforms.find(({ id }) => id === "linux")?.options[0];
+    expect(linuxOption?.releaseVersion).toBe(currentRelease.version);
+    expect(linuxOption?.isFromCurrentRelease).toBe(false);
   });
 });

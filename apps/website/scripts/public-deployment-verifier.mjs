@@ -57,6 +57,8 @@ const LEGACY_DESKTOP_TARGET_SET = [
   "linux-x86_64",
 ].sort();
 const CURRENT_DESKTOP_TARGET_SET = [...DESKTOP_TARGETS.keys()].sort();
+const MACOS_ALL_DESKTOP_TARGET_SET = ["macos-arm64", "macos-x86_64"].sort();
+const MACOS_ARM64_DESKTOP_TARGET_SET = ["macos-arm64"];
 const IMMUTABLE_LEGACY_RELEASES = new Map([
   [
     "0.1.0-canary.1",
@@ -248,11 +250,23 @@ function canonicalDesktopTargetSet(manifest) {
     JSON.stringify(actual) === JSON.stringify(LEGACY_DESKTOP_TARGET_SET);
   const isCurrent =
     JSON.stringify(actual) === JSON.stringify(CURRENT_DESKTOP_TARGET_SET);
+  const isMacosAll =
+    JSON.stringify(actual) === JSON.stringify(MACOS_ALL_DESKTOP_TARGET_SET) &&
+    manifest.status === "published";
+  const isMacosArm64 =
+    JSON.stringify(actual) === JSON.stringify(MACOS_ARM64_DESKTOP_TARGET_SET) &&
+    manifest.status === "published";
   assert(
-    isLegacy || isCurrent,
-    "release assets must contain exactly the legacy three-target set or the current four-target set",
+    isLegacy || isCurrent || isMacosAll || isMacosArm64,
+    "release assets must contain exactly the legacy three-target set or the current four-target set, or an approved published macOS-only target set (macos-all or macos-arm64)",
   );
-  const targetSet = isCurrent ? "current" : "legacy";
+  const targetSet = isCurrent
+    ? "current"
+    : isMacosAll
+      ? "macos-all"
+      : isMacosArm64
+        ? "macos-arm64"
+        : "legacy";
   if (targetSet === "legacy") {
     const immutableIdentity = IMMUTABLE_LEGACY_RELEASES.get(manifest.version);
     assert(
@@ -393,8 +407,10 @@ function collectCanaryReleaseFiles(
     const label = `release.assets[${index}]`;
     assert(asset.available === true, `${label} must be available`);
     assert(
-      asset.signingStatus === "unsigned-canary" || (asset.os === "linux" && asset.signingStatus === "signed"),
-      `${label}.signingStatus must be unsigned-canary`,
+      asset.signingStatus === "unsigned-canary" ||
+        (asset.os === "linux" && asset.signingStatus === "signed") ||
+        (asset.os === "macos" && asset.signingStatus === "notarized"),
+      `${label}.signingStatus must be unsigned-canary (or signed on Linux, or notarized on macOS)`,
     );
     assert(
       typeof asset.filename === "string" && asset.filename.includes(expectedReleaseVersion),
@@ -495,7 +511,13 @@ function collectCanaryReleaseFiles(
     );
     existing.references.push(...declaration.references);
   }
-  const expectedReleaseFileCount = (desktopTargetSet === "current" ? 24 : 19) + (hasSignedLinux ? 2 : 0);
+  const expectedTargetCount = {
+    current: 4,
+    legacy: 3,
+    "macos-all": 2,
+    "macos-arm64": 1,
+  }[desktopTargetSet];
+  const expectedReleaseFileCount = expectedTargetCount * 5 + 4 + (hasSignedLinux ? 2 : 0);
   assert(
     uniqueFiles.size === expectedReleaseFileCount,
     `published canary must expose exactly ${expectedReleaseFileCount} release files`,

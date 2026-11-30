@@ -69,16 +69,28 @@ const desktopTargets = {
     format: "appimage",
   },
 } as const;
-type DesktopTargetName = keyof typeof desktopTargets;
-type DesktopTargetSet = "legacy" | "current";
+export type DesktopTargetName = keyof typeof desktopTargets;
+export type DesktopTargetSet =
+  | "legacy"
+  | "current"
+  | "macos-all"
+  | "macos-arm64";
 const legacyDesktopTargetNames = [
   "windows-x86_64",
   "macos-x86_64",
   "linux-x86_64",
 ] satisfies readonly DesktopTargetName[];
-const currentDesktopTargetNames = Object.keys(
+export const canonicalDesktopTargetNames = Object.keys(
   desktopTargets,
 ) as DesktopTargetName[];
+const currentDesktopTargetNames = canonicalDesktopTargetNames;
+const macosAllDesktopTargetNames = [
+  "macos-x86_64",
+  "macos-arm64",
+] satisfies readonly DesktopTargetName[];
+const macosArm64DesktopTargetNames = [
+  "macos-arm64",
+] satisfies readonly DesktopTargetName[];
 const immutableLegacyReleases = {
   "0.1.0-canary.1": {
     tag: "v0.1.0-canary.1",
@@ -522,6 +534,11 @@ function parseAssetEvidence(
       `${context}.signature must be null for an unsigned canary artifact`,
     );
   }
+  if (available && os === "macos" && signingStatus === "notarized" && signature !== null) {
+    throw new Error(
+      `${context}.signature must be null for a notarized macOS artifact`,
+    );
+  }
   if (
     available &&
     channel === "canary" &&
@@ -644,9 +661,13 @@ function parseAsset(
       );
     }
     if (channel === "canary") {
-      if (signingStatus !== "unsigned-canary" && !(os === "linux" && signingStatus === "signed")) {
+      if (
+        signingStatus !== "unsigned-canary" &&
+        !(os === "linux" && signingStatus === "signed") &&
+        !(os === "macos" && signingStatus === "notarized")
+      ) {
         throw new Error(
-          `${context}.signingStatus must be unsigned-canary for a canary release`,
+          `${context}.signingStatus must be unsigned-canary (or signed on Linux, or notarized on macOS) for a canary release`,
         );
       }
     } else {
@@ -734,14 +755,20 @@ function validateDesktopTargetSet(
   const signature = [...targetNames].sort().join("|");
   const legacySignature = [...legacyDesktopTargetNames].sort().join("|");
   const currentSignature = [...currentDesktopTargetNames].sort().join("|");
+  const macosAllSignature = [...macosAllDesktopTargetNames].sort().join("|");
+  const macosArm64Signature = [...macosArm64DesktopTargetNames].sort().join("|");
   let targetSet: DesktopTargetSet;
   if (signature === legacySignature) {
     targetSet = "legacy";
   } else if (signature === currentSignature) {
     targetSet = "current";
+  } else if (signature === macosAllSignature && identity.status === "published") {
+    targetSet = "macos-all";
+  } else if (signature === macosArm64Signature && identity.status === "published") {
+    targetSet = "macos-arm64";
   } else {
     throw new Error(
-      "release.assets must contain exactly the legacy three-target set or the current four-target set",
+      "release.assets must contain exactly the legacy three-target set or the current four-target set, or an approved published macOS-only target set (macos-all or macos-arm64)",
     );
   }
   if (targetSet === "legacy") {
@@ -842,15 +869,17 @@ export function validateReleaseManifest(value: unknown): ReleaseManifest {
   const assets = value.assets.map((asset, index) =>
     parseAsset(asset, index, channel, status),
   );
-  validateDesktopTargetSet(assets, {
+  const targetSet = validateDesktopTargetSet(assets, {
     status,
     version,
     tag,
     commit,
   });
-  for (const os of operatingSystems) {
-    if (!assets.some((asset) => asset.os === os)) {
-      throw new Error(`release.assets must include a ${os} option`);
+  if (targetSet === "legacy" || targetSet === "current") {
+    for (const os of operatingSystems) {
+      if (!assets.some((asset) => asset.os === os)) {
+        throw new Error(`release.assets must include a ${os} option`);
+      }
     }
   }
   if (new Set(assets.map((asset) => asset.id)).size !== assets.length) {
@@ -987,6 +1016,158 @@ export function formatSigningStatus(status: SigningStatus): string {
     signed: "Signed",
     notarized: "Signed and notarized",
   }[status];
+}
+
+const operatingSystemLabels: Record<OperatingSystem, string> = {
+  windows: "Windows",
+  macos: "macOS",
+  linux: "Linux",
+};
+
+export function releaseOperatingSystems(
+  release: Pick<ReleaseManifest, "assets">,
+): OperatingSystem[] {
+  const present = new Set(release.assets.map((asset) => asset.os));
+  return operatingSystems.filter((os) => present.has(os));
+}
+
+export function formatReleasePlatforms(
+  release: Pick<ReleaseManifest, "assets">,
+): string {
+  return releaseOperatingSystems(release)
+    .map((os) => operatingSystemLabels[os])
+    .join(" · ");
+}
+
+export interface ResolvedTargetDownload {
+  target: DesktopTargetName;
+  asset: ReleaseAsset;
+  releaseVersion: string;
+  releaseTag: string | null;
+  releaseChannel: ReleaseChannel;
+  publishedAt: string | null;
+  isFromCurrentRelease: boolean;
+}
+
+export function resolveLatestDownloadsByTarget(
+  releases: readonly ReleaseManifest[],
+): ResolvedTargetDownload[] {
+  const currentVersion = releases[0]?.version ?? null;
+  const resolved: ResolvedTargetDownload[] = [];
+
+  for (const target of canonicalDesktopTargetNames) {
+    let fallback: ResolvedTargetDownload | null = null;
+    for (const release of releases) {
+      const asset = release.assets.find(
+        (candidate) => `${candidate.os}-${candidate.arch}` === target,
+      );
+      if (!asset) continue;
+      const entry: ResolvedTargetDownload = {
+        target,
+        asset,
+        releaseVersion: release.version,
+        releaseTag: release.tag,
+        releaseChannel: release.channel,
+        publishedAt: release.publishedAt,
+        isFromCurrentRelease: release.version === currentVersion,
+      };
+      if (asset.available) {
+        resolved.push(entry);
+        fallback = null;
+        break;
+      }
+      if (fallback === null) {
+        fallback = entry;
+      }
+    }
+    if (fallback !== null) {
+      resolved.push(fallback);
+    }
+  }
+
+  return resolved;
+}
+
+export interface UpdateFeedTargetEntry {
+  version: string;
+  tag: string;
+  publishedAt: string | null;
+  signingStatus: SigningStatus;
+  filename: string;
+  downloadUrl: string;
+  releasePageUrl: string;
+  sha256: string;
+  sizeBytes: number;
+  storageFormatVersion: number;
+}
+
+export interface UpdateFeedDocument {
+  schemaVersion: 1;
+  channel: ReleaseChannel;
+  generatedAt: string | null;
+  storageFormatVersion: number;
+  targets: Partial<Record<DesktopTargetName, UpdateFeedTargetEntry>>;
+}
+
+export const CURRENT_STORAGE_FORMAT_VERSION = 2;
+
+export function buildUpdateFeed(
+  channel: ReleaseChannel,
+  releases: readonly ReleaseManifest[],
+  resolveReleasePageUrl: (version: string) => string = (version) =>
+    `https://chaft.ai/releases/${version}/`,
+): UpdateFeedDocument {
+  const channelReleases = releases.filter(
+    (release) => release.status === "published" && release.channel === channel,
+  );
+  const targets: Partial<Record<DesktopTargetName, UpdateFeedTargetEntry>> = {};
+  let latestPublishedAt: string | null = null;
+
+  for (const target of canonicalDesktopTargetNames) {
+    for (const release of channelReleases) {
+      const asset = release.assets.find(
+        (candidate) =>
+          `${candidate.os}-${candidate.arch}` === target && candidate.available,
+      );
+      if (
+        !asset ||
+        release.tag === null ||
+        asset.filename === null ||
+        asset.sha256 === null ||
+        asset.sizeBytes === null
+      ) {
+        continue;
+      }
+      targets[target] = {
+        version: release.version,
+        tag: release.tag,
+        publishedAt: release.publishedAt,
+        signingStatus: asset.signingStatus,
+        filename: asset.filename,
+        downloadUrl: asset.url,
+        releasePageUrl: resolveReleasePageUrl(release.version),
+        sha256: asset.sha256,
+        sizeBytes: asset.sizeBytes,
+        storageFormatVersion: CURRENT_STORAGE_FORMAT_VERSION,
+      };
+      if (
+        release.publishedAt !== null &&
+        (latestPublishedAt === null ||
+          Date.parse(release.publishedAt) > Date.parse(latestPublishedAt))
+      ) {
+        latestPublishedAt = release.publishedAt;
+      }
+      break;
+    }
+  }
+
+  return {
+    schemaVersion: 1,
+    channel,
+    generatedAt: latestPublishedAt,
+    storageFormatVersion: CURRENT_STORAGE_FORMAT_VERSION,
+    targets,
+  };
 }
 
 export const currentRelease = validateReleaseManifest(rawManifest);

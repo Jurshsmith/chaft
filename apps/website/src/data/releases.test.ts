@@ -4,9 +4,12 @@ import legacyCanaryManifest from "./release-history/0.1.0-canary.1.json";
 import rawManifest from "./release-manifest.json";
 import {
   buildReleaseCollection,
+  buildUpdateFeed,
   currentRelease,
   formatBytes,
+  formatReleasePlatforms,
   operatingSystems,
+  resolveLatestDownloadsByTarget,
   type ReleaseAsset,
   validateReleaseManifest,
 } from "./releases";
@@ -471,6 +474,74 @@ describe("release manifest", () => {
 
     linux.evidence.signature = null;
     expect(() => validateReleaseManifest(mixed)).toThrow(/signature is required for signed Linux/);
+  });
+
+  it("accepts macos-all and macos-arm64 notarized canary manifests", () => {
+    const macosAll = publishedCanaryRelease("0.1.0-canary.4");
+    macosAll.assets = macosAll.assets
+      .filter((asset: ReleaseAsset) => asset.os === "macos")
+      .map((asset: ReleaseAsset) => ({ ...asset, signingStatus: "notarized" }));
+    const parsedAll = validateReleaseManifest(macosAll);
+    expect(parsedAll.assets.map((asset) => `${asset.os}-${asset.arch}`)).toEqual([
+      "macos-x86_64",
+      "macos-arm64",
+    ]);
+    expect(parsedAll.assets.every((asset) => asset.signingStatus === "notarized")).toBe(true);
+    expect(formatReleasePlatforms(parsedAll)).toBe("macOS");
+
+    const macosArm64 = publishedCanaryRelease("0.1.0-canary.5");
+    macosArm64.assets = macosArm64.assets
+      .filter(
+        (asset: ReleaseAsset) => asset.os === "macos" && asset.arch === "arm64",
+      )
+      .map((asset: ReleaseAsset) => ({ ...asset, signingStatus: "notarized" }));
+    const parsedArm64 = validateReleaseManifest(macosArm64);
+    expect(parsedArm64.assets.map((asset) => `${asset.os}-${asset.arch}`)).toEqual([
+      "macos-arm64",
+    ]);
+    expect(formatReleasePlatforms(parsedArm64)).toBe("macOS");
+  });
+
+  it("merges macOS-only current canary with historical Windows and Linux downloads and feeds", () => {
+    const previousFull = publishedCanaryRelease("0.1.0-canary.3");
+    previousFull.publishedAt = "2026-07-30T04:56:00Z";
+    const currentMacosOnly = publishedCanaryRelease("0.1.0-canary.4");
+    currentMacosOnly.publishedAt = "2026-08-05T12:00:00Z";
+    currentMacosOnly.assets = currentMacosOnly.assets
+      .filter((asset: ReleaseAsset) => asset.os === "macos")
+      .map((asset: ReleaseAsset) => ({ ...asset, signingStatus: "notarized" }));
+
+    const releases = buildReleaseCollection(currentMacosOnly, {
+      "./release-history/0.1.0-canary.3.json": previousFull,
+    });
+    const latest = resolveLatestDownloadsByTarget(releases);
+    const byTarget = Object.fromEntries(latest.map((item) => [item.target, item]));
+
+    expect(byTarget["macos-arm64"]?.releaseVersion).toBe("0.1.0-canary.4");
+    expect(byTarget["macos-arm64"]?.isFromCurrentRelease).toBe(true);
+    expect(byTarget["macos-arm64"]?.asset.signingStatus).toBe("notarized");
+    expect(byTarget["macos-x86_64"]?.releaseVersion).toBe("0.1.0-canary.4");
+    expect(byTarget["windows-x86_64"]?.releaseVersion).toBe("0.1.0-canary.3");
+    expect(byTarget["windows-x86_64"]?.isFromCurrentRelease).toBe(false);
+    expect(byTarget["linux-x86_64"]?.releaseVersion).toBe("0.1.0-canary.3");
+    expect(byTarget["linux-x86_64"]?.isFromCurrentRelease).toBe(false);
+
+    const feed = buildUpdateFeed("canary", releases);
+    expect(feed.schemaVersion).toBe(1);
+    expect(feed.channel).toBe("canary");
+    expect(feed.generatedAt).toBe("2026-08-05T12:00:00Z");
+    expect(feed.targets["macos-arm64"]?.version).toBe("0.1.0-canary.4");
+    expect(feed.targets["macos-arm64"]?.signingStatus).toBe("notarized");
+    expect(feed.targets["macos-arm64"]?.releasePageUrl).toBe(
+      "https://chaft.ai/releases/0.1.0-canary.4/",
+    );
+    expect(feed.targets["macos-arm64"]?.storageFormatVersion).toBe(2);
+    expect(feed.targets["windows-x86_64"]?.version).toBe("0.1.0-canary.3");
+    expect(feed.targets["linux-x86_64"]?.version).toBe("0.1.0-canary.3");
+
+    const stableFeed = buildUpdateFeed("stable", releases);
+    expect(stableFeed.targets).toEqual({});
+    expect(stableFeed.generatedAt).toBeNull();
   });
 
   it("keeps unsigned-canary outside the stable channel", () => {
