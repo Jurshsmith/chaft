@@ -85,7 +85,11 @@ if [ ! -d "$app_path" ]; then
 fi
 app_path="$(CDPATH= cd "$app_path" && pwd -P)"
 binary="$app_path/Contents/MacOS/Chaft"
-ffi_library="$app_path/Contents/MacOS/libchaft_ffi.dylib"
+if [ -s "$app_path/Contents/Frameworks/libchaft_ffi.dylib" ]; then
+  ffi_library="$app_path/Contents/Frameworks/libchaft_ffi.dylib"
+else
+  ffi_library="$app_path/Contents/MacOS/libchaft_ffi.dylib"
+fi
 plist="$app_path/Contents/Info.plist"
 icon="$app_path/Contents/Resources/Chaft.icns"
 documentation="$app_path/Contents/Resources/doc/Chaft"
@@ -181,9 +185,12 @@ mach_o_magics = {
     b"\xfe\xed\xfa\xcf",
     b"\xcf\xfa\xed\xfe",
 }
+ffi_candidate = app / "Contents" / "Frameworks" / "libchaft_ffi.dylib"
+if not ffi_candidate.is_file():
+    ffi_candidate = app / "Contents" / "MacOS" / "libchaft_ffi.dylib"
 required = {
     app / "Contents" / "MacOS" / "Chaft",
-    app / "Contents" / "MacOS" / "libchaft_ffi.dylib",
+    ffi_candidate,
 }
 candidate_paths = set(required)
 for path in sorted(app.rglob("*")):

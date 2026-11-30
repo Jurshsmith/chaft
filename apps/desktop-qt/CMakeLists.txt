@@ -76,6 +76,11 @@ option(
     "Compile in the desktop launch/screenshot smoke harness"
     ON
 )
+option(
+    CHAFT_MACOS_SKIP_ADHOC_SIGN
+    "Skip macdeployqt ad-hoc signing when downstream Developer ID signing signs the bundle"
+    OFF
+)
 
 if(CHAFT_QT_POLICY STREQUAL "developer")
     if(NOT APPLE)
@@ -84,7 +89,8 @@ if(CHAFT_QT_POLICY STREQUAL "developer")
             "Homebrew builds"
         )
     endif()
-    find_package(Qt6 6.11.1 REQUIRED COMPONENTS Network Qml Quick Widgets OPTIONAL_COMPONENTS Test)
+    find_package(Qt6 6.11.1 REQUIRED COMPONENTS Network Qml Quick Widgets)
+    find_package(Qt6 6.11.1 QUIET COMPONENTS Test)
     if(Qt6_VERSION VERSION_GREATER_EQUAL "6.12.0")
         message(FATAL_ERROR
             "Developer Qt policy accepts Qt >=6.11.1 and <6.12.0; found "
@@ -93,7 +99,8 @@ if(CHAFT_QT_POLICY STREQUAL "developer")
     endif()
     qt_standard_project_setup(REQUIRES 6.11.1)
 elseif(CHAFT_QT_POLICY STREQUAL "release")
-    find_package(Qt6 6.8.4 EXACT REQUIRED COMPONENTS Network Qml Quick Widgets OPTIONAL_COMPONENTS Test)
+    find_package(Qt6 6.8.4 EXACT REQUIRED COMPONENTS Network Qml Quick Widgets)
+    find_package(Qt6 6.8.4 EXACT QUIET COMPONENTS Test)
     qt_standard_project_setup(REQUIRES 6.8.4)
 else()
     message(FATAL_ERROR
@@ -281,8 +288,14 @@ set_target_properties(ChaftDesktop PROPERTIES
     WIN32_EXECUTABLE TRUE
 )
 if(APPLE)
+    if(CMAKE_OSX_DEPLOYMENT_TARGET)
+        set(CHAFT_MACOS_MIN_SYSTEM_VERSION "${CMAKE_OSX_DEPLOYMENT_TARGET}")
+    else()
+        set(CHAFT_MACOS_MIN_SYSTEM_VERSION "12.0")
+    endif()
     set_target_properties(ChaftDesktop PROPERTIES
         OUTPUT_NAME "Chaft"
+        MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/resources/macos/Info.plist.in"
     )
 endif()
 
@@ -486,8 +499,20 @@ set(CHAFT_FFI_LIBRARY_PATH "" CACHE FILEPATH "Path to the built chaft-ffi dynami
 if(CHAFT_FFI_LIBRARY_PATH)
     if(APPLE)
         install(FILES "${CHAFT_FFI_LIBRARY_PATH}"
-            DESTINATION "Chaft.app/Contents/MacOS"
+            DESTINATION "Chaft.app/Contents/Frameworks"
         )
+        install(CODE "
+            set(_chaft_ffi_installed \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/Chaft.app/Contents/Frameworks/libchaft_ffi.dylib\")
+            if(EXISTS \"\${_chaft_ffi_installed}\")
+                execute_process(
+                    COMMAND /usr/bin/install_name_tool -id @rpath/libchaft_ffi.dylib \"\${_chaft_ffi_installed}\"
+                    RESULT_VARIABLE _chaft_int_res
+                )
+                if(NOT _chaft_int_res EQUAL 0)
+                    message(FATAL_ERROR \"install_name_tool failed for \${_chaft_ffi_installed}\")
+                endif()
+            endif()
+        ")
     elseif(UNIX)
         install(FILES "${CHAFT_FFI_LIBRARY_PATH}"
             DESTINATION ${CMAKE_INSTALL_LIBDIR}
@@ -584,9 +609,11 @@ install(FILES ${CHAFT_PACKAGE_DOCUMENTATION}
 if(APPLE OR WIN32)
     set(CHAFT_DEPLOY_OPTIONS)
     if(APPLE)
-        list(APPEND CHAFT_DEPLOY_OPTIONS
-            DEPLOY_TOOL_OPTIONS -codesign=-
-        )
+        if(NOT CHAFT_MACOS_SKIP_ADHOC_SIGN)
+            list(APPEND CHAFT_DEPLOY_OPTIONS
+                DEPLOY_TOOL_OPTIONS -codesign=-
+            )
+        endif()
     elseif(WIN32)
         list(APPEND CHAFT_DEPLOY_OPTIONS
             DEPLOY_TOOL_OPTIONS --include-plugins qoffscreen
@@ -598,7 +625,7 @@ if(APPLE OR WIN32)
         ${CHAFT_DEPLOY_OPTIONS}
     )
     install(SCRIPT ${chaft_desktop_deploy_script})
-    if(APPLE)
+    if(APPLE AND NOT CHAFT_MACOS_SKIP_ADHOC_SIGN)
         # macdeployqt signs nested Mach-O files inside-out after adjusting
         # their install names. Fail before DMG creation unless that final
         # deployed app has a valid ad-hoc signature.

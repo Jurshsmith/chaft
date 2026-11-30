@@ -74,12 +74,32 @@ ffi_library="$cargo_target_dir/$rust_target_dir/$ffi_library_name"
 
 cd "$repo_root"
 
+if [ "$(uname -s)" = "Darwin" ] && [ "$qt_policy" = "release" ]; then
+  MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-12.0}"
+  export MACOSX_DEPLOYMENT_TARGET
+fi
+
 cargo build --locked -p chaft-ffi $cargo_profile
 
 set -- \
   "-DCHAFT_FFI_LIBRARY_PATH=$ffi_library" \
   "-DCHAFT_DISTRIBUTION_VERSION=$distribution_version" \
   "-DCHAFT_QT_POLICY=$qt_policy"
+if [ -n "${CHAFT_RELEASE_CHANNEL:-}" ]; then
+  set -- "$@" "-DCHAFT_RELEASE_CHANNEL=$CHAFT_RELEASE_CHANNEL"
+fi
+if [ -n "${CHAFT_RELEASE_TARGET:-}" ]; then
+  set -- "$@" "-DCHAFT_RELEASE_TARGET=$CHAFT_RELEASE_TARGET"
+fi
+if [ -n "${CHAFT_GIT_COMMIT:-${CHAFT_RELEASE_COMMIT:-}}" ]; then
+  set -- "$@" "-DCHAFT_GIT_COMMIT=${CHAFT_GIT_COMMIT:-$CHAFT_RELEASE_COMMIT}"
+fi
+if [ "${CHAFT_RELEASE_HARDENED:-0}" = "1" ]; then
+  set -- "$@" "-DCHAFT_RELEASE_HARDENED=ON"
+fi
+if [ "${CHAFT_MACOS_SKIP_ADHOC_SIGN:-0}" = "1" ]; then
+  set -- "$@" "-DCHAFT_MACOS_SKIP_ADHOC_SIGN=ON"
+fi
 if [ -n "$qt_prefix" ]; then
   set -- "-DCMAKE_PREFIX_PATH=$qt_prefix" "$@"
 fi
@@ -90,6 +110,9 @@ if [ "$(uname -s)" = "Darwin" ]; then
     exit 1
   fi
   set -- "-DCMAKE_OSX_ARCHITECTURES=$architecture" "$@"
+  if [ "$qt_policy" = "release" ] && [ -n "${MACOSX_DEPLOYMENT_TARGET:-}" ]; then
+    set -- "-DCMAKE_OSX_DEPLOYMENT_TARGET=$MACOSX_DEPLOYMENT_TARGET" "$@"
+  fi
 fi
 qt_compatibility_arguments="$(
   chaft_desktop_qt_compatibility_cmake_arguments "$profile"

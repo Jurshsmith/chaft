@@ -34,7 +34,7 @@ class Chaft < Formula
     launcher = bin/"chaft"
     launcher.write <<~SH
       #!/bin/sh
-      exec /usr/bin/open -n "#{opt_libexec}/Applications/Chaft.app"
+      exec /usr/bin/open "#{opt_libexec}/Applications/Chaft.app"
     SH
     launcher.chmod 0755
   end
