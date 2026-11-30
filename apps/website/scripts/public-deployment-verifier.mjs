@@ -11,6 +11,9 @@ const COMMON_HEADERS = {
 
 const CANARY_VERSION_PATTERN =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-canary\.([1-9]\d*)$/;
+const STABLE_VERSION_PATTERN =
+  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+const RELEASE_CHANNELS = new Set(["canary", "stable"]);
 const RELEASE_STATUSES = new Set(["coming-soon", "published"]);
 const RELEASE_FILE_TIMEOUT_MS = 120_000;
 const REQUIRED_ASSET_EVIDENCE = [
@@ -296,7 +299,16 @@ function collectCanaryReleaseFiles(
     "release JSON must be an object",
   );
   assert(manifest.schemaVersion === 2, "release schemaVersion must be 2");
-  assert(manifest.channel === "canary", "release channel must be canary");
+  assert(
+    RELEASE_CHANNELS.has(manifest.channel),
+    "release channel must be canary or stable",
+  );
+  assert(
+    manifest.channel === "canary"
+      ? CANARY_VERSION_PATTERN.test(expectedReleaseVersion)
+      : STABLE_VERSION_PATTERN.test(expectedReleaseVersion),
+    `release version ${expectedReleaseVersion} does not match channel ${manifest.channel}`,
+  );
   assert(
     manifest.status === expectedReleaseStatus,
     "release status does not match the deployment artifact",
@@ -561,8 +573,9 @@ export async function verifyPublicDeployment({
   assert(/^[a-f0-9]{40}$/.test(expectedCommit), "expected commit must be a full SHA-1");
   assert(
     typeof expectedReleaseVersion === "string" &&
-      CANARY_VERSION_PATTERN.test(expectedReleaseVersion),
-    "expected release version must be a canary semantic version without a leading v",
+      (CANARY_VERSION_PATTERN.test(expectedReleaseVersion) ||
+        STABLE_VERSION_PATTERN.test(expectedReleaseVersion)),
+    "expected release version must be a canary or stable semantic version without a leading v",
   );
   assert(
     RELEASE_STATUSES.has(expectedReleaseStatus),

@@ -12232,8 +12232,6 @@ private:
     const auto endpointIdBytes = m_hostedPeerEndpointId.toUtf8();
     const auto endpointBytes = normalizedEndpoint.toUtf8();
     const auto transportBytes = m_hostedPeerTransport.toUtf8();
-    const auto replicaStorageClassBytes = QByteArray("ephemeral_peer");
-    const auto replicaRetentionHintBytes = QByteArray("session");
     char *raw = nullptr;
     if (m_publishPeerEndpointWithReplicaCapabilityJson != nullptr) {
       raw = m_publishPeerEndpointWithReplicaCapabilityJson(
@@ -12241,9 +12239,7 @@ private:
           identityFileBytes.isEmpty() ? nullptr : identityFileBytes.constData(),
           workspaceIdBytes.constData(), endpointIdBytes.constData(),
           endpointBytes.constData(), transportBytes.constData(), false, true,
-          QDateTime::currentMSecsSinceEpoch(),
-          replicaStorageClassBytes.constData(),
-          replicaRetentionHintBytes.constData());
+          QDateTime::currentMSecsSinceEpoch(), nullptr, nullptr);
     } else {
       raw = m_publishPeerEndpointJson(
           runtimeDirBytes.constData(),
@@ -12303,7 +12299,7 @@ private:
             ? QStringLiteral("sharing address %1")
                   .arg(normalizedEndpoint)
             : successStatus,
-        generation, QStringLiteral("ephemeral_peer"), QStringLiteral("session"));
+        generation);
   }
 
   void expireHostedPeerEndpoint(const QString &endpointId,
@@ -12326,8 +12322,7 @@ private:
     runPeerEndpointPublish(endpointId, normalizedEndpoint, transport, false,
                            true, QDateTime::currentMSecsSinceEpoch(),
                            QStringLiteral("sharing address expired"),
-                           generation, QStringLiteral("ephemeral_peer"),
-                           QStringLiteral("session"));
+                           generation);
   }
 
   void runDirectPeerStart(const QString &listenEndpoint) {
