@@ -12,13 +12,23 @@ Rectangle {
     Layout.preferredWidth: root.navigationSidebarWidth
     color: Tokens.sidebar
 
+    Rectangle {
+        anchors.top: parent.top
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        width: 1
+        color: Tokens.hairlineBorder
+        z: 2
+    }
+
     ColumnLayout {
         anchors.fill: parent
         anchors.margins: 14
-        spacing: 12
+        spacing: 10
 
         ColumnLayout {
             Layout.fillWidth: true
+            Layout.bottomMargin: 2
             spacing: 2
 
             Text {
@@ -43,12 +53,14 @@ Rectangle {
             Layout.fillWidth: true
             visible: root.hasWorkspaceContent
             placeholderText: "Search or jump"
+            leftPadding: 11
+            rightPadding: shortcutHintBadge.visible ? shortcutHintBadge.width + 16 : 11
             Accessible.name: "Search or jump"
             Accessible.description: root.searchHasTerms
                 ? "Search messages, rooms, and DMs"
                 : "Find messages, rooms, DMs, or jump to a conversation"
-            color: Tokens.textStrong
-            placeholderTextColor: Tokens.textMuted
+            color: Tokens.sidebarTextStrong
+            placeholderTextColor: Tokens.sidebarTextMuted
             onTextChanged: {
                 root.searchQuery = text
                 if (root.runtimeWorkReady) {
@@ -63,8 +75,41 @@ Rectangle {
             }
             onAccepted: root.activateSearchResult()
             background: Rectangle {
+                implicitHeight: 34
                 radius: Tokens.radiusMd
                 color: Tokens.sidebarInput
+                border.width: searchField.activeFocus ? 2 : 1
+                border.color: searchField.activeFocus
+                    ? Tokens.accent
+                    : (searchField.hovered ? Tokens.borderSubtle : Tokens.sidebarDivider)
+
+                Behavior on border.color {
+                    enabled: Tokens.motionEnabled
+                    ColorAnimation { duration: Tokens.motionQuickMs; easing.type: Easing.OutCubic }
+                }
+            }
+
+            Rectangle {
+                id: shortcutHintBadge
+                visible: searchField.text.length === 0 && !searchField.activeFocus
+                anchors.right: parent.right
+                anchors.rightMargin: 8
+                anchors.verticalCenter: parent.verticalCenter
+                width: shortcutHintText.implicitWidth + 10
+                height: 20
+                radius: Tokens.radiusXs
+                color: Tokens.sidebar
+                border.width: 1
+                border.color: Tokens.sidebarDivider
+
+                Text {
+                    id: shortcutHintText
+                    anchors.centerIn: parent
+                    text: Qt.platform.os === "osx" ? "⌘K" : "Ctrl+K"
+                    color: Tokens.sidebarTextMuted
+                    font.family: Tokens.fontMono
+                    font.pixelSize: Tokens.fontSizeXs
+                }
             }
         }
 
@@ -97,6 +142,7 @@ Rectangle {
 
         RowLayout {
             Layout.fillWidth: true
+            Layout.topMargin: 2
             visible: chaftController.hasRuntimeWorkspace
             spacing: 6
 
@@ -106,14 +152,20 @@ Rectangle {
                 color: Tokens.sidebarTextMuted
                 font.pixelSize: Tokens.fontSizeXs
                 font.weight: Font.DemiBold
+                font.capitalization: Font.AllUppercase
+                font.letterSpacing: 0.7
             }
 
             Button {
                 id: newChannelButton
+                flat: true
                 text: "+"
                 Accessible.name: "New room"
                 Accessible.description: "Open the room creation form"
-                implicitWidth: 30
+                implicitWidth: 28
+                implicitHeight: 26
+                padding: 0
+                horizontalPadding: 0
                 enabled: root.runtimeWorkReady
                 onClicked: newChannelPopup.open()
                 ToolTip.visible: hovered
@@ -245,11 +297,14 @@ Rectangle {
                     Text {
                         visible: root.filteredArchivedChannels.length > 0
                         Layout.fillWidth: true
-                        Layout.topMargin: 8
+                        Layout.topMargin: 10
+                        Layout.bottomMargin: 2
                         text: "Archived"
                         color: Tokens.sidebarTextMuted
                         font.pixelSize: Tokens.fontSizeXs
                         font.weight: Font.DemiBold
+                        font.capitalization: Font.AllUppercase
+                        font.letterSpacing: 0.7
                     }
 
                     Repeater {
@@ -273,11 +328,14 @@ Rectangle {
                     Text {
                         visible: root.filteredDirectMessageChannels.length > 0
                         Layout.fillWidth: true
-                        Layout.topMargin: 8
+                        Layout.topMargin: 10
+                        Layout.bottomMargin: 2
                         text: "Direct messages"
                         color: Tokens.sidebarTextMuted
                         font.pixelSize: Tokens.fontSizeXs
                         font.weight: Font.DemiBold
+                        font.capitalization: Font.AllUppercase
+                        font.letterSpacing: 0.7
                     }
 
                     Repeater {
@@ -318,9 +376,22 @@ Rectangle {
             }
         }
 
+        Item {
+            Layout.fillHeight: true
+            visible: !root.hasWorkspaceContent
+        }
+
+        Rectangle {
+            Layout.fillWidth: true
+            height: 1
+            visible: chaftController.hasRuntimeWorkspace || chaftController.deviceId.length > 0
+            color: Tokens.sidebarDivider
+        }
+
         Button {
             id: peopleAccessButton
             Layout.fillWidth: true
+            implicitHeight: 36
             visible: chaftController.hasRuntimeWorkspace
             text: "People & Access"
             checkable: true
@@ -334,31 +405,56 @@ Rectangle {
             ToolTip.text: root.accessRequestCountLabel(root.waitingAccessRequestCount)
                 + " waiting"
 
+            background: Rectangle {
+                radius: Tokens.radiusMd
+                color: peopleAccessButton.checked
+                    ? Tokens.sidebarActive
+                    : peopleAccessButton.hovered
+                        ? Qt.rgba(Tokens.sidebarActive.r, Tokens.sidebarActive.g, Tokens.sidebarActive.b, 0.55)
+                        : "transparent"
+                border.width: peopleAccessButton.visualFocus ? 2 : 0
+                border.color: Tokens.accent
+
+                Behavior on color {
+                    enabled: Tokens.motionEnabled
+                    ColorAnimation { duration: Tokens.motionQuickMs; easing.type: Easing.OutCubic }
+                }
+
+                Rectangle {
+                    visible: peopleAccessButton.checked
+                    anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 3
+                    height: 18
+                    radius: 2
+                    color: Tokens.accent
+                }
+            }
+
             contentItem: RowLayout {
                 spacing: Tokens.space2
 
                 Text {
                     Layout.fillWidth: true
                     text: peopleAccessButton.text
-                    color: peopleAccessButton.enabled ? Tokens.textStrong : Tokens.textMuted
-                    font: peopleAccessButton.font
-                    horizontalAlignment: Text.AlignHCenter
+                    color: peopleAccessButton.checked
+                        ? Tokens.sidebarTextStrong
+                        : (peopleAccessButton.enabled ? Tokens.sidebarText : Tokens.sidebarTextMuted)
+                    font.pixelSize: Tokens.fontSizeSm
+                    font.weight: peopleAccessButton.checked ? Font.DemiBold : Font.Medium
+                    horizontalAlignment: Text.AlignLeft
                     verticalAlignment: Text.AlignVCenter
                     elide: Text.ElideRight
                 }
 
                 Rectangle {
                     visible: root.waitingAccessRequestCount > 0
-                    Layout.preferredWidth: Math.max(22, accessRequestBadgeText.implicitWidth + 10)
+                    Layout.preferredWidth: Math.max(24, accessRequestBadgeText.implicitWidth + 12)
                     Layout.preferredHeight: 20
-                    radius: Tokens.radiusSm
-                    color: Qt.rgba(
-                        Tokens.accent.r,
-                        Tokens.accent.g,
-                        Tokens.accent.b,
-                        0.14)
+                    radius: Tokens.radiusPill
+                    color: Tokens.accentSoft
                     border.width: 1
-                    border.color: Tokens.accent
+                    border.color: Tokens.accentBorder
 
                     Text {
                         id: accessRequestBadgeText
@@ -373,7 +469,9 @@ Rectangle {
         }
 
         Button {
+            id: settingsNavButton
             Layout.fillWidth: true
+            implicitHeight: 36
             visible: chaftController.deviceId.length > 0
                 || chaftController.hasRuntimeWorkspace
             text: "Settings"
@@ -382,6 +480,44 @@ Rectangle {
             Accessible.name: "Settings"
             Accessible.description: "Open personal and workspace settings"
             onClicked: root.openSettings(root.settingsCategory)
+
+            background: Rectangle {
+                radius: Tokens.radiusMd
+                color: settingsNavButton.checked
+                    ? Tokens.sidebarActive
+                    : settingsNavButton.hovered
+                        ? Qt.rgba(Tokens.sidebarActive.r, Tokens.sidebarActive.g, Tokens.sidebarActive.b, 0.55)
+                        : "transparent"
+                border.width: settingsNavButton.visualFocus ? 2 : 0
+                border.color: Tokens.accent
+
+                Behavior on color {
+                    enabled: Tokens.motionEnabled
+                    ColorAnimation { duration: Tokens.motionQuickMs; easing.type: Easing.OutCubic }
+                }
+
+                Rectangle {
+                    visible: settingsNavButton.checked
+                    anchors.left: parent.left
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 3
+                    height: 18
+                    radius: 2
+                    color: Tokens.accent
+                }
+            }
+
+            contentItem: Text {
+                text: settingsNavButton.text
+                color: settingsNavButton.checked
+                    ? Tokens.sidebarTextStrong
+                    : (settingsNavButton.enabled ? Tokens.sidebarText : Tokens.sidebarTextMuted)
+                font.pixelSize: Tokens.fontSizeSm
+                font.weight: settingsNavButton.checked ? Font.DemiBold : Font.Medium
+                horizontalAlignment: Text.AlignLeft
+                verticalAlignment: Text.AlignVCenter
+                elide: Text.ElideRight
+            }
         }
     }
 }

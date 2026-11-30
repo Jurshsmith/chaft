@@ -11,6 +11,15 @@ Rectangle {
     Layout.preferredWidth: root.workspaceRailWidth
     color: Tokens.rail
 
+    Rectangle {
+        anchors.top: parent.top
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        width: 1
+        color: Tokens.sidebarDivider
+        z: 2
+    }
+
     Flickable {
         id: workspaceRailFlick
         anchors.top: parent.top
@@ -36,6 +45,14 @@ Rectangle {
             BrandMark {
                 width: 40
                 height: 40
+            }
+
+            Rectangle {
+                visible: root.workspaceRailItems.length > 0
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: 24
+                height: 1
+                color: Tokens.sidebarDivider
             }
 
             Repeater {
@@ -75,10 +92,25 @@ Rectangle {
         ToolTip.visible: hovered
         ToolTip.text: "Add workspace"
         background: Rectangle {
-            radius: Tokens.radiusMd
-            color: addWorkspaceButton.hovered ? Tokens.railElevated : Tokens.rail
-            border.width: 1
-            border.color: Tokens.borderSubtle
+            radius: addWorkspaceButton.hovered ? Tokens.radiusLg : Tokens.radiusMd
+            color: addWorkspaceButton.hovered ? Tokens.railElevated : "transparent"
+            border.width: addWorkspaceButton.visualFocus ? 2 : 1
+            border.color: addWorkspaceButton.visualFocus || addWorkspaceButton.hovered
+                ? Tokens.accentBorder
+                : Tokens.sidebarDivider
+
+            Behavior on color {
+                enabled: Tokens.motionEnabled
+                ColorAnimation { duration: Tokens.motionQuickMs; easing.type: Easing.OutCubic }
+            }
+            Behavior on border.color {
+                enabled: Tokens.motionEnabled
+                ColorAnimation { duration: Tokens.motionQuickMs; easing.type: Easing.OutCubic }
+            }
+            Behavior on radius {
+                enabled: Tokens.motionEnabled
+                NumberAnimation { duration: Tokens.motionQuickMs; easing.type: Easing.OutCubic }
+            }
         }
         contentItem: Text {
             text: addWorkspaceButton.text
@@ -207,7 +239,7 @@ Rectangle {
 
                     Text {
                         text: "#"
-                        color: Tokens.onAccent
+                        color: Tokens.textOnAccent
                         font.pixelSize: Tokens.fontSizeMd
                         font.weight: Font.Bold
                     }
@@ -219,7 +251,7 @@ Rectangle {
                         Text {
                             Layout.fillWidth: true
                             text: addWorkspaceCreateButton.text
-                            color: Tokens.onAccent
+                            color: Tokens.textOnAccent
                             font.pixelSize: Tokens.fontSizeSm
                             font.weight: Font.DemiBold
                             elide: Text.ElideRight

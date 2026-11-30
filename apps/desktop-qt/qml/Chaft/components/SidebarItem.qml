@@ -28,7 +28,7 @@ Item {
         : (directMessage ? "Open direct message" : "Open room")
     readonly property string unreadLabel: unreadCount > 0 ? String(unreadCount) + " unread" : "No unread messages"
     readonly property string mutedLabel: muted ? ". Muted" : ""
-    height: hasSecondaryLabel ? 48 : 34
+    height: hasSecondaryLabel ? 50 : 36
     width: parent ? parent.width : 220
     activeFocusOnTab: root.actionable
     opacity: channelMouse.enabled ? (root.muted || root.archived ? 0.78 : 1) : 0.58
@@ -45,7 +45,7 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        radius: Tokens.radiusSm
+        radius: Tokens.radiusMd
         color: root.selected
             ? Tokens.sidebarActive
             : channelMouse.containsMouse && channelMouse.enabled
@@ -53,6 +53,21 @@ Item {
                 : "transparent"
         border.color: root.activeFocus ? Tokens.accent : "transparent"
         border.width: root.activeFocus ? 2 : 0
+
+        Behavior on color {
+            enabled: Tokens.motionEnabled
+            ColorAnimation { duration: Tokens.motionQuickMs; easing.type: Easing.OutCubic }
+        }
+
+        Rectangle {
+            visible: root.selected
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            width: 3
+            height: root.hasSecondaryLabel ? 24 : 18
+            radius: 2
+            color: Tokens.accent
+        }
     }
 
     AvatarMark {
@@ -86,7 +101,9 @@ Item {
                 ? Tokens.sidebarTextStrong
                 : (root.muted || root.archived ? Tokens.sidebarTextMuted : Tokens.sidebarText)
             font.pixelSize: Tokens.fontSizeMd
-            font.weight: root.unreadCount > 0 && !root.muted && !root.archived ? Font.DemiBold : Font.Normal
+            font.weight: (root.selected || (root.unreadCount > 0 && !root.muted && !root.archived))
+                ? Font.DemiBold
+                : Font.Normal
             elide: Text.ElideRight
         }
 
@@ -151,18 +168,19 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         anchors.right: parent.right
         anchors.rightMargin: 8
-        width: 24
+        width: Math.max(22, unreadCountText.implicitWidth + 10)
         height: 20
-        radius: Tokens.radiusMd
+        radius: Tokens.radiusPill
         color: root.muted ? Tokens.surfaceRaised : Tokens.accent
         border.width: root.muted ? 1 : 0
         border.color: root.muted ? Tokens.borderSubtle : "transparent"
 
         Text {
+            id: unreadCountText
             anchors.centerIn: parent
             text: String(root.unreadCount)
-            color: root.muted ? Tokens.sidebarTextMuted : Tokens.onAccent
-            font.pixelSize: Tokens.fontSizeSm
+            color: root.muted ? Tokens.sidebarTextMuted : Tokens.textOnAccent
+            font.pixelSize: Tokens.fontSizeXs
             font.weight: root.muted ? Font.Normal : Font.DemiBold
         }
     }
