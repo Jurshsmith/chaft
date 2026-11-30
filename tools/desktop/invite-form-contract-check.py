@@ -39,6 +39,10 @@ def read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
+def read_tree(paths: list[Path]) -> str:
+    return "\n".join(read(p) for p in paths if p.is_file())
+
+
 def balanced_block(source: str, opening_brace: int) -> str:
     """Return one JS/QML brace-delimited block, skipping strings/comments."""
     if opening_brace >= len(source) or source[opening_brace] != "{":
@@ -96,7 +100,10 @@ def function_body(source: str, name: str) -> str:
 
 
 def cpp_void_function_body(source: str, name: str) -> str:
-    match = re.search(rf"\bvoid\s+{re.escape(name)}\s*\([^)]*\)\s*\{{", source)
+    match = re.search(
+        rf"\bvoid\s+(?:[A-Za-z_][A-Za-z0-9_]*::)?{re.escape(name)}\s*\([^)]*\)\s*\{{",
+        source,
+    )
     if match is None:
         raise AssertionError(f"missing C++ function {name}()")
     opening_brace = source.find("{", match.start())
@@ -104,7 +111,10 @@ def cpp_void_function_body(source: str, name: str) -> str:
 
 
 def cpp_bool_function_body(source: str, name: str) -> str:
-    match = re.search(rf"\bbool\s+{re.escape(name)}\s*\([^)]*\)\s*\{{", source)
+    match = re.search(
+        rf"\bbool\s+(?:[A-Za-z_][A-Za-z0-9_]*::)?{re.escape(name)}\s*\([^)]*\)\s*\{{",
+        source,
+    )
     if match is None:
         raise AssertionError(f"missing C++ function {name}()")
     opening_brace = source.find("{", match.start())
@@ -123,13 +133,35 @@ def object_block(source: str, object_type: str, object_id: str) -> str:
 class InviteFormContracts(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.app = read(APP_QML)
-        cls.main_cpp = read(MAIN_CPP)
+        shell_dir = REPO_ROOT / "apps/desktop-qt/qml/Chaft/features/shell"
+        cpp_dir = REPO_ROOT / "apps/desktop-qt/src"
+        setup_dir = REPO_ROOT / "apps/desktop-qt/qml/Chaft/features/setup"
+        onboarding_dir = REPO_ROOT / "apps/desktop-qt/qml/Chaft/features/onboarding"
+        cls.app = read_tree(
+            sorted(shell_dir.rglob("*.qml")) + [APP_QML] if shell_dir.is_dir() else [APP_QML]
+        )
+        cls.main_cpp = read_tree(
+            sorted(cpp_dir.rglob("*.cpp")) + sorted(cpp_dir.rglob("*.h"))
+        )
         cls.types_rs = read(TYPES_RS)
-        cls.entry = read(ENTRY_QML)
+        cls.entry = read_tree(
+            sorted(
+                p
+                for p in onboarding_dir.glob("*.qml")
+                if p.name != ENTRY_QML.name and p.name != "EmptyWorkspaceView.qml"
+            )
+            + [ENTRY_QML]
+        )
         cls.invite = read(INVITE_QML)
         cls.review = read(REVIEW_QML)
-        cls.setup = read(SETUP_QML)
+        cls.setup = read_tree(
+            sorted(
+                p
+                for p in setup_dir.glob("Setup*.qml")
+                if p.name != SETUP_QML.name
+            )
+            + [SETUP_QML]
+        )
         cls.field = read(FIELD_QML)
         cls.checkbox = read(CHECKBOX_QML)
 
@@ -451,7 +483,7 @@ class InviteFormContracts(unittest.TestCase):
             self.assertIn(f'persistedStatus === "{lifecycle_status}"', request_rows)
         self.assertIn("continue", request_rows)
 
-        signature = "QStringList pendingJoinResponseRequestIds("
+        signature = "QStringList ChaftController::pendingJoinResponseRequestIds("
         function_start = self.main_cpp.index(signature)
         function_suffix = self.main_cpp.index(") const {", function_start)
         opening_brace = self.main_cpp.index("{", function_suffix)
@@ -507,14 +539,14 @@ class InviteFormContracts(unittest.TestCase):
         self.assertIn("reconcileHostedRuntimeIfReady()", hosted_timer)
         self.assertNotIn("syncWorkspace", hosted_timer)
 
-        reconcile_start = self.main_cpp.index("void runRuntimeSnapshotReconcile(")
+        reconcile_start = self.main_cpp.index("void ChaftController::runRuntimeSnapshotReconcile(")
         reconcile_opening = self.main_cpp.index("{", reconcile_start)
         reconcile = balanced_block(self.main_cpp, reconcile_opening)
         self.assertIn("m_runtimeWriteGeneration == runtimeWriteGeneration", reconcile)
         self.assertIn("m_workspaceSnapshotRevision ==", reconcile)
         self.assertNotIn("m_lastAppliedRuntimeWriteGeneration =", reconcile)
 
-        invoke_start = self.main_cpp.index("Q_INVOKABLE bool reconcileRuntimeSnapshotIfIdle()")
+        invoke_start = self.main_cpp.index("bool ChaftController::reconcileRuntimeSnapshotIfIdle()")
         invoke_opening = self.main_cpp.index("{", invoke_start)
         invoke = balanced_block(self.main_cpp, invoke_opening)
         self.assertNotIn("++m_runtimeWriteGeneration", invoke)
@@ -565,7 +597,7 @@ class InviteFormContracts(unittest.TestCase):
         )
 
         workspace_operation_start = self.main_cpp.index(
-            "bool workspaceOperationInFlight() const"
+            "bool ChaftController::workspaceOperationInFlight() const"
         )
         workspace_operation_opening = self.main_cpp.index(
             "{", workspace_operation_start
@@ -690,12 +722,12 @@ class InviteFormContracts(unittest.TestCase):
         submit_join = function_body(self.app, "submitWorkspaceJoin")
         self.assertRegex(
             submit_join,
-            r"var\s+passphrase\s*=\s*workspaceEntryDialog\.recoveryPassphraseText\s*(?:\n|;)",
+            r"var\s+passphrase\s*=\s*(?:root\.)?workspaceEntryDialog\.recoveryPassphraseText\s*(?:\n|;)",
             "blank detection may trim, but the passphrase sent to crypto must not be trimmed",
         )
         self.assertNotRegex(
             submit_join,
-            r"var\s+passphrase\s*=\s*workspaceEntryDialog\.recoveryPassphraseText\.trim\(",
+            r"var\s+passphrase\s*=\s*(?:root\.)?workspaceEntryDialog\.recoveryPassphraseText\.trim\(",
         )
         self.assertIn("var isRecoveryRestore = recoveryBundle !== null", submit_join)
         self.assertNotIn("restoreMode ? chaftController.importRecoveryBundle", submit_join)
@@ -704,13 +736,13 @@ class InviteFormContracts(unittest.TestCase):
         )
 
         add_device = function_body(self.setup, "createAddAnotherDeviceRecoveryKit")
-        self.assertIn(
-            "addDeviceRecoveryPassphraseConfirmationField.text\n"
-            "                !== addDeviceRecoveryPassphraseField.text",
+        self.assertRegex(
             add_device,
+            r"(?:setupScroll\.)?addDeviceRecoveryPassphraseConfirmationField\.text\s*!==\s*(?:setupScroll\.)?addDeviceRecoveryPassphraseField\.text",
         )
-        self.assertIn(
-            "exportRecoveryBundle(addDeviceRecoveryPassphraseField.text)", add_device
+        self.assertRegex(
+            add_device,
+            r"exportRecoveryBundle\((?:setupScroll\.)?addDeviceRecoveryPassphraseField\.text\)",
         )
 
     def test_shared_fields_expose_validation_and_dirty_state(self) -> None:

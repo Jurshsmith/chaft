@@ -2,10 +2,6 @@
   "schemaVersion": 1,
   "defaultMaxSourceLoc": 1500,
   "oversizedSourceFiles": {
-    "apps/desktop-qt/qml/Chaft/App.qml": 13404,
-    "apps/desktop-qt/qml/Chaft/features/onboarding/WorkspaceEntryDialog.qml": 2133,
-    "apps/desktop-qt/qml/Chaft/features/setup/SetupPanel.qml": 5524,
-    "apps/desktop-qt/src/main.cpp": 19257,
     "tools/ci/workflow-contract-test.py": 2136,
     "tools/desktop/export-website-release-manifest.py": 2029,
     "tools/desktop/generate-platform-verification-receipt.py": 1681,
