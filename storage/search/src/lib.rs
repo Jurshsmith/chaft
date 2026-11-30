@@ -6,6 +6,8 @@ use thiserror::Error;
 
 pub const SEARCH_INDEX_PATH_MAX_BYTES: usize = 64 * 1024;
 pub const MAX_SEARCH_HIT_LIMIT: usize = 512;
+pub const SEARCH_INDEX_APPLICATION_ID: i32 = 0x4348_5352; // "CHSR"
+pub const SEARCH_INDEX_SCHEMA_VERSION: u32 = 1;
 const DEFAULT_SEARCH_HIT_LIMIT: usize = 50;
 
 #[derive(Debug, Error)]
@@ -46,6 +48,35 @@ impl SearchIndex {
         Ok(index)
     }
 
+    pub fn open_or_rebuild(path: impl AsRef<Path>) -> Result<(Self, bool), SearchError> {
+        let path = path.as_ref();
+        validate_search_index_path(path)?;
+        match Self::open(path) {
+            Ok(index) => Ok((index, false)),
+            Err(_) => {
+                for suffix in ["", "-wal", "-shm"] {
+                    let candidate = if suffix.is_empty() {
+                        path.to_path_buf()
+                    } else {
+                        let mut os = path.as_os_str().to_os_string();
+                        os.push(suffix);
+                        std::path::PathBuf::from(os)
+                    };
+                    let _ = std::fs::remove_file(candidate);
+                }
+                let index = Self::open(path)?;
+                Ok((index, true))
+            }
+        }
+    }
+
+    pub fn schema_version(&self) -> Result<u32, SearchError> {
+        let version: i64 = self
+            .connection
+            .pragma_query_value(None, "user_version", |row| row.get(0))?;
+        Ok(version.max(0) as u32)
+    }
+
     pub fn open_in_memory() -> Result<Self, SearchError> {
         let connection = Connection::open_in_memory()?;
         let index = Self { connection };
@@ -67,11 +98,37 @@ impl SearchIndex {
     }
 
     fn migrate(&self) -> Result<(), SearchError> {
+        let integrity: String = self
+            .connection
+            .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
+        if !integrity.eq_ignore_ascii_case("ok") {
+            return Err(SearchError::Sqlite(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT),
+                Some(integrity),
+            )));
+        }
+        let user_version: i64 =
+            self.connection
+                .pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if user_version > i64::from(SEARCH_INDEX_SCHEMA_VERSION) {
+            // Search index is a derived cache; callers using open_or_rebuild recreate it safely.
+            return Err(SearchError::Sqlite(rusqlite::Error::InvalidQuery));
+        }
         if !self.messages_table_is_current()? {
             self.migrate_legacy_messages_table()?;
-            return Ok(());
+        } else {
+            self.create_messages_table()?;
         }
-        self.create_messages_table()
+        if user_version < i64::from(SEARCH_INDEX_SCHEMA_VERSION) {
+            self.connection
+                .pragma_update(None, "application_id", SEARCH_INDEX_APPLICATION_ID)?;
+            self.connection.pragma_update(
+                None,
+                "user_version",
+                i64::from(SEARCH_INDEX_SCHEMA_VERSION),
+            )?;
+        }
+        Ok(())
     }
 
     fn create_messages_table(&self) -> Result<(), SearchError> {

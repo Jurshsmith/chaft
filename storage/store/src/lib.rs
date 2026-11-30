@@ -1,5 +1,7 @@
 use std::{collections::BTreeMap, path::Path};
 
+mod migrations;
+
 use chaft_identity::verify_self_contained_event;
 use chaft_types::{EventId, SignedEvent};
 use rusqlite::types::Value;
@@ -7,6 +9,8 @@ use rusqlite::{
     Connection, OptionalExtension, Transaction, TransactionBehavior, params, params_from_iter,
 };
 use thiserror::Error;
+
+pub use migrations::{EVENT_STORE_APPLICATION_ID, EVENT_STORE_SCHEMA_VERSION};
 
 #[derive(Debug, Error)]
 pub enum StoreError {
@@ -34,6 +38,12 @@ pub enum StoreError {
         workspace_id: String,
         actual_workspace_id: String,
     },
+    #[error(
+        "event store schema version {found} is newer than this build supports (max {max_supported}); please upgrade Chaft"
+    )]
+    UnsupportedNewerSchema { found: u32, max_supported: u32 },
+    #[error("event store integrity check failed: {0}")]
+    CorruptDatabase(String),
 }
 
 pub const EVENT_JSON_MAX_BYTES: usize = 16 * 1024 * 1024;
@@ -105,100 +115,69 @@ impl EventStore {
     }
 
     fn migrate(&self) -> Result<(), StoreError> {
-        self.connection.execute_batch(
-            "
-            CREATE TABLE IF NOT EXISTS events (
-                event_id TEXT PRIMARY KEY NOT NULL,
-                workspace_id TEXT NOT NULL,
-                channel_id TEXT,
-                author_device_id TEXT NOT NULL,
-                physical_ms INTEGER NOT NULL,
-                logical INTEGER NOT NULL,
-                self_contained_signature_valid INTEGER,
-                event_json BLOB NOT NULL
-            );
-            ",
-        )?;
-
-        self.ensure_self_contained_signature_valid_column()?;
-        self.backfill_self_contained_signature_valid()?;
-
-        self.connection.execute_batch(
-            "
-
-            CREATE INDEX IF NOT EXISTS idx_events_workspace_time
-            ON events(workspace_id, physical_ms, logical);
-
-            CREATE INDEX IF NOT EXISTS idx_events_channel_time
-            ON events(channel_id, physical_ms, logical);
-
-            CREATE INDEX IF NOT EXISTS idx_events_workspace_servable
-            ON events(workspace_id, self_contained_signature_valid);
-            ",
-        )?;
-        Ok(())
+        migrations::run_migrations(&self.connection)
     }
 
-    fn ensure_self_contained_signature_valid_column(&self) -> Result<(), StoreError> {
-        let mut statement = self.connection.prepare("PRAGMA table_info(events)")?;
-        let columns = statement.query_map([], |row| row.get::<_, String>(1))?;
-        for column in columns {
-            if column? == "self_contained_signature_valid" {
-                return Ok(());
-            }
-        }
-
-        self.connection.execute_batch(
-            "
-            ALTER TABLE events
-            ADD COLUMN self_contained_signature_valid INTEGER;
-            ",
-        )?;
-        Ok(())
+    pub fn schema_version(&self) -> Result<u32, StoreError> {
+        migrations::read_user_version(&self.connection)
     }
 
+    pub fn snapshot_vacuum_into(&self, destination: impl AsRef<Path>) -> Result<(), StoreError> {
+        migrations::snapshot_connection_vacuum_into(&self.connection, destination.as_ref())
+    }
+
+    pub fn snapshot_file_without_migration(
+        source: impl AsRef<Path>,
+        destination: impl AsRef<Path>,
+    ) -> Result<(), StoreError> {
+        migrations::snapshot_sqlite_file_read_only(source.as_ref(), destination.as_ref())
+    }
+
+    pub fn read_file_schema_version_without_migration(
+        source: impl AsRef<Path>,
+    ) -> Result<u32, StoreError> {
+        migrations::read_sqlite_file_schema_version_read_only(source.as_ref())
+    }
+
+    pub fn checkpoint_truncate(&self) -> Result<(), StoreError> {
+        migrations::checkpoint_wal_truncate(&self.connection)
+    }
+
+    pub fn put_local_state_entry(
+        &self,
+        namespace: &str,
+        entry_key: &str,
+        schema_version: u32,
+        payload: &[u8],
+    ) -> Result<(), StoreError> {
+        migrations::put_local_state_entry(
+            &self.connection,
+            namespace,
+            entry_key,
+            schema_version,
+            payload,
+        )
+    }
+
+    pub fn get_local_state_entry(
+        &self,
+        namespace: &str,
+        entry_key: &str,
+    ) -> Result<Option<(u32, Vec<u8>)>, StoreError> {
+        migrations::get_local_state_entry(&self.connection, namespace, entry_key)
+    }
+
+    pub fn delete_local_state_entry(
+        &self,
+        namespace: &str,
+        entry_key: &str,
+    ) -> Result<(), StoreError> {
+        migrations::delete_local_state_entry(&self.connection, namespace, entry_key)
+    }
+
+    #[cfg(test)]
     fn backfill_self_contained_signature_valid(&self) -> Result<(), StoreError> {
-        let mut statement = self.connection.prepare(
-            "
-            SELECT
-                event_id,
-                length(event_json),
-                CASE
-                    WHEN length(event_json) <= ?1 THEN event_json
-                    ELSE NULL
-                END
-            FROM events
-            WHERE self_contained_signature_valid IS NULL
-            ",
-        )?;
-        let rows = statement.query_map(params![EVENT_JSON_MAX_BYTES_SQL], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, i64>(1)?,
-                row.get::<_, Option<Vec<u8>>>(2)?,
-            ))
-        })?;
-        let mut pending = Vec::new();
-        for row in rows {
-            pending.push(row?);
-        }
-        drop(statement);
-
-        for (event_id, actual_bytes, bytes) in pending {
-            let is_servable = bounded_event_json_or_none(actual_bytes, bytes)
-                .and_then(|bytes| serde_json::from_slice::<SignedEvent>(&bytes).ok())
-                .is_some_and(|event| is_servable_event(&event));
-            self.connection.execute(
-                "
-                UPDATE events
-                SET self_contained_signature_valid = ?2
-                WHERE event_id = ?1
-                ",
-                params![event_id, bool_to_sqlite_integer(is_servable)],
-            )?;
-        }
-
-        Ok(())
+        migrations::backfill_self_contained_signature_valid_connection(&self.connection)
     }
 
     pub fn append_event(&self, event: &SignedEvent) -> Result<(), StoreError> {
@@ -890,12 +869,14 @@ struct SerializedEvent {
     logical: u32,
     self_contained_signature_valid: i64,
     event_json: Vec<u8>,
+    raw_signable_bytes: Vec<u8>,
 }
 
 impl SerializedEvent {
     fn from_event(event: &SignedEvent) -> Result<Self, StoreError> {
         let event_json = serde_json::to_vec(event)?;
         validate_event_json_size(event_json.len())?;
+        let raw_signable_bytes = event.event.signing_bytes();
         Ok(Self {
             event_id: event.event_id.0.clone(),
             workspace_id: event.event.workspace_id.0.clone(),
@@ -905,6 +886,7 @@ impl SerializedEvent {
             logical: event.event.timestamp.logical,
             self_contained_signature_valid: bool_to_sqlite_integer(is_servable_event(event)),
             event_json,
+            raw_signable_bytes,
         })
     }
 }
@@ -923,8 +905,9 @@ fn insert_serialized_event(
             physical_ms,
             logical,
             self_contained_signature_valid,
-            event_json
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            event_json,
+            raw_signable_bytes
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
         ON CONFLICT(event_id) DO UPDATE SET
             workspace_id = excluded.workspace_id,
             channel_id = excluded.channel_id,
@@ -932,7 +915,8 @@ fn insert_serialized_event(
             physical_ms = excluded.physical_ms,
             logical = excluded.logical,
             self_contained_signature_valid = excluded.self_contained_signature_valid,
-            event_json = excluded.event_json
+            event_json = excluded.event_json,
+            raw_signable_bytes = excluded.raw_signable_bytes
         WHERE COALESCE(events.self_contained_signature_valid, 0) != 1
           AND excluded.self_contained_signature_valid = 1
         ",
@@ -945,6 +929,7 @@ fn insert_serialized_event(
             event.logical,
             event.self_contained_signature_valid,
             event.event_json,
+            event.raw_signable_bytes,
         ],
     )?;
     Ok(())
