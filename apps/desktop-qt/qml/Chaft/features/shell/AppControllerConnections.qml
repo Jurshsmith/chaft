@@ -1,0 +1,290 @@
+import QtQuick
+import Chaft
+
+Item {
+    required property var root
+    visible: false
+
+    Connections {
+        target: chaftController
+        function onWorkspaceSnapshotChanged() {
+            var channelChanged = root.ensureSelectedChannelInSnapshot()
+            if (root.pendingDraftRestoreWorkspaceId.length > 0
+                    && root.channels.length > 0
+                    && root.currentWorkspaceId() === root.pendingDraftRestoreWorkspaceId) {
+                if (!channelChanged) {
+                    root.restoreSelectedDraft(false)
+                    root.resetTimelineForChannelContext()
+                }
+                root.pendingDraftRestoreWorkspaceId = ""
+            }
+            root.handleAccessRequestNotification()
+            root.scheduleMarkSelectedChannelRead()
+            root.restorePendingEntryDisplayNameFromRequests()
+            root.applyPendingEntryDisplayName()
+            root.scheduleControllerIdleWork()
+            if (root.autoBackupEnabled) {
+                root.autoBackupDebounce.restart()
+            }
+            if (String(chaftController.smokeUiState || "") === "member-roles"
+                    && root.memberCount > 1) {
+                root.smokeMemberRolesScrollTimer.restart()
+            }
+            root.applyPendingSmokeSetupRoomAccessSelection()
+            root.openPostCreateCheckpointIfReady()
+        }
+        function onMessageSendFinished(workspaceId, channelId,
+                                       replyToMessageId, success, message) {
+            root.completePendingMessageSend(
+                workspaceId, channelId, replyToMessageId, success, message)
+        }
+        function onLocalWorkspaceMutationCommitted() {
+            root.scheduleImmediatePeerSync()
+        }
+        function onMessageEditFinished(workspaceId, messageId, success,
+                                       message) {
+            root.completePendingMessageEdit(
+                workspaceId, messageId, success, message)
+        }
+        function onAttachmentSendFinished(workspaceId, channelId,
+                                          replyToMessageId, filePath,
+                                          success, message) {
+            root.completePendingAttachmentSend(
+                workspaceId, channelId, replyToMessageId, filePath,
+                success, message)
+        }
+        function onSelectedWorkspaceChanged() {
+            root.hostedRuntimeReconcileDue = true
+            root.inspectorItemKey = ""
+            root.searchQuery = ""
+            root.searchField.text = ""
+            root.resetAccessRequestNotificationBaseline()
+            root.timelineView.resetToLatestOnNextModel()
+            Qt.callLater(function() {
+                root.restorePendingEntryDisplayNameFromRequests()
+                root.applyPendingEntryDisplayName()
+                root.scheduleControllerIdleWork()
+                root.openPostCreateCheckpointIfReady()
+            })
+        }
+        function onBackupPeerEndpointsChanged() {
+            if (!root.hasAutoBackupTargets) {
+                root.autoBackupEnabled = false
+            } else if (root.autoBackupEnabled) {
+                root.backupConfiguredPeerIfReady()
+            }
+        }
+        function onHostedPeerChanged() {
+            root.hostedRuntimeReconcileDue = true
+            if (chaftController.peerHosting) {
+                root.reconcileHostedRuntimeIfReady()
+            }
+        }
+        function onKeyTransferJsonChanged() {
+            if (root.postCreateExportDialog.openRecoverySaveWhenReady
+                    && root.postCreateExportDialog.keyKitReady) {
+                root.postCreateExportDialog.openRecoverySaveWhenReady = false
+                root.openSaveKeyTransferDialog("decryption key kit")
+            }
+            if (chaftController.keyTransferFromJoinResponseInbox
+                    && (root.keyTransferIsInvitePackage()
+                        || root.keyTransferIsInviteResponse())) {
+                root.openReceivedApprovalInvite(false)
+            }
+        }
+        function onAutoBackupEnabledChanged() {
+            root.autoBackupEnabled = chaftController.autoBackupEnabled
+        }
+        function onLastCreatedChannelChanged() {
+            var channelId = String(chaftController.lastCreatedChannelId || "")
+            if (channelId.length > 0) {
+                root.selectChannelId(channelId, true)
+            }
+        }
+        function onSyncInFlightChanged() {
+            if (!chaftController.syncInFlight) {
+                root.handlePendingJoinPullStatus()
+                root.handlePrivateRoomHistoryRepairCompletion()
+                root.applyPendingEntryDisplayName()
+                root.scheduleMarkSelectedChannelRead()
+                root.scheduleControllerIdleWork()
+                Qt.callLater(function() {
+                    root.openPostCreateCheckpointIfReady()
+                })
+                root.pendingJoinPullCompletionTimer.restart()
+                root.pendingPrivateRoomHistoryRepairCompletionTimer.restart()
+            }
+        }
+        function onTimelineLoadInFlightChanged() {
+            if (!chaftController.timelineLoadInFlight) {
+                root.applyPendingEntryDisplayName()
+                root.scheduleMarkSelectedChannelRead()
+                if (root.controllerIdleWorkPending) {
+                    root.scheduleControllerIdleWork()
+                }
+            }
+        }
+        function onWorkspaceOperationInFlightChanged() {
+            if (!root.workspaceOperationInFlight) {
+                root.restorePendingEntryDisplayNameFromRequests()
+                root.applyPendingEntryDisplayName()
+                root.scheduleMarkSelectedChannelRead()
+                root.scheduleControllerIdleWork()
+                if (root.immediateSyncPending) {
+                    root.immediateSyncDebounce.restart()
+                }
+            }
+        }
+        function onSyncStatusChanged() {
+            root.handlePendingJoinPullStatus()
+            root.handlePrivateRoomHistoryRepairCompletion()
+            root.maybeClearJoinWaitingForPeerFromStatus()
+        }
+        function onWorkspaceCredentialImportFinished(source, workspaceId,
+                                                     success, message) {
+            root.handleWorkspaceCredentialImportFinished(
+                source, workspaceId, success, message)
+        }
+        function onDeviceProfileUpdateFinished(workspaceId, displayName,
+                                               success, message) {
+            root.handleDeviceProfileUpdateFinished(
+                workspaceId, displayName, success, message)
+            root.scheduleMarkSelectedChannelRead()
+            Qt.callLater(function() {
+                root.openPostCreateCheckpointIfReady()
+            })
+        }
+        function onWorkspaceCreateFinished(workspaceId, success, selected,
+                                           message) {
+            root.handleWorkspaceCreateFinished(
+                workspaceId, success, selected, message)
+        }
+        function onWorkspaceExportFinished(success, outputPath, message) {
+            var closeWhenFinished = root.closeAfterWorkspaceExport
+            var job = chaftController.workspaceExportJob || ({})
+            var workspaceId = String(job.workspaceId || "")
+            var workspaceName = String(job.workspaceName || "").trim()
+            var actionId = success
+                ? "open-workspace-export-folder:"
+                    + encodeURIComponent(String(outputPath || ""))
+                : "review-workspace-export:"
+                    + encodeURIComponent(workspaceId)
+            var failureMessage = workspaceName.length > 0
+                ? "Couldn’t export “" + workspaceName + "”"
+                : "Workspace export failed"
+            if (!success && String(message || "").length > 0) {
+                failureMessage += ": " + String(message)
+            }
+            if (!closeWhenFinished) {
+                root.toastHost.show(
+                    success ? "success" : "warning",
+                    success
+                        ? String(message || "Workspace export saved")
+                        : failureMessage,
+                    success ? "Open folder" : "Review",
+                    actionId,
+                    success ? 6500 : 8000)
+            } else {
+                root.closeAfterWorkspaceExport = false
+                Qt.callLater(function() {
+                    root.close()
+                })
+            }
+        }
+        function onPendingJoinRequestsChanged() {
+            root.restorePendingEntryDisplayNameFromRequests()
+            root.applyPendingEntryDisplayName()
+            var key = root.pendingAccessRequestSentUnpersistedKey
+            if (key.length === 0) {
+                return
+            }
+            var requests = chaftController.pendingJoinRequests || ({})
+            if (!Object.prototype.hasOwnProperty.call(requests, key)) {
+                root.pendingAccessRequestSentUnpersistedKey = ""
+                return
+            }
+            var status = String((requests[key] || {}).status || "").trim()
+            if (status !== "ready_to_send" && status !== "sending") {
+                root.pendingAccessRequestSentUnpersistedKey = ""
+            }
+        }
+        function onJoinRequestDirectSubmitCompleted(requestId, success, message) {
+            if (root.pendingAccessRequestSendingKey.length === 0) {
+                return
+            }
+            var row = root.pendingAccessRequestRowByKey(root.pendingAccessRequestSendingKey)
+            if (String(row.requestId || "").trim()
+                    !== String(requestId || "").trim()) {
+                return
+            }
+            var deliveryLabel = String(row.deliveryLabel || "the workspace admin")
+            var secureClaim = String(row.sourceType || "").trim()
+                === "invite_claim"
+            row.key = root.pendingAccessRequestSendingKey
+            root.pendingAccessRequestSendingKey = ""
+            var statusSaved = root.updatePendingAccessRequestStatus(
+                row,
+                success ? "sent" : "send_failed",
+                success ? "" : String(message || ""))
+            if (success && !statusSaved) {
+                root.pendingAccessRequestSentUnpersistedKey = row.key
+                root.toastHost.show(
+                    "warning",
+                    "Request sent, but its status could not be saved. Restore disk access; Chaft will keep checking for the response.",
+                    "",
+                    "",
+                    8000)
+                return
+            }
+            var toastMessage = success
+                ? (secureClaim
+                    ? "Join request sent to " + deliveryLabel
+                        + ". Chaft will check for encrypted access."
+                    : "Request sent to " + deliveryLabel
+                        + ". Wait for their invite after approval.")
+                : (secureClaim
+                    ? "Join request not sent. Copy or save it, or try again when "
+                        + deliveryLabel + " is reachable."
+                    : "Request not sent. Copy the request link or try again when "
+                        + deliveryLabel + " is reachable.")
+            root.toastHost.show(
+                success ? "success" : "warning",
+                toastMessage,
+                "",
+                "",
+                success ? 4500 : 6000)
+        }
+        function onRuntimeUnlockChanged() {
+            if (chaftController.runtimeUnlockRequired) {
+                root.runtimeUnlockDismissed = false
+            }
+            if (!chaftController.runtimeUnlocked) {
+                root.saveCurrentDraft()
+                root.inspectorItemKey = ""
+                root.replyTarget = ({})
+                root.editingMessageId = ""
+                root.searchQuery = ""
+                root.suppressComposerDraftSave = true
+                root.composer.clearDraft()
+                root.suppressComposerDraftSave = false
+                root.attachmentDialog.pendingText = ""
+                root.attachmentDialog.pendingWorkspaceId = ""
+                root.attachmentDialog.pendingChannelId = ""
+                root.attachmentDialog.pendingReplyToMessageId = ""
+            } else {
+                root.loadPersistedComposerDrafts()
+                root.restoreSelectedDraft(false)
+            }
+        }
+    }
+
+    Connections {
+        target: root.timelineView
+        function onContentYChanged() {
+            root.scheduleMarkSelectedChannelRead()
+        }
+        function onMovementEnded() {
+            root.scheduleMarkSelectedChannelRead()
+        }
+    }
+}

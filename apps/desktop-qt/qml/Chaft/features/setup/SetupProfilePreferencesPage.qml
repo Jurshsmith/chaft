@@ -1,0 +1,502 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import Chaft
+
+ColumnLayout {
+    id: profilePrefsRoot
+    required property var setupScroll
+    readonly property var app: setupScroll.app
+    property alias identityProfileSection: identityProfileSection
+    property alias displayNameField: displayNameField
+    property alias profileAvatarPicker: profileAvatarPicker
+    Layout.fillWidth: true
+    spacing: Tokens.space2
+
+    SetupSection {
+        id: identityProfileSection
+        Layout.fillWidth: true
+        visible: setupScroll.category === "profile"
+        title: "Identity & Profile"
+        collapsible: false
+        defaultExpanded: true
+
+        AvatarPicker {
+            id: profileAvatarPicker
+            Layout.fillWidth: true
+            visible: chaftController.hasRuntimeWorkspace
+            avatarId: setupScroll.profileDraftAvatarId
+            workspaceId: app ? app.currentWorkspaceId() : ""
+            identityId: String(chaftController.deviceId || "")
+            displayName: displayNameField.text.trim()
+            usedAvatarIds: app ? app.usedWorkspaceAvatarIds() : []
+            editable: app && app.runtimeWorkReady
+            onAvatarChosen: function(nextAvatarId) {
+                setupScroll.profileDraftAvatarId = nextAvatarId
+                setupScroll.profileSaveError = ""
+            }
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            visible: chaftController.hasRuntimeWorkspace
+            spacing: Tokens.space2
+
+            LabeledField {
+                id: displayNameField
+                Layout.fillWidth: true
+                label: "Your name"
+                placeholderText: "e.g. Ada Lovelace"
+                requiredField: true
+                maximumLength: 80
+                supportText: "This is how teammates see you."
+                errorText: setupScroll.profileSaveError
+                Component.onCompleted: setupScroll.syncDisplayNameDraft(true)
+                onEdited: setupScroll.profileSaveError = ""
+                onAccepted: setupScroll.saveDisplayNameDraft()
+            }
+
+            Button {
+                Layout.alignment: Qt.AlignVCenter
+                text: "Save"
+                enabled: app.runtimeWorkReady
+                    && displayNameField.text.trim().length > 0
+                    && setupScroll.profileDraftDirty()
+                onClicked: setupScroll.saveDisplayNameDraft()
+            }
+        }
+
+        Rectangle {
+            Layout.fillWidth: true
+            visible: chaftController.hasRuntimeWorkspace
+            implicitHeight: profileStatusLayout.implicitHeight + Tokens.space2 * 2
+            radius: Tokens.radiusSm
+            color: Tokens.surfaceBase
+            border.width: 1
+            border.color: Tokens.borderSubtle
+
+            ColumnLayout {
+                id: profileStatusLayout
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: Tokens.space2
+                spacing: Tokens.space1
+
+                Text {
+                    Layout.fillWidth: true
+                    text: setupScroll.localProfileStatusText()
+                    color: Tokens.textMuted
+                    font.pixelSize: Tokens.fontSizeXs
+                    wrapMode: Text.WordWrap
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: setupScroll.localDeviceLinkStatusText()
+                    color: Tokens.textMuted
+                    font.pixelSize: Tokens.fontSizeXs
+                    wrapMode: Text.WordWrap
+                }
+            }
+        }
+
+        Text {
+            Layout.fillWidth: true
+            visible: chaftController.deviceId.length > 0
+            text: "Support code"
+            color: Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeXs
+            font.weight: Font.DemiBold
+            elide: Text.ElideRight
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            visible: chaftController.deviceId.length > 0
+            spacing: Tokens.space2
+
+            Rectangle {
+                Layout.fillWidth: true
+                implicitHeight: 26
+                radius: Tokens.radiusXs
+                color: Qt.rgba(Tokens.textStrong.r, Tokens.textStrong.g, Tokens.textStrong.b, 0.06)
+                border.width: 1
+                border.color: Tokens.borderSubtle
+
+                Text {
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.leftMargin: 8
+                    anchors.rightMargin: 8
+                    text: "Code " + setupScroll.app.shortDeviceId(chaftController.deviceId)
+                    color: Tokens.textMuted
+                    font.family: Tokens.fontMono
+                    font.pixelSize: Tokens.fontSizeXs
+                    elide: Text.ElideRight
+                }
+            }
+
+            Button {
+                text: "Copy"
+                Layout.preferredWidth: 56
+                Accessible.name: "Copy support code"
+                onClicked: setupScroll.app.copyTextToClipboard(chaftController.deviceId, "support code")
+            }
+        }
+
+        Button {
+            Layout.fillWidth: true
+            visible: chaftController.hasRuntimeWorkspace
+                && chaftController.runtimeUnlocked
+            text: "Lock workspace"
+            enabled: chaftController.runtimeUnlockClearable
+                && !chaftController.keyTransferInFlight
+                && !chaftController.workspaceOperationInFlight
+                && setupScroll.app
+                && !setupScroll.app.composerContextBusy
+            onClicked: setupScroll.app.lockWorkspace()
+            ToolTip.visible: hovered
+            ToolTip.text: !chaftController.runtimeUnlockClearable
+                ? "Passphrase is provided by environment"
+                : (setupScroll.app
+                    && setupScroll.app.composerContextBusy
+                    ? "Finish the current message operation first"
+                    : "Forget the saved workspace passphrase")
+        }
+
+        Button {
+            Layout.fillWidth: true
+            visible: chaftController.hasRuntimeWorkspace
+                && chaftController.runtimeLocked
+            text: "Unlock workspace"
+            enabled: !chaftController.keyTransferInFlight
+                && !chaftController.workspaceOperationInFlight
+            onClicked: chaftController.requestRuntimeUnlock()
+            ToolTip.visible: hovered
+            ToolTip.text: "Show the workspace passphrase prompt"
+        }
+
+        Rectangle {
+            Layout.fillWidth: true
+            visible: chaftController.hasRuntimeWorkspace
+            implicitHeight: addAnotherDeviceLayout.implicitHeight + Tokens.space2 * 2
+            radius: Tokens.radiusSm
+            color: Tokens.surfaceBase
+            border.width: 1
+            border.color: Tokens.borderSubtle
+
+            ColumnLayout {
+                id: addAnotherDeviceLayout
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: Tokens.space2
+                spacing: Tokens.space1
+
+                Text {
+                    Layout.fillWidth: true
+                    text: "Use history on another device"
+                    color: Tokens.textStrong
+                    font.pixelSize: Tokens.fontSizeXs
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: "A decryption key kit supplies saved content keys, but it does not add a member or transfer ownership. A fresh device needs an invite before Chaft can show, send, or administer workspace content."
+                    color: Tokens.textMuted
+                    font.pixelSize: Tokens.fontSizeXs
+                    wrapMode: Text.WordWrap
+                }
+
+                Button {
+                    Layout.fillWidth: true
+                    text: "Create key kit"
+                    enabled: app.runtimeWorkReady
+                        && !chaftController.keyTransferInFlight
+                    Accessible.name: "Create decryption key kit"
+                    ToolTip.visible: hovered && !enabled
+                    ToolTip.text: "Unlock this workspace before creating a decryption key kit."
+                    onClicked: setupScroll.startAddAnotherDeviceFlow()
+                }
+            }
+        }
+    }
+
+    SetupSection {
+        Layout.fillWidth: true
+        visible: setupScroll.category === "workspace"
+            && chaftController.hasRuntimeWorkspace
+        title: "Workspace Access"
+        collapsible: false
+        defaultExpanded: true
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Tokens.space2
+
+            Text {
+                Layout.fillWidth: true
+                text: "Who can join"
+                color: Tokens.textStrong
+                font.pixelSize: Tokens.fontSizeXs
+                font.weight: Font.DemiBold
+                elide: Text.ElideRight
+            }
+
+            StatusChip {
+                text: app ? app.workspaceAccessPolicyLabel(app.accessPolicy) : "Invite only"
+                description: "Workspace access policy"
+                warning: app && app.accessPolicy !== "invite_only"
+                secure: app && app.accessPolicy === "invite_only"
+                minWidth: 104
+                maxWidth: 168
+            }
+        }
+
+        ComboBox {
+            id: workspaceAccessPolicyBox
+
+            Layout.fillWidth: true
+            model: setupScroll.workspaceAccessPolicyOptionsForPolicy(
+                app ? app.accessPolicy : "")
+            textRole: "label"
+            valueRole: "value"
+            currentIndex: setupScroll.workspaceAccessPolicyIndex(app ? app.accessPolicy : "")
+            enabled: app && app.runtimeWorkReady && app.canManageWorkspaceAccess()
+            Accessible.name: "Who can join this workspace"
+            ToolTip.visible: hovered && !enabled
+            ToolTip.text: app && app.canManageWorkspaceAccess()
+                ? "Open a workspace before changing access."
+                : (app ? app.workspaceAccessUnavailableReason()
+                       : "Workspace access unavailable.")
+            onActivated: setupScroll.updateWorkspaceAccessPolicy(currentValue)
+        }
+
+        Text {
+            Layout.fillWidth: true
+            text: app ? app.workspaceAccessPolicyDescription(app.accessPolicy) : ""
+            color: Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeXs
+            wrapMode: Text.WordWrap
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Tokens.space2
+
+            Button {
+                Layout.fillWidth: true
+                text: "Copy request link"
+                enabled: setupScroll.canShareWorkspaceCard()
+                Accessible.name: "Copy workspace request link"
+                ToolTip.visible: hovered && !enabled
+                ToolTip.text: setupScroll.workspaceCardUnavailableReason()
+                onClicked: {
+                    if (chaftController.stageWorkspaceAccessCard()) {
+                        app.copyKeyTransferArtifact("request link")
+                    }
+                }
+            }
+
+            Button {
+                Layout.fillWidth: true
+                text: "Save request card"
+                enabled: setupScroll.canShareWorkspaceCard()
+                Accessible.name: "Save workspace request card"
+                ToolTip.visible: hovered && !enabled
+                ToolTip.text: setupScroll.workspaceCardUnavailableReason()
+                onClicked: {
+                    if (chaftController.stageWorkspaceAccessCard()) {
+                        app.openSaveKeyTransferDialog("request card")
+                    }
+                }
+            }
+        }
+    }
+
+    SetupSection {
+        Layout.fillWidth: true
+        visible: setupScroll.category === "preferences"
+        title: "Notifications"
+        collapsible: false
+        defaultExpanded: true
+
+        CheckBox {
+            text: "Message notifications"
+            checked: chaftController.notificationsEnabled
+            onToggled: chaftController.notificationsEnabled = checked
+            Accessible.name: "Message notifications"
+            Accessible.description: app ? app.notificationScopeText() : "Show desktop notifications while Chaft is open"
+        }
+
+        Button {
+            Layout.fillWidth: true
+            text: "Startup settings"
+            Accessible.name: "Open startup settings"
+            ToolTip.visible: hovered
+            ToolTip.text: "Add Chaft to your system startup apps"
+            onClicked: chaftController.openStartupSettings()
+        }
+
+        CheckBox {
+            text: "Sound"
+            enabled: chaftController.notificationsEnabled
+            checked: chaftController.notificationSoundEnabled
+            onToggled: chaftController.notificationSoundEnabled = checked
+            Accessible.name: "Notification sound"
+        }
+
+        CheckBox {
+            text: "Preview text"
+            enabled: chaftController.notificationsEnabled
+            checked: chaftController.notificationPreviewEnabled
+            onToggled: chaftController.notificationPreviewEnabled = checked
+            Accessible.name: "Notification preview text"
+        }
+
+        Text {
+            Layout.fillWidth: true
+            text: "Off by default so message content does not appear "
+                + "on a locked screen."
+            color: Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeXs
+            wrapMode: Text.WordWrap
+        }
+
+        Text {
+            Layout.fillWidth: true
+            text: app ? app.notificationScopeText() : ""
+            color: Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeXs
+            wrapMode: Text.WordWrap
+        }
+
+        Text {
+            Layout.fillWidth: true
+            visible: chaftController.notificationsEnabled
+            text: app ? app.notificationQuietRoomsText() : ""
+            color: Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeXs
+            wrapMode: Text.WordWrap
+        }
+    }
+
+    SetupSection {
+        Layout.fillWidth: true
+        visible: setupScroll.category === "preferences"
+        title: "Links"
+        collapsible: false
+        defaultExpanded: true
+
+        CheckBox {
+            text: "Ask before opening links"
+            checked: chaftController.externalLinkConfirmationEnabled
+            onToggled: chaftController.externalLinkConfirmationEnabled = checked
+            Accessible.name: "Ask before opening external links"
+        }
+
+        Text {
+            Layout.fillWidth: true
+            text: chaftController.externalLinkConfirmationEnabled
+                ? "Chaft confirms web and email links before another app opens."
+                : "Message links open immediately in your default app."
+            color: Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeXs
+            wrapMode: Text.WordWrap
+        }
+    }
+
+    SetupSection {
+        Layout.fillWidth: true
+        visible: setupScroll.category === "preferences"
+        title: "Appearance"
+        collapsible: false
+        defaultExpanded: true
+
+        CheckBox {
+            text: "Follow system"
+            checked: app.systemThemeMode
+            onToggled: chaftController.themeMode = checked ? "system" : "manual"
+            Accessible.name: "Follow system theme"
+        }
+
+        CheckBox {
+            text: "Reduced motion"
+            checked: chaftController.reducedMotionEnabled
+            onToggled: chaftController.reducedMotionEnabled = checked
+            Accessible.name: "Reduced motion"
+            Accessible.description: "Disable interface animations"
+        }
+
+        Text {
+            Layout.fillWidth: true
+            text: app.systemThemeMode
+                ? "System " + (app.systemPrefersDark ? "dark" : "light") + " active. Dark → "
+                    + Themes.themeById(app.resolvedDarkThemeId).name + ", light → "
+                    + Themes.themeById(app.resolvedLightThemeId).name
+                    + ". Picking a theme updates its slot."
+                : Tokens.activeTheme.name + " — " + Tokens.activeTheme.tagline
+            color: Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeXs
+            wrapMode: Text.WordWrap
+        }
+
+        Text {
+            Layout.fillWidth: true
+            text: "Dark themes"
+            color: Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeXs
+            font.weight: Font.DemiBold
+        }
+
+        Flow {
+            Layout.fillWidth: true
+            spacing: Tokens.space2
+
+            Repeater {
+                model: setupScroll.darkThemes
+                delegate: ThemeSwatch {
+                    id: darkThemeSwatchDelegate
+                    required property var modelData
+
+                    themeData: darkThemeSwatchDelegate.modelData
+                    active: darkThemeSwatchDelegate.modelData.id === Tokens.activeThemeId
+                    onChosen: function (themeId) {
+                        setupScroll.applyThemeChoice(themeId)
+                    }
+                }
+            }
+        }
+
+        Text {
+            Layout.fillWidth: true
+            text: "Light themes"
+            color: Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeXs
+            font.weight: Font.DemiBold
+        }
+
+        Flow {
+            Layout.fillWidth: true
+            spacing: Tokens.space2
+
+            Repeater {
+                model: setupScroll.lightThemes
+                delegate: ThemeSwatch {
+                    id: lightThemeSwatchDelegate
+                    required property var modelData
+
+                    themeData: lightThemeSwatchDelegate.modelData
+                    active: lightThemeSwatchDelegate.modelData.id === Tokens.activeThemeId
+                    onChosen: function (themeId) {
+                        setupScroll.applyThemeChoice(themeId)
+                    }
+                }
+            }
+        }
+    }
+}

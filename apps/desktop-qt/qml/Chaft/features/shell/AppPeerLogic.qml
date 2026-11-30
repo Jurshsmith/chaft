@@ -1,0 +1,1151 @@
+import QtQuick
+import Chaft
+
+QtObject {
+    required property var root
+
+    function countOrLength(value, rows) {
+        var parsed = Number(value)
+        return isNaN(parsed) ? (rows || []).length : parsed
+    }
+
+    function joinRequestStatusCount(rows, status) {
+        var count = 0
+        var normalizedStatus = String(status || "").trim()
+        var source = rows || []
+        for (var i = 0; i < source.length; i += 1) {
+            if (String(source[i].status || "").trim() === normalizedStatus) {
+                count += 1
+            }
+        }
+        return count
+    }
+
+    function accessRequestCountLabel(count) {
+        return Number(count) === 1 ? "1 request" : String(count) + " requests"
+    }
+
+    function accessRequestBadgeLabel(count) {
+        return String(Number(count || 0)) + " req"
+    }
+
+    function normalizedSettingsCategory(categoryId) {
+        var value = String(categoryId || "profile")
+        if (value === "profile" || value === "preferences") {
+            return value
+        }
+        if (chaftController.hasRuntimeWorkspace
+                && (value === "workspace"
+                    || value === "devices"
+                    || value === "backup"
+                    || value === "data"
+                    || value === "advanced")) {
+            return value
+        }
+        return "profile"
+    }
+
+    function openSettings(categoryId) {
+        if (chaftController.deviceId.length === 0
+                && !chaftController.hasRuntimeWorkspace) {
+            return false
+        }
+        if (root.conversationDestination
+                && root.composerContextChangeBlocked()) {
+            return false
+        }
+        root.saveCurrentDraft()
+        root.settingsCategory = root.normalizedSettingsCategory(
+            categoryId || root.settingsCategory)
+        root.mainDestination = "settings"
+        return true
+    }
+
+    function openPeopleAccess(focusInvite) {
+        if (!chaftController.hasRuntimeWorkspace) {
+            return false
+        }
+        if (root.conversationDestination
+                && root.composerContextChangeBlocked()) {
+            return false
+        }
+        root.saveCurrentDraft()
+        root.mainDestination = "peopleAccess"
+        Qt.callLater(function() {
+            if (focusInvite) {
+                root.setupPanel.focusInviteForm()
+            } else {
+                root.setupPanel.openPeopleAccessSection()
+            }
+        })
+        return true
+    }
+
+    function closeMainDestination(focusComposerAfterClose) {
+        if (root.conversationDestination) {
+            return false
+        }
+        root.mainDestination = "conversation"
+        if (focusComposerAfterClose && root.hasWorkspaceContent) {
+            Qt.callLater(function() {
+                root.composer.focusDraft()
+            })
+        }
+        return true
+    }
+
+    function resetAccessRequestNotificationBaseline() {
+        root.accessRequestNotificationWorkspaceId = root.currentWorkspaceId()
+        root.accessRequestNotificationBaseline = root.waitingAccessRequestCount
+        root.accessRequestNotificationsReady = false
+    }
+
+    function handleAccessRequestNotification() {
+        var workspaceId = root.currentWorkspaceId()
+        var count = Number(root.waitingAccessRequestCount || 0)
+        if (!root.runtimeWorkReady
+                || workspaceId.length === 0
+                || !root.canManageWorkspaceAccess()) {
+            root.accessRequestNotificationWorkspaceId = workspaceId
+            root.accessRequestNotificationBaseline = count
+            root.accessRequestNotificationsReady = false
+            return false
+        }
+        if (root.accessRequestNotificationWorkspaceId !== workspaceId
+                || !root.accessRequestNotificationsReady) {
+            root.accessRequestNotificationWorkspaceId = workspaceId
+            root.accessRequestNotificationBaseline = count
+            root.accessRequestNotificationsReady = true
+            return false
+        }
+        if (count > root.accessRequestNotificationBaseline) {
+            var added = count - root.accessRequestNotificationBaseline
+            if (!root.peopleAccessDestination) {
+                root.toastHost.show(
+                    "info",
+                    added === 1
+                        ? "New access request waiting."
+                        : String(added) + " new access requests waiting.",
+                    "Open",
+                    "open-access-requests",
+                    7000)
+            }
+        }
+        root.accessRequestNotificationBaseline = count
+        return true
+    }
+
+    function openAccessRequestsPanel() {
+        if (!root.openPeopleAccess(false)) {
+            return false
+        }
+        Qt.callLater(function() {
+            root.setupPanel.openAccessRequestsSection()
+        })
+        return true
+    }
+
+    function backupPeerTimeLabel(timestamp) {
+        var value = String(timestamp || "")
+        if (value.length === 0) {
+            return ""
+        }
+        var date = new Date(value)
+        if (isNaN(date.getTime())) {
+            return ""
+        }
+        return Qt.formatDateTime(date, "MMM d HH:mm")
+    }
+
+    function physicalMsTimeLabel(physicalMs) {
+        var value = Number(physicalMs)
+        if (isNaN(value) || value <= 0) {
+            return ""
+        }
+        return Qt.formatDateTime(new Date(value), "MMM d HH:mm")
+    }
+
+    function pendingAccessRequestReceiptLabel(row) {
+        var status = String((row && row.status) || "").trim()
+        var sentAt = root.backupPeerTimeLabel((row && row.sentAt) || "")
+        var lastAttemptAt = root.backupPeerTimeLabel((row && row.lastAttemptAt) || "")
+        var resolvedAt = root.backupPeerTimeLabel((row && row.resolvedAt) || "")
+        var createdAt = root.backupPeerTimeLabel((row && row.createdAt) || "")
+        if (status === "approved" && resolvedAt.length > 0) {
+            return "Approved " + resolvedAt
+        }
+        if (status === "declined" && resolvedAt.length > 0) {
+            return "Declined " + resolvedAt
+        }
+        if (status === "closed" && resolvedAt.length > 0) {
+            return "Closed " + resolvedAt
+        }
+        if (status === "unverified_response" && resolvedAt.length > 0) {
+            return "Notice received " + resolvedAt
+        }
+        if (status === "sent" && sentAt.length > 0) {
+            return "Sent " + sentAt
+        }
+        if (status === "sent_unpersisted") {
+            return "Sent · storage retry needed"
+        }
+        if (status === "send_failed" && lastAttemptAt.length > 0) {
+            return "Last tried " + lastAttemptAt
+        }
+        if (status === "sending" && lastAttemptAt.length > 0) {
+            return "Trying again since " + lastAttemptAt
+        }
+        if (status === "copied" && createdAt.length > 0) {
+            return "Copied " + createdAt
+        }
+        if (status === "file_ready" && createdAt.length > 0) {
+            return "File ready " + createdAt
+        }
+        if (createdAt.length > 0) {
+            return "Created " + createdAt
+        }
+        return ""
+    }
+
+    function pendingAccessRequestStatusMessage(row) {
+        var status = String((row && row.status) || "").trim()
+        var label = String((row && row.deliveryLabel) || "an owner or admin")
+        var secureClaim = String((row && row.sourceType) || "").trim()
+            === "invite_claim"
+        if (status === "approved") {
+            return secureClaim
+                ? "Encrypted workspace access is ready. Open it here to finish joining."
+                : "An admin approved this request. Open the received invite here to finish joining."
+        }
+        if (status === "unverified_response") {
+            var notice = String((row && row.error) || "").trim()
+            return notice.length > 0
+                ? notice
+                : "An unsigned response was received. Confirm it with a workspace admin before hiding or resending this request."
+        }
+        if (status === "sent_unpersisted") {
+            return "The request was sent, but Chaft could not save that status. Restore disk access; response checks will keep running."
+        }
+        if (status === "declined") {
+            return "An admin declined this request. Ask for a fresh invite or send a new request if this changed."
+        }
+        if (status === "closed") {
+            return "An admin closed this request. Send a new request if you still need access."
+        }
+        if (status === "sent") {
+            if (secureClaim) {
+                return "Join request delivered to " + label
+                    + ". Keep Chaft open while it checks for encrypted workspace access."
+            }
+            return row.canSendDirect
+                ? "Sent to " + label
+                    + ". Check after they approve, open the invite here when it arrives, or resend if they did not receive it."
+                : "Sent to " + label + ". Check after they approve, then open the invite here."
+        }
+        if (status === "sending") {
+            return secureClaim
+                ? "Sending the join request to " + label + "."
+                : "Sending to " + label + "."
+        }
+        if (status === "send_failed") {
+            if (secureClaim) {
+                return "Could not reach " + label
+                    + ". Copy or save the join request, or try again when their Chaft device is reachable."
+            }
+            return "Could not reach " + label
+                + ". Copy the request link or save the file, then send it to them. Check after they approve, then open the invite here."
+        }
+        if (status === "copied") {
+            return secureClaim
+                ? "Send the copied join request to " + label
+                    + ", then open the encrypted access response here."
+                : "Send the copied request link to " + label
+                    + ". Check after they approve, then open the invite here."
+        }
+        if (status === "file_ready") {
+            return secureClaim
+                ? "Send the saved join request to " + label
+                    + ", then open the encrypted access response here."
+                : "Save or send the request file to " + label
+                    + ". Check after they approve, then open the invite here."
+        }
+        if (secureClaim) {
+            return row.canSendDirect
+                ? "Send the join request now, or copy or save it for " + label
+                    + ". Open the encrypted access response here when it arrives."
+                : "Copy or save the join request, then send it to " + label
+                    + ". Open the encrypted access response here when it arrives."
+        }
+        return row.canSendDirect
+            ? "Send it now, or share the request link or file with "
+                + label + ". Open the invite here when it arrives."
+            : "Copy the request link or save the file, then send it to "
+                + label + ". Open the invite here when it arrives."
+    }
+
+    function backupPeerSuspectScore(status) {
+        var score = Number((status || {}).suspectScore || 0)
+        if (!isNaN(score) && score > 0) {
+            return score
+        }
+        return Boolean((status || {}).lastSuspectPeer) ? 1 : 0
+    }
+
+    function backupPeerSuspectSuffix(status) {
+        var score = root.backupPeerSuspectScore(status)
+        return score > 0 ? " | needs review" : ""
+    }
+
+    function backupPeerStatusText(peerEndpoint) {
+        var statuses = chaftController.backupPeerStatuses || {}
+        var status = statuses[peerEndpoint] || {}
+        var suspectSuffix = root.backupPeerSuspectSuffix(status)
+        var failureCount = Number(status.failureCount || 0)
+        if (failureCount > 0) {
+            var message = String(status.lastMessage || "backup failed")
+            var retryAt = root.backupPeerTimeLabel(status.nextAttemptAfter || "")
+            var failureSuffix = failureCount > 1 ? " (" + failureCount + " failures)" : ""
+            return retryAt.length > 0
+                ? message + failureSuffix + suspectSuffix + " | retry " + retryAt
+                : message + failureSuffix + suspectSuffix
+        }
+
+        var partial = Boolean(status.lastPartial || false)
+        var successAt = root.backupPeerTimeLabel(status.lastSuccessAt || "")
+        if (partial) {
+            var partialMessage = String(status.lastMessage || "backup partial")
+            return successAt.length > 0
+                ? partialMessage + " | last backup " + successAt + suspectSuffix
+                : partialMessage + suspectSuffix
+        }
+
+        if (successAt.length > 0) {
+            return "last backup " + successAt + suspectSuffix
+        }
+
+        var attemptAt = root.backupPeerTimeLabel(status.lastAttemptAt || "")
+        return attemptAt.length > 0
+            ? "last attempted " + attemptAt + suspectSuffix
+            : "ready" + suspectSuffix
+    }
+
+    function backupPeerStateLabel(peerEndpoint) {
+        var statuses = chaftController.backupPeerStatuses || {}
+        var status = statuses[peerEndpoint] || {}
+        if (Number(status.failureCount || 0) > 0) {
+            return "Failed"
+        }
+        if (root.backupPeerSuspectScore(status) > 0) {
+            return "Needs review"
+        }
+        if (Boolean(status.lastPartial || false)) {
+            return "Partial"
+        }
+        if (String(status.lastSuccessAt || "").length > 0) {
+            return "Backed up"
+        }
+        if (String(status.lastAttemptAt || "").length > 0) {
+            return "Attempted"
+        }
+        return "Ready"
+    }
+
+    function backupPeerStateColor(peerEndpoint) {
+        var statuses = chaftController.backupPeerStatuses || {}
+        var status = statuses[peerEndpoint] || {}
+        return (Number(status.failureCount || 0) > 0
+                || Boolean(status.lastPartial || false)
+                || root.backupPeerSuspectScore(status) > 0)
+            ? Tokens.warningText
+            : (String(status.lastSuccessAt || "").length > 0
+                ? Tokens.success
+                : Tokens.textMuted)
+    }
+
+    function normalizedPeerEndpointHints() {
+        var hints = []
+        var seen = {}
+        var endpoints = root.workspaceSnapshot.peerEndpoints || []
+        for (var i = 0; i < endpoints.length; i++) {
+            var hint = endpoints[i] || {}
+            var endpoint = String(hint.endpoint || "").trim()
+            if (endpoint.length === 0
+                    || seen[endpoint]
+                    || !root.peerEndpointHintIsSupported(hint)) {
+                continue
+            }
+            seen[endpoint] = true
+            hints.push({
+                deviceId: String(hint.deviceId || ""),
+                displayName: hint.displayName,
+                endpointId: String(hint.endpointId || ""),
+                endpoint: endpoint,
+                transport: String(hint.transport || "").trim(),
+                isBackupPeer: Boolean(hint.isBackupPeer),
+                expiresAtMs: hint.expiresAtMs,
+                publishedEventId: String(hint.publishedEventId || ""),
+                physicalMs: hint.physicalMs
+            })
+        }
+        return hints
+    }
+
+    function isPeerEndpointExpired(peer) {
+        var expiresAtMs = (peer || {}).expiresAtMs
+        if (expiresAtMs === undefined || expiresAtMs === null) {
+            return false
+        }
+        var date = new Date(Number(expiresAtMs))
+        return !isNaN(date.getTime()) && date.getTime() <= new Date().getTime()
+    }
+
+    function filteredPeerEndpointHints(backupOnly) {
+        var filtered = []
+        for (var i = 0; i < root.peerEndpointHints.length; i++) {
+            var peer = root.peerEndpointHints[i] || {}
+            if (root.isPeerEndpointExpired(peer)) {
+                continue
+            }
+            if (backupOnly && !Boolean(peer.isBackupPeer)) {
+                continue
+            }
+            filtered.push(peer)
+        }
+        return filtered
+    }
+
+    function peerEndpointHintIsSupported(peer) {
+        var endpoint = String((peer || {}).endpoint || "").trim()
+        if (endpoint.length === 0) {
+            return false
+        }
+        var transport = String((peer || {}).transport || "").trim().toLowerCase()
+        var route = root.supportedPeerEndpointRouteKind(endpoint)
+        if (route === "direct-tcp") {
+            return transport === "direct-tcp"
+        }
+        if (route === "iroh-direct") {
+            return transport === "iroh" || transport === "iroh-direct"
+        }
+        if (route === "iroh-relay") {
+            return transport === "iroh" || transport === "iroh-relay"
+        }
+        if (route === "iroh-discovery") {
+            return transport === "iroh" || transport === "iroh-discovery"
+        }
+        return false
+    }
+
+    function containsAsciiWhitespace(value) {
+        return /[\t\n\r\f\v ]/.test(String(value || ""))
+    }
+
+    function splitHostPort(address) {
+        var normalized = String(address || "").trim()
+        if (normalized.length === 0 || root.containsAsciiWhitespace(normalized)) {
+            return null
+        }
+        if (normalized.charAt(0) === "[") {
+            var separator = normalized.indexOf("]:")
+            if (separator <= 1 || separator + 2 >= normalized.length) {
+                return null
+            }
+            return {
+                host: normalized.slice(1, separator),
+                port: normalized.slice(separator + 2),
+                bracketedIpv6: true
+            }
+        }
+
+        var colon = normalized.lastIndexOf(":")
+        if (colon <= 0 || colon === normalized.length - 1) {
+            return null
+        }
+        var host = normalized.slice(0, colon)
+        if (host.indexOf(":") >= 0) {
+            return null
+        }
+        return {
+            host: host,
+            port: normalized.slice(colon + 1),
+            bracketedIpv6: false
+        }
+    }
+
+    function validTcpPort(port) {
+        var text = String(port || "")
+        if (!/^[0-9]+$/.test(text)) {
+            return false
+        }
+        var value = Number(text)
+        return value >= 1 && value <= 65535
+    }
+
+    function validDirectTcpHost(host, bracketedIpv6) {
+        var value = String(host || "")
+        if (value.length === 0) {
+            return false
+        }
+        if (bracketedIpv6) {
+            return /^[0-9A-Fa-f:.]+$/.test(value) && value.indexOf(":") >= 0
+        }
+        return /^[A-Za-z0-9._-]+$/.test(value)
+    }
+
+    function validNativeIrohAddrHost(host, bracketedIpv6) {
+        var value = String(host || "")
+        if (bracketedIpv6) {
+            return /^[0-9A-Fa-f:.]+$/.test(value) && value.indexOf(":") >= 0
+        }
+        if (!/^([0-9]{1,3}\.){3}[0-9]{1,3}$/.test(value)) {
+            return false
+        }
+        var parts = value.split(".")
+        for (var i = 0; i < parts.length; i++) {
+            var segmentValue = Number(parts[i])
+            if (segmentValue < 0 || segmentValue > 255) {
+                return false
+            }
+        }
+        return true
+    }
+
+    function directTcpAddressIsValid(address) {
+        var parsed = root.splitHostPort(address)
+        return parsed !== null
+            && root.validTcpPort(parsed.port)
+            && root.validDirectTcpHost(parsed.host, parsed.bracketedIpv6)
+    }
+
+    function nativeIrohDirectAddrIsValid(address) {
+        var parsed = root.splitHostPort(address)
+        return parsed !== null
+            && root.validTcpPort(parsed.port)
+            && root.validNativeIrohAddrHost(parsed.host, parsed.bracketedIpv6)
+    }
+
+    function nativeIrohEndpointIdSyntaxIsValid(endpointId) {
+        var value = String(endpointId || "")
+        return /^[0-9a-f]{64}$/.test(value) || /^[A-Za-z2-7]{52}$/.test(value)
+    }
+
+    function nativeIrohRelayUrlIsValid(relayUrl) {
+        var value = String(relayUrl || "").trim()
+        return value.length > 0
+            && !root.containsAsciiWhitespace(value)
+            && /^https:\/\/[^/]+/.test(value)
+    }
+
+    function supportedPeerEndpointRouteKind(endpoint) {
+        var normalized = String(endpoint || "").trim()
+        if (normalized.length === 0) {
+            return "unsupported"
+        }
+        if (normalized.indexOf("direct+tcp://") === 0) {
+            return root.directTcpAddressIsValid(normalized.slice(13))
+                ? "direct-tcp"
+                : "unsupported"
+        }
+        if (normalized.indexOf("tcp://") === 0) {
+            return root.directTcpAddressIsValid(normalized.slice(6))
+                ? "direct-tcp"
+                : "unsupported"
+        }
+        if (normalized.indexOf("iroh://") === 0) {
+            var rest = normalized.slice(7)
+            var querySeparator = rest.indexOf("?")
+            if (querySeparator === 0) {
+                return "unsupported"
+            }
+            var endpointId = querySeparator < 0 ? rest : rest.slice(0, querySeparator)
+            if (!root.nativeIrohEndpointIdSyntaxIsValid(endpointId)) {
+                return "unsupported"
+            }
+            if (querySeparator < 0) {
+                return "iroh-discovery"
+            }
+            var query = rest.slice(querySeparator + 1)
+            var fragmentSeparator = query.indexOf("#")
+            if (fragmentSeparator >= 0) {
+                query = query.slice(0, fragmentSeparator)
+            }
+            var parameters = query.split("&")
+            var hasDirectAddr = false
+            var hasRelay = false
+            for (var i = 0; i < parameters.length; i++) {
+                var parameter = parameters[i]
+                var equals = parameter.indexOf("=")
+                var key = equals >= 0 ? parameter.slice(0, equals).trim() : parameter.trim()
+                var value = equals >= 0 ? parameter.slice(equals + 1).trim() : ""
+                if (key === "relay") {
+                    if (!root.nativeIrohRelayUrlIsValid(value)) {
+                        return "unsupported"
+                    }
+                    hasRelay = true
+                    continue
+                }
+                if (key !== "addr" || !root.nativeIrohDirectAddrIsValid(value)) {
+                    return "unsupported"
+                }
+                hasDirectAddr = true
+            }
+            if (hasRelay) {
+                return "iroh-relay"
+            }
+            return hasDirectAddr ? "iroh-direct" : "unsupported"
+        }
+        if (normalized.indexOf("://") >= 0) {
+            return "unsupported"
+        }
+        return root.directTcpAddressIsValid(normalized) ? "direct-tcp" : "unsupported"
+    }
+
+    function preferredSyncPeerEndpoint() {
+        if (root.smokePrivateRoomRepairSavedAddressActive) {
+            return "direct+tcp://127.0.0.1:44944"
+        }
+        var manualEndpoint = String(root.peerEndpointField.text || "").trim()
+        if (manualEndpoint.length > 0
+                && root.supportedPeerEndpointRouteKind(manualEndpoint)
+                    !== "unsupported") {
+            return manualEndpoint
+        }
+
+        var savedEndpoint = String(
+            chaftController.defaultPeerEndpoint || "").trim()
+        if (savedEndpoint.length > 0
+                && root.supportedPeerEndpointRouteKind(savedEndpoint)
+                    !== "unsupported") {
+            return savedEndpoint
+        }
+
+        var fallback = ""
+        var localDeviceId = String(chaftController.deviceId || "")
+        for (var i = 0; i < root.peerEndpointHints.length; i++) {
+            var peer = root.peerEndpointHints[i] || {}
+            var endpoint = String(peer.endpoint || "").trim()
+            if (endpoint.length === 0 || root.isPeerEndpointExpired(peer)) {
+                continue
+            }
+            if (String(peer.deviceId || "") === localDeviceId) {
+                continue
+            }
+            if (!Boolean(peer.isBackupPeer)) {
+                return endpoint
+            }
+            if (fallback.length === 0) {
+                fallback = endpoint
+            }
+        }
+        return fallback
+    }
+
+    function preferredInvitePeerEndpoint() {
+        return String(chaftController.hostedPeerEndpoint || "").trim()
+    }
+
+    function preferredManualBackupPeerEndpoint() {
+        var manualEndpoint = String(root.peerEndpointField.text || "").trim()
+        if (manualEndpoint.length > 0) {
+            return manualEndpoint
+        }
+
+        var savedPeers = chaftController.backupPeerEndpoints || []
+        for (var i = 0; i < savedPeers.length; i++) {
+            var savedEndpoint = String(savedPeers[i] || "").trim()
+            if (savedEndpoint.length > 0) {
+                return savedEndpoint
+            }
+        }
+
+        var discoveredBackup = root.preferredBackupPeerEndpoint()
+        if (discoveredBackup.length > 0) {
+            return discoveredBackup
+        }
+
+        return root.preferredSyncPeerEndpoint()
+    }
+
+    function preferredRetryPeerEndpoint() {
+        var manualEndpoint = String(root.peerEndpointField.text || "").trim()
+        if (manualEndpoint.length > 0) {
+            return manualEndpoint
+        }
+
+        var discoveredBackup = root.preferredBackupPeerEndpoint()
+        return discoveredBackup.length > 0 ? discoveredBackup : ""
+    }
+
+    function preferredBackupPeerEndpoint() {
+        for (var i = 0; i < root.backupPeerEndpointHints.length; i++) {
+            var endpoint = String((root.backupPeerEndpointHints[i] || {}).endpoint || "").trim()
+            if (endpoint.length > 0) {
+                return endpoint
+            }
+        }
+        return ""
+    }
+
+    function endpointRouteKind(endpoint) {
+        var value = String(endpoint || "").trim().toLowerCase()
+        if (value.length === 0) {
+            return "none"
+        }
+        if (value.indexOf("iroh+relay://") === 0
+                || value.indexOf("relay://") === 0
+                || value.indexOf("relay=") >= 0) {
+            return "iroh-relay"
+        }
+        if (value.indexOf("iroh+discovery://") === 0
+                || value.indexOf("discovery://") === 0) {
+            return "iroh-discovery"
+        }
+        if (value.indexOf("iroh://") === 0) {
+            return value.indexOf("addr=") >= 0 ? "iroh-direct" : "iroh-discovery"
+        }
+        if (value.indexOf("direct+tcp://") === 0 || value.indexOf("tcp://") === 0) {
+            return "direct-tcp"
+        }
+        return value.indexOf("://") >= 0 ? "custom" : "direct-tcp"
+    }
+
+    function endpointRouteLabel(endpoint) {
+        switch (root.endpointRouteKind(endpoint)) {
+        case "direct-tcp":
+            return "Direct address"
+        case "iroh-direct":
+            return "Direct address"
+        case "iroh-relay":
+            return "Relay address"
+        case "iroh-discovery":
+            return "Discovery address"
+        case "custom":
+            return "Custom address"
+        default:
+            return "Not sharing"
+        }
+    }
+
+    function endpointIsBackupPeer(endpoint) {
+        var normalized = String(endpoint || "").trim()
+        if (normalized.length === 0) {
+            return false
+        }
+        var savedPeers = chaftController.backupPeerEndpoints || []
+        for (var i = 0; i < savedPeers.length; i++) {
+            if (String(savedPeers[i] || "").trim() === normalized) {
+                return true
+            }
+        }
+        for (var j = 0; j < root.backupPeerEndpointHints.length; j++) {
+            if (String((root.backupPeerEndpointHints[j] || {}).endpoint || "").trim() === normalized) {
+                return true
+            }
+        }
+        return false
+    }
+
+    function activePeerRouteLabel() {
+        if (chaftController.runtimeLocked) {
+            return "Workspace locked"
+        }
+        if (chaftController.runtimeUnlockRequired) {
+            return "Unlock workspace"
+        }
+        if (chaftController.rawEventStoreMode) {
+            return "Read-only history"
+        }
+        if (!chaftController.hasRuntimeWorkspace) {
+            return "No workspace"
+        }
+        if (chaftController.syncInFlight) {
+            return "Updating"
+        }
+        if (chaftController.timelineLoadInFlight) {
+            return "Loading messages"
+        }
+
+        var endpoint = root.preferredSyncPeerEndpoint()
+        if (endpoint.length === 0) {
+            return (root.queuedPublishableEventCount > 0 || root.queuedBackupEventCount > 0)
+                ? "Local history"
+                : "Local only"
+        }
+        return root.endpointIsBackupPeer(endpoint)
+            ? "Backup address"
+            : root.endpointRouteLabel(endpoint)
+    }
+
+    function activePeerRouteDetail() {
+        var endpoint = root.preferredSyncPeerEndpoint()
+        if (endpoint.length === 0) {
+            return root.publishQueueDetailText()
+        }
+        return endpoint
+    }
+
+    function activePeerRouteIsWarning() {
+        return chaftController.runtimeLocked
+            || chaftController.runtimeUnlockRequired
+    }
+
+    function shortDeviceId(deviceId) {
+        var value = String(deviceId || "")
+        return value.length > 14 ? value.slice(0, 7) + "..." + value.slice(value.length - 4) : value
+    }
+
+    function supportDeviceCodeLabel(deviceId) {
+        var value = String(deviceId || "").trim()
+        if (value.length === 0) {
+            return "Unavailable"
+        }
+        var shortValue = root.shortDeviceId(value)
+        return shortValue === value ? value : shortValue + " (full code: " + value + ")"
+    }
+
+    function peerEndpointKindLabel(peer) {
+        var title = Boolean((peer || {}).isBackupPeer) ? "Backup address" : "Teammate address"
+        var route = root.endpointRouteLabel((peer || {}).endpoint)
+        return route.length > 0 && route !== "Not sharing" ? title + " - " + route : title
+    }
+
+    function peerEndpointDetailLabel(peer) {
+        var displayName = String((peer || {}).displayName || "").trim()
+        var device = root.shortDeviceId((peer || {}).deviceId)
+        var endpointId = String((peer || {}).endpointId || "")
+        var expiry = root.peerEndpointExpiryLabel((peer || {}).expiresAtMs)
+        var parts = []
+        if (displayName.length > 0) {
+            parts.push(displayName)
+        } else if (device.length > 0) {
+            parts.push("Unnamed teammate")
+        }
+        if (device.length > 0) {
+            parts.push("Support code " + device)
+        }
+        if (endpointId.length > 0) {
+            parts.push("Route ID " + root.shortDeviceId(endpointId))
+        }
+        if (expiry.length > 0) {
+            parts.push(expiry)
+        }
+        return parts.join(" - ")
+    }
+
+    function peerEndpointExpiryLabel(expiresAtMs) {
+        if (expiresAtMs === undefined || expiresAtMs === null) {
+            return ""
+        }
+        var date = new Date(Number(expiresAtMs))
+        if (isNaN(date.getTime())) {
+            return ""
+        }
+        return date.getTime() <= new Date().getTime()
+            ? "expired"
+            : "until " + Qt.formatDateTime(date, "MMM d HH:mm")
+    }
+
+    function isBackupPeerSaved(peerEndpoint) {
+        var endpoint = String(peerEndpoint || "").trim()
+        var peers = chaftController.backupPeerEndpoints || []
+        for (var i = 0; i < peers.length; i++) {
+            if (String(peers[i] || "").trim() === endpoint) {
+                return true
+            }
+        }
+        return false
+    }
+
+    function usePeerEndpoint(peerEndpoint) {
+        var endpoint = String(peerEndpoint || "").trim()
+        if (endpoint.length === 0) {
+            return false
+        }
+        root.peerEndpointField.text = endpoint
+        chaftController.defaultPeerEndpoint = endpoint
+        return true
+    }
+
+    function peerEndpointFormValue() {
+        return String(root.peerEndpointField.text || "").trim()
+    }
+
+    function peerEndpointFormIsValid() {
+        return root.supportedPeerEndpointRouteKind(
+            root.peerEndpointFormValue()) !== "unsupported"
+    }
+
+    function savePeerEndpointFromField() {
+        var endpoint = root.peerEndpointFormValue()
+        if (!root.peerEndpointFormIsValid()) {
+            root.peerEndpointFormError = "Enter a valid teammate address."
+            return false
+        }
+        chaftController.defaultPeerEndpoint = endpoint
+        root.peerEndpointFormError = ""
+        root.toastHost.show("success", "Teammate address saved.", "", "", 2500)
+        return true
+    }
+
+    function connectPeerEndpointFromField() {
+        var endpoint = root.peerEndpointFormValue()
+        if (!root.peerEndpointFormIsValid()) {
+            root.peerEndpointFormError = "Enter a valid teammate address."
+            return false
+        }
+        root.peerEndpointFormError = ""
+        if (!root.runtimeWorkReady || root.workspaceOperationInFlight) {
+            return false
+        }
+        chaftController.syncWorkspace(endpoint)
+        return true
+    }
+
+    function currentWorkspaceId() {
+        var selectedWorkspaceId = String(chaftController.selectedWorkspaceId || "")
+        if (selectedWorkspaceId.length > 0) {
+            return selectedWorkspaceId
+        }
+        return String(root.workspaceSnapshot.workspaceId || "")
+    }
+
+    function channelMuteKey(workspaceId, channelId) {
+        var normalizedWorkspaceId = String(workspaceId || "")
+        var normalizedChannelId = String(channelId || "")
+        return normalizedWorkspaceId.length > 0 && normalizedChannelId.length > 0
+            ? normalizedWorkspaceId + "::" + normalizedChannelId
+            : ""
+    }
+
+    function channelIdMuted(workspaceId, channelId) {
+        var key = root.channelMuteKey(workspaceId, channelId)
+        return key.length > 0 && root.mutedChannels[key] === true
+    }
+
+    function channelMuted(channel) {
+        var row = channel || {}
+        return root.channelIdMuted(root.currentWorkspaceId(), row.channelId)
+    }
+
+    function channelArchived(channel) {
+        var row = channel || {}
+        return row.archived === true
+    }
+
+    function channelMemberCount(channel) {
+        var row = channel || {}
+        if (row.memberCount !== undefined && row.memberCount !== null) {
+            var parsed = Number(row.memberCount)
+            if (!isNaN(parsed) && parsed >= 0) {
+                var count = Math.floor(parsed)
+                if (!root.channelIsDirectMessage(row) || count > 0) {
+                    return count
+                }
+            }
+        }
+        if (root.channelIsDirectMessage(row)) {
+            var directIds = root.channelDirectMessageParticipantDeviceIds(row)
+            return directIds.length > 0 ? directIds.length : 2
+        }
+        return Boolean(row.isPrivate) ? 0 : root.memberCount
+    }
+
+    function channelMemberDeviceIds(channel) {
+        var row = channel || {}
+        var ids = row.memberDeviceIds || []
+        var normalized = []
+        for (var i = 0; i < ids.length; i += 1) {
+            var id = String(ids[i] || "").trim()
+            if (id.length > 0 && normalized.indexOf(id) === -1) {
+                normalized.push(id)
+            }
+        }
+        return normalized
+    }
+
+    function channelDirectMessageParticipantDeviceIds(channel) {
+        var row = channel || {}
+        var ids = row.directMessageParticipantDeviceIds || []
+        if (ids.length === 0) {
+            ids = row.memberDeviceIds || []
+        }
+        var normalized = []
+        for (var i = 0; i < ids.length; i += 1) {
+            var id = String(ids[i] || "").trim()
+            if (id.length > 0 && normalized.indexOf(id) === -1) {
+                normalized.push(id)
+            }
+        }
+        return normalized
+    }
+
+    function deviceIdListContains(deviceIds, deviceId) {
+        var target = String(deviceId || "").trim()
+        if (target.length === 0) {
+            return false
+        }
+        var ids = deviceIds || []
+        for (var i = 0; i < ids.length; i += 1) {
+            if (String(ids[i] || "") === target) {
+                return true
+            }
+        }
+        return false
+    }
+
+    function memberByDeviceId(deviceId) {
+        var target = String(deviceId || "").trim()
+        if (target.length === 0) {
+            return null
+        }
+        for (var i = 0; i < root.members.length; i += 1) {
+            if (String(root.members[i].deviceId || "") === target) {
+                return root.members[i]
+            }
+        }
+        return null
+    }
+
+    function memberAvatarId(member) {
+        var row = member || ({})
+        var resolvedAvatarId = root.avatarIdForDevice(
+            String(row.deviceId || ""))
+        if (AvatarCatalog.isValid(resolvedAvatarId)) {
+            return resolvedAvatarId
+        }
+        var directAvatarId = String(row.avatarId || "").trim()
+        return AvatarCatalog.isValid(directAvatarId) ? directAvatarId : ""
+    }
+
+    function avatarIdForDevice(deviceId) {
+        var target = String(deviceId || "").trim()
+        if (target.length === 0) {
+            return ""
+        }
+        for (var linkIndex = 0;
+                linkIndex < root.personDeviceLinks.length;
+                linkIndex += 1) {
+            var link = root.personDeviceLinks[linkIndex] || ({})
+            if (String(link.deviceId || "").trim() !== target) {
+                continue
+            }
+            var linkedAvatarId = String(
+                link.personAvatarId || "").trim()
+            if (AvatarCatalog.isValid(linkedAvatarId)) {
+                return linkedAvatarId
+            }
+            var linkedDeviceAvatarId = String(
+                link.deviceAvatarId || "").trim()
+            if (AvatarCatalog.isValid(linkedDeviceAvatarId)) {
+                return linkedDeviceAvatarId
+            }
+        }
+        for (var memberIndex = 0;
+                memberIndex < root.members.length;
+                memberIndex += 1) {
+            var member = root.members[memberIndex] || ({})
+            if (String(member.deviceId || "").trim() === target
+                    && AvatarCatalog.isValid(member.avatarId)) {
+                return String(member.avatarId)
+            }
+        }
+        for (var profileIndex = 0;
+                profileIndex < root.profiles.length;
+                profileIndex += 1) {
+            var profile = root.profiles[profileIndex] || ({})
+            if (String(profile.deviceId || "").trim() === target
+                    && AvatarCatalog.isValid(profile.avatarId)) {
+                return String(profile.avatarId)
+            }
+        }
+        return ""
+    }
+
+    function usedWorkspaceAvatarIds() {
+        var ids = []
+        for (var i = 0; i < root.members.length; i += 1) {
+            var member = root.members[i] || ({})
+            var avatarId = root.memberAvatarId(member)
+            if (!AvatarCatalog.isValid(avatarId)) {
+                avatarId = AvatarCatalog.deterministicAvatarId(
+                    root.currentWorkspaceId(),
+                    String(member.deviceId || ""))
+            }
+            if (AvatarCatalog.isValid(avatarId)
+                    && ids.indexOf(avatarId) === -1) {
+                ids.push(avatarId)
+            }
+        }
+        return ids
+    }
+
+    function directMessageParticipantDeviceId(channel) {
+        var ids = root.channelDirectMessageParticipantDeviceIds(channel)
+        var localDeviceId = String(chaftController.deviceId || "").trim()
+        for (var i = 0; i < ids.length; i += 1) {
+            var deviceId = String(ids[i] || "").trim()
+            if (deviceId.length > 0 && deviceId !== localDeviceId) {
+                return deviceId
+            }
+        }
+        return ids.length === 1 ? String(ids[0] || "") : ""
+    }
+
+    function directMessageAvatarId(channel) {
+        var deviceId = root.directMessageParticipantDeviceId(channel)
+        var member = root.memberByDeviceId(deviceId)
+        return member === null
+            ? root.avatarIdForDevice(deviceId)
+            : root.memberAvatarId(member)
+    }
+
+    function memberAccessRow(member, deviceId) {
+        var row = member || ({})
+        var normalizedDeviceId = String(deviceId || row.deviceId || "").trim()
+        var displayName = member === null ? "" : String(row.displayName || "").trim()
+        var hasDisplayName = displayName.length > 0
+        return ({
+            deviceId: normalizedDeviceId,
+            displayLabel: !hasDisplayName
+                ? root.unnamedPersonLabel(normalizedDeviceId)
+                : displayName,
+            grantDisplayLabel: !hasDisplayName ? "Unnamed teammate" : displayName,
+            supportLabel: !hasDisplayName && normalizedDeviceId.length > 0
+                ? "Support code " + root.shortDeviceId(normalizedDeviceId)
+                : "",
+            roleLabel: member === null ? "" : root.roleLabel(row.role)
+        })
+    }
+
+    function membersWithDeviceIds(deviceIds) {
+        var rows = []
+        var ids = deviceIds || []
+        for (var i = 0; i < ids.length; i += 1) {
+            var deviceId = String(ids[i] || "").trim()
+            if (deviceId.length === 0) {
+                continue
+            }
+            rows.push(root.memberAccessRow(root.memberByDeviceId(deviceId), deviceId))
+        }
+        return rows
+    }
+
+    function channelAccessHistory(channel) {
+        return ((channel || {}).accessHistory || [])
+    }
+
+    function recentChannelAccessHistory(limit) {
+        var rows = root.selectedChannelAccessHistory || []
+        var max = Number(limit || 0)
+        return max > 0 ? rows.slice(0, max) : rows
+    }
+
+    function channelAccessHistoryRows(limit, expanded) {
+        var rows = root.selectedChannelAccessHistory || []
+        if (expanded) {
+            return rows
+        }
+        var max = Number(limit || 0)
+        return max > 0 ? rows.slice(0, max) : rows
+    }
+}
