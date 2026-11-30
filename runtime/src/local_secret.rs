@@ -1,12 +1,45 @@
-use std::path::Path;
+use std::{
+    path::Path,
+    sync::{Mutex, OnceLock},
+};
 
 use argon2::{Algorithm, Argon2, Params, Version};
 use chaft_crypto::{ContentKey, SealedPayload, open_aes_256_gcm_siv, seal_aes_256_gcm_siv};
 use getrandom::SysRng;
 use rand_core::{Rng, UnwrapErr};
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
 
 use crate::RuntimeError;
+
+const LOCAL_SECRET_KDF_CACHE_MAX_ENTRIES: usize = 64;
+const LOCAL_SECRET_KDF_CACHE_CONTEXT: &str = "dev.chaft.local-secret-kdf-cache.v1";
+
+type LocalSecretKdfCache = Mutex<Vec<([u8; 32], Zeroizing<[u8; LOCAL_SECRET_KEY_LEN]>)>>;
+static LOCAL_SECRET_KDF_CACHE: OnceLock<LocalSecretKdfCache> = OnceLock::new();
+
+fn local_secret_kdf_cache() -> &'static LocalSecretKdfCache {
+    LOCAL_SECRET_KDF_CACHE.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+pub(crate) fn clear_local_secret_kdf_cache() {
+    if let Ok(mut cache) = local_secret_kdf_cache().lock() {
+        cache.clear();
+    }
+}
+
+fn local_secret_kdf_cache_key(passphrase: &str, kdf: &LocalSecretKdf) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new_derive_key(LOCAL_SECRET_KDF_CACHE_CONTEXT);
+    hasher.update(&(passphrase.len() as u64).to_le_bytes());
+    hasher.update(passphrase.as_bytes());
+    hasher.update(&(kdf.salt.len() as u64).to_le_bytes());
+    hasher.update(&kdf.salt);
+    hasher.update(&kdf.memory_cost_kib.to_le_bytes());
+    hasher.update(&kdf.time_cost.to_le_bytes());
+    hasher.update(&kdf.parallelism.to_le_bytes());
+    hasher.update(&kdf.output_len.to_le_bytes());
+    *hasher.finalize().as_bytes()
+}
 
 const LOCAL_SECRET_SCHEMA_VERSION: u32 = 1;
 pub(crate) const LOCAL_SECRET_STORAGE: &str = "argon2id-aes-256-gcm-siv";
@@ -147,6 +180,13 @@ fn derive_local_secret_key(
         return Err(RuntimeError::UnsupportedLocalSecretFile);
     }
 
+    let cache_key = local_secret_kdf_cache_key(passphrase, kdf);
+    if let Ok(cache) = local_secret_kdf_cache().lock()
+        && let Some((_, cached)) = cache.iter().find(|(key, _)| *key == cache_key)
+    {
+        return Ok(ContentKey::from_bytes(**cached));
+    }
+
     let params = Params::new(
         kdf.memory_cost_kib,
         kdf.time_cost,
@@ -155,10 +195,18 @@ fn derive_local_secret_key(
     )
     .map_err(|error| RuntimeError::LocalSecretKdf(format!("{error:?}")))?;
     let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
-    let mut bytes = zeroize::Zeroizing::new([0u8; LOCAL_SECRET_KEY_LEN]);
+    let mut bytes = Zeroizing::new([0u8; LOCAL_SECRET_KEY_LEN]);
     argon2
         .hash_password_into(passphrase.as_bytes(), &kdf.salt, &mut *bytes)
         .map_err(|error| RuntimeError::LocalSecretKdf(format!("{error:?}")))?;
+    if let Ok(mut cache) = local_secret_kdf_cache().lock()
+        && !cache.iter().any(|(key, _)| *key == cache_key)
+    {
+        if cache.len() >= LOCAL_SECRET_KDF_CACHE_MAX_ENTRIES {
+            cache.remove(0);
+        }
+        cache.push((cache_key, bytes.clone()));
+    }
     Ok(ContentKey::from_bytes(*bytes))
 }
 

@@ -128,6 +128,13 @@ pub(crate) fn prepare_and_guard_data_dir(
     if let Some(envelope) = &existing
         && envelope.min_reader_version > CURRENT_STORAGE_FORMAT_VERSION
     {
+        tracing::warn!(
+            found_format_version = envelope.storage_format_version,
+            min_reader_version = envelope.min_reader_version,
+            max_supported_version = CURRENT_STORAGE_FORMAT_VERSION,
+            last_writer_app_version = %envelope.last_writer_app_version,
+            "refusing to open data directory written by newer Chaft format"
+        );
         return Err(RuntimeError::NewerStorageFormat {
             found_format_version: envelope.storage_format_version,
             min_reader_version: envelope.min_reader_version,
@@ -166,13 +173,21 @@ pub(crate) fn prepare_and_guard_data_dir(
             || prior_db_schema < EVENT_STORE_SCHEMA_VERSION);
 
     if needs_upgrade_snapshot {
-        let _snapshot_dir = create_pre_upgrade_snapshot(
+        let snapshot_dir = create_pre_upgrade_snapshot(
             paths,
             prior_format_version,
             CURRENT_STORAGE_FORMAT_VERSION,
             prior_db_schema,
             EVENT_STORE_SCHEMA_VERSION,
         )?;
+        tracing::info!(
+            from_format = prior_format_version,
+            to_format = CURRENT_STORAGE_FORMAT_VERSION,
+            from_schema = prior_db_schema,
+            to_schema = EVENT_STORE_SCHEMA_VERSION,
+            snapshot = %snapshot_dir.display(),
+            "created pre-upgrade storage snapshot"
+        );
         prune_old_pre_upgrade_snapshots(paths, MAX_RETAINED_PRE_UPGRADE_SNAPSHOTS)?;
     }
 

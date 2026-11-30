@@ -128,10 +128,19 @@ pub(crate) fn reconcile_pending_key_commits(
         }
         let event_present = store.get_event(&EventId(record.event_id))?.is_some();
         if !event_present {
+            tracing::warn!(
+                target_path = %record.target_relative_path,
+                "rolling back uncommitted key mutation after crash before event append"
+            );
             let target = resolve_safe_relative_path(&paths.data_dir, &record.target_relative_path);
             if let Some(target) = target {
                 restore_target_bytes(&target, record.previous_bytes.as_deref())?;
             }
+        } else {
+            tracing::debug!(
+                target_path = %record.target_relative_path,
+                "cleaned up committed pending key commit marker on startup"
+            );
         }
         let _ = fs::remove_file(&path);
         reconciled += 1;
