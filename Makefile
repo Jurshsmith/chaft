@@ -129,6 +129,14 @@ bench-check:
 rust-gates:
 	tools/ci/rust-gates.sh $(ARGS)
 
+.PHONY: guardrails guardrails-update
+guardrails:
+	$(PYTHON) tools/ci/guardrails.py
+	$(PYTHON) tools/ci/guardrails-test.py
+
+guardrails-update:
+	$(PYTHON) tools/ci/guardrails.py --update
+
 .PHONY: desktop-preflight qml-lint invite-form-contracts style-lint theme-contrast desktop-checks
 desktop-preflight:
 	tools/desktop/preflight.sh

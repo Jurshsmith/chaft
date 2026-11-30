@@ -1,0 +1,33 @@
+{
+  "schemaVersion": 1,
+  "defaultMaxSourceLoc": 1500,
+  "oversizedSourceFiles": {
+    "application/view-model/src/lib.rs": 7443,
+    "apps/chaft-cli/src/main.rs": 2867,
+    "apps/chaft-node/src/main.rs": 4960,
+    "apps/desktop-qt/qml/Chaft/App.qml": 13404,
+    "apps/desktop-qt/qml/Chaft/features/onboarding/WorkspaceEntryDialog.qml": 2133,
+    "apps/desktop-qt/qml/Chaft/features/setup/SetupPanel.qml": 5524,
+    "apps/desktop-qt/src/main.cpp": 19257,
+    "bindings/ffi/src/lib.rs": 2992,
+    "bindings/ffi/src/tests.rs": 8635,
+    "domain/core/src/lib.rs": 10087,
+    "domain/types/src/lib.rs": 1603,
+    "network/direct/src/lib.rs": 6943,
+    "network/iroh/src/lib.rs": 3635,
+    "network/wire/src/lib.rs": 2752,
+    "runtime/src/lib.rs": 15150,
+    "runtime/src/openmls_actions.rs": 1755,
+    "runtime/src/portable_export.rs": 3859,
+    "runtime/src/sync_runtime.rs": 2189,
+    "runtime/src/workspace_actions.rs": 2319,
+    "runtime/src/workspace_invites.rs": 3296,
+    "security/mls/src/lib.rs": 1671,
+    "storage/media/src/lib.rs": 1722,
+    "storage/store/src/lib.rs": 2387,
+    "tools/ci/workflow-contract-test.py": 2136,
+    "tools/desktop/export-website-release-manifest.py": 2029,
+    "tools/desktop/generate-platform-verification-receipt.py": 1681,
+    "tools/qt/build_qt.py": 1839
+  }
+}
