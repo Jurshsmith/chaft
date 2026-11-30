@@ -726,9 +726,11 @@ impl LocalRuntime {
             },
         );
         event.parents = context.head_event_ids.clone();
+        let key_path = self.workspace_key_path(&workspace_id);
         let event = self.sign_authorize_save_key_and_append_with_history(
             event,
             &context.events,
+            &key_path,
             |runtime| runtime.save_workspace_key(&workspace_key),
         )?;
 
@@ -771,9 +773,11 @@ impl LocalRuntime {
             },
         );
         event.parents = context.head_event_ids.clone();
+        let key_path = self.channel_key_path(&workspace_id, &channel_id);
         let event = self.sign_authorize_save_key_and_append_with_history(
             event,
             &context.events,
+            &key_path,
             |runtime| runtime.save_channel_key(&channel_key),
         )?;
 
