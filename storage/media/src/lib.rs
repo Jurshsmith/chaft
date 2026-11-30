@@ -12,9 +12,9 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum MediaError {
-    #[error("I/O error")]
+    #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
-    #[error("manifest serialization error")]
+    #[error("manifest serialization error: {0}")]
     Serde(#[from] serde_json::Error),
     #[error("blob hash mismatch: expected {expected}, actual {actual}")]
     HashMismatch { expected: String, actual: String },

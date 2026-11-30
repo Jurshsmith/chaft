@@ -1,7 +1,9 @@
 use std::{fs, path::Path, sync::Mutex};
 
 use chaft_core::{WorkspaceInviteStatus, WorkspaceJoinRequestStatus, authorize_event_with_history};
-use chaft_crypto::{ContentKey, SealedPayload, open_aes_256_gcm_siv, seal_aes_256_gcm_siv};
+use chaft_crypto::{
+    ContentKey, SealedPayload, open_aes_256_gcm_siv_with_aad, seal_aes_256_gcm_siv,
+};
 use chaft_identity::{
     InvitationCapability, verify_detached_signature, verify_device_detached_signature,
 };
@@ -756,9 +758,20 @@ impl LocalRuntime {
             .invite_response_secret()
             .diffie_hellman(&sender_public_key);
         let key = response_content_key(shared.as_bytes());
-        let workspace_key_bytes =
-            open_aes_256_gcm_siv(&key, &response.payload.sealed_workspace_key)
-                .map_err(|_| RuntimeError::InvalidWorkspaceInviteResponse)?;
+        let expected_aad = response_aad(
+            &response.payload.workspace_id,
+            &response.payload.invite_id,
+            &response.payload.invitee_device_id,
+            &response.payload.request_id,
+        );
+        let workspace_key_bytes = zeroize::Zeroizing::new(
+            open_aes_256_gcm_siv_with_aad(
+                &key,
+                &response.payload.sealed_workspace_key,
+                &expected_aad,
+            )
+            .map_err(|_| RuntimeError::InvalidWorkspaceInviteResponse)?,
+        );
         let workspace_key: WorkspaceKeyExport = serde_json::from_slice(&workspace_key_bytes)
             .map_err(|_| RuntimeError::InvalidWorkspaceInviteResponse)?;
         if workspace_key.workspace_id != response.payload.workspace_id {
@@ -871,7 +884,7 @@ impl LocalRuntime {
             &claim.payload.device_id,
             &claim.payload.request_id,
         );
-        let workspace_key_json = serde_json::to_vec(&workspace_key)?;
+        let workspace_key_json = zeroize::Zeroizing::new(serde_json::to_vec(&workspace_key)?);
         let sealed_workspace_key = seal_aes_256_gcm_siv(
             format!("invite-response:{}", claim.payload.invite_id),
             &key,
@@ -3209,6 +3222,75 @@ mod tests {
         assert!(matches!(
             other_admin.claim_workspace_invite(claim),
             Err(RuntimeError::InvalidWorkspaceInviteClaim)
+        ));
+    }
+
+    #[test]
+    fn invite_response_rejects_mismatched_sealed_workspace_key_aad() {
+        let admin_dir = tempfile::tempdir().unwrap();
+        let invitee_dir = tempfile::tempdir().unwrap();
+        let admin = LocalRuntime::open(admin_dir.path(), None).unwrap();
+        let invitee = LocalRuntime::open(invitee_dir.path(), None).unwrap();
+        let created = admin.create_workspace("AAD Binding", "general").unwrap();
+        let workspace_id = WorkspaceId(created.workspace_id);
+        let artifact = admin
+            .create_workspace_invite(
+                workspace_id.clone(),
+                "Bob".to_owned(),
+                WorkspaceRole::Member,
+                String::new(),
+                String::new(),
+                String::new(),
+            )
+            .unwrap()
+            .artifact;
+        let claim = invitee
+            .prepare_workspace_invite_claim(
+                artifact,
+                "Bob".to_owned(),
+                String::new(),
+                String::new(),
+            )
+            .unwrap();
+        let mut response = admin
+            .claim_workspace_invite(claim.clone())
+            .unwrap()
+            .response;
+
+        // Re-seal the same workspace key under a mismatched AAD, then re-sign the payload
+        // as the responder to simulate context-binding tampering.
+        let recipient_public_key = X25519PublicKey::from(
+            decode_hex_32(&claim.payload.response_encryption_public_key).unwrap(),
+        );
+        let mut rng = UnwrapErr(SysRng);
+        let sender_secret = StaticSecret::random_from_rng(&mut rng);
+        let sender_public_key = X25519PublicKey::from(&sender_secret);
+        let shared = sender_secret.diffie_hellman(&recipient_public_key);
+        let key = response_content_key(shared.as_bytes());
+        let workspace_key = admin.export_workspace_key(workspace_id).unwrap();
+        let forged_aad = response_aad(
+            &response.payload.workspace_id,
+            &response.payload.invite_id,
+            &response.payload.invitee_device_id,
+            "req_wrong_context",
+        );
+        response.payload.sender_ephemeral_public_key = encode_hex(sender_public_key.as_bytes());
+        response.payload.sealed_workspace_key = seal_aes_256_gcm_siv(
+            format!("invite-response:{}", response.payload.invite_id),
+            &key,
+            &serde_json::to_vec(&workspace_key).unwrap(),
+            &forged_aad,
+        )
+        .unwrap();
+        response.responder_signature = encode_hex(
+            &admin
+                .identity
+                .sign_bytes(&serde_json::to_vec(&response.payload).unwrap()),
+        );
+
+        assert!(matches!(
+            invitee.import_workspace_invite_response(response),
+            Err(RuntimeError::InvalidWorkspaceInviteResponse)
         ));
     }
 }

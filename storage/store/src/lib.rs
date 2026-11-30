@@ -10,9 +10,9 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum StoreError {
-    #[error("sqlite error")]
+    #[error("sqlite error: {0}")]
     Sqlite(#[from] rusqlite::Error),
-    #[error("event serialization error")]
+    #[error("event serialization error: {0}")]
     Serde(#[from] serde_json::Error),
     #[error("event JSON is too large ({actual_bytes} bytes, max {max_bytes})")]
     EventJsonTooLarge {
@@ -96,6 +96,11 @@ impl EventStore {
         self.connection.pragma_update(None, "foreign_keys", "ON")?;
         self.connection
             .pragma_update(None, "synchronous", "NORMAL")?;
+        self.connection
+            .pragma_update(None, "busy_timeout", 10_000)?;
+        self.connection.pragma_update(None, "secure_delete", "ON")?;
+        self.connection
+            .pragma_update(None, "temp_store", "MEMORY")?;
         Ok(())
     }
 

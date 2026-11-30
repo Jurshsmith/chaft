@@ -13,11 +13,11 @@ pub const SYNC_FRAME_MAX_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Error)]
 pub enum WireError {
-    #[error("protobuf decode failed")]
+    #[error("protobuf decode failed: {0}")]
     Decode(#[from] prost::DecodeError),
     #[error("sync frame length {len} exceeds max {max}")]
     SyncFrameTooLarge { len: usize, max: usize },
-    #[error("event body decode failed")]
+    #[error("event body decode failed: {0}")]
     EventBody(#[from] serde_json::Error),
     #[error("event body protobuf kind missing")]
     EventBodyKindMissing,
@@ -39,7 +39,7 @@ pub enum WireError {
     EventIdMismatch { expected: String, actual: String },
     #[error("trust snapshot protobuf field missing: {0}")]
     TrustSnapshotFieldMissing(&'static str),
-    #[error("trust snapshot decode failed")]
+    #[error("trust snapshot decode failed: {0}")]
     TrustSnapshot(#[source] serde_json::Error),
 }
 
@@ -1813,6 +1813,7 @@ pub fn encode_event(event: &SignedEvent) -> Vec<u8> {
 }
 
 pub fn decode_wire_envelope(bytes: &[u8]) -> Result<WireEventEnvelope, WireError> {
+    validate_sync_frame_len(bytes.len())?;
     Ok(WireEventEnvelope::decode(bytes)?)
 }
 
@@ -2054,6 +2055,7 @@ pub fn decode_trust_snapshot_envelope(
 }
 
 pub fn decode_trust_snapshot(bytes: &[u8]) -> Result<SignedTrustSnapshot, WireError> {
+    validate_sync_frame_len(bytes.len())?;
     if looks_like_json(bytes) {
         return serde_json::from_slice(bytes).map_err(WireError::TrustSnapshot);
     }

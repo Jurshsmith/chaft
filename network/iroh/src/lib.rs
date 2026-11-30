@@ -354,11 +354,13 @@ impl IrohTransport {
         {
             Ok(Ok(connection)) => connection,
             Ok(Err(error)) => {
-                self.remove_native_connection_gate(&endpoint_key).await;
+                self.remove_native_connection_gate_if_uncontended(&endpoint_key, &connection_gate)
+                    .await;
                 return Err(NetError::Io(error.to_string()));
             }
             Err(_) => {
-                self.remove_native_connection_gate(&endpoint_key).await;
+                self.remove_native_connection_gate_if_uncontended(&endpoint_key, &connection_gate)
+                    .await;
                 return Err(native_iroh_timeout_error("connect"));
             }
         };
@@ -401,7 +403,26 @@ impl IrohTransport {
     }
 
     async fn remove_native_connection_gate(&self, endpoint: &str) {
-        self.native_connection_gates.lock().await.remove(endpoint);
+        let mut gates = self.native_connection_gates.lock().await;
+        if let Some(gate) = gates.get(endpoint)
+            && Arc::strong_count(gate) == 1
+        {
+            gates.remove(endpoint);
+        }
+    }
+
+    async fn remove_native_connection_gate_if_uncontended(
+        &self,
+        endpoint: &str,
+        expected: &Arc<Mutex<()>>,
+    ) {
+        let mut gates = self.native_connection_gates.lock().await;
+        if let Some(gate) = gates.get(endpoint)
+            && Arc::ptr_eq(gate, expected)
+            && Arc::strong_count(gate) <= 2
+        {
+            gates.remove(endpoint);
+        }
     }
 
     async fn request_native_connection_stream(

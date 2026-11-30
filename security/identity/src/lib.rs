@@ -1,4 +1,5 @@
 use std::{
+    fmt,
     fs::{self, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -14,11 +15,12 @@ use chaft_types::{
     DeviceId, EVENT_AUTHOR_PUBLIC_KEY_MAX_BYTES, EVENT_SIGNATURE_MAX_BYTES, EventBody,
     SignableEvent, SignedEvent, SignedTrustSnapshot, TrustSnapshot,
 };
-use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use getrandom::SysRng;
 use rand_core::{Rng, UnwrapErr};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -41,9 +43,9 @@ static IDENTITY_FILE_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Error)]
 pub enum IdentityError {
-    #[error("I/O error")]
+    #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
-    #[error("identity serialization error")]
+    #[error("identity serialization error: {0}")]
     Serde(#[from] serde_json::Error),
     #[error("invalid signing key")]
     InvalidSigningKey,
@@ -90,15 +92,32 @@ pub enum IdentityError {
     },
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct DeviceIdentity {
     device_id: DeviceId,
     signing_key: SigningKey,
 }
 
+impl fmt::Debug for DeviceIdentity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DeviceIdentity")
+            .field("device_id", &self.device_id)
+            .field("signing_key", &"[REDACTED]")
+            .finish()
+    }
+}
+
 #[derive(Clone)]
 pub struct InvitationCapability {
     signing_key: SigningKey,
+}
+
+impl fmt::Debug for InvitationCapability {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("InvitationCapability")
+            .field("signing_key", &"[REDACTED]")
+            .finish()
+    }
 }
 
 impl InvitationCapability {
@@ -492,11 +511,23 @@ impl DeviceIdentity {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 struct PersistedDeviceIdentity {
+    #[zeroize(skip)]
     schema_version: u32,
+    #[zeroize(skip)]
     device_id: DeviceId,
     ed25519_signing_key_hex: String,
+}
+
+impl fmt::Debug for PersistedDeviceIdentity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PersistedDeviceIdentity")
+            .field("schema_version", &self.schema_version)
+            .field("device_id", &self.device_id)
+            .field("ed25519_signing_key_hex", &"[REDACTED]")
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -541,7 +572,7 @@ fn encrypt_persisted_identity(
         kdf.context.as_str(),
         &kdf.salt,
     );
-    let plaintext = serde_json::to_vec(persisted)?;
+    let plaintext = Zeroizing::new(serde_json::to_vec(persisted)?);
     let sealed_payload = seal_aes_256_gcm_siv(
         encrypted_identity_key_id(&persisted.device_id),
         &wrapping_key,
@@ -581,11 +612,11 @@ fn derive_encrypted_identity_key(
     )
     .map_err(|error| IdentityError::Kdf(format!("{error:?}")))?;
     let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
-    let mut bytes = [0; ENCRYPTED_IDENTITY_KEY_LEN];
+    let mut bytes = Zeroizing::new([0u8; ENCRYPTED_IDENTITY_KEY_LEN]);
     argon2
-        .hash_password_into(passphrase.as_bytes(), &kdf.salt, &mut bytes)
+        .hash_password_into(passphrase.as_bytes(), &kdf.salt, &mut *bytes)
         .map_err(|error| IdentityError::Kdf(format!("{error:?}")))?;
-    Ok(ContentKey::from_bytes(bytes))
+    Ok(ContentKey::from_bytes(*bytes))
 }
 
 fn encrypted_identity_aad(
@@ -649,7 +680,7 @@ pub fn verify_event(
         Signature::from_slice(&event.signature).map_err(|_| IdentityError::InvalidSignature)?;
 
     verifying_key
-        .verify(&event.event.signing_bytes(), &signature)
+        .verify_strict(&event.event.signing_bytes(), &signature)
         .map_err(|_| IdentityError::InvalidSignature)
 }
 
@@ -666,7 +697,7 @@ pub fn verify_detached_signature(
     let signature =
         Signature::from_slice(signature_bytes).map_err(|_| IdentityError::InvalidSignature)?;
     verifying_key
-        .verify(bytes, &signature)
+        .verify_strict(bytes, &signature)
         .map_err(|_| IdentityError::InvalidSignature)
 }
 
@@ -731,7 +762,7 @@ pub fn verify_self_contained_trust_snapshot(
     let signature =
         Signature::from_slice(&snapshot.signature).map_err(|_| IdentityError::InvalidSignature)?;
     verifying_key
-        .verify(&snapshot.snapshot.signing_bytes(), &signature)
+        .verify_strict(&snapshot.snapshot.signing_bytes(), &signature)
         .map_err(|_| IdentityError::InvalidSignature)
 }
 

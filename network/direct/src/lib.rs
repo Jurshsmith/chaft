@@ -1,6 +1,6 @@
 use std::{
     collections::{BTreeSet, HashMap},
-    net::{SocketAddr, ToSocketAddrs},
+    net::SocketAddr,
     sync::{Arc, Mutex, MutexGuard},
     time::Duration,
 };
@@ -359,13 +359,20 @@ impl SyncPeerStore {
     }
 }
 
+async fn resolve_bind_addr(addr: impl tokio::net::ToSocketAddrs) -> Result<SocketAddr, NetError> {
+    tokio::net::lookup_host(addr)
+        .await
+        .map_err(NetError::from)?
+        .next()
+        .ok_or_else(|| NetError::Protocol("no socket address resolved".to_owned()))
+}
+
 impl DirectPeerServer {
-    pub async fn bind(addr: impl ToSocketAddrs, store: EventStore) -> Result<Self, NetError> {
-        let addr = addr
-            .to_socket_addrs()
-            .map_err(NetError::from)?
-            .next()
-            .ok_or_else(|| NetError::Protocol("no socket address resolved".to_owned()))?;
+    pub async fn bind(
+        addr: impl tokio::net::ToSocketAddrs,
+        store: EventStore,
+    ) -> Result<Self, NetError> {
+        let addr = resolve_bind_addr(addr).await?;
         let listener = TcpListener::bind(addr).await?;
 
         Ok(Self {
@@ -375,15 +382,11 @@ impl DirectPeerServer {
     }
 
     pub async fn bind_with_blobs(
-        addr: impl ToSocketAddrs,
+        addr: impl tokio::net::ToSocketAddrs,
         store: EventStore,
         blob_store: BlobStore,
     ) -> Result<Self, NetError> {
-        let addr = addr
-            .to_socket_addrs()
-            .map_err(NetError::from)?
-            .next()
-            .ok_or_else(|| NetError::Protocol("no socket address resolved".to_owned()))?;
+        let addr = resolve_bind_addr(addr).await?;
         let listener = TcpListener::bind(addr).await?;
         let server = Self {
             listener,
@@ -393,15 +396,11 @@ impl DirectPeerServer {
     }
 
     pub async fn bind_with_join_request_inbox(
-        addr: impl ToSocketAddrs,
+        addr: impl tokio::net::ToSocketAddrs,
         store: EventStore,
         join_request_inbox: Arc<dyn JoinRequestInbox>,
     ) -> Result<Self, NetError> {
-        let addr = addr
-            .to_socket_addrs()
-            .map_err(NetError::from)?
-            .next()
-            .ok_or_else(|| NetError::Protocol("no socket address resolved".to_owned()))?;
+        let addr = resolve_bind_addr(addr).await?;
         let listener = TcpListener::bind(addr).await?;
         Ok(Self {
             listener,
@@ -410,16 +409,12 @@ impl DirectPeerServer {
     }
 
     pub async fn bind_with_blobs_and_join_request_inbox(
-        addr: impl ToSocketAddrs,
+        addr: impl tokio::net::ToSocketAddrs,
         store: EventStore,
         blob_store: BlobStore,
         join_request_inbox: Arc<dyn JoinRequestInbox>,
     ) -> Result<Self, NetError> {
-        let addr = addr
-            .to_socket_addrs()
-            .map_err(NetError::from)?
-            .next()
-            .ok_or_else(|| NetError::Protocol("no socket address resolved".to_owned()))?;
+        let addr = resolve_bind_addr(addr).await?;
         let listener = TcpListener::bind(addr).await?;
         Ok(Self {
             listener,
@@ -432,17 +427,13 @@ impl DirectPeerServer {
     }
 
     pub async fn bind_with_blobs_and_access_envelope_inboxes(
-        addr: impl ToSocketAddrs,
+        addr: impl tokio::net::ToSocketAddrs,
         store: EventStore,
         blob_store: BlobStore,
         join_request_inbox: Arc<dyn JoinRequestInbox>,
         join_response_inbox: Arc<dyn JoinResponseInbox>,
     ) -> Result<Self, NetError> {
-        let addr = addr
-            .to_socket_addrs()
-            .map_err(NetError::from)?
-            .next()
-            .ok_or_else(|| NetError::Protocol("no socket address resolved".to_owned()))?;
+        let addr = resolve_bind_addr(addr).await?;
         let listener = TcpListener::bind(addr).await?;
         Ok(Self {
             listener,
@@ -2073,7 +2064,8 @@ where
     let request_bytes = read_frame(stream).await?;
     let response = match decode_sync_request(&request_bytes)
         .map_err(|error| NetError::Protocol(error.to_string()))
-        .and_then(|request| {
+    {
+        Ok(request) => match tokio::task::spawn_blocking(move || {
             handle_request_with_join_request_inbox(
                 request,
                 store,
@@ -2081,8 +2073,15 @@ where
                 join_request_inbox,
                 join_response_inbox,
             )
-        }) {
-        Ok(response) => response,
+        })
+        .await
+        {
+            Ok(Ok(response)) => response,
+            Ok(Err(error)) => sync_error_response(error),
+            Err(error) => sync_error_response(NetError::Protocol(format!(
+                "sync request worker failed: {error}"
+            ))),
+        },
         Err(error) => sync_error_response(error),
     };
     write_frame(stream, &encode_sync_response_with_frame_limit(response)).await?;
@@ -3832,6 +3831,8 @@ where
     read_frame_with_timeout(stream, FRAME_IO_TIMEOUT).await
 }
 
+const FRAME_INITIAL_ALLOC_CAP: usize = 64 * 1024;
+
 async fn read_frame_with_timeout<S>(
     stream: &mut S,
     timeout_duration: Duration,
@@ -3847,10 +3848,25 @@ where
             "frame length {len} exceeds max {MAX_FRAME_LEN}"
         )));
     }
-    let mut bytes = vec![0; len];
-    timeout(timeout_duration, stream.read_exact(&mut bytes))
-        .await
-        .map_err(|_| frame_timeout_error("body read", timeout_duration))??;
+    let mut bytes = Vec::with_capacity(len.min(FRAME_INITIAL_ALLOC_CAP));
+    let mut chunk = [0u8; 16 * 1024];
+    timeout(timeout_duration, async {
+        while bytes.len() < len {
+            let remaining = len - bytes.len();
+            let to_read = remaining.min(chunk.len());
+            let read = stream.read(&mut chunk[..to_read]).await?;
+            if read == 0 {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "unexpected EOF while reading sync frame body",
+                ));
+            }
+            bytes.extend_from_slice(&chunk[..read]);
+        }
+        Ok::<(), std::io::Error>(())
+    })
+    .await
+    .map_err(|_| frame_timeout_error("body read", timeout_duration))??;
     Ok(bytes)
 }
 
@@ -6911,5 +6927,17 @@ mod tests {
             },
         );
         SignedEvent::from_author_signature(event, vec![index as u8; 32], vec![index as u8; 64])
+    }
+
+    #[tokio::test]
+    async fn read_frame_rejects_short_body_without_preallocating_full_declared_len() {
+        let mut raw = Vec::new();
+        raw.extend_from_slice(&(MAX_FRAME_LEN as u32).to_be_bytes());
+        raw.extend_from_slice(b"short");
+        let mut cursor = std::io::Cursor::new(raw);
+        let error = read_frame_with_timeout(&mut cursor, Duration::from_secs(1))
+            .await
+            .unwrap_err();
+        assert!(matches!(error, NetError::Io(_)));
     }
 }

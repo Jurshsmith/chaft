@@ -110,7 +110,10 @@ fn open_local_secret(
     {
         return Err(RuntimeError::UnsupportedLocalSecretFile);
     }
-    if encrypted.path_hint != path_hint {
+    let normalized_hint = normalize_path_hint(path_hint);
+    let stored_hint_matches = encrypted.path_hint == path_hint
+        || normalize_path_hint(&encrypted.path_hint) == normalized_hint;
+    if !stored_hint_matches {
         return Err(RuntimeError::InvalidLocalSecretFile);
     }
     let Some(passphrase) = passphrase.filter(|passphrase| !passphrase.trim().is_empty()) else {
@@ -118,11 +121,15 @@ fn open_local_secret(
     };
 
     let wrapping_key = derive_local_secret_key(passphrase, &encrypted.kdf)?;
-    let aad = local_secret_aad(secret_kind, path_hint, &encrypted.kdf);
+    let aad = local_secret_aad(secret_kind, &encrypted.path_hint, &encrypted.kdf);
     if encrypted.sealed_payload.aad != aad {
         return Err(RuntimeError::InvalidLocalSecretFile);
     }
     open_aes_256_gcm_siv(&wrapping_key, &encrypted.sealed_payload).map_err(Into::into)
+}
+
+fn normalize_path_hint(hint: &str) -> String {
+    hint.replace('\\', "/")
 }
 
 fn derive_local_secret_key(
@@ -148,11 +155,11 @@ fn derive_local_secret_key(
     )
     .map_err(|error| RuntimeError::LocalSecretKdf(format!("{error:?}")))?;
     let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
-    let mut bytes = [0; LOCAL_SECRET_KEY_LEN];
+    let mut bytes = zeroize::Zeroizing::new([0u8; LOCAL_SECRET_KEY_LEN]);
     argon2
-        .hash_password_into(passphrase.as_bytes(), &kdf.salt, &mut bytes)
+        .hash_password_into(passphrase.as_bytes(), &kdf.salt, &mut *bytes)
         .map_err(|error| RuntimeError::LocalSecretKdf(format!("{error:?}")))?;
-    Ok(ContentKey::from_bytes(bytes))
+    Ok(ContentKey::from_bytes(*bytes))
 }
 
 fn local_secret_aad(secret_kind: &str, path_hint: &str, kdf: &LocalSecretKdf) -> Vec<u8> {

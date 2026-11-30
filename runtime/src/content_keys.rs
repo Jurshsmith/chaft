@@ -654,11 +654,13 @@ impl ChannelKey {
     }
 }
 
-pub(crate) fn content_key_from_mls_export(raw_key: Vec<u8>) -> Result<ContentKey, RuntimeError> {
-    let bytes = raw_key
-        .try_into()
-        .map_err(|_| RuntimeError::InvalidWorkspaceKey)?;
-    Ok(ContentKey::from_bytes(bytes))
+pub(crate) fn content_key_from_mls_export(raw_key: &[u8]) -> Result<ContentKey, RuntimeError> {
+    let bytes: Zeroizing<[u8; WORKSPACE_KEY_LEN]> = Zeroizing::new(
+        raw_key
+            .try_into()
+            .map_err(|_| RuntimeError::InvalidWorkspaceKey)?,
+    );
+    Ok(ContentKey::from_bytes(*bytes))
 }
 
 fn content_key_schema_supported(schema_version: u32) -> bool {

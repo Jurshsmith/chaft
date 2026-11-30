@@ -10,7 +10,7 @@ const DEFAULT_SEARCH_HIT_LIMIT: usize = 50;
 
 #[derive(Debug, Error)]
 pub enum SearchError {
-    #[error("sqlite error")]
+    #[error("sqlite error: {0}")]
     Sqlite(#[from] rusqlite::Error),
     #[error("search index path is required")]
     SearchPathRequired,
@@ -58,6 +58,11 @@ impl SearchIndex {
         self.connection.pragma_update(None, "journal_mode", "WAL")?;
         self.connection
             .pragma_update(None, "synchronous", "NORMAL")?;
+        self.connection
+            .pragma_update(None, "busy_timeout", 10_000)?;
+        self.connection.pragma_update(None, "secure_delete", "ON")?;
+        self.connection
+            .pragma_update(None, "temp_store", "MEMORY")?;
         Ok(())
     }
 
@@ -88,6 +93,7 @@ impl SearchIndex {
     fn migrate_legacy_messages_table(&self) -> Result<(), SearchError> {
         self.connection.execute_batch(
             "
+            BEGIN IMMEDIATE;
             DROP TABLE IF EXISTS temp.legacy_messages_fts;
             CREATE TEMP TABLE legacy_messages_fts AS
                 SELECT event_id, message_id, workspace_id, channel_id, markdown
@@ -112,6 +118,7 @@ impl SearchIndex {
                 SELECT event_id, message_id, workspace_id, channel_id, 0, markdown
                 FROM temp.legacy_messages_fts;
             DROP TABLE temp.legacy_messages_fts;
+            COMMIT;
             ",
         )?;
         Ok(())
@@ -141,11 +148,12 @@ impl SearchIndex {
         physical_ms: i64,
         markdown: &str,
     ) -> Result<(), SearchError> {
-        self.connection.execute(
+        let tx = self.connection.unchecked_transaction()?;
+        tx.execute(
             "DELETE FROM messages_fts WHERE event_id = ?1",
             params![event_id.0],
         )?;
-        self.connection.execute(
+        tx.execute(
             "
             INSERT INTO messages_fts(
                 event_id,
@@ -166,6 +174,7 @@ impl SearchIndex {
                 markdown
             ],
         )?;
+        tx.commit()?;
         Ok(())
     }
 

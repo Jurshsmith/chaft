@@ -1,4 +1,4 @@
-use std::{collections::HashMap, sync::RwLock};
+use std::{collections::HashMap, fmt, sync::RwLock};
 
 use openmls::prelude::{
     BasicCredential, Ciphersuite, CredentialWithKey, GroupId, KeyPackage, KeyPackageBundle,
@@ -12,6 +12,7 @@ use openmls_rust_crypto::{MemoryStorage, OpenMlsRustCrypto};
 use openmls_traits::storage::StorageProvider;
 use serde::{Deserialize as SerdeDeserialize, Serialize as SerdeSerialize};
 use thiserror::Error;
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 pub use chaft_types::{
     OPENMLS_COMMIT_MAX_BYTES, OPENMLS_KEY_PACKAGE_MAX_BYTES, OPENMLS_PRIVATE_GROUP_STATE_MAX_BYTES,
@@ -45,11 +46,11 @@ pub enum MlsError {
     Storage(String),
     #[error("OpenMLS TLS codec error: {0}")]
     TlsCodec(String),
-    #[error("OpenMLS private bundle serialization error")]
+    #[error("OpenMLS private bundle serialization error: {0}")]
     Serde(#[from] serde_json::Error),
     #[error("OpenMLS persisted hex data is invalid")]
     InvalidHex,
-    #[error("OpenMLS key package identity is not valid UTF-8")]
+    #[error("OpenMLS key package identity is not valid UTF-8: {0}")]
     InvalidIdentityUtf8(#[from] std::string::FromUtf8Error),
     #[error("OpenMLS private bundle schema version is unsupported")]
     UnsupportedPersistedSchema,
@@ -189,18 +190,36 @@ pub struct AppliedMlsWorkspaceGroupCommit {
     pub updated_private_group_state: Vec<u8>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+#[derive(Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize, Zeroize, ZeroizeOnDrop)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportedMlsWorkspaceContentKey {
+    #[zeroize(skip)]
     pub protocol: String,
+    #[zeroize(skip)]
     pub ciphersuite: String,
+    #[zeroize(skip)]
     pub group_id: String,
+    #[zeroize(skip)]
     pub epoch: u64,
+    #[zeroize(skip)]
     pub key_id: String,
     pub content_key: Vec<u8>,
 }
 
-#[derive(Debug, SerdeSerialize, SerdeDeserialize)]
+impl fmt::Debug for ExportedMlsWorkspaceContentKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ExportedMlsWorkspaceContentKey")
+            .field("protocol", &self.protocol)
+            .field("ciphersuite", &self.ciphersuite)
+            .field("group_id", &self.group_id)
+            .field("epoch", &self.epoch)
+            .field("key_id", &self.key_id)
+            .field("content_key", &"[REDACTED]")
+            .finish()
+    }
+}
+
+#[derive(SerdeSerialize, SerdeDeserialize)]
 #[serde(rename_all = "camelCase")]
 struct PersistedMlsKeyPackageBundle {
     schema_version: u32,
@@ -213,7 +232,18 @@ struct PersistedMlsKeyPackageBundle {
     key_package_bundle: KeyPackageBundle,
 }
 
-#[derive(Debug, SerdeSerialize, SerdeDeserialize)]
+impl fmt::Debug for PersistedMlsKeyPackageBundle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PersistedMlsKeyPackageBundle")
+            .field("schema_version", &self.schema_version)
+            .field("key_package_ref", &self.key_package_ref)
+            .field("identity", &self.identity)
+            .field("private_material", &"[REDACTED]")
+            .finish()
+    }
+}
+
+#[derive(SerdeSerialize, SerdeDeserialize)]
 #[serde(rename_all = "camelCase")]
 struct PersistedMlsWorkspaceGroupState {
     schema_version: u32,
@@ -228,18 +258,50 @@ struct PersistedMlsWorkspaceGroupState {
     storage_entries: Vec<PersistedOpenMlsStorageEntry>,
 }
 
-#[derive(Debug, Clone, SerdeSerialize, SerdeDeserialize)]
+impl fmt::Debug for PersistedMlsWorkspaceGroupState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PersistedMlsWorkspaceGroupState")
+            .field("schema_version", &self.schema_version)
+            .field("group_id", &self.group_id)
+            .field("epoch", &self.epoch)
+            .field("identity", &self.identity)
+            .field(
+                "previous_content_keys_len",
+                &self.previous_content_keys.len(),
+            )
+            .field("storage_entries_len", &self.storage_entries.len())
+            .finish()
+    }
+}
+
+#[derive(Clone, SerdeSerialize, SerdeDeserialize, Zeroize, ZeroizeOnDrop)]
 #[serde(rename_all = "camelCase")]
 struct PersistedMlsContentKey {
+    #[zeroize(skip)]
     protocol: String,
+    #[zeroize(skip)]
     ciphersuite: String,
+    #[zeroize(skip)]
     group_id: String,
+    #[zeroize(skip)]
     epoch: u64,
+    #[zeroize(skip)]
     key_id: String,
     content_key: Vec<u8>,
 }
 
-#[derive(Debug, SerdeSerialize, SerdeDeserialize)]
+impl fmt::Debug for PersistedMlsContentKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PersistedMlsContentKey")
+            .field("group_id", &self.group_id)
+            .field("epoch", &self.epoch)
+            .field("key_id", &self.key_id)
+            .field("content_key", &"[REDACTED]")
+            .finish()
+    }
+}
+
+#[derive(SerdeSerialize, SerdeDeserialize, Zeroize, ZeroizeOnDrop)]
 #[serde(rename_all = "camelCase")]
 struct PersistedOpenMlsStorageEntry {
     key: String,
@@ -877,6 +939,8 @@ fn export_loaded_group_content_key(
     })
 }
 
+const MAX_RETAINED_MLS_CONTENT_KEYS: usize = 256;
+
 fn append_previous_content_key(
     persisted: &mut PersistedMlsWorkspaceGroupState,
     previous: ExportedMlsWorkspaceContentKey,
@@ -892,16 +956,20 @@ fn append_previous_content_key(
     persisted
         .previous_content_keys
         .push(PersistedMlsContentKey {
-            protocol: previous.protocol,
-            ciphersuite: previous.ciphersuite,
-            group_id: previous.group_id,
+            protocol: previous.protocol.clone(),
+            ciphersuite: previous.ciphersuite.clone(),
+            group_id: previous.group_id.clone(),
             epoch: previous.epoch,
-            key_id: previous.key_id,
-            content_key: previous.content_key,
+            key_id: previous.key_id.clone(),
+            content_key: previous.content_key.clone(),
         });
     persisted
         .previous_content_keys
         .sort_by_key(|content_key| content_key.epoch);
+    if persisted.previous_content_keys.len() > MAX_RETAINED_MLS_CONTENT_KEYS {
+        let excess = persisted.previous_content_keys.len() - MAX_RETAINED_MLS_CONTENT_KEYS;
+        persisted.previous_content_keys.drain(..excess);
+    }
 }
 
 fn group_member_index_by_identity(

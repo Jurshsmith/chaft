@@ -215,35 +215,35 @@ const MAX_WORKSPACE_CHANNEL_SEARCH_ROWS: usize = 128;
 const CONTENT_KEY_ALGORITHM_AES_256_GCM_SIV: &str = "aes-256-gcm-siv";
 #[derive(Debug, Error)]
 pub enum RuntimeError {
-    #[error("I/O error")]
+    #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
     #[error("identity error: {0}")]
     Identity(#[from] IdentityError),
-    #[error("event store error")]
+    #[error("event store error: {0}")]
     Store(#[from] StoreError),
     #[error("crypto error: {0}")]
     Crypto(#[from] CryptoError),
-    #[error("runtime metadata serialization error")]
+    #[error("runtime metadata serialization error: {0}")]
     Serde(#[from] serde_json::Error),
-    #[error("portable export archive error")]
+    #[error("portable export archive error: {0}")]
     PortableExportArchive(#[from] zip::result::ZipError),
     #[error("portable export destination must be outside Chaft runtime and identity storage")]
     PortableExportDestinationInsideRuntime,
     #[error("portable export destination cannot replace a symbolic link or directory")]
     PortableExportDestinationUnsafe,
-    #[error("workspace materialization error")]
+    #[error("workspace materialization error: {0}")]
     Core(#[from] CoreError),
     #[error("workspace authorization error: {0}")]
     Authorization(#[from] AuthorizationError),
-    #[error("network error")]
+    #[error("network error: {0}")]
     Net(#[from] NetError),
-    #[error("sync error")]
+    #[error("sync error: {0}")]
     Sync(#[from] SyncError),
-    #[error("search index error")]
+    #[error("search index error: {0}")]
     Search(#[from] SearchError),
-    #[error("media storage error")]
+    #[error("media storage error: {0}")]
     Media(#[from] MediaError),
-    #[error("MLS error")]
+    #[error("MLS error: {0}")]
     Mls(#[from] MlsError),
     #[error("recovery bundle KDF failed: {0}")]
     RecoveryBundleKdf(String),
@@ -1511,9 +1511,12 @@ impl LocalRuntime {
             return Ok(None);
         };
         let exported = chaft_mls::export_group_content_key(&private_group_state)?;
-        let content_key = content_key_from_mls_export(exported.content_key)?;
+        let content_key = content_key_from_mls_export(&exported.content_key)?;
 
-        Ok(Some(ResolvedContentKey::new(exported.key_id, content_key)))
+        Ok(Some(ResolvedContentKey::new(
+            exported.key_id.clone(),
+            content_key,
+        )))
     }
 
     fn openmls_group_content_key_for_key_id(
@@ -1533,9 +1536,12 @@ impl LocalRuntime {
         else {
             return Ok(None);
         };
-        let content_key = content_key_from_mls_export(exported.content_key)?;
+        let content_key = content_key_from_mls_export(&exported.content_key)?;
 
-        Ok(Some(ResolvedContentKey::new(exported.key_id, content_key)))
+        Ok(Some(ResolvedContentKey::new(
+            exported.key_id.clone(),
+            content_key,
+        )))
     }
 
     fn has_openmls_group_state(&self, workspace_id: &WorkspaceId) -> bool {

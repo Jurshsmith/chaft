@@ -1,3 +1,5 @@
+#![allow(unsafe_code)]
+
 use std::ffi::{CString, c_char};
 
 #[cfg(test)]
@@ -62,7 +64,7 @@ mod runtime_security;
 mod snapshot;
 mod worker;
 
-use envelope::into_c_string;
+use envelope::{ffi_catch_bool, ffi_catch_c_string, into_c_string};
 #[cfg(test)]
 use id_args::*;
 #[cfg(test)]
@@ -103,9 +105,16 @@ use snapshot::{
     workspace_snapshot_from_store_result, workspace_snapshot_from_store_window_result,
 };
 
+const CORE_VERSION_CSTR: &std::ffi::CStr = match std::ffi::CStr::from_bytes_with_nul(
+    concat!(env!("CARGO_PKG_VERSION"), "\0").as_bytes(),
+) {
+    Ok(value) => value,
+    Err(_) => c"0.1.0",
+};
+
 #[unsafe(no_mangle)]
 pub extern "C" fn chaft_core_version() -> *const c_char {
-    c"0.1.0".as_ptr()
+    CORE_VERSION_CSTR.as_ptr()
 }
 
 /// Stores a runtime unlock passphrase in process memory for subsequent FFI calls.
@@ -124,7 +133,7 @@ pub unsafe extern "C" fn chaft_runtime_set_identity_passphrase(
     data_dir: *const c_char,
     passphrase: *const c_char,
 ) -> bool {
-    set_runtime_identity_passphrase_result(data_dir, passphrase).is_ok()
+    ffi_catch_bool(|| set_runtime_identity_passphrase_result(data_dir, passphrase).is_ok())
 }
 
 /// Clears the in-process runtime unlock passphrase for `data_dir`.
@@ -135,7 +144,7 @@ pub unsafe extern "C" fn chaft_runtime_set_identity_passphrase(
 /// for the duration of this call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn chaft_runtime_clear_identity_passphrase(data_dir: *const c_char) -> bool {
-    clear_runtime_identity_passphrase_result(data_dir).is_ok()
+    ffi_catch_bool(|| clear_runtime_identity_passphrase_result(data_dir).is_ok())
 }
 
 /// Returns an owned JSON `WorkspaceSnapshot` for desktop bootstrap previews.
@@ -144,7 +153,7 @@ pub unsafe extern "C" fn chaft_runtime_clear_identity_passphrase(data_dir: *cons
 /// `chaft_string_free`.
 #[unsafe(no_mangle)]
 pub extern "C" fn chaft_demo_workspace_snapshot_json() -> *mut c_char {
-    into_c_string(&demo_workspace_snapshot())
+    ffi_catch_c_string(|| into_c_string(&demo_workspace_snapshot()))
 }
 
 /// Builds a workspace snapshot from a UTF-8 workspace ID and JSON array of
@@ -2972,6 +2981,8 @@ pub unsafe extern "C" fn chaft_string_free(value: *mut c_char) {
         return;
     }
 
+    // SAFETY: Caller contract requires `value` to be a pointer previously allocated
+    // via `CString::into_raw` by a Chaft FFI function, freed at most once.
     unsafe {
         drop(CString::from_raw(value));
     }
