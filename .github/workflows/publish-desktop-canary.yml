@@ -588,7 +588,7 @@ jobs:
           CHAFT_MACOS_SIGNING_P12_BASE64: ${{ secrets.CHAFT_MACOS_SIGNING_P12_BASE64 }}
           CHAFT_MACOS_SIGNING_P12_PASSWORD: ${{ secrets.CHAFT_MACOS_SIGNING_P12_PASSWORD }}
           CHAFT_APPLE_ID: ${{ secrets.CHAFT_APPLE_ID }}
-          CHAFT_APPLE_TEAM_ID: ${{ secrets.CHAFT_APPLE_TEAM_ID }}
+          CHAFT_APPLE_TEAM_ID: ${{ secrets.CHAFT_APPLE_TEAM_ID || vars.CHAFT_APPLE_TEAM_ID }}
           CHAFT_APPLE_NOTARY_PASSWORD: ${{ secrets.CHAFT_APPLE_NOTARY_PASSWORD }}
         run: |
           set -euo pipefail
@@ -596,7 +596,8 @@ jobs:
             --package-dir build/macos-signing \
             --target "${{ matrix.target }}" \
             --entitlements apps/desktop-qt/resources/macos/Chaft.entitlements \
-            --expected-team-id "${CHAFT_APPLE_TEAM_ID}"
+            --expected-team-id "${CHAFT_APPLE_TEAM_ID}" \
+            --staging-root "${RUNNER_TEMP}/chaft-macos-signing"
           python3 tools/desktop/verify-release-metadata.py release \
             --package-dir build/macos-signing \
             --target "${{ matrix.target }}" \
@@ -614,6 +615,18 @@ jobs:
           compression-level: 0
           retention-days: 14
           archive: true
+
+      - name: Clean up temporary macOS signing keychain and staging directory
+        if: always()
+        run: |
+          set -euo pipefail
+          staging_root="${RUNNER_TEMP}/chaft-macos-signing"
+          if [[ -d "${staging_root}" ]]; then
+            while IFS= read -r -d '' keychain; do
+              security delete-keychain "${keychain}" >/dev/null 2>&1 || true
+            done < <(find "${staging_root}" -type f -name '*.keychain-db' -print0)
+            rm -rf -- "${staging_root}"
+          fi
 
   sign_linux:
     name: Prepare Linux release signing
@@ -687,6 +700,7 @@ jobs:
     name: Smoke downloaded ${{ matrix.display-name }} input
     if: >-
       always() &&
+      !cancelled() &&
       needs.preflight.result == 'success' &&
       needs.build.result == 'success' &&
       (needs.sign_linux.result == 'success' || needs.sign_linux.result == 'skipped') &&
@@ -733,7 +747,7 @@ jobs:
       - name: Verify downloaded macOS Developer ID signature, Gatekeeper, and stapled DMG
         if: runner.os == 'macOS' && needs.preflight.outputs.sign_macos_effective == 'true'
         env:
-          CHAFT_APPLE_TEAM_ID: ${{ secrets.CHAFT_APPLE_TEAM_ID }}
+          CHAFT_APPLE_TEAM_ID: ${{ vars.CHAFT_APPLE_TEAM_ID || secrets.CHAFT_APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
           test -n "${CHAFT_APPLE_TEAM_ID}"
@@ -1093,7 +1107,7 @@ jobs:
       - name: Verify downloaded macOS Developer ID signature, Gatekeeper, and stapled DMG
         if: runner.os == 'macOS' && needs.preflight.outputs.sign_macos_effective == 'true'
         env:
-          CHAFT_APPLE_TEAM_ID: ${{ secrets.CHAFT_APPLE_TEAM_ID }}
+          CHAFT_APPLE_TEAM_ID: ${{ vars.CHAFT_APPLE_TEAM_ID || secrets.CHAFT_APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
           test -n "${CHAFT_APPLE_TEAM_ID}"

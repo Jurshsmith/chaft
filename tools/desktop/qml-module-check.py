@@ -62,6 +62,7 @@ def main() -> int:
     missing_from_cmake = sorted(set(module_files) - set(cmake_files))
     stale_in_cmake = sorted(set(cmake_files) - set(module_files))
     missing_export_files = sorted(set(exported_files) - set(module_files))
+    missing_from_qmldir = sorted(set(cmake_files) - set(exported_files))
 
     errors: list[str] = []
     if missing_from_cmake:
@@ -78,6 +79,12 @@ def main() -> int:
         errors.append(
             "qmldir export(s) reference missing QML file(s):\n"
             + "\n".join(f"  - {path}" for path in missing_export_files)
+        )
+    if missing_from_qmldir:
+        errors.append(
+            "QML file(s) listed in apps/desktop-qt/CMakeLists.txt are missing from "
+            "apps/desktop-qt/qml/Chaft/qmldir:\n"
+            + "\n".join(f"  - {path}" for path in missing_from_qmldir)
         )
 
     if errors:

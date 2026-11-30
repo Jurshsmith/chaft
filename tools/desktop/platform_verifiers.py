@@ -14,6 +14,7 @@ import stat
 import struct
 import subprocess
 import tarfile
+import time
 from typing import Callable, Mapping, Protocol, Sequence
 import zipfile
 
@@ -56,6 +57,13 @@ MACOS_APPLICATION_BUNDLE_NAME = "Chaft.app"
 MACOS_APPLICATION_EXECUTABLE_NAME = "Chaft"
 MACOS_APPLICATION_ICON_NAME = "Chaft.icns"
 MACOS_APPLICATION_BUNDLE_IDENTIFIER = "app.chaft.desktop"
+MACOS_FORBIDDEN_ENTITLEMENTS = frozenset(
+    {
+        "com.apple.security.get-task-allow",
+        "com.apple.security.app-sandbox",
+        "com.apple.security.cs.disable-library-validation",
+    }
+)
 MACH_O_MAGICS = frozenset(
     {
         b"\xca\xfe\xba\xbe",
@@ -845,12 +853,51 @@ def verify_app_entitlements_production_safe(
 ) -> None:
     result = run_checked(
         runner,
-        [codesign, "--display", "--entitlements", ":-", str(app)],
+        [codesign, "--display", "--entitlements", "-", "--xml", str(app)],
         f"codesign entitlements inspection for {app.name}",
     )
-    combined = f"{result.stdout}\n{result.stderr}"
-    if "com.apple.security.get-task-allow" in combined:
-        fail(f"{app.name} must not carry debug entitlement com.apple.security.get-task-allow")
+    xml_text = result.stdout.strip()
+    if not xml_text:
+        return
+    try:
+        parsed = plistlib.loads(xml_text.encode("utf-8"))
+    except (ValueError, plistlib.InvalidFileException) as error:
+        fail(f"{app.name} reported invalid entitlements XML: {error}")
+    if not isinstance(parsed, dict):
+        fail(f"{app.name} entitlements plist must be a dictionary")
+    for forbidden in sorted(MACOS_FORBIDDEN_ENTITLEMENTS):
+        if parsed.get(forbidden):
+            fail(f"{app.name} must not enable forbidden entitlement {forbidden}")
+
+
+def detach_mounted_dmg(
+    hdiutil: str,
+    mountpoint: Path,
+    package_name: str,
+    runner: Runner,
+    *,
+    attempts: int = 3,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> None:
+    last_result: CommandResult | None = None
+    for attempt in range(attempts):
+        result = runner.run([hdiutil, "detach", str(mountpoint)])
+        if result.returncode == 0:
+            return
+        last_result = result
+        if attempt + 1 < attempts:
+            sleep_fn(0.5 * (attempt + 1))
+    forced = runner.run([hdiutil, "detach", "-force", str(mountpoint)])
+    if forced.returncode == 0:
+        return
+    detail = command_text(forced) or (
+        command_text(last_result) if last_result is not None else ""
+    )
+    suffix = f": {detail}" if detail else ""
+    fail(
+        f"unmount for {package_name} failed after {attempts} attempts and -force "
+        f"(exit code {forced.returncode}){suffix}"
+    )
 
 
 def core_bundle_version(version: str) -> str:
@@ -924,7 +971,7 @@ def verify_macos(
         mountpoint = working_dir / f"mounted-dmg-{index}"
         mountpoint.mkdir(mode=0o700)
         attached = False
-        primary_error: VerificationError | None = None
+        primary_error: BaseException | None = None
         app_details: list[dict[str, object]] = []
         try:
             attach = run_checked(
@@ -999,21 +1046,24 @@ def verify_macos(
                         "machOPayloads": macho_payloads,
                     }
                 )
-        except VerificationError as error:
+        except BaseException as error:
             primary_error = error
         finally:
             if attached:
                 try:
-                    run_checked(
+                    detach_mounted_dmg(
+                        hdiutil,
+                        mountpoint,
+                        package.filename,
                         runner,
-                        [hdiutil, "detach", str(mountpoint)],
-                        f"unmount for {package.filename}",
                     )
-                except VerificationError as detach_error:
+                except BaseException as detach_error:
                     if primary_error is not None:
-                        raise VerificationError(
-                            f"{primary_error}; additionally, {detach_error}"
-                        ) from primary_error
+                        if isinstance(primary_error, VerificationError):
+                            raise VerificationError(
+                                f"{primary_error}; additionally, {detach_error}"
+                            ) from primary_error
+                        raise primary_error
                     raise
         if primary_error is not None:
             raise primary_error

@@ -108,11 +108,17 @@ def populate_mounted_app(mountpoint: Path) -> None:
     (app / "Contents" / "Frameworks" / "QtCore.framework" / "Versions" / "A").mkdir(
         parents=True
     )
+    (app / "Contents" / "XPCServices" / "Helper.xpc" / "Contents" / "MacOS").mkdir(
+        parents=True
+    )
     (app / "Contents" / "PlugIns" / "platforms").mkdir(parents=True)
     (app / "Contents" / "MacOS" / "Chaft").write_bytes(MACH_O_ARM64)
     (app / "Contents" / "Frameworks" / "libchaft_ffi.dylib").write_bytes(MACH_O_ARM64)
     (
         app / "Contents" / "Frameworks" / "QtCore.framework" / "Versions" / "A" / "QtCore"
+    ).write_bytes(MACH_O_ARM64)
+    (
+        app / "Contents" / "XPCServices" / "Helper.xpc" / "Contents" / "MacOS" / "Helper"
     ).write_bytes(MACH_O_ARM64)
     (app / "Contents" / "PlugIns" / "platforms" / "libqcocoa.dylib").write_bytes(
         MACH_O_ARM64
@@ -137,7 +143,19 @@ class MacosReleaseSigningTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temp.cleanup()
 
-    def make_happy_handler(self, *, notary_status: str = "Accepted"):
+    def make_happy_handler(
+        self,
+        *,
+        notary_status: str = "Accepted",
+        entitlements_dict: dict[str, object] | None = None,
+    ):
+        entitlements_payload = (
+            {"com.apple.security.cs.allow-jit": True}
+            if entitlements_dict is None
+            else entitlements_dict
+        )
+        entitlements_xml = plistlib.dumps(entitlements_payload).decode("utf-8")
+
         def handle(call: tuple[str, ...]):
             if call[:2] == ("security", "list-keychains") and "-s" not in call:
                 return sign_macos.CommandResult(0, '    "/Users/runner/Library/Keychains/login.keychain-db"\n')
@@ -152,7 +170,7 @@ class MacosReleaseSigningTests(unittest.TestCase):
                 populate_mounted_app(mountpoint)
                 return sign_macos.CommandResult(0)
             if call[0] == "ditto":
-                shutil.copytree(call[1], call[2], symlinks=True)
+                shutil.copytree(call[-2], call[-1], symlinks=True)
                 return sign_macos.CommandResult(0)
             if call[:2] == ("hdiutil", "create"):
                 out_path = Path(call[-1])
@@ -170,14 +188,7 @@ class MacosReleaseSigningTests(unittest.TestCase):
                     ),
                 )
             if call[:2] == ("codesign", "--display") and "--entitlements" in call:
-                return sign_macos.CommandResult(
-                    0,
-                    stdout=(
-                        "<plist><dict>"
-                        "<key>com.apple.security.cs.allow-jit</key><true/>"
-                        "</dict></plist>"
-                    ),
-                )
+                return sign_macos.CommandResult(0, stdout=entitlements_xml)
             if call[:3] == ("xcrun", "notarytool", "submit"):
                 return sign_macos.CommandResult(
                     0,
@@ -193,6 +204,7 @@ class MacosReleaseSigningTests(unittest.TestCase):
 
     def test_signs_inside_out_notarizes_staples_and_refreshes_metadata(self) -> None:
         pkg_dir, dmg_path = write_sample_package_dir(self.root, "macos-arm64")
+        staging_root = self.root / "nested-staging-root"
         runner = FakeRunner(self.make_happy_handler())
         with mock.patch.dict(os.environ, self.env, clear=False):
             result = sign_macos.sign_and_notarize(
@@ -201,9 +213,10 @@ class MacosReleaseSigningTests(unittest.TestCase):
                 entitlements_path=self.entitlements,
                 expected_team_id=TEAM_ID,
                 runner=runner,
-                temp_parent=str(self.root),
+                temp_parent=str(staging_root),
             )
         self.assertEqual(result, dmg_path.resolve())
+        self.assertTrue(staging_root.is_dir())
         final_bytes = dmg_path.read_bytes()
         self.assertTrue(final_bytes.endswith(b"+stapled-ticket"))
         final_digest = hashlib.sha256(final_bytes).hexdigest()
@@ -222,19 +235,125 @@ class MacosReleaseSigningTests(unittest.TestCase):
         props = {item["name"]: item["value"] for item in sbom["properties"]}
         self.assertEqual(props[f"chaft:artifact:{dmg_path.name}:sha256"], final_digest)
 
-        # Verify inside-out codesign ordering: nested dylibs/frameworks BEFORE Chaft.app,
-        # and Chaft.app BEFORE DMG, and staple BEFORE validate.
+        # security import must NOT grant blanket -A access.
+        import_calls = [call for call in runner.calls if call[:2] == ("security", "import")]
+        self.assertEqual(len(import_calls), 1)
+        self.assertNotIn("-A", import_calls[0])
+        self.assertIn("/usr/bin/codesign", import_calls[0])
+        self.assertIn("/usr/bin/security", import_calls[0])
+
+        # ditto strips resource forks/xattrs, followed by xattr -cr.
+        ditto_calls = [call for call in runner.calls if call[0] == "ditto"]
+        self.assertEqual(len(ditto_calls), 1)
+        self.assertIn("--norsrc", ditto_calls[0])
+        self.assertIn("--noextattr", ditto_calls[0])
+        self.assertTrue(any(call[:2] == ("xattr", "-cr") for call in runner.calls))
+
+        # Entitlements check uses XML plist stdout (`--entitlements - --xml`).
+        ent_calls = [call for call in runner.calls if "--entitlements" in call and "--display" in call]
+        self.assertEqual(len(ent_calls), 1)
+        self.assertEqual(ent_calls[0][:5], ("codesign", "--display", "--entitlements", "-", "--xml"))
+
+        # notarytool uses keychain profile instead of passing --password during submit wait.
+        store_idx = next(
+            i for i, call in enumerate(runner.calls) if call[:3] == ("xcrun", "notarytool", "store-credentials")
+        )
+        submit_idx = next(
+            i for i, call in enumerate(runner.calls) if call[:3] == ("xcrun", "notarytool", "submit")
+        )
+        self.assertLess(store_idx, submit_idx)
+        submit_call = runner.calls[submit_idx]
+        self.assertIn("--keychain-profile", submit_call)
+        self.assertIn("chaft-notary", submit_call)
+        self.assertIn("--keychain", submit_call)
+        self.assertNotIn("--password", submit_call)
+        self.assertNotIn(self.env["CHAFT_APPLE_NOTARY_PASSWORD"], submit_call)
+
+        # Verify inside-out codesign ordering: nested dylibs/frameworks/xpc BEFORE Chaft.app,
+        # and Chaft.app BEFORE DMG.
         sign_calls = [call for call in runner.calls if call[0] == "codesign" and "--sign" in call]
         signed_targets = [Path(call[-1]).name for call in sign_calls]
         self.assertIn("libchaft_ffi.dylib", signed_targets)
         self.assertIn("libqcocoa.dylib", signed_targets)
         self.assertIn("QtCore.framework", signed_targets)
+        self.assertIn("Helper.xpc", signed_targets)
         self.assertLess(signed_targets.index("libchaft_ffi.dylib"), signed_targets.index("Chaft.app"))
         self.assertLess(signed_targets.index("QtCore.framework"), signed_targets.index("Chaft.app"))
+        self.assertLess(signed_targets.index("Helper.xpc"), signed_targets.index("Chaft.app"))
         self.assertLess(signed_targets.index("Chaft.app"), signed_targets.index(dmg_path.name))
 
         # Keychain cleanup always runs.
         self.assertTrue(any(call[:2] == ("security", "delete-keychain") for call in runner.calls))
+
+    def test_verify_signed_app_metadata_parses_xml_entitlements_strictly(self) -> None:
+        pkg_dir, _ = write_sample_package_dir(self.root, "macos-arm64")
+        # False forbidden entitlement is allowed when allow-jit is True.
+        runner_ok = FakeRunner(
+            self.make_happy_handler(
+                entitlements_dict={
+                    "com.apple.security.cs.allow-jit": True,
+                    "com.apple.security.get-task-allow": False,
+                }
+            )
+        )
+        with mock.patch.dict(os.environ, self.env, clear=False):
+            sign_macos.sign_and_notarize(
+                package_dir=pkg_dir,
+                target_name="macos-arm64",
+                entitlements_path=self.entitlements,
+                runner=runner_ok,
+                temp_parent=str(self.root),
+            )
+
+        # Missing allow-jit is rejected.
+        (self.root / "pkg2-wrap").mkdir()
+        pkg_dir2, _ = write_sample_package_dir(self.root / "pkg2-wrap", "macos-arm64")
+        runner_no_jit = FakeRunner(self.make_happy_handler(entitlements_dict={}))
+        with mock.patch.dict(os.environ, self.env, clear=False):
+            with self.assertRaisesRegex(sign_macos.MacSigningError, "allow-jit"):
+                sign_macos.sign_and_notarize(
+                    package_dir=pkg_dir2,
+                    target_name="macos-arm64",
+                    entitlements_path=self.entitlements,
+                    runner=runner_no_jit,
+                    temp_parent=str(self.root),
+                )
+
+        # Truthy forbidden entitlement is rejected.
+        (self.root / "pkg3-wrap").mkdir()
+        pkg_dir3, _ = write_sample_package_dir(self.root / "pkg3-wrap", "macos-arm64")
+        runner_bad = FakeRunner(
+            self.make_happy_handler(
+                entitlements_dict={
+                    "com.apple.security.cs.allow-jit": True,
+                    "com.apple.security.cs.disable-library-validation": True,
+                }
+            )
+        )
+        with mock.patch.dict(os.environ, self.env, clear=False):
+            with self.assertRaisesRegex(sign_macos.MacSigningError, "disable-library-validation"):
+                sign_macos.sign_and_notarize(
+                    package_dir=pkg_dir3,
+                    target_name="macos-arm64",
+                    entitlements_path=self.entitlements,
+                    runner=runner_bad,
+                    temp_parent=str(self.root),
+                )
+
+    def test_cleans_up_staged_target_if_replace_fails(self) -> None:
+        pkg_dir, dmg_path = write_sample_package_dir(self.root, "macos-arm64")
+        runner = FakeRunner(self.make_happy_handler())
+        with mock.patch.dict(os.environ, self.env, clear=False):
+            with mock.patch.object(os, "replace", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    sign_macos.sign_and_notarize(
+                        package_dir=pkg_dir,
+                        target_name="macos-arm64",
+                        entitlements_path=self.entitlements,
+                        runner=runner,
+                        temp_parent=str(self.root),
+                    )
+        self.assertFalse((pkg_dir / f".{dmg_path.name}.signed.tmp").exists())
 
     def test_rejects_notarization_rejection_and_preserves_original_dmg(self) -> None:
         pkg_dir, dmg_path = write_sample_package_dir(self.root, "macos-arm64")

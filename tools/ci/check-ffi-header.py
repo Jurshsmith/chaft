@@ -103,10 +103,10 @@ def parse_exports_from_file(path: Path) -> list[FfiExport]:
     return exports
 
 
-def collect_all_exports() -> list[FfiExport]:
+def collect_all_exports(src_dir: Path = FFI_SRC_DIR) -> list[FfiExport]:
     canonical_set = set(CANONICAL_EXPORT_FILES)
-    for rs_file in sorted(FFI_SRC_DIR.rglob("*.rs")):
-        rel = rs_file.relative_to(FFI_SRC_DIR)
+    for rs_file in sorted(src_dir.rglob("*.rs")):
+        rel = rs_file.relative_to(src_dir)
         if rel.parts and rel.parts[0] == "tests":
             continue
         if rs_file.name not in canonical_set:
@@ -121,7 +121,7 @@ def collect_all_exports() -> list[FfiExport]:
     exports: list[FfiExport] = []
     seen: set[str] = set()
     for rel_name in CANONICAL_EXPORT_FILES:
-        path = FFI_SRC_DIR / rel_name
+        path = src_dir / rel_name
         if not path.is_file():
             raise FileNotFoundError(f"Expected canonical FFI export module: {path}")
         for export in parse_exports_from_file(path):
@@ -204,9 +204,15 @@ def render_exports_txt(exports: list[FfiExport]) -> str:
     return "\n".join(header + [export.name for export in exports]) + "\n"
 
 
-def check_text_matches(path: Path, expected: str, label: str) -> list[str]:
+def check_text_matches(
+    path: Path, expected: str, label: str, repo_root: Path = REPO_ROOT
+) -> list[str]:
+    try:
+        display_path = str(path.relative_to(repo_root))
+    except ValueError:
+        display_path = str(path)
     if not path.is_file():
-        return [f"{label} missing: {path.relative_to(REPO_ROOT)}"]
+        return [f"{label} missing: {display_path}"]
     actual = path.read_text(encoding="utf-8")
     if actual == expected:
         return []
@@ -214,8 +220,8 @@ def check_text_matches(path: Path, expected: str, label: str) -> list[str]:
         difflib.unified_diff(
             actual.splitlines(),
             expected.splitlines(),
-            fromfile=str(path.relative_to(REPO_ROOT)),
-            tofile=f"expected:{path.relative_to(REPO_ROOT)}",
+            fromfile=display_path,
+            tofile=f"expected:{display_path}",
             lineterm="",
             n=2,
         )

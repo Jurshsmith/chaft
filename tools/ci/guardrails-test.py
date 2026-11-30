@@ -49,6 +49,98 @@ class GuardrailsTest(unittest.TestCase):
             self.assertEqual(len(findings), 1)
             self.assertIn("steps.release.outputs.version", findings[0])
 
+    def test_rust_production_hygiene_catches_code_after_mid_file_cfg_test_item(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "runtime/src/sample.rs"
+            src.parent.mkdir(parents=True)
+            src.write_text(
+                "#[cfg(test)]\n"
+                "fn helper() {\n"
+                '    let _brace = "{";\n'
+                "    todo!();\n"
+                "}\n"
+                "\n"
+                "pub fn prod_after_helper() {\n"
+                "    todo!();\n"
+                "}\n"
+                "\n"
+                "#[cfg(test)]\n"
+                "mod tests;\n"
+                "\n"
+                "pub fn prod_after_mod_decl() {\n"
+                "    unsafe {\n"
+                "        let _x = 1;\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            findings = guardrails.check_rust_production_hygiene(
+                ["runtime/src/sample.rs"],
+                root,
+            )
+            self.assertEqual(len(findings), 2, findings)
+            self.assertIn("runtime/src/sample.rs:8", findings[0])
+            self.assertIn("rust-panic-hygiene", findings[0])
+            self.assertIn("runtime/src/sample.rs:15", findings[1])
+            self.assertIn("rust-unsafe-boundary", findings[1])
+
+    def test_run_checks_reads_ffi_exports_from_custom_root(self) -> None:
+        import json
+        import shutil
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            (root / "tools/ci").mkdir(parents=True)
+            shutil.copy2(
+                guardrails.ROOT / "tools/ci/check-ffi-header.py",
+                root / "tools/ci/check-ffi-header.py",
+            )
+            ffi_src = root / "bindings/ffi/src"
+            ffi_src.mkdir(parents=True)
+            (root / "bindings/ffi/include").mkdir(parents=True)
+            for name in (
+                "lib.rs",
+                "exports_snapshot.rs",
+                "exports_workspace.rs",
+                "exports_messaging.rs",
+                "exports_access.rs",
+                "exports_security.rs",
+                "exports_sync.rs",
+            ):
+                content = ""
+                if name == "lib.rs":
+                    content = (
+                        "#[unsafe(no_mangle)]\n"
+                        'pub extern "C" fn chaft_custom_root_only() -> u32 {\n'
+                        "    1\n"
+                        "}\n"
+                    )
+                (ffi_src / name).write_text(content, encoding="utf-8")
+            (root / "bindings/ffi/ffi-exports.txt").write_text(
+                "# stale\n", encoding="utf-8"
+            )
+            (root / "bindings/ffi/include/chaft_ffi.h").write_text(
+                "/* stale */\n", encoding="utf-8"
+            )
+            baseline = root / "tools/ci/guardrails-baseline.json"
+            baseline.write_text(
+                json.dumps(
+                    {
+                        "schemaVersion": 1,
+                        "defaultMaxSourceLoc": 1500,
+                        "oversizedSourceFiles": {},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            subprocess.run(["git", "add", "."], cwd=root, check=True)
+            findings, _ = guardrails.run_checks(root, baseline)
+            joined = "\n".join(findings)
+            self.assertIn("chaft_custom_root_only", joined)
+
     def test_repo_passes_guardrails(self) -> None:
         findings, _ = guardrails.run_checks()
         self.assertEqual(findings, [])

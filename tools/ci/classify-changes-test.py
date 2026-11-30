@@ -211,17 +211,39 @@ class PathClassificationTests(unittest.TestCase):
             "tools/desktop/macos-adhoc-verify.cmake",
             "tools/desktop/macos-dmg-smoke-test.py",
             "tools/desktop/macos-dmg-smoke.sh",
+            "tools/desktop/macos-release-signing-test.py",
+            "tools/desktop/macos-selective-release-test.py",
             "tools/desktop/macos-unsigned-canary-smoke-test.py",
             "tools/desktop/macos-unsigned-canary-smoke.sh",
+            "tools/desktop/macos_signing_policy.py",
             "tools/desktop/package-linux-appimage.sh",
+            "tools/desktop/platform_verifiers.py",
             "tools/desktop/qt-release-binding-test.py",
             "tools/desktop/release-metadata.py",
+            "tools/desktop/release_manifest_helpers.py",
+            "tools/desktop/sign-macos-release.py",
             "tools/desktop/unsigned_canary_policy.py",
             "tools/desktop/windows-zip-smoke.ps1",
         ):
             with self.subTest(path=path):
                 result = self.classify(path)
                 self.assertEqual(enabled(result), {"release_contract", "package"})
+                self.assertEqual(result.unknown_paths, ())
+
+    def test_root_quality_configs_run_their_target_scopes(self) -> None:
+        for path in ("clippy.toml", "deny.toml"):
+            with self.subTest(path=path):
+                result = self.classify(path)
+                self.assertEqual(enabled(result), {"rust", "rust_test"})
+                self.assertFalse(result.scopes["full"])
+                self.assertEqual(result.unknown_paths, ())
+
+        for path in (".clang-format", ".clang-tidy", ".qmllint.ini"):
+            with self.subTest(path=path):
+                result = self.classify(path)
+                self.assertEqual(enabled(result), {"desktop_contract", "desktop"})
+                self.assertFalse(result.scopes["full"])
+                self.assertEqual(result.unknown_paths, ())
 
     def test_desktop_build_script_reaches_debug_and_package_consumers(self) -> None:
         result = self.classify("tools/desktop/build.sh")
@@ -310,8 +332,16 @@ class PathClassificationTests(unittest.TestCase):
 
     def test_ci_and_classifier_changes_force_every_scope(self) -> None:
         for path in (
+            ".github/dependabot.yml",
             ".github/workflows/ci.yml",
+            "tools/ci/check-ffi-header.py",
+            "tools/ci/check-wire-proto-sync.py",
             "tools/ci/classify-changes.py",
+            "tools/ci/guardrails-baseline.json",
+            "tools/ci/guardrails-test.py",
+            "tools/ci/guardrails.py",
+            "tools/ci/release_workflow_contracts.py",
+            "tools/ci/workflow_contract_helpers.py",
             ".gitattributes",
             "Makefile",
         ):
@@ -319,6 +349,7 @@ class PathClassificationTests(unittest.TestCase):
                 result = self.classify(path)
                 self.assertEqual(enabled(result), set(classifier.RUNNABLE_SCOPES))
                 self.assertTrue(result.scopes["full"])
+                self.assertEqual(result.unknown_paths, ())
 
     def test_unknown_path_forces_every_scope_and_is_reported(self) -> None:
         result = self.classify("new-subsystem/implementation.xyz")

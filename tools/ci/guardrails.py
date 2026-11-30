@@ -74,6 +74,77 @@ def collect_oversized_files(
     return dict(sorted(oversized.items()))
 
 
+def _strip_rust_comments_and_literals(
+    line: str, in_block_comment: bool
+) -> tuple[str, bool]:
+    out: list[str] = []
+    i = 0
+    n = len(line)
+    while i < n:
+        if in_block_comment:
+            end = line.find("*/", i)
+            if end == -1:
+                return "".join(out), True
+            in_block_comment = False
+            i = end + 2
+            continue
+        ch = line[i]
+        if ch == "/" and i + 1 < n and line[i + 1] == "/":
+            break
+        if ch == "/" and i + 1 < n and line[i + 1] == "*":
+            in_block_comment = True
+            i += 2
+            continue
+        # Raw string literal on one line: r"...", r#"..."#, br#"..."#
+        if ch in ("r", "b") and (i == 0 or not (line[i - 1].isalnum() or line[i - 1] == "_")):
+            j = i + 1 if ch == "r" else (i + 2 if i + 1 < n and line[i + 1] == "r" else -1)
+            if j != -1:
+                hashes = 0
+                while j < n and line[j] == "#":
+                    hashes += 1
+                    j += 1
+                if j < n and line[j] == '"':
+                    closing = '"' + ("#" * hashes)
+                    end = line.find(closing, j + 1)
+                    if end != -1:
+                        i = end + len(closing)
+                        continue
+        if ch == '"':
+            i += 1
+            while i < n:
+                if line[i] == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if line[i] == '"':
+                    i += 1
+                    break
+                i += 1
+            continue
+        if ch == "'" and i + 2 < n:
+            if line[i + 1] == "\\" and i + 3 < n and line[i + 3] == "'":
+                i += 4
+                continue
+            if line[i + 1] != "\\" and line[i + 2] == "'":
+                i += 3
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out), in_block_comment
+
+
+def _consume_cfg_test_item_header(code: str) -> tuple[bool, int]:
+    """Return (still_pending, brace_depth) after scanning a line of a #[cfg(test)] item."""
+    stripped = code.strip()
+    if not stripped or stripped.startswith("#["):
+        return True, 0
+    if "{" in stripped:
+        depth = stripped.count("{") - stripped.count("}")
+        return False, max(0, depth)
+    if stripped.endswith(";"):
+        return False, 0
+    return True, 0
+
+
 def check_rust_production_hygiene(files: list[str], root: Path = ROOT) -> list[str]:
     findings: list[str] = []
     for rel in files:
@@ -85,17 +156,28 @@ def check_rust_production_hygiene(files: list[str], root: Path = ROOT) -> list[s
         if not path.is_file():
             continue
         lines = path.read_text(encoding="utf-8").splitlines()
-        in_test_mod = False
+        in_block_comment = False
+        pending_cfg_test = False
+        test_brace_depth = 0
         for lineno, line in enumerate(lines, start=1):
-            stripped = line.strip()
-            if stripped == "#[cfg(test)]":
-                in_test_mod = True
+            code, in_block_comment = _strip_rust_comments_and_literals(line, in_block_comment)
+            stripped = code.strip()
+            if test_brace_depth > 0:
+                test_brace_depth = max(0, test_brace_depth + code.count("{") - code.count("}"))
                 continue
-            if in_test_mod:
+            if pending_cfg_test:
+                pending_cfg_test, test_brace_depth = _consume_cfg_test_item_header(code)
                 continue
-            if stripped.startswith("//"):
+            if stripped.startswith("#[cfg(test)]"):
+                remainder = stripped[len("#[cfg(test)]") :].strip()
+                if remainder:
+                    pending_cfg_test, test_brace_depth = _consume_cfg_test_item_header(remainder)
+                else:
+                    pending_cfg_test = True
                 continue
-            if FORBIDDEN_RUST_MACROS.search(line):
+            if not stripped:
+                continue
+            if FORBIDDEN_RUST_MACROS.search(code):
                 findings.append(
                     f"rust-panic-hygiene: forbidden macro in production code: {rel}:{lineno}"
                 )
@@ -190,12 +272,13 @@ def run_checks(root: Path = ROOT, baseline_path: Path = BASELINE_PATH) -> tuple[
             sys.modules[spec.name] = module
             spec.loader.exec_module(module)
             try:
-                exports = module.collect_all_exports()
+                exports = module.collect_all_exports(root / "bindings" / "ffi" / "src")
                 findings.extend(
                     module.check_text_matches(
                         root / "bindings/ffi/ffi-exports.txt",
                         module.render_exports_txt(exports),
                         "ffi-exports.txt",
+                        repo_root=root,
                     )
                 )
                 findings.extend(
@@ -203,6 +286,7 @@ def run_checks(root: Path = ROOT, baseline_path: Path = BASELINE_PATH) -> tuple[
                         root / "bindings/ffi/include/chaft_ffi.h",
                         module.render_header(exports),
                         "chaft_ffi.h",
+                        repo_root=root,
                     )
                 )
             except Exception as exc:  # noqa: BLE001

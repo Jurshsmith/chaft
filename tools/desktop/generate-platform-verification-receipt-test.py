@@ -430,7 +430,8 @@ class NativeReceiptTests(unittest.TestCase):
             sum("codesign --display --verbose=4" in command for command in commands), 2
         )
         self.assertEqual(
-            sum("codesign --display --entitlements" in command for command in commands), 1
+            sum("codesign --display --entitlements - --xml" in command for command in commands),
+            1,
         )
         self.assertEqual(sum("lipo -archs" in command for command in commands), 3)
         self.assertEqual(
@@ -500,7 +501,26 @@ class NativeReceiptTests(unittest.TestCase):
         cases = (
             ("no-hardened-runtime", {"hardened": False}, "", "Hardened Runtime"),
             ("no-timestamp", {"timestamp": False}, "", "secure signing timestamp"),
-            ("debug-entitlement", {}, "com.apple.security.get-task-allow", "get-task-allow"),
+            (
+                "debug-entitlement",
+                {},
+                plistlib.dumps({"com.apple.security.get-task-allow": True}).decode(),
+                "get-task-allow",
+            ),
+            (
+                "app-sandbox-entitlement",
+                {},
+                plistlib.dumps({"com.apple.security.app-sandbox": True}).decode(),
+                "app-sandbox",
+            ),
+            (
+                "disable-library-validation",
+                {},
+                plistlib.dumps(
+                    {"com.apple.security.cs.disable-library-validation": True}
+                ).decode(),
+                "disable-library-validation",
+            ),
         )
         for name, display_kwargs, entitlements_xml, error in cases:
             with self.subTest(name=name):
@@ -533,6 +553,82 @@ class NativeReceiptTests(unittest.TestCase):
                 self.assertTrue(
                     any(call[0].endswith("hdiutil") and "detach" in call for call in runner.calls)
                 )
+
+    def test_macos_retries_busy_hdiutil_detach_and_falls_back_to_force(self) -> None:
+        from unittest import mock
+
+        package_dir = self.package_dir("macos")
+        (package_dir / f"Chaft-{VERSION}-macOS.dmg").write_bytes(b"disk image")
+        detach_attempts = 0
+
+        def respond(call: tuple[str, ...]) -> native.CommandResult:
+            nonlocal detach_attempts
+            if call[0].endswith("xcrun") and call[1:] == ("--version",):
+                return native.CommandResult(0, "xcrun version 72.\n")
+            if call[0].endswith("sw_vers"):
+                return native.CommandResult(0, "15.5\n")
+            if call[0].endswith("codesign") and "--entitlements" in call:
+                return native.CommandResult(
+                    0,
+                    plistlib.dumps(
+                        {
+                            "com.apple.security.cs.allow-jit": True,
+                            "com.apple.security.get-task-allow": False,
+                        }
+                    ).decode(),
+                )
+            if call[0].endswith("codesign") and "--display" in call:
+                return native.CommandResult(0, stderr=self._codesign_display_output())
+            if call[0].endswith("hdiutil") and "attach" in call:
+                mountpoint = Path(call[call.index("-mountpoint") + 1])
+                write_macos_app(mountpoint)
+                return native.CommandResult(0, mounted_plist(mountpoint))
+            if call[0].endswith("hdiutil") and "detach" in call:
+                detach_attempts += 1
+                if "-force" in call:
+                    return native.CommandResult(0)
+                return native.CommandResult(16, stderr="hdiutil: detach failed - Resource busy")
+            if call[0].endswith("lipo"):
+                return native.CommandResult(0, "x86_64\n")
+            return native.CommandResult(0)
+
+        runner = FakeRunner(respond)
+        with mock.patch.object(native.pv.time, "sleep"):
+            receipt = self.generate("macos", package_dir, runner)
+        self.assertEqual(receipt["status"], "verified")
+        self.assertEqual(detach_attempts, 4)
+        detach_calls = [call for call in runner.calls if call[0].endswith("hdiutil") and "detach" in call]
+        self.assertEqual(len(detach_calls), 4)
+        self.assertNotIn("-force", detach_calls[0])
+        self.assertIn("-force", detach_calls[-1])
+
+    def test_macos_does_not_mask_non_verification_error_when_detach_fails(self) -> None:
+        from unittest import mock
+
+        package_dir = self.package_dir("macos")
+        (package_dir / f"Chaft-{VERSION}-macOS.dmg").write_bytes(b"disk image")
+
+        def respond(call: tuple[str, ...]) -> native.CommandResult:
+            if call[0].endswith("xcrun") and call[1:] == ("--version",):
+                return native.CommandResult(0, "xcrun version 72.\n")
+            if call[0].endswith("sw_vers"):
+                return native.CommandResult(0, "15.5\n")
+            if call[0].endswith("codesign") and "--display" in call:
+                return native.CommandResult(0, stderr=self._codesign_display_output())
+            if call[0].endswith("hdiutil") and "attach" in call:
+                mountpoint = Path(call[call.index("-mountpoint") + 1])
+                write_macos_app(mountpoint)
+                return native.CommandResult(0, mounted_plist(mountpoint))
+            if call[0].endswith("spctl") and "--type" in call and "execute" in call:
+                raise RuntimeError("unexpected runner crash")
+            if call[0].endswith("hdiutil") and "detach" in call:
+                return native.CommandResult(16, stderr="Resource busy")
+            return native.CommandResult(0)
+
+        runner = FakeRunner(respond)
+        with mock.patch.object(native.pv.time, "sleep"):
+            with self.assertRaisesRegex(RuntimeError, "unexpected runner crash"):
+                self.generate("macos", package_dir, runner)
 
     def test_macos_rejects_wrong_or_universal_nested_macho_payload(self) -> None:
         cases = (

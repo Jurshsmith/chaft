@@ -270,7 +270,7 @@ jobs:
 
       - name: Download immutable published macOS DMG and verify natively
         env:
-          CHAFT_APPLE_TEAM_ID: ${{ secrets.CHAFT_APPLE_TEAM_ID }}
+          CHAFT_APPLE_TEAM_ID: ${{ vars.CHAFT_APPLE_TEAM_ID || secrets.CHAFT_APPLE_TEAM_ID }}
           GH_TOKEN: ${{ github.token }}
           PACKAGE_NAME: ${{ matrix.package }}
           RELEASE_ID: ${{ needs.inspect.outputs.release_id }}
@@ -323,6 +323,7 @@ jobs:
     name: Verify the immutable canary and stage website data
     if: >-
       always() &&
+      !cancelled() &&
       needs.inspect.result == 'success' &&
       (needs.verify_macos.result == 'success' || needs.verify_macos.result == 'skipped')
     needs:
@@ -475,8 +476,13 @@ jobs:
         run: |
           set -euo pipefail
           release_id="$(jq -er '.id' "${RUNNER_TEMP}/release.json")"
+          release_source="${RUNNER_TEMP}/release-source"
+          if [[ ! -d "${release_source}" ]]; then
+            git worktree add --detach "${release_source}" "${RELEASE_COMMIT}"
+          fi
           python3 tools/desktop/canary-release-assets.py verify-complete \
             --assets-dir "${RUNNER_TEMP}/release-assets" \
+            --source-root "${release_source}" \
             --targets "${SELECTED_TARGETS}" \
             --version "${RELEASE_VERSION}" \
             --tag "${RELEASE_TAG}" \
@@ -496,7 +502,7 @@ jobs:
           RELEASE_VERSION: ${{ needs.inspect.outputs.release_version }}
           SELECTED_TARGETS: ${{ needs.inspect.outputs.selected_targets }}
           HAS_NOTARIZED_MACOS: ${{ needs.inspect.outputs.has_notarized_macos }}
-          CHAFT_APPLE_TEAM_ID: ${{ secrets.CHAFT_APPLE_TEAM_ID }}
+          CHAFT_APPLE_TEAM_ID: ${{ vars.CHAFT_APPLE_TEAM_ID || secrets.CHAFT_APPLE_TEAM_ID }}
           CHAFT_LINUX_SIGNING_KEYRING_BASE64: ${{ secrets.CHAFT_LINUX_SIGNING_KEYRING_BASE64 }}
           CHAFT_LINUX_SIGNING_FINGERPRINT: ${{ secrets.CHAFT_LINUX_SIGNING_FINGERPRINT }}
         run: |
@@ -504,7 +510,9 @@ jobs:
           staged="${RUNNER_TEMP}/release-staged"
           receipts="${staged}/verification-receipts"
           release_source="${RUNNER_TEMP}/release-source"
-          git worktree add --detach "${release_source}" "${RELEASE_COMMIT}"
+          if [[ ! -d "${release_source}" ]]; then
+            git worktree add --detach "${release_source}" "${RELEASE_COMMIT}"
+          fi
           published_at="$(jq -er '.published_at | strings | select(length > 0)' \
             "${RUNNER_TEMP}/release.json")"
 

@@ -48,6 +48,15 @@ FORBIDDEN_ENTITLEMENTS = frozenset(
         "com.apple.security.cs.disable-library-validation",
     }
 )
+NESTED_BUNDLE_SUFFIXES = (
+    ".framework",
+    ".app",
+    ".xpc",
+    ".appex",
+    ".bundle",
+    ".plugin",
+)
+NOTARY_KEYCHAIN_PROFILE = "chaft-notary"
 IDENTITY_LINE_PATTERN = re.compile(
     r'^\s*\d+\)\s+([0-9A-Fa-f]{40})\s+"(Developer ID Application:[^"]+)"\s*$',
     re.MULTILINE,
@@ -225,11 +234,11 @@ def is_macho_file(path: Path) -> bool:
 
 
 def collect_inside_out_sign_targets(app: Path) -> tuple[list[Path], list[Path], list[Path]]:
-    """Collect nested Mach-O files, nested frameworks, and helper binaries inside-out."""
+    """Collect nested Mach-O files, nested bundles, and helper binaries inside-out."""
 
     main_executable = (app / "Contents" / "MacOS" / "Chaft").resolve()
     nested_machos: list[Path] = []
-    nested_frameworks: list[Path] = []
+    nested_bundles: list[Path] = []
     helper_executables: list[Path] = []
 
     for root, directories, filenames in os.walk(app, topdown=True, followlinks=False):
@@ -239,8 +248,8 @@ def collect_inside_out_sign_targets(app: Path) -> tuple[list[Path], list[Path], 
             candidate = root_path / directory_name
             if candidate.is_symlink():
                 continue
-            if directory_name.endswith(".framework"):
-                nested_frameworks.append(candidate)
+            if directory_name.endswith(NESTED_BUNDLE_SUFFIXES):
+                nested_bundles.append(candidate)
             next_dirs.append(directory_name)
         directories[:] = next_dirs
 
@@ -256,11 +265,11 @@ def collect_inside_out_sign_targets(app: Path) -> tuple[list[Path], list[Path], 
             else:
                 nested_machos.append(candidate)
 
-    # Sign deepest nested files and frameworks first.
+    # Sign deepest nested files and bundles first.
     nested_machos.sort(key=lambda item: (-len(item.parts), item.as_posix()))
-    nested_frameworks.sort(key=lambda item: (-len(item.parts), item.as_posix()))
+    nested_bundles.sort(key=lambda item: (-len(item.parts), item.as_posix()))
     helper_executables.sort(key=lambda item: item.as_posix())
-    return nested_machos, nested_frameworks, helper_executables
+    return nested_machos, nested_bundles, helper_executables
 
 
 def verify_signed_app_metadata(
@@ -298,15 +307,31 @@ def verify_signed_app_metadata(
 
     entitlements_display = run_step(
         runner,
-        ["codesign", "--display", "--entitlements", ":-", str(app)],
+        ["codesign", "--display", "--entitlements", "-", "--xml", str(app)],
         description=f"codesign entitlements inspection for {app.name}",
     )
-    combined_entitlements = f"{entitlements_display.stdout}\n{entitlements_display.stderr}"
+    xml_text = entitlements_display.stdout.strip()
+    if not xml_text:
+        raise MacSigningError(f"signed {app.name} reported empty entitlements XML")
+    try:
+        parsed_entitlements = plistlib.loads(xml_text.encode("utf-8"))
+    except (ValueError, plistlib.InvalidFileException) as error:
+        raise MacSigningError(
+            f"signed {app.name} reported invalid entitlements XML: {error}"
+        ) from None
+    if not isinstance(parsed_entitlements, dict):
+        raise MacSigningError(
+            f"signed {app.name} entitlements plist must be a dictionary"
+        )
     for forbidden in sorted(FORBIDDEN_ENTITLEMENTS):
-        if forbidden in combined_entitlements:
+        if parsed_entitlements.get(forbidden):
             raise MacSigningError(
                 f"signed {app.name} unexpectedly carries forbidden entitlement {forbidden}"
             )
+    if parsed_entitlements.get("com.apple.security.cs.allow-jit") is not True:
+        raise MacSigningError(
+            f"signed {app.name} is missing required entitlement com.apple.security.cs.allow-jit"
+        )
 
 
 def refresh_metadata(
@@ -426,6 +451,8 @@ def sign_and_notarize(
 
     exec_runner = runner or SubprocessRunner()
     parent_dir = temp_parent or os.environ.get("RUNNER_TEMP")
+    if parent_dir is not None:
+        Path(parent_dir).mkdir(parents=True, exist_ok=True)
 
     with tempfile.TemporaryDirectory(
         prefix="chaft-macos-signing-", dir=parent_dir
@@ -485,7 +512,6 @@ def sign_and_notarize(
                     p12_password,
                     "-f",
                     "pkcs12",
-                    "-A",
                     "-T",
                     "/usr/bin/codesign",
                     "-T",
@@ -552,16 +578,18 @@ def sign_and_notarize(
                 raise MacSigningError(
                     f"unsigned DMG {package.name} does not contain Chaft.app"
                 )
+            staged_app = stage_dir / "Chaft.app"
             run_step(
                 exec_runner,
-                ["ditto", str(app_source), str(stage_dir / "Chaft.app")],
-                description="copy Chaft.app from unsigned DMG",
+                ["ditto", "--norsrc", "--noextattr", str(app_source), str(staged_app)],
+                description="copy Chaft.app from unsigned DMG without resource forks",
             )
-            applications_link = mount_dir / "Applications"
-            if applications_link.is_symlink():
-                os.symlink("/Applications", stage_dir / "Applications")
-            else:
-                os.symlink("/Applications", stage_dir / "Applications")
+            run_step(
+                exec_runner,
+                ["xattr", "-cr", str(staged_app)],
+                description="strip extended attributes from staged Chaft.app",
+            )
+            os.symlink("/Applications", stage_dir / "Applications")
             run_step(
                 exec_runner,
                 ["hdiutil", "detach", str(mount_dir)],
@@ -569,8 +597,7 @@ def sign_and_notarize(
             )
             mounted = False
 
-            staged_app = stage_dir / "Chaft.app"
-            nested_machos, nested_frameworks, helper_executables = (
+            nested_machos, nested_bundles, helper_executables = (
                 collect_inside_out_sign_targets(staged_app)
             )
             base_codesign = [
@@ -584,7 +611,7 @@ def sign_and_notarize(
                 "--sign",
                 identity_sha1,
             ]
-            for path in (*nested_machos, *nested_frameworks, *helper_executables):
+            for path in (*nested_machos, *nested_bundles, *helper_executables):
                 run_step(
                     exec_runner,
                     [*base_codesign, str(path)],
@@ -640,6 +667,28 @@ def sign_and_notarize(
                 description=f"verify signed DMG container {package.name}",
             )
 
+            # Store notarization credentials in the temporary keychain so
+            # --password is never exposed in process arguments during the wait.
+            run_step(
+                exec_runner,
+                [
+                    "xcrun",
+                    "notarytool",
+                    "store-credentials",
+                    NOTARY_KEYCHAIN_PROFILE,
+                    "--apple-id",
+                    apple_id,
+                    "--team-id",
+                    team_id,
+                    "--password",
+                    notary_password,
+                    "--keychain",
+                    str(keychain_path),
+                ],
+                description="store temporary Apple notarization credentials",
+                redact_failure=True,
+            )
+
             # Notarize with Apple notarytool and staple ticket to the DMG.
             notary = run_step(
                 exec_runner,
@@ -648,12 +697,10 @@ def sign_and_notarize(
                     "notarytool",
                     "submit",
                     str(signed_dmg),
-                    "--apple-id",
-                    apple_id,
-                    "--team-id",
-                    team_id,
-                    "--password",
-                    notary_password,
+                    "--keychain-profile",
+                    NOTARY_KEYCHAIN_PROFILE,
+                    "--keychain",
+                    str(keychain_path),
                     "--wait",
                     "--output-format",
                     "json",
@@ -681,9 +728,12 @@ def sign_and_notarize(
 
             # Atomically replace original DMG and refresh metadata AFTER stapling.
             staged_target = directory / f".{package.name}.signed.tmp"
-            shutil.copyfile(signed_dmg, staged_target)
-            os.chmod(staged_target, 0o644)
-            os.replace(staged_target, package)
+            try:
+                shutil.copyfile(signed_dmg, staged_target)
+                os.chmod(staged_target, 0o644)
+                os.replace(staged_target, package)
+            finally:
+                staged_target.unlink(missing_ok=True)
             refresh_metadata(directory, target, package)
         finally:
             p12_path.unlink(missing_ok=True)
@@ -734,6 +784,11 @@ def argument_parser() -> argparse.ArgumentParser:
         "--expected-team-id",
         help="Optional 10-character Apple Developer Team ID pin cross-checked against CHAFT_APPLE_TEAM_ID",
     )
+    parser.add_argument(
+        "--staging-root",
+        type=Path,
+        help="Optional parent directory for the temporary signing keychain and staging files",
+    )
     return parser
 
 
@@ -746,6 +801,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             target_name=args.target,
             entitlements_path=args.entitlements,
             expected_team_id=args.expected_team_id,
+            temp_parent=str(args.staging_root) if args.staging_root is not None else None,
         )
     except (MacSigningError, OSError, release_targets.ReleaseTargetError) as error:
         parser.exit(2, f"macOS release signing failed: {error}\n")

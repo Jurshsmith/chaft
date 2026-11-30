@@ -385,6 +385,9 @@ jobs:
       - name: Build and verify release package
         env:
           CHAFT_EXPECTED_ARCHITECTURE: ${{ matrix.architecture }}
+          CHAFT_RELEASE_CHANNEL: stable
+          CHAFT_RELEASE_TARGET: ${{ matrix.target }}
+          CHAFT_RELEASE_HARDENED: "1"
           CHAFT_RELEASE_COMMIT: ${{ needs.validate.outputs.commit }}
           CHAFT_DESKTOP_SMOKE_TIMEOUT_MS: ${{ matrix.smoke-timeout-ms }}
           CHAFT_QT_SOURCE_BUNDLE_SHA256: ${{ needs.qt_source_bundle.outputs.bundle_sha256 }}

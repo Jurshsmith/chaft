@@ -165,20 +165,35 @@ def verify_qt_sidecar(bundle: Path, checksum: Path) -> None:
         fail("Qt corresponding-source checksum does not bind the exact bundle")
 
 
-def verify_qt_bundle(bundle: Path, checksum: Path) -> None:
+def verify_qt_bundle(
+    bundle: Path,
+    checksum: Path,
+    *,
+    source_root: Path = REPOSITORY_ROOT,
+) -> None:
     verify_qt_sidecar(bundle, checksum)
+    qt_tools_dir = source_root / "tools" / "qt"
     try:
-        qt_source.verify_bundle(bundle, checksum)
+        qt_source.verify_bundle(
+            bundle,
+            checksum,
+            manifest_path=qt_tools_dir / qt_source.QT_MANIFEST_PATH.name,
+            package_dir=source_root / "packaging" / "qt",
+            recipe_root=source_root,
+        )
     except SystemExit as error:
         fail(f"Qt corresponding-source bundle verification failed: {error}")
 
 
-def expected_qt_source_contract() -> dict[str, object]:
+def expected_qt_source_contract(
+    source_root: Path = REPOSITORY_ROOT,
+) -> dict[str, object]:
+    qt_tools_dir = source_root / "tools" / "qt"
     return qt_source.release_contract(
-        QT_TOOLS_DIRECTORY / qt_source.QT_MANIFEST_PATH.name,
-        REPOSITORY_ROOT / "packaging" / "qt",
-        QT_TOOLS_DIRECTORY / "source_bundle.py",
-        recipe_root=REPOSITORY_ROOT,
+        qt_tools_dir / qt_source.QT_MANIFEST_PATH.name,
+        source_root / "packaging" / "qt",
+        qt_tools_dir / "source_bundle.py",
+        recipe_root=source_root,
     )
 
 
@@ -189,6 +204,7 @@ def provenance_identity(
     version: str,
     commit: str,
     qt_bundle_sha256: str,
+    source_root: Path = REPOSITORY_ROOT,
 ) -> str:
     value = read_json(path, f"{target} provenance")
     if value.get("version") != version:
@@ -209,7 +225,7 @@ def provenance_identity(
     corresponding_source = qt.get("correspondingSource")
     if not isinstance(corresponding_source, dict):
         fail(f"{target} provenance Qt corresponding-source binding is missing")
-    expected_source = expected_qt_source_contract()
+    expected_source = expected_qt_source_contract(source_root)
     if set(corresponding_source) != set(expected_source) | {"bundleSha256"}:
         fail(
             f"{target} provenance Qt corresponding-source keys differ "
@@ -303,6 +319,7 @@ def verify_target_release_metadata(
     target_name: str,
     version: str,
     commit: str,
+    source_root: Path = REPOSITORY_ROOT,
 ) -> None:
     target = release_targets.TARGET_BY_NAME[target_name]
     names = stager.METADATA_FILENAMES[target_name]
@@ -332,7 +349,7 @@ def verify_target_release_metadata(
     try:
         source_version, _ = (
             release_metadata.release_version.validated_source_version(
-                REPOSITORY_ROOT
+                source_root
             )
         )
         release_metadata.verify_platform_package_shape(artifacts, target)
@@ -345,7 +362,7 @@ def verify_target_release_metadata(
                 True,
                 target,
                 names,
-                REPOSITORY_ROOT,
+                source_root,
                 commit,
                 source_version,
                 version,
@@ -381,7 +398,8 @@ def verify_core_assets(
     repository: str | None = None,
     release_id: int | None = None,
     targets: Sequence[str] | str | None = None,
-    qt_verifier: QtVerifier = verify_qt_bundle,
+    source_root: Path = REPOSITORY_ROOT,
+    qt_verifier: QtVerifier | None = None,
 ) -> tuple[object, dict[str, Path], dict[str, AssetFingerprint]]:
     unsigned_canary.validate_release_identity(
         version=version,
@@ -438,7 +456,10 @@ def verify_core_assets(
         fail("signed Linux canaries require both a detached signature and public key")
     bundle = files[QT_SOURCE_BUNDLE]
     checksum = files[QT_SOURCE_CHECKSUM]
-    qt_verifier(bundle, checksum)
+    if qt_verifier is None:
+        verify_qt_bundle(bundle, checksum, source_root=source_root)
+    else:
+        qt_verifier(bundle, checksum)
     qt_digest = stager.fingerprint_file(bundle).sha256
     for target_name in selected_target_names:
         verify_target_release_metadata(
@@ -447,6 +468,7 @@ def verify_core_assets(
             target_name=target_name,
             version=version,
             commit=commit,
+            source_root=source_root,
         )
 
     repositories = {
@@ -456,6 +478,7 @@ def verify_core_assets(
             version=version,
             commit=commit,
             qt_bundle_sha256=qt_digest,
+            source_root=source_root,
         )
         for target_name in selected_target_names
     }
@@ -534,7 +557,8 @@ def verify_base_assets(
     tag: str,
     commit: str,
     targets: Sequence[str] | str | None = None,
-    qt_verifier: QtVerifier = verify_qt_bundle,
+    source_root: Path = REPOSITORY_ROOT,
+    qt_verifier: QtVerifier | None = None,
 ) -> None:
     verify_core_assets(
         directory,
@@ -544,6 +568,7 @@ def verify_base_assets(
         require_receipts=False,
         require_finalization=False,
         targets=targets,
+        source_root=source_root,
         qt_verifier=qt_verifier,
     )
 
@@ -704,7 +729,8 @@ def finalize_assets(
     repository: str,
     release_id: int,
     targets: Sequence[str] | str | None = None,
-    qt_verifier: QtVerifier = verify_qt_bundle,
+    source_root: Path = REPOSITORY_ROOT,
+    qt_verifier: QtVerifier | None = None,
 ) -> None:
     plan, files, _packages = verify_core_assets(
         directory,
@@ -716,6 +742,7 @@ def finalize_assets(
         repository=repository,
         release_id=release_id,
         targets=targets,
+        source_root=source_root,
         qt_verifier=qt_verifier,
     )
     assets = classify_assets(plan, files)
@@ -748,6 +775,7 @@ def finalize_assets(
         repository=repository,
         release_id=release_id,
         targets=targets,
+        source_root=source_root,
         qt_verifier=qt_verifier,
     )
 
@@ -761,7 +789,8 @@ def verify_complete_assets(
     repository: str,
     release_id: int,
     targets: Sequence[str] | str | None = None,
-    qt_verifier: QtVerifier = verify_qt_bundle,
+    source_root: Path = REPOSITORY_ROOT,
+    qt_verifier: QtVerifier | None = None,
 ) -> None:
     plan, files, _packages = verify_core_assets(
         directory,
@@ -773,6 +802,7 @@ def verify_complete_assets(
         repository=repository,
         release_id=release_id,
         targets=targets,
+        source_root=source_root,
         qt_verifier=qt_verifier,
     )
     assets = classify_assets(plan, files)
@@ -831,6 +861,12 @@ def verify_complete_assets(
 
 def add_identity_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--assets-dir", required=True, type=Path)
+    parser.add_argument(
+        "--source-root",
+        type=Path,
+        default=REPOSITORY_ROOT,
+        help="Repository checkout matching the release tag commit (defaults to current repository root)",
+    )
     parser.add_argument("--version", required=True)
     parser.add_argument("--tag", required=True)
     parser.add_argument("--commit", required=True)
@@ -881,6 +917,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "tag": args.tag,
             "commit": args.commit,
             "targets": args.targets,
+            "source_root": args.source_root,
         }
         if args.command == "verify-base":
             verify_base_assets(**common)

@@ -761,5 +761,35 @@ class CanaryReleaseAssetsTests(unittest.TestCase):
             )
 
 
+    def test_verify_complete_cli_forwards_source_root(self) -> None:
+        custom_source_root = self.root / "custom-source-root"
+        with mock.patch.object(assets_tool, "verify_complete_assets") as mock_verify:
+            rc = assets_tool.main(
+                [
+                    "verify-complete",
+                    "--assets-dir",
+                    str(self.assets),
+                    "--source-root",
+                    str(custom_source_root),
+                    "--version",
+                    VERSION,
+                    "--tag",
+                    TAG,
+                    "--commit",
+                    COMMIT,
+                    "--repository",
+                    REPOSITORY,
+                    "--release-id",
+                    str(RELEASE_ID),
+                ]
+            )
+        self.assertEqual(rc, 0)
+        mock_verify.assert_called_once()
+        self.assertEqual(
+            mock_verify.call_args.kwargs["source_root"],
+            custom_source_root,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -321,6 +321,9 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
             validate.index("python3 tools/desktop/release-version.py"),
         )
         self.assertIn("ref: ${{ needs.validate.outputs.commit }}", build)
+        self.assertIn("CHAFT_RELEASE_CHANNEL: stable", build)
+        self.assertIn("CHAFT_RELEASE_TARGET: ${{ matrix.target }}", build)
+        self.assertIn('CHAFT_RELEASE_HARDENED: "1"', build)
         self.assertIn(
             "CHAFT_RELEASE_COMMIT: ${{ needs.validate.outputs.commit }}",
             build,
@@ -746,6 +749,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         )
 
         actions_smoke = job_block(self.canary_publish, "actions_smoke")
+        self.assertIn("!cancelled() &&", actions_smoke)
         self.assertIn(
             "matrix: ${{ fromJson(needs.preflight.outputs.build_matrix) }}",
             actions_smoke,
@@ -847,21 +851,29 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         )
         self.assertEqual(signing.count("verify-release-metadata.py release"), 2)
         self.assertIn("--entitlements apps/desktop-qt/resources/macos/Chaft.entitlements", signing)
+        self.assertIn('--staging-root "${RUNNER_TEMP}/chaft-macos-signing"', signing)
+        self.assertIn("if: always()", signing)
+        self.assertIn("security delete-keychain", signing)
 
+        team_id_expr = "CHAFT_APPLE_TEAM_ID: ${{ vars.CHAFT_APPLE_TEAM_ID || secrets.CHAFT_APPLE_TEAM_ID }}"
         actions_smoke = job_block(self.canary_publish, "actions_smoke")
+        self.assertIn(team_id_expr, actions_smoke)
         self.assertIn("generate-platform-verification-receipt.py", actions_smoke)
         self.assertIn("--trusted-apple-team-id", actions_smoke)
 
         release_smoke = job_block(self.canary_publish, "release_smoke")
+        self.assertIn(team_id_expr, release_smoke)
         self.assertIn("--trusted-apple-team-id", release_smoke)
         self.assertIn("--macos-signing-receipt", release_smoke)
 
         verify_macos = job_block(self.canary_promotion, "verify_macos")
         self.assertIn("if: needs.inspect.outputs.has_notarized_macos == 'true'", verify_macos)
+        self.assertIn(team_id_expr, verify_macos)
         self.assertIn("generate-platform-verification-receipt.py", verify_macos)
         self.assertIn("--trusted-apple-team-id", verify_macos)
 
         promotion_prepare = job_block(self.canary_promotion, "prepare")
+        self.assertIn(team_id_expr, promotion_prepare)
         self.assertIn("--trusted-apple-team-id", promotion_prepare)
         self.assertIn("--${target}-trusted-verification-receipt", promotion_prepare)
 
@@ -1038,12 +1050,18 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertIn("generate-platform-verification-receipt.py", verify_macos)
 
         prepare = job_block(self.canary_promotion, "prepare")
+        self.assertIn("!cancelled() &&", prepare)
         self.assertIn("attestations: read", prepare)
         self.assertNotIn("contents: write", prepare)
         self.assertIn("len(paths) != len(expected)", prepare)
         self.assertIn("releases/assets/${asset_id}", prepare)
         self.assertIn("gh release verify-asset", prepare)
         self.assertIn("canary-release-assets.py verify-complete", prepare)
+        self.assertIn('--source-root "${release_source}"', prepare)
+        self.assertLess(
+            prepare.index('--source-root "${release_source}"'),
+            prepare.index("stage-website-release-assets.py"),
+        )
         self.assertIn('--targets "${SELECTED_TARGETS}"', prepare)
         self.assertIn("--channel canary", prepare)
         self.assertIn("--release-evidence-dir", prepare)
