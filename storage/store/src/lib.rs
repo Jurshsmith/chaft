@@ -87,9 +87,17 @@ impl EventStore {
         let path = path.as_ref();
         validate_event_store_path(path)?;
         let connection = Connection::open(path)?;
+        connection.pragma_update(None, "busy_timeout", 10_000)?;
+        let current_version = migrations::read_user_version(&connection)?;
+        if current_version > EVENT_STORE_SCHEMA_VERSION {
+            return Err(StoreError::UnsupportedNewerSchema {
+                found: current_version,
+                max_supported: EVENT_STORE_SCHEMA_VERSION,
+            });
+        }
         let store = Self { connection };
         store.configure()?;
-        store.migrate()?;
+        store.migrate(Some(path))?;
         Ok(store)
     }
 
@@ -97,7 +105,7 @@ impl EventStore {
         let connection = Connection::open_in_memory()?;
         let store = Self { connection };
         store.configure()?;
-        store.migrate()?;
+        store.migrate(None)?;
         Ok(store)
     }
 
@@ -114,8 +122,8 @@ impl EventStore {
         Ok(())
     }
 
-    fn migrate(&self) -> Result<(), StoreError> {
-        migrations::run_migrations(&self.connection)
+    fn migrate(&self, db_path: Option<&Path>) -> Result<(), StoreError> {
+        migrations::run_migrations(&self.connection, db_path)
     }
 
     pub fn schema_version(&self) -> Result<u32, StoreError> {
@@ -139,7 +147,7 @@ impl EventStore {
         migrations::read_sqlite_file_schema_version_read_only(source.as_ref())
     }
 
-    pub fn checkpoint_truncate(&self) -> Result<(), StoreError> {
+    pub fn checkpoint_truncate(&self) -> Result<bool, StoreError> {
         migrations::checkpoint_wal_truncate(&self.connection)
     }
 

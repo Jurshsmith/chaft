@@ -425,6 +425,56 @@ fn tampered_key_package_is_rejected() {
     assert!(validate_key_package(&generated.key_package).is_err());
 }
 
+#[test]
+fn previous_content_key_retention_keeps_up_to_max_and_reports_pruned_count() {
+    assert_eq!(MAX_RETAINED_MLS_CONTENT_KEYS, 8_192);
+    let created = create_workspace_group("dev_alice", "wrk_retention").unwrap();
+    let (mut persisted, _, _) =
+        load_persisted_workspace_group(&created.private_group_state).unwrap();
+    let group_id = persisted.group_id.clone();
+
+    for epoch in 0..(MAX_RETAINED_MLS_CONTENT_KEYS as u64) {
+        let pruned = append_previous_content_key(
+            &mut persisted,
+            ExportedMlsWorkspaceContentKey {
+                protocol: OPENMLS_WORKSPACE_CONTENT_KEY_PROTOCOL.to_owned(),
+                ciphersuite: DEFAULT_OPENMLS_CIPHERSUITE.to_owned(),
+                group_id: group_id.clone(),
+                epoch,
+                key_id: workspace_content_key_id(&group_id, epoch),
+                content_key: vec![0x42; OPENMLS_WORKSPACE_CONTENT_KEY_LEN],
+            },
+        );
+        assert_eq!(pruned, 0);
+    }
+    assert_eq!(
+        persisted.previous_content_keys.len(),
+        MAX_RETAINED_MLS_CONTENT_KEYS
+    );
+
+    let pruned = append_previous_content_key(
+        &mut persisted,
+        ExportedMlsWorkspaceContentKey {
+            protocol: OPENMLS_WORKSPACE_CONTENT_KEY_PROTOCOL.to_owned(),
+            ciphersuite: DEFAULT_OPENMLS_CIPHERSUITE.to_owned(),
+            group_id: group_id.clone(),
+            epoch: MAX_RETAINED_MLS_CONTENT_KEYS as u64,
+            key_id: workspace_content_key_id(&group_id, MAX_RETAINED_MLS_CONTENT_KEYS as u64),
+            content_key: vec![0x43; OPENMLS_WORKSPACE_CONTENT_KEY_LEN],
+        },
+    );
+    assert_eq!(pruned, 1);
+    assert_eq!(
+        persisted.previous_content_keys.len(),
+        MAX_RETAINED_MLS_CONTENT_KEYS
+    );
+    assert_eq!(persisted.previous_content_keys[0].epoch, 1);
+    assert_eq!(
+        persisted.previous_content_keys.last().unwrap().epoch,
+        MAX_RETAINED_MLS_CONTENT_KEYS as u64
+    );
+}
+
 fn assert_payload_too_large(
     error: MlsError,
     expected_label: &'static str,

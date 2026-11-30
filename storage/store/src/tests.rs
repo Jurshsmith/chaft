@@ -1342,3 +1342,121 @@ fn page_helpers_clamp_oversized_limits_before_sqlite() {
         EventId(format!("evt_workspace_{:04}", MAX_EVENT_STORE_PAGE_ROWS))
     );
 }
+
+#[test]
+fn open_refuses_newer_schema_without_mutating_database_bytes_or_creating_wal() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let db_path = tempdir.path().join("future.db");
+    {
+        let conn = Connection::open(&db_path).unwrap();
+        conn.execute_batch("CREATE TABLE future_table (id INTEGER PRIMARY KEY);")
+            .unwrap();
+        conn.pragma_update(None, "user_version", 99).unwrap();
+    }
+    let bytes_before = std::fs::read(&db_path).unwrap();
+    let wal_path = tempdir.path().join("future.db-wal");
+    assert!(!wal_path.exists());
+
+    assert!(matches!(
+        EventStore::open(&db_path),
+        Err(StoreError::UnsupportedNewerSchema {
+            found: 99,
+            max_supported: EVENT_STORE_SCHEMA_VERSION,
+        })
+    ));
+    assert_eq!(std::fs::read(&db_path).unwrap(), bytes_before);
+    assert!(!wal_path.exists());
+}
+
+#[test]
+fn checkpoint_truncate_reports_false_when_reader_holds_wal_and_true_when_idle() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let db_path = tempdir.path().join("checkpoint.db");
+    let store = EventStore::open(&db_path).unwrap();
+
+    let first = SignedEvent::from_signed_bytes(
+        SignableEvent::new(
+            WorkspaceId::new(),
+            None,
+            DeviceId("dev_cp".to_owned()),
+            EventBody::WorkspaceCreated {
+                name: "Checkpoint".to_owned(),
+            },
+        ),
+        vec![1],
+    );
+    store.append_event(&first).unwrap();
+
+    // Open a concurrent read transaction so WAL cannot be truncated.
+    let reader = Connection::open(&db_path).unwrap();
+    reader.execute_batch("BEGIN DEFERRED;").unwrap();
+    let _count: i64 = reader
+        .query_row("SELECT COUNT(*) FROM events", [], |row| row.get(0))
+        .unwrap();
+
+    let second = SignedEvent::from_signed_bytes(
+        SignableEvent::new(
+            WorkspaceId::new(),
+            None,
+            DeviceId("dev_cp".to_owned()),
+            EventBody::WorkspaceCreated {
+                name: "Checkpoint 2".to_owned(),
+            },
+        ),
+        vec![2],
+    );
+    store.append_event(&second).unwrap();
+    // Use a short busy_timeout in this unit test so the blocked TRUNCATE returns immediately.
+    store
+        .connection
+        .pragma_update(None, "busy_timeout", 25)
+        .unwrap();
+    // With an active reader pinning an older snapshot, TRUNCATE cannot finish cleanly.
+    assert!(!store.checkpoint_truncate().unwrap());
+
+    reader.execute_batch("COMMIT;").unwrap();
+    drop(reader);
+    assert!(store.checkpoint_truncate().unwrap());
+}
+
+#[test]
+fn snapshot_file_without_migration_recovers_uncheckpointed_crash_wal() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let live_db = tempdir.path().join("live.db");
+    let crashed_dir = tempdir.path().join("crashed");
+    std::fs::create_dir_all(&crashed_dir).unwrap();
+    let crashed_db = crashed_dir.join("events.db");
+    let snapshot_db = tempdir.path().join("snapshot.db");
+
+    let event = SignedEvent::from_signed_bytes(
+        SignableEvent::new(
+            WorkspaceId::new(),
+            None,
+            DeviceId("dev_wal".to_owned()),
+            EventBody::WorkspaceCreated {
+                name: "Unrecovered WAL".to_owned(),
+            },
+        ),
+        vec![9, 8, 7],
+    );
+
+    let store = EventStore::open(&live_db).unwrap();
+    store
+        .connection
+        .pragma_update(None, "wal_autocheckpoint", 0)
+        .unwrap();
+    store.append_event(&event).unwrap();
+    // Copy .db and .db-wal (without .db-shm) while the live connection holds WAL open,
+    // simulating an unclean process crash leaving an unrecovered WAL file.
+    std::fs::copy(&live_db, &crashed_db).unwrap();
+    std::fs::copy(
+        tempdir.path().join("live.db-wal"),
+        crashed_dir.join("events.db-wal"),
+    )
+    .unwrap();
+    drop(store);
+
+    EventStore::snapshot_file_without_migration(&crashed_db, &snapshot_db).unwrap();
+    let reopened = EventStore::open(&snapshot_db).unwrap();
+    assert_eq!(reopened.get_event(&event.event_id).unwrap(), Some(event));
+}

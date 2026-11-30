@@ -1,6 +1,7 @@
+#[cfg(unix)]
+use std::ffi::OsString;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
-    ffi::OsString,
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -19,9 +20,6 @@ use time::OffsetDateTime;
 use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 use crate::{LocalRuntime, RuntimeError, WorkspaceKey, validate_runtime_path};
-
-#[cfg(not(unix))]
-use std::fs::OpenOptions;
 
 mod render;
 use render::*;

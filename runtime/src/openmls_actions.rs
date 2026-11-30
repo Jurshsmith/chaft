@@ -395,6 +395,11 @@ impl LocalRuntime {
             &private_group_state,
             &key_package.key_package,
         )?;
+        warn_if_mls_content_keys_pruned(
+            &added.group_id,
+            added.epoch,
+            added.pruned_previous_content_keys,
+        );
         if added.invitee_identity != validated_key_package.identity
             || added.invitee_key_package_ref != validated_key_package.key_package_ref
         {
@@ -477,6 +482,11 @@ impl LocalRuntime {
         )?;
         let removed =
             chaft_mls::remove_member_from_group(&private_group_state, &removed_device_id.0)?;
+        warn_if_mls_content_keys_pruned(
+            &removed.group_id,
+            removed.epoch,
+            removed.pruned_previous_content_keys,
+        );
         debug_assert_eq!(removed.protocol, OPENMLS_WORKSPACE_GROUP_PROTOCOL);
 
         let mut event = SignableEvent::new(
@@ -631,6 +641,11 @@ impl LocalRuntime {
             LOCAL_SECRET_KIND_OPENMLS_WORKSPACE_GROUP,
         )?;
         let updated = chaft_mls::update_own_leaf_in_group(&private_group_state)?;
+        warn_if_mls_content_keys_pruned(
+            &updated.group_id,
+            updated.epoch,
+            updated.pruned_previous_content_keys,
+        );
         debug_assert_eq!(updated.protocol, OPENMLS_WORKSPACE_GROUP_PROTOCOL);
 
         let mut event = SignableEvent::new(
@@ -723,6 +738,11 @@ impl LocalRuntime {
             }
 
             let applied = chaft_mls::apply_group_commit(&private_group_state, commit)?;
+            warn_if_mls_content_keys_pruned(
+                &applied.group_id,
+                applied.epoch,
+                applied.pruned_previous_content_keys,
+            );
             private_group_state = applied.updated_private_group_state.clone();
             self_removed |= applied.self_removed;
             applied_event_ids.push(event.event_id.0.clone());
@@ -864,6 +884,11 @@ impl LocalRuntime {
             &private_group_state,
             &key_package.key_package,
         )?;
+        warn_if_mls_content_keys_pruned(
+            &added.group_id,
+            added.epoch,
+            added.pruned_previous_content_keys,
+        );
         if added.invitee_identity != validated_key_package.identity
             || added.invitee_key_package_ref != validated_key_package.key_package_ref
         {
@@ -947,6 +972,11 @@ impl LocalRuntime {
         )?;
         let removed =
             chaft_mls::remove_member_from_group(&private_group_state, &removed_device_id.0)?;
+        warn_if_mls_content_keys_pruned(
+            &removed.group_id,
+            removed.epoch,
+            removed.pruned_previous_content_keys,
+        );
         debug_assert_eq!(removed.protocol, OPENMLS_CHANNEL_GROUP_PROTOCOL);
 
         let mut event = SignableEvent::new(
@@ -1117,6 +1147,11 @@ impl LocalRuntime {
             LOCAL_SECRET_KIND_OPENMLS_CHANNEL_GROUP,
         )?;
         let updated = chaft_mls::update_own_leaf_in_group(&private_group_state)?;
+        warn_if_mls_content_keys_pruned(
+            &updated.group_id,
+            updated.epoch,
+            updated.pruned_previous_content_keys,
+        );
         debug_assert_eq!(updated.protocol, OPENMLS_CHANNEL_GROUP_PROTOCOL);
 
         let mut event = SignableEvent::new(
@@ -1255,6 +1290,11 @@ impl LocalRuntime {
             }
 
             let applied = chaft_mls::apply_group_commit(&private_group_state, commit)?;
+            warn_if_mls_content_keys_pruned(
+                &applied.group_id,
+                applied.epoch,
+                applied.pruned_previous_content_keys,
+            );
             private_group_state = applied.updated_private_group_state.clone();
             self_removed |= applied.self_removed;
             applied_event_ids.push(event.event_id.0.clone());
@@ -1305,6 +1345,18 @@ impl LocalRuntime {
             self_removed,
             private_group_state_path: private_group_state_path.to_string_lossy().into_owned(),
         })
+    }
+}
+
+fn warn_if_mls_content_keys_pruned(group_id: &str, epoch: u64, pruned_count: usize) {
+    if pruned_count > 0 {
+        tracing::warn!(
+            group_id = %group_id,
+            epoch,
+            pruned_count,
+            max_retained = chaft_mls::MAX_RETAINED_MLS_CONTENT_KEYS,
+            "pruned oldest retained OpenMLS content keys; historical messages from pruned epochs may require backup recovery"
+        );
     }
 }
 

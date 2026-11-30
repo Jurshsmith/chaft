@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use chaft_types::{ChannelId, EventId, MessageId, WorkspaceId};
-use rusqlite::{Connection, params};
+use rusqlite::{Connection, ErrorCode, Transaction, TransactionBehavior, params};
 use thiserror::Error;
 
 pub const SEARCH_INDEX_PATH_MAX_BYTES: usize = 64 * 1024;
@@ -21,6 +21,10 @@ pub enum SearchError {
         actual_bytes: usize,
         max_bytes: usize,
     },
+    #[error(
+        "search index schema version {found} is newer than this build supports (max {max_supported})"
+    )]
+    UnsupportedNewerSchema { found: u32, max_supported: u32 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -53,7 +57,7 @@ impl SearchIndex {
         validate_search_index_path(path)?;
         match Self::open(path) {
             Ok(index) => Ok((index, false)),
-            Err(_) => {
+            Err(error) if is_rebuildable_search_error(&error) => {
                 for suffix in ["", "-wal", "-shm"] {
                     let candidate = if suffix.is_empty() {
                         path.to_path_buf()
@@ -67,6 +71,7 @@ impl SearchIndex {
                 let index = Self::open(path)?;
                 Ok((index, true))
             }
+            Err(error) => Err(error),
         }
     }
 
@@ -110,9 +115,13 @@ impl SearchIndex {
         let user_version: i64 =
             self.connection
                 .pragma_query_value(None, "user_version", |row| row.get(0))?;
-        if user_version > i64::from(SEARCH_INDEX_SCHEMA_VERSION) {
+        if user_version < 0 || user_version > i64::from(SEARCH_INDEX_SCHEMA_VERSION) {
             // Search index is a derived cache; callers using open_or_rebuild recreate it safely.
-            return Err(SearchError::Sqlite(rusqlite::Error::InvalidQuery));
+            let found = u32::try_from(user_version).unwrap_or(u32::MAX);
+            return Err(SearchError::UnsupportedNewerSchema {
+                found,
+                max_supported: SEARCH_INDEX_SCHEMA_VERSION,
+            });
         }
         if !self.messages_table_is_current()? {
             self.migrate_legacy_messages_table()?;
@@ -148,9 +157,9 @@ impl SearchIndex {
     }
 
     fn migrate_legacy_messages_table(&self) -> Result<(), SearchError> {
-        self.connection.execute_batch(
+        let tx = Transaction::new_unchecked(&self.connection, TransactionBehavior::Immediate)?;
+        tx.execute_batch(
             "
-            BEGIN IMMEDIATE;
             DROP TABLE IF EXISTS temp.legacy_messages_fts;
             CREATE TEMP TABLE legacy_messages_fts AS
                 SELECT event_id, message_id, workspace_id, channel_id, markdown
@@ -175,9 +184,9 @@ impl SearchIndex {
                 SELECT event_id, message_id, workspace_id, channel_id, 0, markdown
                 FROM temp.legacy_messages_fts;
             DROP TABLE temp.legacy_messages_fts;
-            COMMIT;
             ",
         )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -308,6 +317,17 @@ impl SearchIndex {
             hits.push(row?);
         }
         Ok(hits)
+    }
+}
+
+fn is_rebuildable_search_error(error: &SearchError) -> bool {
+    match error {
+        SearchError::UnsupportedNewerSchema { .. } => true,
+        SearchError::Sqlite(rusqlite::Error::SqliteFailure(ffi_err, _)) => matches!(
+            ffi_err.code,
+            ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase
+        ),
+        _ => false,
     }
 }
 
@@ -721,5 +741,64 @@ mod tests {
         assert_eq!(workspace_hits[0].message_id, other_message_id);
         assert_eq!(other_hits.len(), 1);
         assert_eq!(other_hits[0].message_id, message_id);
+    }
+
+    #[test]
+    fn open_or_rebuild_recreates_newer_schema_and_corrupt_index_only() {
+        let tempdir = tempfile::tempdir().unwrap();
+        let db_path = tempdir.path().join("search.db");
+
+        // 1. Newer schema version returns UnsupportedNewerSchema from open() and rebuilds via open_or_rebuild().
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.pragma_update(None, "user_version", 99).unwrap();
+        }
+        assert!(matches!(
+            SearchIndex::open(&db_path),
+            Err(SearchError::UnsupportedNewerSchema {
+                found: 99,
+                max_supported: SEARCH_INDEX_SCHEMA_VERSION,
+            })
+        ));
+        let (rebuilt_index, rebuilt) = SearchIndex::open_or_rebuild(&db_path).unwrap();
+        assert!(rebuilt);
+        assert_eq!(
+            rebuilt_index.schema_version().unwrap(),
+            SEARCH_INDEX_SCHEMA_VERSION
+        );
+        drop(rebuilt_index);
+
+        // 2. Corrupt non-SQLite file rebuilds cleanly.
+        std::fs::write(&db_path, b"not a valid sqlite database header").unwrap();
+        let (_, rebuilt_corrupt) = SearchIndex::open_or_rebuild(&db_path).unwrap();
+        assert!(rebuilt_corrupt);
+
+        // 3. Transient/locking/permission errors must NEVER be treated as rebuildable.
+        for code in [
+            rusqlite::ffi::SQLITE_BUSY,
+            rusqlite::ffi::SQLITE_LOCKED,
+            rusqlite::ffi::SQLITE_CANTOPEN,
+            rusqlite::ffi::SQLITE_IOERR,
+            rusqlite::ffi::SQLITE_PERM,
+        ] {
+            let err = SearchError::Sqlite(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(code),
+                None,
+            ));
+            assert!(!is_rebuildable_search_error(&err));
+        }
+        for code in [rusqlite::ffi::SQLITE_CORRUPT, rusqlite::ffi::SQLITE_NOTADB] {
+            let err = SearchError::Sqlite(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(code),
+                None,
+            ));
+            assert!(is_rebuildable_search_error(&err));
+        }
+        assert!(is_rebuildable_search_error(
+            &SearchError::UnsupportedNewerSchema {
+                found: 2,
+                max_supported: 1,
+            }
+        ));
     }
 }

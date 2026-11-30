@@ -13,7 +13,20 @@ use crate::{
 
 impl LocalRuntime {
     pub(crate) fn open_search_index(&self) -> Result<SearchIndex, RuntimeError> {
-        Ok(SearchIndex::open(&self.paths.search_index)?)
+        Ok(self.open_search_index_with_rebuild_status()?.0)
+    }
+
+    pub(crate) fn open_search_index_with_rebuild_status(
+        &self,
+    ) -> Result<(SearchIndex, bool), RuntimeError> {
+        let (index, rebuilt) = SearchIndex::open_or_rebuild(&self.paths.search_index)?;
+        if rebuilt {
+            tracing::warn!(
+                path = %self.paths.search_index.display(),
+                "rebuilt incompatible or corrupt local search index"
+            );
+        }
+        Ok((index, rebuilt))
     }
 
     pub(crate) fn index_message_plaintext(
@@ -72,7 +85,13 @@ impl LocalRuntime {
         if !query_has_search_terms(&query) {
             return Ok(SearchedWorkspace::empty(workspace_id, query));
         }
-        let mut raw_hits = self.open_search_index()?.search_limited(
+        let (mut index, rebuilt) = self.open_search_index_with_rebuild_status()?;
+        if rebuilt {
+            drop(index);
+            self.reindex_workspace_search_if_key_available(&workspace_id)?;
+            index = self.open_search_index()?;
+        }
+        let mut raw_hits = index.search_limited(
             &workspace_id,
             &query,
             LOCAL_SEARCH_RAW_HIT_LIMIT.saturating_add(1),

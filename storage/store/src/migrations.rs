@@ -1,7 +1,13 @@
 use std::{
-    path::Path,
+    collections::HashSet,
+    fs,
+    path::{Path, PathBuf},
+    sync::{Mutex, OnceLock},
     time::{SystemTime, UNIX_EPOCH},
 };
+
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
 
 use chaft_types::SignedEvent;
 use rusqlite::{
@@ -15,6 +21,49 @@ use crate::{
 
 pub const EVENT_STORE_APPLICATION_ID: i32 = 0x4348_4654; // "CHFT"
 pub const EVENT_STORE_SCHEMA_VERSION: u32 = 2;
+const MAX_VERIFIED_DB_CACHE_ENTRIES: usize = 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct VerifiedDbKey {
+    canonical_path: PathBuf,
+    #[cfg(unix)]
+    dev: u64,
+    #[cfg(unix)]
+    ino: u64,
+}
+
+static VERIFIED_QUICK_CHECK_DBS: OnceLock<Mutex<HashSet<VerifiedDbKey>>> = OnceLock::new();
+
+fn verified_db_cache() -> &'static Mutex<HashSet<VerifiedDbKey>> {
+    VERIFIED_QUICK_CHECK_DBS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn verified_db_key(path: &Path) -> Option<VerifiedDbKey> {
+    let canonical_path = fs::canonicalize(path).ok()?;
+    #[cfg(unix)]
+    {
+        let metadata = fs::metadata(&canonical_path).ok()?;
+        Some(VerifiedDbKey {
+            canonical_path,
+            dev: metadata.dev(),
+            ino: metadata.ino(),
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        Some(VerifiedDbKey { canonical_path })
+    }
+}
+
+fn remember_verified_db(key: VerifiedDbKey) {
+    let mut cache = verified_db_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if cache.len() >= MAX_VERIFIED_DB_CACHE_ENTRIES {
+        cache.clear();
+    }
+    cache.insert(key);
+}
 
 fn now_unix_ms() -> i64 {
     let millis = SystemTime::now()
@@ -41,9 +90,39 @@ pub(crate) fn read_user_version(connection: &Connection) -> Result<u32, StoreErr
     })
 }
 
-pub(crate) fn run_migrations(connection: &Connection) -> Result<(), StoreError> {
-    verify_quick_check(connection)?;
-    let current = read_user_version(connection)?;
+pub(crate) fn run_migrations(
+    connection: &Connection,
+    db_path: Option<&Path>,
+) -> Result<(), StoreError> {
+    let initial = read_user_version(connection)?;
+    if initial > EVENT_STORE_SCHEMA_VERSION {
+        return Err(StoreError::UnsupportedNewerSchema {
+            found: initial,
+            max_supported: EVENT_STORE_SCHEMA_VERSION,
+        });
+    }
+
+    let needs_migration = initial < EVENT_STORE_SCHEMA_VERSION;
+    let cache_key = db_path.and_then(verified_db_key);
+    let already_verified = !needs_migration
+        && cache_key.as_ref().is_some_and(|key| {
+            verified_db_cache()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .contains(key)
+        });
+    if !already_verified {
+        verify_quick_check(connection)?;
+    }
+    if !needs_migration {
+        if let Some(key) = cache_key {
+            remember_verified_db(key);
+        }
+        return Ok(());
+    }
+
+    let tx = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+    let current = read_user_version(&tx)?;
     if current > EVENT_STORE_SCHEMA_VERSION {
         return Err(StoreError::UnsupportedNewerSchema {
             found: current,
@@ -51,10 +130,12 @@ pub(crate) fn run_migrations(connection: &Connection) -> Result<(), StoreError> 
         });
     }
     if current == EVENT_STORE_SCHEMA_VERSION {
+        drop(tx);
+        if let Some(key) = db_path.and_then(verified_db_key) {
+            remember_verified_db(key);
+        }
         return Ok(());
     }
-
-    let tx = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
     if current < 1 {
         migrate_to_v1(&tx)?;
     }
@@ -62,6 +143,9 @@ pub(crate) fn run_migrations(connection: &Connection) -> Result<(), StoreError> 
         migrate_to_v2(&tx)?;
     }
     tx.commit()?;
+    if let Some(key) = db_path.and_then(verified_db_key) {
+        remember_verified_db(key);
+    }
     Ok(())
 }
 
@@ -247,16 +331,47 @@ pub(crate) fn snapshot_connection_vacuum_into(
     Ok(())
 }
 
+fn is_readonly_recovery_error(error: &rusqlite::Error) -> bool {
+    matches!(
+        error,
+        rusqlite::Error::SqliteFailure(ffi_err, _)
+            if ffi_err.extended_code == rusqlite::ffi::SQLITE_READONLY_RECOVERY
+    )
+}
+
 pub(crate) fn snapshot_sqlite_file_read_only(
     source: &Path,
     destination: &Path,
 ) -> Result<(), StoreError> {
-    let connection = Connection::open_with_flags(
-        source,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )?;
-    connection.pragma_update(None, "busy_timeout", 10_000)?;
-    snapshot_connection_vacuum_into(&connection, destination)
+    let read_only_attempt = (|| -> Result<(), StoreError> {
+        let connection = Connection::open_with_flags(
+            source,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        connection.pragma_update(None, "busy_timeout", 10_000)?;
+        snapshot_connection_vacuum_into(&connection, destination)
+    })();
+
+    match read_only_attempt {
+        Ok(()) => Ok(()),
+        Err(StoreError::Sqlite(error)) if is_readonly_recovery_error(&error) => {
+            let _ = fs::remove_file(destination);
+            let connection = Connection::open_with_flags(
+                source,
+                OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            )?;
+            connection.pragma_update(None, "busy_timeout", 10_000)?;
+            let version = read_user_version(&connection)?;
+            if version > EVENT_STORE_SCHEMA_VERSION {
+                return Err(StoreError::UnsupportedNewerSchema {
+                    found: version,
+                    max_supported: EVENT_STORE_SCHEMA_VERSION,
+                });
+            }
+            snapshot_connection_vacuum_into(&connection, destination)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 pub(crate) fn read_sqlite_file_schema_version_read_only(source: &Path) -> Result<u32, StoreError> {
@@ -268,9 +383,12 @@ pub(crate) fn read_sqlite_file_schema_version_read_only(source: &Path) -> Result
     read_user_version(&connection)
 }
 
-pub(crate) fn checkpoint_wal_truncate(connection: &Connection) -> Result<(), StoreError> {
-    connection.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")?;
-    Ok(())
+pub(crate) fn checkpoint_wal_truncate(connection: &Connection) -> Result<bool, StoreError> {
+    let (busy, log, checkpointed): (i64, i64, i64) =
+        connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?;
+    Ok(busy == 0 && log == checkpointed)
 }
 
 pub(crate) fn put_local_state_entry(

@@ -122,6 +122,12 @@ pub struct ValidatedMlsWorkspaceGroup {
     pub storage_entry_count: usize,
 }
 
+pub const MAX_RETAINED_MLS_CONTENT_KEYS: usize = 8_192;
+
+fn is_zero(value: &usize) -> bool {
+    *value == 0
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AddedMlsWorkspaceGroupMember {
@@ -136,6 +142,8 @@ pub struct AddedMlsWorkspaceGroupMember {
     pub welcome: Vec<u8>,
     pub ratchet_tree: Vec<u8>,
     pub updated_private_group_state: Vec<u8>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub pruned_previous_content_keys: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -150,6 +158,8 @@ pub struct RemovedMlsWorkspaceGroupMember {
     pub commit: Vec<u8>,
     pub ratchet_tree: Vec<u8>,
     pub updated_private_group_state: Vec<u8>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub pruned_previous_content_keys: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -175,6 +185,8 @@ pub struct UpdatedMlsWorkspaceGroup {
     pub commit: Vec<u8>,
     pub ratchet_tree: Vec<u8>,
     pub updated_private_group_state: Vec<u8>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub pruned_previous_content_keys: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
@@ -188,6 +200,8 @@ pub struct AppliedMlsWorkspaceGroupCommit {
     pub member_count: usize,
     pub self_removed: bool,
     pub updated_private_group_state: Vec<u8>,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub pruned_previous_content_keys: usize,
 }
 
 #[derive(Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize, Zeroize, ZeroizeOnDrop)]
@@ -599,8 +613,8 @@ pub fn add_member_to_workspace_group(
         &ratchet_tree,
         OPENMLS_RATCHET_TREE_MAX_BYTES,
     )?;
-    append_previous_content_key(&mut persisted, previous_content_key);
-    let updated_private_group_state =
+    let count_pruned = append_previous_content_key(&mut persisted, previous_content_key);
+    let (updated_private_group_state, size_pruned) =
         persist_workspace_group_state(&mut persisted, &provider, &group)?;
 
     Ok(AddedMlsWorkspaceGroupMember {
@@ -615,6 +629,7 @@ pub fn add_member_to_workspace_group(
         welcome,
         ratchet_tree,
         updated_private_group_state,
+        pruned_previous_content_keys: count_pruned.saturating_add(size_pruned),
     })
 }
 
@@ -651,8 +666,8 @@ pub fn remove_member_from_group(
         &ratchet_tree,
         OPENMLS_RATCHET_TREE_MAX_BYTES,
     )?;
-    append_previous_content_key(&mut persisted, previous_content_key);
-    let updated_private_group_state =
+    let count_pruned = append_previous_content_key(&mut persisted, previous_content_key);
+    let (updated_private_group_state, size_pruned) =
         persist_workspace_group_state(&mut persisted, &provider, &group)?;
 
     Ok(RemovedMlsWorkspaceGroupMember {
@@ -665,6 +680,7 @@ pub fn remove_member_from_group(
         commit,
         ratchet_tree,
         updated_private_group_state,
+        pruned_previous_content_keys: count_pruned.saturating_add(size_pruned),
     })
 }
 
@@ -809,8 +825,8 @@ pub fn update_own_leaf_in_group(
         &ratchet_tree,
         OPENMLS_RATCHET_TREE_MAX_BYTES,
     )?;
-    append_previous_content_key(&mut persisted, previous_content_key);
-    let updated_private_group_state =
+    let count_pruned = append_previous_content_key(&mut persisted, previous_content_key);
+    let (updated_private_group_state, size_pruned) =
         persist_workspace_group_state(&mut persisted, &provider, &group)?;
 
     Ok(UpdatedMlsWorkspaceGroup {
@@ -822,6 +838,7 @@ pub fn update_own_leaf_in_group(
         commit,
         ratchet_tree,
         updated_private_group_state,
+        pruned_previous_content_keys: count_pruned.saturating_add(size_pruned),
     })
 }
 
@@ -849,8 +866,8 @@ pub fn apply_group_commit(
         .merge_staged_commit(&provider, *staged_commit)
         .map_err(|error| MlsError::Group(error.to_string()))?;
     let member_count = group.members().count();
-    append_previous_content_key(&mut persisted, previous_content_key);
-    let updated_private_group_state =
+    let count_pruned = append_previous_content_key(&mut persisted, previous_content_key);
+    let (updated_private_group_state, size_pruned) =
         persist_workspace_group_state(&mut persisted, &provider, &group)?;
 
     Ok(AppliedMlsWorkspaceGroupCommit {
@@ -862,6 +879,7 @@ pub fn apply_group_commit(
         member_count,
         self_removed,
         updated_private_group_state,
+        pruned_previous_content_keys: count_pruned.saturating_add(size_pruned),
     })
 }
 
@@ -939,18 +957,16 @@ fn export_loaded_group_content_key(
     })
 }
 
-const MAX_RETAINED_MLS_CONTENT_KEYS: usize = 256;
-
 fn append_previous_content_key(
     persisted: &mut PersistedMlsWorkspaceGroupState,
     previous: ExportedMlsWorkspaceContentKey,
-) {
+) -> usize {
     if persisted
         .previous_content_keys
         .iter()
         .any(|existing| existing.key_id == previous.key_id)
     {
-        return;
+        return 0;
     }
 
     persisted
@@ -969,6 +985,9 @@ fn append_previous_content_key(
     if persisted.previous_content_keys.len() > MAX_RETAINED_MLS_CONTENT_KEYS {
         let excess = persisted.previous_content_keys.len() - MAX_RETAINED_MLS_CONTENT_KEYS;
         persisted.previous_content_keys.drain(..excess);
+        excess
+    } else {
+        0
     }
 }
 
@@ -1083,7 +1102,7 @@ fn persist_workspace_group_state(
     persisted: &mut PersistedMlsWorkspaceGroupState,
     provider: &OpenMlsRustCrypto,
     group: &MlsGroup,
-) -> Result<Vec<u8>, MlsError> {
+) -> Result<(Vec<u8>, usize), MlsError> {
     if !group_protocol_supported(&persisted.protocol) {
         return Err(MlsError::PersistedWorkspaceGroupMismatch);
     }
@@ -1091,13 +1110,22 @@ fn persist_workspace_group_state(
     persisted.group_id = hex_lower(group.group_id().as_slice());
     persisted.epoch = group.epoch().as_u64();
     persisted.storage_entries = storage_entries(provider.storage())?;
-    let private_group_state = serde_json::to_vec_pretty(persisted)?;
+    let mut private_group_state = serde_json::to_vec(persisted)?;
+    let mut size_pruned = 0usize;
+    while private_group_state.len() > OPENMLS_PRIVATE_GROUP_STATE_MAX_BYTES
+        && !persisted.previous_content_keys.is_empty()
+    {
+        let drop_count = (persisted.previous_content_keys.len() / 8).max(1);
+        persisted.previous_content_keys.drain(..drop_count);
+        size_pruned = size_pruned.saturating_add(drop_count);
+        private_group_state = serde_json::to_vec(persisted)?;
+    }
     validate_payload_size(
         "private group state",
         &private_group_state,
         OPENMLS_PRIVATE_GROUP_STATE_MAX_BYTES,
     )?;
-    Ok(private_group_state)
+    Ok((private_group_state, size_pruned))
 }
 
 fn storage_from_entries(
