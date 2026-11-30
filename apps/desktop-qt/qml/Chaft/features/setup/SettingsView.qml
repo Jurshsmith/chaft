@@ -25,7 +25,7 @@ Item {
     ]
     readonly property var availableCategories: chaftController.hasRuntimeWorkspace
         ? personalCategories.concat(workspaceCategories)
-        : personalCategories
+        : personalCategories.concat([{ id: "backup", label: "Backup" }])
 
     signal closeRequested
     signal categoryRequested(string categoryId)
@@ -42,6 +42,10 @@ Item {
 
     function startPendingWorkspaceInviteReplacement(inviteId) {
         return setupPanel.startPendingWorkspaceInviteReplacement(inviteId)
+    }
+
+    function discardSecureInviteResponse() {
+        return setupPanel.discardSecureInviteResponse()
     }
 
     function openPeopleAccessSection() {

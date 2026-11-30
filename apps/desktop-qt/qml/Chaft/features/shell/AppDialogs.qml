@@ -133,6 +133,7 @@ Item {
                 === postCreateExportDialog.workspaceId
 
         modal: true
+        parent: Overlay.overlay
         width: Math.min(root.width - 48, 560)
         x: Math.round((root.width - width) / 2)
         y: Math.round((root.height - height) / 2)
@@ -476,6 +477,7 @@ Item {
     Dialog {
         id: runtimeUnlockDialog
         modal: true
+        parent: Overlay.overlay
         width: Math.min(root.width - 48, 420)
         x: Math.round((root.width - width) / 2)
         y: Math.round((root.height - height) / 2)

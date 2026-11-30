@@ -1207,7 +1207,7 @@ Rectangle {
                     Button {
                         text: root.firstSyncWaitingActionLabel()
                         Layout.preferredWidth: 112
-                        variant: "primary"
+                        highlighted: true
                         enabled: root.runtimeWorkReady
                             && (root.preferredSyncPeerEndpoint().length === 0
                                 || !root.workspaceOperationInFlight)
@@ -1414,7 +1414,8 @@ Rectangle {
         anchors.fill: parent
         visible: !root.conversationDestination
             && (chaftController.deviceId.length > 0
-                || chaftController.hasRuntimeWorkspace)
+                || chaftController.hasRuntimeWorkspace
+                || (root.settingsDestination && root.settingsCategory === "backup"))
         app: root
         destination: root.mainDestination
         category: root.settingsCategory

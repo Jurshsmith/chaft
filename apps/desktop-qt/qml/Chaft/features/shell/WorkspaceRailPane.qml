@@ -220,7 +220,6 @@ Rectangle {
                 id: addWorkspaceCreateButton
                 Layout.fillWidth: true
                 text: "Create workspace"
-                variant: "primary"
                 Accessible.name: text
                 Accessible.description: "Start a new workspace"
                 onClicked: root.chooseWorkspaceEntry("create")
@@ -274,7 +273,6 @@ Rectangle {
                 id: addWorkspaceRestoreButton
                 Layout.fillWidth: true
                 text: "Import key kit"
-                variant: "quiet"
                 Accessible.name: text
                 Accessible.description: "Import saved decryption keys"
                 onClicked: root.chooseWorkspaceEntry("join", "restore")
@@ -328,7 +326,6 @@ Rectangle {
                 id: addWorkspaceDemoButton
                 Layout.fillWidth: true
                 text: "Explore demo workspace"
-                variant: "quiet"
                 visible: !chaftController.hasRuntimeWorkspace
                 enabled: !chaftController.hasRuntimeWorkspace
                 Accessible.name: text

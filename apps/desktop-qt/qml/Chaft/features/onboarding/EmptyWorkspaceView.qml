@@ -479,6 +479,15 @@ Item {
 
                     Button {
                         flat: true
+                        text: "Restore encrypted backup"
+                        visible: !root.rawStoreMode
+                        Accessible.name: "Restore encrypted backup"
+                        Accessible.description: "Verify and unpack a passphrase-encrypted Chaft backup archive"
+                        onClicked: root.app.openSettings("backup")
+                    }
+
+                    Button {
+                        flat: true
                         text: "Explore demo"
                         Accessible.name: "Explore demo workspace"
                         Accessible.description: "Open a read-only sample workspace"
@@ -491,7 +500,7 @@ Item {
                 Layout.fillWidth: true
                 Layout.topMargin: Tokens.space3
                 visible: !root.rawStoreMode
-                height: 1
+                Layout.preferredHeight: 1
                 color: Tokens.borderSubtle
                 opacity: 0.6
             }

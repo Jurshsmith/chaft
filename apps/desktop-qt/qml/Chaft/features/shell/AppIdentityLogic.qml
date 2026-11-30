@@ -95,13 +95,13 @@ QtObject {
 
     function filteredChannelRows() {
         if (root.normalizedSearchQuery.length === 0) {
-            return channels
+            return root.channels
         }
 
         var rows = []
         var seen = ({})
-        for (var i = 0; i < channels.length; i += 1) {
-            var localChannel = channels[i]
+        for (var i = 0; i < root.channels.length; i += 1) {
+            var localChannel = root.channels[i]
             var localChannelId = String(localChannel.channelId || "")
             if (localChannelId.length > 0 && root.channelMatchesSearch(localChannel)) {
                 seen[localChannelId] = true
@@ -125,9 +125,9 @@ QtObject {
 
     function loadedChannelById(channelId) {
         var normalizedChannelId = String(channelId || "")
-        for (var i = 0; i < channels.length; i += 1) {
-            if (String(channels[i].channelId || "") === normalizedChannelId) {
-                return channels[i]
+        for (var i = 0; i < root.channels.length; i += 1) {
+            if (String(root.channels[i].channelId || "") === normalizedChannelId) {
+                return root.channels[i]
             }
         }
         return ({})
@@ -192,11 +192,11 @@ QtObject {
         if (String(channelSearchResult.channelId || "") === normalizedChannelId) {
             return channelSearchResult
         }
-        if (normalizedChannelId.length > 0 && root.channelCount > channels.length) {
+        if (normalizedChannelId.length > 0 && root.channelCount > root.channels.length) {
             return ({ channelId: normalizedChannelId, name: "Loading", isPrivate: false, unreadCount: 0 })
         }
-        return channels.length > 0
-            ? channels[0]
+        return root.channels.length > 0
+            ? root.channels[0]
             : ({ channelId: "", name: "general", isPrivate: false, unreadCount: 0 })
     }
 

@@ -31,13 +31,12 @@ QtObject {
 
     function normalizedSettingsCategory(categoryId) {
         var value = String(categoryId || "profile")
-        if (value === "profile" || value === "preferences") {
+        if (value === "profile" || value === "preferences" || value === "backup") {
             return value
         }
         if (chaftController.hasRuntimeWorkspace
                 && (value === "workspace"
                     || value === "devices"
-                    || value === "backup"
                     || value === "data"
                     || value === "advanced")) {
             return value
@@ -46,8 +45,10 @@ QtObject {
     }
 
     function openSettings(categoryId) {
+        var requestedCategory = String(categoryId || root.settingsCategory || "")
         if (chaftController.deviceId.length === 0
-                && !chaftController.hasRuntimeWorkspace) {
+                && !chaftController.hasRuntimeWorkspace
+                && requestedCategory !== "backup") {
             return false
         }
         if (root.conversationDestination

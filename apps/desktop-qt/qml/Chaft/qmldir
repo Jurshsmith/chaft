@@ -62,6 +62,8 @@ ConversationPane 1.0 features/shell/ConversationPane.qml
 InspectorPane 1.0 features/shell/InspectorPane.qml
 WorkspaceRailPane 1.0 features/shell/WorkspaceRailPane.qml
 SettingsView 1.0 features/setup/SettingsView.qml
+InvitePeopleDialog 1.0 features/setup/InvitePeopleDialog.qml
+ReviewAccessRequestDialog 1.0 features/setup/ReviewAccessRequestDialog.qml
 DataPortabilityPanel 1.0 features/setup/DataPortabilityPanel.qml
 EmptyWorkspaceView 1.0 features/onboarding/EmptyWorkspaceView.qml
 EntryPrimaryButton 1.0 features/onboarding/EntryPrimaryButton.qml

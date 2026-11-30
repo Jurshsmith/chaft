@@ -2,6 +2,7 @@ import QtQuick
 import Chaft
 
 QtObject {
+    id: statusLogicRoot
     required property var root
 
     function channelAccessHistoryToggleText(limit, expanded) {
@@ -1088,21 +1089,21 @@ QtObject {
         {
             id: "focus-composer",
             label: "Focus composer",
-            shortcut: root.primaryKeyLabel + "M",
+            shortcut: statusLogicRoot.primaryKeyLabel + "M",
             enabled: function () { return root.runtimeWorkReady },
             run: function () { root.focusComposer() }
         },
         {
             id: "focus-search",
             label: "Focus search",
-            shortcut: root.primaryKeyLabel + "F",
+            shortcut: statusLogicRoot.primaryKeyLabel + "F",
             enabled: function () { return root.hasWorkspaceContent },
             run: function () { root.focusSearch() }
         },
         {
             id: "jump-latest",
             label: "Jump to latest messages",
-            shortcut: root.altKeyLabel + "End",
+            shortcut: statusLogicRoot.altKeyLabel + "End",
             enabled: function () { return true },
             run: function () { root.timelineView.scrollToLatest() }
         },
@@ -1186,34 +1187,34 @@ QtObject {
         {
             id: "shortcut-overlay",
             label: "Keyboard shortcuts",
-            shortcut: root.primaryKeyLabel + "/",
+            shortcut: statusLogicRoot.primaryKeyLabel + "/",
             enabled: function () { return true },
-            run: function () { shortcutOverlay.open() }
+            run: function () { root.shortcutOverlay.open() }
         }
     ]
 
     // Single registry behind the Ctrl/Cmd+/ overlay. Keep in sync with the
     // Shortcut elements below and the paletteActions shortcut labels.
     readonly property var shortcutRows: [
-        { label: "Open command palette", keys: root.primaryKeyLabel + "K" },
-        { label: "Focus search", keys: root.primaryKeyLabel + "F" },
-        { label: "Focus composer", keys: root.primaryKeyLabel + "M" },
-        { label: "Attach file to draft", keys: root.primaryKeyLabel + "O" },
+        { label: "Open command palette", keys: statusLogicRoot.primaryKeyLabel + "K" },
+        { label: "Focus search", keys: statusLogicRoot.primaryKeyLabel + "F" },
+        { label: "Focus composer", keys: statusLogicRoot.primaryKeyLabel + "M" },
+        { label: "Attach file to draft", keys: statusLogicRoot.primaryKeyLabel + "O" },
         {
             label: "Copy selected message text",
-            keys: root.primaryKeyLabel + root.shiftKeyLabel + "C"
+            keys: statusLogicRoot.primaryKeyLabel + statusLogicRoot.shiftKeyLabel + "C"
         },
         {
             label: "Previous or next conversation",
-            keys: root.altKeyLabel + "↑ " + root.altKeyLabel + "↓"
+            keys: statusLogicRoot.altKeyLabel + "↑ " + statusLogicRoot.altKeyLabel + "↓"
         },
         {
             label: "Previous or next workspace",
-            keys: root.altKeyLabel + "← " + root.altKeyLabel + "→"
+            keys: statusLogicRoot.altKeyLabel + "← " + statusLogicRoot.altKeyLabel + "→"
         },
-        { label: "Jump to oldest messages", keys: root.altKeyLabel + "Home" },
-        { label: "Jump to latest messages", keys: root.altKeyLabel + "End" },
-        { label: "Keyboard shortcuts overlay", keys: root.primaryKeyLabel + "/" },
+        { label: "Jump to oldest messages", keys: statusLogicRoot.altKeyLabel + "Home" },
+        { label: "Jump to latest messages", keys: statusLogicRoot.altKeyLabel + "End" },
+        { label: "Keyboard shortcuts overlay", keys: statusLogicRoot.primaryKeyLabel + "/" },
         { label: "Close, cancel edit or reply, clear search", keys: "Esc" }
     ]
 }

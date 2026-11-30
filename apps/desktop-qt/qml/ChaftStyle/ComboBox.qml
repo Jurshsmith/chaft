@@ -18,6 +18,7 @@ T.ComboBox {
     hoverEnabled: true
 
     delegate: T.ItemDelegate {
+        id: delegateItem
         required property var model
         required property int index
 
@@ -37,7 +38,7 @@ T.ComboBox {
 
         background: Rectangle {
             radius: Tokens.radiusXs
-            color: parent.highlighted
+            color: delegateItem.highlighted
                 ? Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.22)
                 : "transparent"
         }

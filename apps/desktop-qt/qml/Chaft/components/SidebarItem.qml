@@ -86,9 +86,9 @@ Item {
 
     Column {
         anchors.left: parent.left
-        anchors.right: root.unreadCount > 0
-            ? unreadBadge.left
-            : (root.showPrivateAffordance ? privateLock.left : parent.right)
+        anchors.right: privateLock.visible
+            ? privateLock.left
+            : (unreadBadge.visible ? unreadBadge.left : parent.right)
         anchors.leftMargin: root.directMessage ? 42 : 10
         anchors.rightMargin: 8
         anchors.verticalCenter: parent.verticalCenter

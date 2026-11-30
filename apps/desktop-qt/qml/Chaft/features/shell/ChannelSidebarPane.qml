@@ -105,7 +105,7 @@ Rectangle {
                 Text {
                     id: shortcutHintText
                     anchors.centerIn: parent
-                    text: Qt.platform.os === "osx" ? "⌘K" : "Ctrl+K"
+                    text: Qt.platform.os === "osx" ? "⌘F" : "Ctrl+F"
                     color: Tokens.sidebarTextMuted
                     font.family: Tokens.fontMono
                     font.pixelSize: Tokens.fontSizeXs
@@ -383,7 +383,7 @@ Rectangle {
 
         Rectangle {
             Layout.fillWidth: true
-            height: 1
+            Layout.preferredHeight: 1
             visible: chaftController.hasRuntimeWorkspace || chaftController.deviceId.length > 0
             color: Tokens.sidebarDivider
         }

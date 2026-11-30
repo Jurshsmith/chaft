@@ -57,6 +57,8 @@ ApplicationWindow {
     property alias setupPanel: conversationPane.setupPanel
     property alias timelineView: conversationPane.timelineView
     property alias inspectorPeopleSectionHeader: inspectorPane.inspectorPeopleSectionHeader
+    readonly property alias paletteActions: statusLogic.paletteActions
+    readonly property alias shortcutRows: statusLogic.shortcutRows
 
     AppPeerLogic { id: peerLogic; root: root }
     AppStatusLogic { id: statusLogic; root: root }

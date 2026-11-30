@@ -243,6 +243,7 @@ ScrollView {
     function createReplacementInviteForJoinRequest(request) { return accessLogic.createReplacementInviteForJoinRequest(request) }
     function canCreateReplacementWorkspaceInvite(invite) { return accessLogic.canCreateReplacementWorkspaceInvite(invite) }
     function replacementWorkspaceInviteUnavailableReason(invite) { return accessLogic.replacementWorkspaceInviteUnavailableReason(invite) }
+    function createWorkspaceInviteWithPolicy(deviceId, role, displayName, expiresAt, approvalPolicy, requestId) { return accessLogic.createWorkspaceInviteWithPolicy(deviceId, role, displayName, expiresAt, approvalPolicy, requestId) }
     function createReplacementWorkspaceInvite(invite) { return accessLogic.createReplacementWorkspaceInvite(invite) }
     function canReplaceLostWorkspaceInvite(invite) { return accessLogic.canReplaceLostWorkspaceInvite(invite) }
     function replaceLostWorkspaceInviteUnavailableReason(invite) { return accessLogic.replaceLostWorkspaceInviteUnavailableReason(invite) }
