@@ -5,6 +5,7 @@
 
 #include <QByteArray>
 #include <QJsonObject>
+#include <QJsonValue>
 #include <QQmlApplicationEngine>
 #include <QString>
 #include <QStringList>

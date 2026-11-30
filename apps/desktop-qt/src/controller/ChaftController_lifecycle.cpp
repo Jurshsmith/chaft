@@ -193,6 +193,12 @@ void ChaftController::shutdown() {
   }
 
   m_executor.shutdown();
+  const auto pendingStartedPeers = takeAllPendingStartedPeers();
+  for (const auto &pendingPeerId : pendingStartedPeers) {
+    if (pendingPeerId != m_hostedPeerId) {
+      stopWorkerPeer(m_stopDirectPeerJson, m_freeString, pendingPeerId);
+    }
+  }
   stopLocalPeerBlocking();
   prepareForUpgradeShutdown();
   secureWipeString(m_identityPassphrase);

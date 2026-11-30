@@ -12,6 +12,8 @@ Item {
     property alias approvalInviteModeEnabled: setupPanel.approvalInviteModeEnabled
     readonly property bool settingsDestination: destination === "settings"
     readonly property bool wideNavigation: width >= 860
+    readonly property bool hasDevice: chaftController.deviceId.length > 0
+    readonly property bool hasWorkspace: chaftController.hasRuntimeWorkspace
     readonly property var personalCategories: [
         { id: "profile", label: "Profile" },
         { id: "preferences", label: "Preferences" }
@@ -23,9 +25,11 @@ Item {
         { id: "data", label: "Data & portability" },
         { id: "advanced", label: "Advanced" }
     ]
-    readonly property var availableCategories: chaftController.hasRuntimeWorkspace
-        ? personalCategories.concat(workspaceCategories)
-        : personalCategories.concat([{ id: "backup", label: "Backup" }])
+    readonly property var availableCategories: root.hasWorkspace
+        ? root.personalCategories.concat(root.workspaceCategories)
+        : (root.hasDevice
+            ? root.personalCategories.concat([{ id: "backup", label: "Backup" }])
+            : [{ id: "backup", label: "Backup" }])
 
     signal closeRequested
     signal categoryRequested(string categoryId)
@@ -189,13 +193,14 @@ Item {
 
                             Button {
                                 id: categoryButton
+                                readonly property bool isCurrentCategory:
+                                    root.category === String(categoryGroup.modelData.id || "")
                                 Layout.fillWidth: true
                                 implicitHeight: 36
-                                checkable: true
-                                checked: root.category === String(categoryGroup.modelData.id || "")
+                                checkable: false
                                 text: String(categoryGroup.modelData.label || "")
                                 Accessible.name: text + " settings"
-                                Accessible.description: checked
+                                Accessible.description: categoryButton.isCurrentCategory
                                     ? "Current settings category"
                                     : "Open settings category"
                                 onClicked: root.categoryRequested(
@@ -203,7 +208,7 @@ Item {
 
                                 background: Rectangle {
                                     radius: Tokens.radiusMd
-                                    color: categoryButton.checked
+                                    color: categoryButton.isCurrentCategory
                                         ? Tokens.accentSoft
                                         : categoryButton.hovered
                                             ? Tokens.hoverWash
@@ -217,7 +222,7 @@ Item {
                                     }
 
                                     Rectangle {
-                                        visible: categoryButton.checked
+                                        visible: categoryButton.isCurrentCategory
                                         anchors.left: parent.left
                                         anchors.verticalCenter: parent.verticalCenter
                                         width: 3
@@ -230,13 +235,13 @@ Item {
                                 contentItem: Text {
                                     leftPadding: 4
                                     text: categoryButton.text
-                                    color: categoryButton.checked
+                                    color: categoryButton.isCurrentCategory
                                         ? Tokens.textStrong
                                         : (categoryButton.enabled
                                             ? Tokens.textMuted
                                             : Tokens.textMuted)
                                     font.pixelSize: Tokens.fontSizeSm
-                                    font.weight: categoryButton.checked ? Font.DemiBold : Font.Medium
+                                    font.weight: categoryButton.isCurrentCategory ? Font.DemiBold : Font.Medium
                                     horizontalAlignment: Text.AlignLeft
                                     verticalAlignment: Text.AlignVCenter
                                     elide: Text.ElideRight

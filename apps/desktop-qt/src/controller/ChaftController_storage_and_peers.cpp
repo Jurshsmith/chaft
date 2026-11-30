@@ -19,6 +19,7 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QMetaObject>
+#include <QMutexLocker>
 #include <QPointer>
 #include <QSaveFile>
 #include <QScopeGuard>
@@ -809,6 +810,36 @@ void ChaftController::stopWorkerPeer(RuntimeStopDirectPeerResultJsonFn stopFn,
     Q_UNUSED(json);
   }
 
+bool ChaftController::registerPendingStartedPeer(
+    const QString &peerId, const RuntimeExecutor::AliveToken &alive) {
+    if (peerId.isEmpty()) {
+      return false;
+    }
+    QMutexLocker locker(&m_pendingHostedPeersMutex);
+    if (!alive->load(std::memory_order_acquire)) {
+      return false;
+    }
+    if (!m_pendingStartedPeerIds.contains(peerId)) {
+      m_pendingStartedPeerIds.append(peerId);
+    }
+    return true;
+  }
+
+bool ChaftController::takePendingStartedPeer(const QString &peerId) {
+    if (peerId.isEmpty()) {
+      return false;
+    }
+    QMutexLocker locker(&m_pendingHostedPeersMutex);
+    return m_pendingStartedPeerIds.removeAll(peerId) > 0;
+  }
+
+QStringList ChaftController::takeAllPendingStartedPeers() {
+    QMutexLocker locker(&m_pendingHostedPeersMutex);
+    QStringList pending;
+    pending.swap(m_pendingStartedPeerIds);
+    return pending;
+  }
+
 void ChaftController::expireHostedPeerEndpointBlocking() {
     if (!hasRuntimeWorkspace() || m_publishPeerEndpointJson == nullptr ||
         m_freeString == nullptr || m_hostedPeerEndpointId.isEmpty() ||
@@ -957,18 +988,30 @@ void ChaftController::runDirectPeerStart(const QString &listenEndpoint) {
       if (invalidStartedPeer) {
         stopWorkerPeer(stopFn, freeString, peerId);
       }
+      bool registeredPendingPeer = false;
+      if (!invalidStartedPeer && !peerId.isEmpty()) {
+        if (guard.isNull() ||
+            !guard->registerPendingStartedPeer(peerId, alive)) {
+          stopWorkerPeer(stopFn, freeString, peerId);
+          return;
+        }
+        registeredPendingPeer = true;
+      }
       if (!alive->load(std::memory_order_acquire) || guard.isNull()) {
-        if (!invalidStartedPeer) {
+        if (registeredPendingPeer && !guard.isNull() &&
+            guard->takePendingStartedPeer(peerId)) {
           stopWorkerPeer(stopFn, freeString, peerId);
         }
         return;
       }
-      QMetaObject::invokeMethod(
+      const bool posted = QMetaObject::invokeMethod(
           guard.data(),
-          [alive, guard, stopFn, freeString, invalidStartedPeer, value, error,
-           peerId, endpoint]() {
-            if (guard.isNull() || !alive->load(std::memory_order_acquire)) {
-              if (!invalidStartedPeer) {
+          [alive, guard, stopFn, freeString, registeredPendingPeer, value,
+           error, peerId, endpoint]() {
+            if (guard.isNull() || guard->m_shutDown ||
+                !alive->load(std::memory_order_acquire)) {
+              if (registeredPendingPeer && !guard.isNull() &&
+                  guard->takePendingStartedPeer(peerId)) {
                 stopWorkerPeer(stopFn, freeString, peerId);
               }
               return;
@@ -998,6 +1041,7 @@ void ChaftController::runDirectPeerStart(const QString &listenEndpoint) {
               guard->m_backgroundReachabilityFallbackPending = false;
               guard->m_backgroundReachabilityRetryAttempt = 0;
             }
+            guard->takePendingStartedPeer(peerId);
             guard->m_hostedPeerId = peerId;
             guard->m_hostedPeerEndpoint = endpoint;
             guard->m_hostedPeerEndpointId = QStringLiteral("hosted-direct");
@@ -1014,6 +1058,10 @@ void ChaftController::runDirectPeerStart(const QString &listenEndpoint) {
             guard->scheduleJoinRequestInboxPoll();
           },
           Qt::QueuedConnection);
+      if (!posted && registeredPendingPeer && !guard.isNull() &&
+          guard->takePendingStartedPeer(peerId)) {
+        stopWorkerPeer(stopFn, freeString, peerId);
+      }
     });
     if (!submitted) {
       setPeerHostingInFlight(false);
@@ -1068,18 +1116,30 @@ void ChaftController::runIrohPeerStart(bool allowPublicRelays,
       if (invalidStartedPeer) {
         stopWorkerPeer(stopFn, freeString, peerId);
       }
+      bool registeredPendingPeer = false;
+      if (!invalidStartedPeer && !peerId.isEmpty()) {
+        if (guard.isNull() ||
+            !guard->registerPendingStartedPeer(peerId, alive)) {
+          stopWorkerPeer(stopFn, freeString, peerId);
+          return;
+        }
+        registeredPendingPeer = true;
+      }
       if (!alive->load(std::memory_order_acquire) || guard.isNull()) {
-        if (!invalidStartedPeer) {
+        if (registeredPendingPeer && !guard.isNull() &&
+            guard->takePendingStartedPeer(peerId)) {
           stopWorkerPeer(stopFn, freeString, peerId);
         }
         return;
       }
-      QMetaObject::invokeMethod(
+      const bool posted = QMetaObject::invokeMethod(
           guard.data(),
-          [alive, guard, stopFn, freeString, invalidStartedPeer, value, error,
-           peerId, endpoint]() {
-            if (guard.isNull() || !alive->load(std::memory_order_acquire)) {
-              if (!invalidStartedPeer) {
+          [alive, guard, stopFn, freeString, registeredPendingPeer, value,
+           error, peerId, endpoint]() {
+            if (guard.isNull() || guard->m_shutDown ||
+                !alive->load(std::memory_order_acquire)) {
+              if (registeredPendingPeer && !guard.isNull() &&
+                  guard->takePendingStartedPeer(peerId)) {
                 stopWorkerPeer(stopFn, freeString, peerId);
               }
               return;
@@ -1124,6 +1184,7 @@ void ChaftController::runIrohPeerStart(bool allowPublicRelays,
 
             guard->m_backgroundReachabilityFallbackPending = false;
             guard->m_backgroundReachabilityRetryAttempt = 0;
+            guard->takePendingStartedPeer(peerId);
             guard->m_hostedPeerId = peerId;
             guard->m_hostedPeerEndpoint = endpoint;
             guard->m_hostedPeerEndpointId = QStringLiteral("hosted-iroh");
@@ -1140,6 +1201,10 @@ void ChaftController::runIrohPeerStart(bool allowPublicRelays,
             guard->scheduleJoinRequestInboxPoll();
           },
           Qt::QueuedConnection);
+      if (!posted && registeredPendingPeer && !guard.isNull() &&
+          guard->takePendingStartedPeer(peerId)) {
+        stopWorkerPeer(stopFn, freeString, peerId);
+      }
     });
     if (!submitted) {
       setPeerHostingInFlight(false);

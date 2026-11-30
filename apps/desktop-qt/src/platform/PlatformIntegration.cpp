@@ -1,5 +1,6 @@
 #include "platform/PlatformIntegration.h"
 
+#include <QByteArray>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>

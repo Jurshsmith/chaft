@@ -5,9 +5,12 @@
 #include "models/TimelineListModel.h"
 
 #include <QByteArray>
+#include <QDateTime>
 #include <QFileSystemWatcher>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QLibrary>
+#include <QMutex>
 #include <QObject>
 #include <QPointer>
 #include <QString>
@@ -710,6 +713,10 @@ private:
                                         QString *error = nullptr);
   static void stopWorkerPeer(RuntimeStopDirectPeerResultJsonFn stopFn,
                              FreeStringFn freeString, const QString &peerId);
+  bool registerPendingStartedPeer(const QString &peerId,
+                                  const RuntimeExecutor::AliveToken &alive);
+  bool takePendingStartedPeer(const QString &peerId);
+  QStringList takeAllPendingStartedPeers();
   void expireHostedPeerEndpointBlocking();
   void stopLocalPeerBlocking();
   void publishHostedPeerEndpoint(const QString &endpointId,
@@ -1149,6 +1156,8 @@ private:
   QString m_hostedPeerEndpoint;
   QString m_hostedPeerEndpointId;
   QString m_hostedPeerTransport;
+  QMutex m_pendingHostedPeersMutex;
+  QStringList m_pendingStartedPeerIds;
   QVariantMap m_workspaceSnapshot;
   QVariantMap m_publishQueue;
   QVariantMap m_workspaceStorageHealth;

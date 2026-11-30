@@ -6,12 +6,16 @@
 #include "updates/UpdateController.h"
 #include "validation/PeerEndpointValidation.h"
 
+#include <QByteArray>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSet>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QVariantList>
+#include <QVariantMap>
 #include <QtTest/QtTest>
 
 #include <atomic>
@@ -163,6 +167,56 @@ private slots:
              QStringLiteral("only-one"));
   }
 
+  void timelineModelPreventsDuplicateSuffixKeyCollision() {
+    TimelineListModel model;
+    QVariantList colliding = {
+        QVariantMap{{QStringLiteral("eventId"), QStringLiteral("a")},
+                    {QStringLiteral("bodyText"), QStringLiteral("first-a")}},
+        QVariantMap{{QStringLiteral("eventId"), QStringLiteral("a#dup:1")},
+                    {QStringLiteral("bodyText"), QStringLiteral("literal-dup1")}},
+        QVariantMap{{QStringLiteral("eventId"), QStringLiteral("a")},
+                    {QStringLiteral("bodyText"), QStringLiteral("second-a")}},
+    };
+    model.syncFromVariantList(colliding);
+    QCOMPARE(model.rowCount(), 3);
+    QSet<QString> keys;
+    for (int i = 0; i < model.rowCount(); ++i) {
+      keys.insert(
+          model.data(model.index(i, 0), TimelineListModel::RowKeyRole).toString());
+    }
+    QCOMPARE(keys.size(), 3);
+    QCOMPARE(model.rowAt(0).value(QStringLiteral("bodyText")).toString(),
+             QStringLiteral("first-a"));
+    QCOMPARE(model.rowAt(1).value(QStringLiteral("bodyText")).toString(),
+             QStringLiteral("literal-dup1"));
+    QCOMPARE(model.rowAt(2).value(QStringLiteral("bodyText")).toString(),
+             QStringLiteral("second-a"));
+
+    // Also test reverse ordering where duplicate appears before literal #dup:1.
+    QVariantList reverseColliding = {
+        QVariantMap{{QStringLiteral("eventId"), QStringLiteral("a")},
+                    {QStringLiteral("bodyText"), QStringLiteral("first-a")}},
+        QVariantMap{{QStringLiteral("eventId"), QStringLiteral("a")},
+                    {QStringLiteral("bodyText"), QStringLiteral("second-a")}},
+        QVariantMap{{QStringLiteral("eventId"), QStringLiteral("a#dup:1")},
+                    {QStringLiteral("bodyText"), QStringLiteral("literal-dup1")}},
+    };
+    model.syncFromVariantList(reverseColliding);
+    QCOMPARE(model.rowCount(), 3);
+    keys.clear();
+    for (int i = 0; i < model.rowCount(); ++i) {
+      keys.insert(
+          model.data(model.index(i, 0), TimelineListModel::RowKeyRole).toString());
+    }
+    QCOMPARE(keys.size(), 3);
+    QCOMPARE(model.rowAt(0).value(QStringLiteral("bodyText")).toString(),
+             QStringLiteral("first-a"));
+    QCOMPARE(model.rowAt(1).value(QStringLiteral("bodyText")).toString(),
+             QStringLiteral("second-a"));
+    QCOMPARE(model.rowAt(2).value(QStringLiteral("bodyText")).toString(),
+             QStringLiteral("literal-dup1"));
+  }
+
   void ffiStringPtrFreesExactlyOnceAndSecureWipes() {
     gFreedCount = 0;
     const char *sample = "hello-ffi";
@@ -286,6 +340,75 @@ private slots:
         &parseError));
     QVERIFY(!parseError.isEmpty());
     QVERIFY(!updater.updateAvailable());
+
+    // Reject arbitrary attacker GitHub repository paths.
+    parseError.clear();
+    auto attackerGithubEntry = validEntry;
+    attackerGithubEntry.insert(
+        QStringLiteral("downloadUrl"),
+        QStringLiteral(
+            "https://github.com/attacker/repo/releases/download/v0.2.0/Chaft.dmg"));
+    QVERIFY(!updater.applyUpdateFeedPayload(
+        buildFeed(channel, QJsonObject{{target, attackerGithubEntry}}),
+        &parseError));
+    QVERIFY(!parseError.isEmpty());
+    QVERIFY(!updater.updateAvailable());
+
+    // Reject GitHub repository prefix collisions and path traversal.
+    parseError.clear();
+    auto prefixCollisionGithubEntry = validEntry;
+    prefixCollisionGithubEntry.insert(
+        QStringLiteral("downloadUrl"),
+        QStringLiteral(
+            "https://github.com/Jurshsmith/chaft-evil/releases/download/v0.2.0/Chaft.dmg"));
+    QVERIFY(!updater.applyUpdateFeedPayload(
+        buildFeed(channel, QJsonObject{{target, prefixCollisionGithubEntry}}),
+        &parseError));
+    QVERIFY(!parseError.isEmpty());
+    QVERIFY(!updater.updateAvailable());
+
+    // Reject URLs containing embedded userinfo credentials.
+    parseError.clear();
+    auto userInfoReleaseEntry = validEntry;
+    userInfoReleaseEntry.insert(
+        QStringLiteral("releasePageUrl"),
+        QStringLiteral("https://user:pass@chaft.ai/releases"));
+    QVERIFY(!updater.applyUpdateFeedPayload(
+        buildFeed(channel, QJsonObject{{target, userInfoReleaseEntry}}),
+        &parseError));
+    QVERIFY(!parseError.isEmpty());
+    QVERIFY(!updater.updateAvailable());
+
+    parseError.clear();
+    auto userInfoDownloadEntry = validEntry;
+    userInfoDownloadEntry.insert(
+        QStringLiteral("downloadUrl"),
+        QStringLiteral(
+            "https://user:pass@chaft.ai/releases/download/v9.9.9/Chaft.dmg"));
+    QVERIFY(!updater.applyUpdateFeedPayload(
+        buildFeed(channel, QJsonObject{{target, userInfoDownloadEntry}}),
+        &parseError));
+    QVERIFY(!parseError.isEmpty());
+    QVERIFY(!updater.updateAvailable());
+
+    // Accept valid feed with official GitHub release download URL.
+    parseError.clear();
+    auto githubReleaseDownloadEntry = validEntry;
+    githubReleaseDownloadEntry.insert(
+        QStringLiteral("downloadUrl"),
+        QStringLiteral(
+            "https://github.com/Jurshsmith/chaft/releases/download/v9.9.9/Chaft.dmg"));
+    githubReleaseDownloadEntry.insert(
+        QStringLiteral("releasePageUrl"),
+        QStringLiteral("https://github.com/Jurshsmith/chaft/releases"));
+    QVERIFY(updater.applyUpdateFeedPayload(
+        buildFeed(channel, QJsonObject{{target, githubReleaseDownloadEntry}}),
+        &parseError));
+    QVERIFY(parseError.isEmpty());
+    QVERIFY(updater.updateAvailable());
+    QCOMPARE(updater.latestDownloadUrl(),
+             QStringLiteral(
+                 "https://github.com/Jurshsmith/chaft/releases/download/v9.9.9/Chaft.dmg"));
 
     // Accept valid feed with trusted host (also verify github/subdomain hosts).
     parseError.clear();

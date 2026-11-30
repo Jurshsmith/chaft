@@ -1,6 +1,7 @@
 #include "models/TimelineListModel.h"
 
 #include <QHash>
+#include <QSet>
 
 namespace chaft::desktop {
 
@@ -92,16 +93,23 @@ void TimelineListModel::clear() {
 void TimelineListModel::syncFromVariantList(const QVariantList &rows) {
   QVector<Entry> nextEntries;
   nextEntries.reserve(rows.size());
-  QHash<QString, int> seenKeyCounts;
-  seenKeyCounts.reserve(rows.size());
+  QHash<QString, int> nextDupSuffix;
+  nextDupSuffix.reserve(rows.size());
+  QSet<QString> usedKeys;
+  usedKeys.reserve(rows.size());
   for (int i = 0; i < rows.size(); ++i) {
     const auto map = rows.at(i).toMap();
-    auto key = stableKeyForRow(map, i);
-    const int occurrence = seenKeyCounts.value(key, 0);
-    seenKeyCounts.insert(key, occurrence + 1);
-    if (occurrence > 0) {
-      key = QStringLiteral("%1#dup:%2").arg(key).arg(occurrence);
+    const auto baseKey = stableKeyForRow(map, i);
+    auto key = baseKey;
+    if (usedKeys.contains(key)) {
+      int suffix = nextDupSuffix.value(baseKey, 1);
+      do {
+        key = QStringLiteral("%1#dup:%2").arg(baseKey).arg(suffix);
+        ++suffix;
+      } while (usedKeys.contains(key));
+      nextDupSuffix.insert(baseKey, suffix);
     }
+    usedKeys.insert(key);
     nextEntries.push_back(Entry{std::move(key), map});
   }
 

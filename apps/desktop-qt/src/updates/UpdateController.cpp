@@ -88,7 +88,8 @@ QString stripLeadingZeros(const QString &digits) {
 
 bool isSafeHttpsUrl(const QUrl &url) {
   return url.isValid() && url.scheme() == QStringLiteral("https") &&
-         !url.host().isEmpty();
+         !url.host().isEmpty() && url.userInfo().isEmpty() &&
+         !url.authority().contains(QLatin1Char('@'));
 }
 
 bool isTrustedUpdateHost(const QUrl &url) {
@@ -99,10 +100,17 @@ bool isTrustedUpdateHost(const QUrl &url) {
   if (host == QStringLiteral("chaft.ai") ||
       (host.size() > 9 && host.endsWith(QStringLiteral(".chaft.ai")) &&
        !host.startsWith(QLatin1Char('.'))) ||
-      host == QStringLiteral("github.com") ||
       host == QStringLiteral("objects.githubusercontent.com") ||
       host == QStringLiteral("release-assets.githubusercontent.com")) {
     return true;
+  }
+  if (host == QStringLiteral("github.com")) {
+    const auto path = url.path().toLower();
+    const auto decodedPath = url.path(QUrl::FullyDecoded).toLower();
+    return path.startsWith(QStringLiteral("/jurshsmith/chaft/")) &&
+           decodedPath.startsWith(QStringLiteral("/jurshsmith/chaft/")) &&
+           !path.contains(QStringLiteral("..")) &&
+           !decodedPath.contains(QStringLiteral(".."));
   }
   return false;
 }
@@ -112,7 +120,9 @@ bool isAllowedUpdateFeedUrl(const QUrl &url) {
     return true;
   }
 #if !defined(CHAFT_RELEASE_HARDENED)
-  if (url.isValid() && url.scheme() == QStringLiteral("http")) {
+  if (url.isValid() && url.scheme() == QStringLiteral("http") &&
+      url.userInfo().isEmpty() &&
+      !url.authority().contains(QLatin1Char('@'))) {
     const auto host = url.host().toLower();
     if (host == QStringLiteral("127.0.0.1") ||
         host == QStringLiteral("localhost") ||
@@ -248,6 +258,8 @@ void UpdateController::checkForUpdates() {
   emit stateChanged();
 
   QNetworkRequest request(url);
+  request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                       QNetworkRequest::ManualRedirectPolicy);
   request.setTransferTimeout(10000);
   request.setHeader(QNetworkRequest::UserAgentHeader,
                     QStringLiteral("ChaftDesktop/%1 (%2)")
@@ -261,6 +273,14 @@ void UpdateController::checkForUpdates() {
       m_statusMessage =
           QStringLiteral("Could not check for updates: %1")
               .arg(reply->errorString());
+      emit stateChanged();
+      return;
+    }
+    const int statusCode =
+        reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (statusCode >= 300 && statusCode < 400) {
+      m_statusMessage =
+          QStringLiteral("Could not check for updates: unexpected redirect.");
       emit stateChanged();
       return;
     }

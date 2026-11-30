@@ -4,10 +4,12 @@
 #include "validation/PeerEndpointValidation.h"
 
 #include <QColor>
+#include <QDateTime>
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QPixmap>
+#include <QUuid>
 
 namespace chaft::desktop {
 

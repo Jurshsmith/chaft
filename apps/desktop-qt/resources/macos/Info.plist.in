@@ -5,29 +5,29 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>@MACOSX_BUNDLE_BUNDLE_NAME@</string>
+	<string>${MACOSX_BUNDLE_BUNDLE_NAME}</string>
 	<key>CFBundleExecutable</key>
-	<string>@MACOSX_BUNDLE_EXECUTABLE_NAME@</string>
+	<string>${MACOSX_BUNDLE_EXECUTABLE_NAME}</string>
 	<key>CFBundleIconFile</key>
-	<string>@MACOSX_BUNDLE_ICON_FILE@</string>
+	<string>${MACOSX_BUNDLE_ICON_FILE}</string>
 	<key>CFBundleIdentifier</key>
-	<string>@MACOSX_BUNDLE_GUI_IDENTIFIER@</string>
+	<string>${MACOSX_BUNDLE_GUI_IDENTIFIER}</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>@MACOSX_BUNDLE_BUNDLE_NAME@</string>
+	<string>${MACOSX_BUNDLE_BUNDLE_NAME}</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>@MACOSX_BUNDLE_SHORT_VERSION_STRING@</string>
+	<string>${MACOSX_BUNDLE_SHORT_VERSION_STRING}</string>
 	<key>CFBundleVersion</key>
-	<string>@MACOSX_BUNDLE_BUNDLE_VERSION@</string>
+	<string>${MACOSX_BUNDLE_BUNDLE_VERSION}</string>
 	<key>ChaftDistributionVersion</key>
-	<string>@CHAFT_DISTRIBUTION_VERSION@</string>
+	<string>${CHAFT_DISTRIBUTION_VERSION}</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.social-networking</string>
 	<key>LSMinimumSystemVersion</key>
-	<string>@CHAFT_MACOS_MIN_SYSTEM_VERSION@</string>
+	<string>${CHAFT_MACOS_MIN_SYSTEM_VERSION}</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSLocalNetworkUsageDescription</key>

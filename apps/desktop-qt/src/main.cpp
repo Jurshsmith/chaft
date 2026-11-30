@@ -15,6 +15,8 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickWindow>
+#include <QStandardPaths>
+#include <QStringList>
 #include <QWindow>
 
 #include <cstdio>

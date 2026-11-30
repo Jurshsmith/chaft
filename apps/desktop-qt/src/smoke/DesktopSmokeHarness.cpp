@@ -6,7 +6,10 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QImage>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QMetaObject>
 #include <QPointer>
 #include <QQuickItem>
@@ -15,6 +18,8 @@
 #include <QSaveFile>
 #include <QSharedPointer>
 #include <QTimer>
+#include <QVariantMap>
+#include <QWindow>
 
 #include <cstdio>
 #include <functional>
