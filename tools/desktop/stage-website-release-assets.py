@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Mapping, Sequence
 
 import linux_signing_policy as linux_signing
+import macos_signing_policy as macos_signing
 import release_targets
 import unsigned_canary_policy as unsigned_canary
 
@@ -524,9 +525,14 @@ def build_stage_plan(
     channel: str = "stable",
     require_receipts: bool = True,
     require_finalization: bool = True,
+    targets: Sequence[str] | str | None = None,
 ) -> StagePlan:
     if channel not in {"stable", "canary"}:
         fail("channel must be stable or canary")
+    try:
+        selected_targets = release_targets.resolve_target_selection(targets)
+    except release_targets.ReleaseTargetError as error:
+        fail(str(error))
     original_source = Path(assets_directory)
     source_directory = original_source.resolve()
     source_files = scan_flat_directory(original_source)
@@ -534,8 +540,8 @@ def build_stage_plan(
     expected_names: set[str] = set()
     artifact_owners: dict[str, str] = {}
 
-    for target_name in TARGETS:
-        target = release_targets.TARGET_BY_NAME[target_name]
+    for target in selected_targets:
+        target_name = target.name
         context = target.name
         names = METADATA_FILENAMES[target.name]
         provenance_path = require_source_file(
@@ -640,7 +646,9 @@ def build_stage_plan(
             receipt, receipt_fingerprint = load_json_object(
                 receipt_path, f"{context} verification receipt"
             )
-            if channel == "canary" and not linux_signing.is_signed_linux(receipt):
+            is_signed_linux = linux_signing.is_signed_linux(receipt)
+            is_notarized_macos = macos_signing.is_notarized_macos(receipt)
+            if channel == "canary" and not (is_signed_linux or is_notarized_macos):
                 if len(package_names) != 1:
                     fail(
                         f"{context} unsigned canary must contain exactly one package"
@@ -672,9 +680,14 @@ def build_stage_plan(
             else:
                 if channel == "canary":
                     try:
-                        linux_signing.validate_canary_receipt(
-                            receipt, expected_target=target.name
-                        )
+                        if is_signed_linux:
+                            linux_signing.validate_canary_receipt(
+                                receipt, expected_target=target.name
+                            )
+                        else:
+                            macos_signing.validate_canary_receipt(
+                                receipt, expected_target=target.name
+                            )
                     except unsigned_canary.UnsignedCanaryPolicyError as error:
                         fail(f"{context} signed-canary receipt is invalid: {error}")
                 validate_receipt(
@@ -716,7 +729,10 @@ def build_stage_plan(
     release_evidence: tuple[Fingerprint, ...] = ()
     if channel == "canary":
         release_evidence_names = list(QT_SOURCE_FILENAMES)
-        if linux_signing.PUBLIC_KEY_FILENAME in source_files:
+        if (
+            "linux-x86_64" in plans
+            and linux_signing.PUBLIC_KEY_FILENAME in source_files
+        ):
             release_evidence_names.append(linux_signing.PUBLIC_KEY_FILENAME)
         if require_finalization:
             release_evidence_names.extend(CANARY_FINALIZATION_FILENAMES)
@@ -802,6 +818,7 @@ def stage_assets(
     *,
     allowed_extra_assets: Sequence[str] = (),
     channel: str = "stable",
+    targets: Sequence[str] | str | None = None,
 ) -> StagePlan:
     source_directory = Path(assets_directory).resolve()
     requested_output = Path(output_directory)
@@ -815,6 +832,7 @@ def stage_assets(
         assets_directory,
         allowed_extra_assets=allowed_extra_assets,
         channel=channel,
+        targets=targets,
     )
     output_directory.parent.mkdir(parents=True, exist_ok=True)
     if os.path.lexists(output_directory):
@@ -832,8 +850,7 @@ def stage_assets(
         receipts_directory.mkdir(mode=0o755)
         release_evidence_directory = temporary_directory / "release-evidence"
         release_evidence_directory.mkdir(mode=0o755)
-        for target_name in TARGETS:
-            target_plan = plan.targets[target_name]
+        for target_name, target_plan in plan.targets.items():
             package_directory = (
                 temporary_directory / PACKAGE_DIRECTORY_NAMES[target_name]
             )
@@ -893,6 +910,13 @@ def argument_parser() -> argparse.ArgumentParser:
         help="New directory to create atomically with staged platform packages",
     )
     parser.add_argument(
+        "--targets",
+        help=(
+            "Target preset (all, macos-all, macos-arm64) or comma-separated "
+            "desktop target list (default: all four canonical targets)"
+        ),
+    )
+    parser.add_argument(
         "--allow-extra-asset",
         action="append",
         default=[],
@@ -914,18 +938,19 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.output_dir,
             allowed_extra_assets=args.allow_extra_asset,
             channel=args.channel,
+            targets=args.targets,
         )
     except AssetStagingError as error:
         parser.exit(2, f"release asset staging failed: {error}\n")
 
     output = args.output_dir.resolve()
     print(f"release assets staged: {output}")
-    for target_name in TARGETS:
+    for target_name, target_plan in plan.targets.items():
         print(
             f"{target_name} package directory: "
             f"{output / PACKAGE_DIRECTORY_NAMES[target_name]}"
         )
-        receipt = plan.targets[target_name].receipt
+        receipt = target_plan.receipt
         if receipt is not None:
             print(
                 f"{target_name} verification receipt: "

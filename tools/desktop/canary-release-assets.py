@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Callable, Mapping, Sequence
 
 import linux_signing_policy as linux_signing
+import macos_signing_policy as macos_signing
 import release_targets
 import unsigned_canary_policy as unsigned_canary
 
@@ -234,6 +235,7 @@ def _plan(
     *,
     require_receipts: bool,
     require_finalization: bool,
+    targets: Sequence[str] | str | None = None,
 ):
     try:
         return stager.build_stage_plan(
@@ -241,6 +243,7 @@ def _plan(
             channel="canary",
             require_receipts=require_receipts,
             require_finalization=require_finalization,
+            targets=targets,
         )
     except stager.AssetStagingError as error:
         fail(str(error))
@@ -250,9 +253,10 @@ def target_package_fingerprints(
     plan,
     *,
     version: str,
+    target_names: Sequence[str] = unsigned_canary.TARGETS,
 ) -> dict[str, AssetFingerprint]:
     packages: dict[str, AssetFingerprint] = {}
-    for target_name in unsigned_canary.TARGETS:
+    for target_name in target_names:
         target = release_targets.TARGET_BY_NAME[target_name]
         rows = [
             item
@@ -376,6 +380,7 @@ def verify_core_assets(
     require_finalization: bool,
     repository: str | None = None,
     release_id: int | None = None,
+    targets: Sequence[str] | str | None = None,
     qt_verifier: QtVerifier = verify_qt_bundle,
 ) -> tuple[object, dict[str, Path], dict[str, AssetFingerprint]]:
     unsigned_canary.validate_release_identity(
@@ -384,15 +389,26 @@ def verify_core_assets(
         commit=commit,
         repository=repository or "Jurshsmith/chaft",
     )
+    try:
+        selected_targets = release_targets.resolve_target_selection(targets)
+    except release_targets.ReleaseTargetError as error:
+        fail(str(error))
+    selected_target_names = tuple(item.name for item in selected_targets)
     files = scan_assets(directory)
-    expected_count = (
-        COMPLETE_ASSET_COUNT
-        if require_finalization
-        else PREFINAL_ASSET_COUNT
-        if require_receipts
-        else BASE_ASSET_COUNT
+    has_linux_key = linux_signing.PUBLIC_KEY_FILENAME in files
+    if has_linux_key and "linux-x86_64" not in selected_target_names:
+        fail("Linux signing key is not allowed when linux-x86_64 is not in the target set")
+    counts = release_targets.canary_asset_counts(
+        selected_target_names,
+        signed_linux=has_linux_key,
     )
-    expected_count += 2 if linux_signing.PUBLIC_KEY_FILENAME in files else 0
+    expected_count = (
+        counts["complete"]
+        if require_finalization
+        else counts["prefinal"]
+        if require_receipts
+        else counts["base"]
+    )
     if len(files) != expected_count:
         fail(
             f"release directory must contain exactly {expected_count} assets, "
@@ -402,19 +418,29 @@ def verify_core_assets(
         directory,
         require_receipts=require_receipts,
         require_finalization=require_finalization,
+        targets=selected_target_names,
     )
-    packages = target_package_fingerprints(plan, version=version)
-    linux_signatures = [
-        item for item in plan.targets["linux-x86_64"].package_files
-        if stager.signature_description(item.name) is not None
-    ]
-    if bool(linux_signatures) != (linux_signing.PUBLIC_KEY_FILENAME in files):
+    packages = target_package_fingerprints(
+        plan,
+        version=version,
+        target_names=selected_target_names,
+    )
+    linux_signatures = (
+        [
+            item
+            for item in plan.targets["linux-x86_64"].package_files
+            if stager.signature_description(item.name) is not None
+        ]
+        if "linux-x86_64" in plan.targets
+        else []
+    )
+    if bool(linux_signatures) != has_linux_key:
         fail("signed Linux canaries require both a detached signature and public key")
     bundle = files[QT_SOURCE_BUNDLE]
     checksum = files[QT_SOURCE_CHECKSUM]
     qt_verifier(bundle, checksum)
     qt_digest = stager.fingerprint_file(bundle).sha256
-    for target_name in unsigned_canary.TARGETS:
+    for target_name in selected_target_names:
         verify_target_release_metadata(
             directory,
             plan,
@@ -431,7 +457,7 @@ def verify_core_assets(
             commit=commit,
             qt_bundle_sha256=qt_digest,
         )
-        for target_name in unsigned_canary.TARGETS
+        for target_name in selected_target_names
     }
     if len(repositories) != 1:
         fail("platform provenance repositories do not agree")
@@ -452,7 +478,12 @@ def verify_core_assets(
                 files[receipt_name], f"{target_name} canary receipt"
             )
             try:
-                linux_signing.validate_canary_receipt(
+                validator = (
+                    macos_signing.validate_canary_receipt
+                    if macos_signing.is_notarized_macos(receipt)
+                    else linux_signing.validate_canary_receipt
+                )
+                validator(
                     receipt,
                     expected_target=target_name,
                     expected_platform=target.platform,
@@ -502,6 +533,7 @@ def verify_base_assets(
     version: str,
     tag: str,
     commit: str,
+    targets: Sequence[str] | str | None = None,
     qt_verifier: QtVerifier = verify_qt_bundle,
 ) -> None:
     verify_core_assets(
@@ -511,6 +543,7 @@ def verify_base_assets(
         commit=commit,
         require_receipts=False,
         require_finalization=False,
+        targets=targets,
         qt_verifier=qt_verifier,
     )
 
@@ -520,7 +553,8 @@ def classify_assets(
     files: Mapping[str, Path],
 ) -> list[AssetFingerprint]:
     result: list[AssetFingerprint] = []
-    for target_name in unsigned_canary.TARGETS:
+    selected_target_names = tuple(plan.targets)
+    for target_name in selected_target_names:
         target = release_targets.TARGET_BY_NAME[target_name]
         metadata = stager.METADATA_FILENAMES[target_name]
         for item in plan.targets[target_name].package_files:
@@ -549,13 +583,19 @@ def classify_assets(
         receipt = plan.targets[target_name].receipt
         if receipt is None:
             fail(f"missing {target_name} unsigned-canary receipt")
+        receipt_doc = read_json(receipt.path, "canary receipt")
+        if linux_signing.is_signed_linux(receipt_doc):
+            receipt_kind = "linux-signature-verification"
+        elif macos_signing.is_notarized_macos(receipt_doc):
+            receipt_kind = "apple-notarization-verification"
+        else:
+            receipt_kind = "unsigned-canary-verification"
         result.append(
             AssetFingerprint(
                 filename=receipt.name,
                 size_bytes=receipt.size_bytes,
                 sha256=receipt.sha256,
-                kind=("linux-signature-verification" if linux_signing.is_signed_linux(
-                    read_json(receipt.path, "canary receipt")) else "unsigned-canary-verification"),
+                kind=receipt_kind,
                 target=target_name,
                 platform=target.platform,
             )
@@ -569,12 +609,32 @@ def classify_assets(
             ),
         )
     )
-    if linux_signing.PUBLIC_KEY_FILENAME in files:
-        result.append(fingerprint(files[linux_signing.PUBLIC_KEY_FILENAME], kind="linux-signing-key"))
-    expected_count = PREFINAL_ASSET_COUNT + (2 if linux_signing.PUBLIC_KEY_FILENAME in files else 0)
+    has_linux_key = linux_signing.PUBLIC_KEY_FILENAME in files
+    if has_linux_key:
+        result.append(
+            fingerprint(files[linux_signing.PUBLIC_KEY_FILENAME], kind="linux-signing-key")
+        )
+    expected_count = release_targets.canary_asset_counts(
+        selected_target_names,
+        signed_linux=has_linux_key,
+    )["prefinal"]
     if len(result) != expected_count:
         fail(f"pre-final canary namespace must describe {expected_count} assets")
     return sorted(result, key=lambda item: item.filename)
+
+
+def inventory_signing_status(assets: Sequence[AssetFingerprint]) -> tuple[str, str]:
+    has_linux_signed = any(item.kind == "detached-signature" for item in assets)
+    has_macos_notarized = any(
+        item.kind == "apple-notarization-verification" for item in assets
+    )
+    if has_linux_signed and has_macos_notarized:
+        return "signed-canary", macos_signing.WARNING
+    if has_macos_notarized:
+        return "macos-notarized-canary", macos_signing.WARNING
+    if has_linux_signed:
+        return "linux-signed-canary", linux_signing.WARNING
+    return "unsigned-canary", unsigned_canary.WARNING
 
 
 def inventory_document(
@@ -586,11 +646,12 @@ def inventory_document(
     tag: str,
     commit: str,
 ) -> dict[str, object]:
+    signing_status, warning = inventory_signing_status(assets)
     return {
         "schemaVersion": SCHEMA_VERSION,
         "channel": "canary",
-        "signingStatus": "linux-signed-canary" if any(item.kind == "detached-signature" for item in assets) else "unsigned-canary",
-        "warning": linux_signing.WARNING if any(item.kind == "detached-signature" for item in assets) else unsigned_canary.WARNING,
+        "signingStatus": signing_status,
+        "warning": warning,
         "repository": repository,
         "releaseId": release_id,
         "version": version,
@@ -642,6 +703,7 @@ def finalize_assets(
     commit: str,
     repository: str,
     release_id: int,
+    targets: Sequence[str] | str | None = None,
     qt_verifier: QtVerifier = verify_qt_bundle,
 ) -> None:
     plan, files, _packages = verify_core_assets(
@@ -653,6 +715,7 @@ def finalize_assets(
         require_finalization=False,
         repository=repository,
         release_id=release_id,
+        targets=targets,
         qt_verifier=qt_verifier,
     )
     assets = classify_assets(plan, files)
@@ -684,6 +747,7 @@ def finalize_assets(
         commit=commit,
         repository=repository,
         release_id=release_id,
+        targets=targets,
         qt_verifier=qt_verifier,
     )
 
@@ -696,6 +760,7 @@ def verify_complete_assets(
     commit: str,
     repository: str,
     release_id: int,
+    targets: Sequence[str] | str | None = None,
     qt_verifier: QtVerifier = verify_qt_bundle,
 ) -> None:
     plan, files, _packages = verify_core_assets(
@@ -707,6 +772,7 @@ def verify_complete_assets(
         require_finalization=True,
         repository=repository,
         release_id=release_id,
+        targets=targets,
         qt_verifier=qt_verifier,
     )
     assets = classify_assets(plan, files)
@@ -755,7 +821,10 @@ def verify_complete_assets(
             "aggregate checksums do not bind the exact "
             f"{len(assets) + 1} preceding assets"
         )
-    expected_count = COMPLETE_ASSET_COUNT + (2 if linux_signing.PUBLIC_KEY_FILENAME in files else 0)
+    expected_count = release_targets.canary_asset_counts(
+        tuple(plan.targets),
+        signed_linux=(linux_signing.PUBLIC_KEY_FILENAME in files),
+    )["complete"]
     if len(files) != expected_count:
         fail(f"complete canary namespace must contain exactly {expected_count} assets")
 
@@ -765,6 +834,13 @@ def add_identity_arguments(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--version", required=True)
     parser.add_argument("--tag", required=True)
     parser.add_argument("--commit", required=True)
+    parser.add_argument(
+        "--targets",
+        help=(
+            "Target preset (all, macos-all, macos-arm64) or comma-separated "
+            "desktop targets (default: all four canonical targets)"
+        ),
+    )
 
 
 def argument_parser() -> argparse.ArgumentParser:
@@ -804,6 +880,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             "version": args.version,
             "tag": args.tag,
             "commit": args.commit,
+            "targets": args.targets,
         }
         if args.command == "verify-base":
             verify_base_assets(**common)

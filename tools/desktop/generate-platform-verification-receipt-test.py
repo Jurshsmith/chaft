@@ -374,6 +374,21 @@ class NativeReceiptTests(unittest.TestCase):
             self.generate("windows", package_dir, runner)
         self.assertFalse(any("-File" in call for call in runner.calls))
 
+    @staticmethod
+    def _codesign_display_output(
+        team_id: str = APPLE_TEAM_ID,
+        *,
+        hardened: bool = True,
+        timestamp: bool = True,
+        authority: str = "Developer ID Application: Chaft",
+    ) -> str:
+        lines = [f"TeamIdentifier={team_id}", f"Authority={authority} ({team_id})"]
+        flags = "0x10000(runtime)" if hardened else "0x0(none)"
+        lines.append(f"CodeDirectory v=20500 size=100 flags={flags} hashes=1")
+        if timestamp:
+            lines.append("Timestamp=Nov 30, 2026 at 12:00:00")
+        return "\n".join(lines) + "\n"
+
     def test_macos_runs_all_three_checks_for_dmg_and_app_then_detaches(self) -> None:
         package_dir = self.package_dir("macos")
         dmg = package_dir / f"Chaft-{VERSION}-macOS.dmg"
@@ -384,8 +399,13 @@ class NativeReceiptTests(unittest.TestCase):
                 return native.CommandResult(0, "xcrun version 72.\n")
             if call[0].endswith("sw_vers"):
                 return native.CommandResult(0, "15.5\n")
+            if call[0].endswith("codesign") and "--entitlements" in call:
+                return native.CommandResult(
+                    0,
+                    "<plist><dict><key>com.apple.security.cs.allow-jit</key><true/></dict></plist>",
+                )
             if call[0].endswith("codesign") and "--display" in call:
-                return native.CommandResult(0, stderr=f"TeamIdentifier={APPLE_TEAM_ID}\n")
+                return native.CommandResult(0, stderr=self._codesign_display_output())
             if call[0].endswith("hdiutil") and "attach" in call:
                 mountpoint = Path(call[call.index("-mountpoint") + 1])
                 write_macos_app(mountpoint, nested_payloads=True)
@@ -402,9 +422,16 @@ class NativeReceiptTests(unittest.TestCase):
         commands = [" ".join(call) for call in runner.calls]
         self.assertEqual(sum("codesign --verify" in command for command in commands), 2)
         self.assertEqual(sum("spctl --assess" in command for command in commands), 2)
-        self.assertEqual(sum("xcrun stapler validate" in command for command in commands), 2)
+        # Apple direct-DMG guidance: validate stapled ticket on the DMG only,
+        # and assess the enclosed .app with codesign + Gatekeeper.
+        self.assertEqual(sum("xcrun stapler validate" in command for command in commands), 1)
         self.assertEqual(sum("hdiutil detach" in command for command in commands), 1)
-        self.assertEqual(sum("codesign --display" in command for command in commands), 2)
+        self.assertEqual(
+            sum("codesign --display --verbose=4" in command for command in commands), 2
+        )
+        self.assertEqual(
+            sum("codesign --display --entitlements" in command for command in commands), 1
+        )
         self.assertEqual(sum("lipo -archs" in command for command in commands), 3)
         self.assertEqual(
             receipt["verificationPolicy"]["publisherIdentity"],
@@ -428,6 +455,85 @@ class NativeReceiptTests(unittest.TestCase):
             {"x86_64"},
         )
 
+    def test_macos_accepts_canary_distribution_version_with_core_plist_version(self) -> None:
+        package_dir = self.root / "macos-canary-packages"
+        package_dir.mkdir()
+        canary_version = f"{VERSION}-canary.4"
+        (package_dir / f"Chaft-{canary_version}-macOS-arm64.dmg").write_bytes(
+            b"synthetic canary disk image"
+        )
+
+        def respond(call: tuple[str, ...]) -> native.CommandResult:
+            if call[0].endswith("xcrun") and call[1:] == ("--version",):
+                return native.CommandResult(0, "xcrun version 72.\n")
+            if call[0].endswith("sw_vers"):
+                return native.CommandResult(0, "15.5\n")
+            if call[0].endswith("codesign") and "--entitlements" in call:
+                return native.CommandResult(0, "<plist><dict/></plist>")
+            if call[0].endswith("codesign") and "--display" in call:
+                return native.CommandResult(0, stderr=self._codesign_display_output())
+            if call[0].endswith("hdiutil") and "attach" in call:
+                mountpoint = Path(call[call.index("-mountpoint") + 1])
+                write_macos_app(mountpoint, short_version=VERSION, bundle_version=VERSION)
+                return native.CommandResult(0, mounted_plist(mountpoint))
+            if call[0].endswith("lipo"):
+                return native.CommandResult(0, "arm64\n")
+            return native.CommandResult(0)
+
+        receipt = self.generate(
+            "macos",
+            package_dir,
+            FakeRunner(respond),
+            target="macos-arm64",
+            architecture="arm64",
+            version=canary_version,
+            tag=f"v{canary_version}",
+            output=self.root / "receipts" / "chaft-desktop-macos-arm64-verification.json",
+        )
+        self.assertEqual(receipt["version"], canary_version)
+        self.assertEqual(
+            receipt["verificationDetails"][0]["verifiedApplications"][0]["bundleShortVersion"],
+            VERSION,
+        )
+
+    def test_macos_rejects_missing_hardened_runtime_timestamp_or_debug_entitlement(self) -> None:
+        cases = (
+            ("no-hardened-runtime", {"hardened": False}, "", "Hardened Runtime"),
+            ("no-timestamp", {"timestamp": False}, "", "secure signing timestamp"),
+            ("debug-entitlement", {}, "com.apple.security.get-task-allow", "get-task-allow"),
+        )
+        for name, display_kwargs, entitlements_xml, error in cases:
+            with self.subTest(name=name):
+                package_dir = self.root / f"macos-{name}-packages"
+                package_dir.mkdir()
+                (package_dir / f"Chaft-{VERSION}-macOS.dmg").write_bytes(b"disk image")
+
+                def respond(call: tuple[str, ...]) -> native.CommandResult:
+                    if call[0].endswith("xcrun") and call[1:] == ("--version",):
+                        return native.CommandResult(0, "xcrun version 72.\n")
+                    if call[0].endswith("sw_vers"):
+                        return native.CommandResult(0, "15.5\n")
+                    if call[0].endswith("codesign") and "--entitlements" in call:
+                        return native.CommandResult(0, entitlements_xml)
+                    if call[0].endswith("codesign") and "--display" in call:
+                        if call[-1].endswith(".dmg"):
+                            return native.CommandResult(0, stderr=self._codesign_display_output())
+                        return native.CommandResult(
+                            0, stderr=self._codesign_display_output(**display_kwargs)
+                        )
+                    if call[0].endswith("hdiutil") and "attach" in call:
+                        mountpoint = Path(call[call.index("-mountpoint") + 1])
+                        write_macos_app(mountpoint)
+                        return native.CommandResult(0, mounted_plist(mountpoint))
+                    return native.CommandResult(0)
+
+                runner = FakeRunner(respond)
+                with self.assertRaisesRegex(native.VerificationError, error):
+                    self.generate("macos", package_dir, runner)
+                self.assertTrue(
+                    any(call[0].endswith("hdiutil") and "detach" in call for call in runner.calls)
+                )
+
     def test_macos_rejects_wrong_or_universal_nested_macho_payload(self) -> None:
         cases = (
             ("wrong", "arm64", "not the requested x86_64"),
@@ -447,10 +553,12 @@ class NativeReceiptTests(unittest.TestCase):
                         return native.CommandResult(0, "xcrun version 72.\n")
                     if call[0].endswith("sw_vers"):
                         return native.CommandResult(0, "15.5\n")
+                    if call[0].endswith("codesign") and "--entitlements" in call:
+                        return native.CommandResult(0, "<plist><dict/></plist>")
                     if call[0].endswith("codesign") and "--display" in call:
                         return native.CommandResult(
                             0,
-                            stderr=f"TeamIdentifier={APPLE_TEAM_ID}\n",
+                            stderr=self._codesign_display_output(),
                         )
                     if call[0].endswith("hdiutil") and "attach" in call:
                         mountpoint = Path(call[call.index("-mountpoint") + 1])
