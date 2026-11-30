@@ -10,6 +10,7 @@ version.workspace = true
 chaft-crypto = { path = "../crypto" }
 chaft-types = { path = "../../domain/types" }
 argon2.workspace = true
+blake3.workspace = true
 ed25519-dalek.workspace = true
 getrandom.workspace = true
 rand_core.workspace = true

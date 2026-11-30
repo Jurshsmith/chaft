@@ -4,7 +4,10 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
     process,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use argon2::{Algorithm, Argon2, Params, Version};
@@ -40,6 +43,35 @@ const DEVICE_IDENTITY_PASSPHRASE_MAX_BYTES: usize = 16 * 1024;
 const DEVICE_IDENTITY_PATH_MAX_BYTES: usize = 64 * 1024;
 
 static IDENTITY_FILE_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+const IDENTITY_KDF_CACHE_MAX_ENTRIES: usize = 32;
+const IDENTITY_KDF_CACHE_CONTEXT: &str = "dev.chaft.identity-kdf-cache.v1";
+
+type IdentityKdfCache = Mutex<Vec<([u8; 32], Zeroizing<[u8; ENCRYPTED_IDENTITY_KEY_LEN]>)>>;
+static IDENTITY_KDF_CACHE: OnceLock<IdentityKdfCache> = OnceLock::new();
+
+fn identity_kdf_cache() -> &'static IdentityKdfCache {
+    IDENTITY_KDF_CACHE.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// Clears all process-cached Argon2id identity wrapping keys and zeroizes them.
+pub fn clear_identity_kdf_cache() {
+    if let Ok(mut cache) = identity_kdf_cache().lock() {
+        cache.clear();
+    }
+}
+
+fn identity_kdf_cache_key(passphrase: &str, kdf: &EncryptedIdentityKdf) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new_derive_key(IDENTITY_KDF_CACHE_CONTEXT);
+    hasher.update(&(passphrase.len() as u64).to_le_bytes());
+    hasher.update(passphrase.as_bytes());
+    hasher.update(&(kdf.salt.len() as u64).to_le_bytes());
+    hasher.update(&kdf.salt);
+    hasher.update(&kdf.memory_cost_kib.to_le_bytes());
+    hasher.update(&kdf.time_cost.to_le_bytes());
+    hasher.update(&kdf.parallelism.to_le_bytes());
+    hasher.update(&kdf.output_len.to_le_bytes());
+    *hasher.finalize().as_bytes()
+}
 
 #[derive(Debug, Error)]
 pub enum IdentityError {
@@ -604,6 +636,13 @@ fn derive_encrypted_identity_key(
         return Err(IdentityError::UnsupportedEncryptedIdentity);
     }
 
+    let cache_key = identity_kdf_cache_key(passphrase, kdf);
+    if let Ok(cache) = identity_kdf_cache().lock()
+        && let Some((_, cached)) = cache.iter().find(|(key, _)| *key == cache_key)
+    {
+        return Ok(ContentKey::from_bytes(**cached));
+    }
+
     let params = Params::new(
         kdf.memory_cost_kib,
         kdf.time_cost,
@@ -616,6 +655,14 @@ fn derive_encrypted_identity_key(
     argon2
         .hash_password_into(passphrase.as_bytes(), &kdf.salt, &mut *bytes)
         .map_err(|error| IdentityError::Kdf(format!("{error:?}")))?;
+    if let Ok(mut cache) = identity_kdf_cache().lock()
+        && !cache.iter().any(|(key, _)| *key == cache_key)
+    {
+        if cache.len() >= IDENTITY_KDF_CACHE_MAX_ENTRIES {
+            cache.remove(0);
+        }
+        cache.push((cache_key, bytes.clone()));
+    }
     Ok(ContentKey::from_bytes(*bytes))
 }
 
