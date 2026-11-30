@@ -7,6 +7,7 @@ use chaft_runtime::{
     WorkspaceKeyExport, WorkspaceRecoveryBundle,
 };
 use chaft_types::{ChannelId, SignedTrustSnapshot, WorkspaceId};
+use zeroize::Zeroizing;
 
 use crate::{
     envelope::{FfiResult, ffi_error, result_envelope},
@@ -233,9 +234,9 @@ pub(crate) fn runtime_export_recovery_bundle_result(
     result_envelope(|| {
         let runtime = open_runtime_from_ffi(data_dir, identity_file)?;
         let workspace_id = ffi_workspace_id_arg(read_c_string(workspace_id, "workspace_id")?)?;
-        let passphrase = read_c_string(passphrase, "passphrase")?;
+        let passphrase = Zeroizing::new(read_c_string(passphrase, "passphrase")?);
         runtime
-            .export_workspace_recovery_bundle(WorkspaceId(workspace_id), &passphrase)
+            .export_workspace_recovery_bundle(WorkspaceId(workspace_id), passphrase.as_str())
             .map_err(|error| ffi_error("runtime_export_recovery_bundle_failed", error.to_string()))
     })
 }
@@ -255,11 +256,11 @@ pub(crate) fn runtime_import_recovery_bundle_result(
             "recovery_bundle_json_too_large",
             "recovery bundle JSON",
         )?;
-        let passphrase = read_c_string(passphrase, "passphrase")?;
+        let passphrase = Zeroizing::new(read_c_string(passphrase, "passphrase")?);
         let bundle = serde_json::from_str::<WorkspaceRecoveryBundle>(&bundle_json)
             .map_err(|error| ffi_error("invalid_recovery_bundle_json", error.to_string()))?;
         runtime
-            .import_workspace_recovery_bundle(bundle, &passphrase)
+            .import_workspace_recovery_bundle(bundle, passphrase.as_str())
             .map_err(|error| ffi_error("runtime_import_recovery_bundle_failed", error.to_string()))
             .map(sample_imported_workspace_recovery_bundle_report)
     })

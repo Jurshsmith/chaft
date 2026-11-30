@@ -46,6 +46,18 @@ pub(crate) fn read_local_metadata_file_with_limit(
 }
 
 pub(crate) fn write_secret_file(path: &Path, bytes: &[u8]) -> Result<(), RuntimeError> {
+    write_secret_file_inner(path, bytes, true)
+}
+
+pub(crate) fn write_secret_bytes_exact(path: &Path, bytes: &[u8]) -> Result<(), RuntimeError> {
+    write_secret_file_inner(path, bytes, false)
+}
+
+fn write_secret_file_inner(
+    path: &Path,
+    bytes: &[u8],
+    append_newline: bool,
+) -> Result<(), RuntimeError> {
     if let Some(parent) = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -56,7 +68,9 @@ pub(crate) fn write_secret_file(path: &Path, bytes: &[u8]) -> Result<(), Runtime
     let (temp_path, mut file) = create_unique_secret_temp_file(path)?;
     let result = (|| -> Result<(), RuntimeError> {
         file.write_all(bytes)?;
-        file.write_all(b"\n")?;
+        if append_newline {
+            file.write_all(b"\n")?;
+        }
         file.sync_all()?;
         drop(file);
         fs::rename(&temp_path, path)?;

@@ -424,9 +424,8 @@ impl LocalRuntime {
         storage_format::inspect_storage_format_status(&self.paths)
     }
 
-    pub fn prepare_for_upgrade_shutdown(&self) -> Result<(), RuntimeError> {
-        self.store.checkpoint_truncate()?;
-        Ok(())
+    pub fn prepare_for_upgrade_shutdown(&self) -> Result<bool, RuntimeError> {
+        Ok(self.store.checkpoint_truncate()?)
     }
 
     pub fn paths(&self) -> &RuntimePaths {

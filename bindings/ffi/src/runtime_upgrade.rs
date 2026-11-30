@@ -4,6 +4,7 @@ use chaft_runtime::{
     EncryptedBackupExportSummary, EncryptedBackupRestoreSummary, LocalRuntime, StorageFormatStatus,
 };
 use serde::Serialize;
+use zeroize::Zeroizing;
 
 use crate::{
     envelope::{FfiResult, ffi_error, result_envelope},
@@ -35,13 +36,13 @@ pub(crate) fn runtime_prepare_for_upgrade_shutdown_result(
 ) -> FfiResult<UpgradeShutdownPrepared> {
     result_envelope(|| {
         let runtime = open_runtime_from_ffi(data_dir, identity_file)?;
-        runtime.prepare_for_upgrade_shutdown().map_err(|error| {
+        let checkpointed = runtime.prepare_for_upgrade_shutdown().map_err(|error| {
             ffi_error(
                 "runtime_prepare_for_upgrade_shutdown_failed",
                 error.to_string(),
             )
         })?;
-        Ok(UpgradeShutdownPrepared { checkpointed: true })
+        Ok(UpgradeShutdownPrepared { checkpointed })
     })
 }
 
@@ -61,15 +62,15 @@ pub(crate) fn runtime_export_encrypted_backup_result(
             "path_too_large",
             "destination path",
         )?;
-        let passphrase = read_c_string_with_max_bytes(
+        let passphrase = Zeroizing::new(read_c_string_with_max_bytes(
             passphrase,
             "passphrase",
             FFI_PASSPHRASE_MAX_BYTES,
             "passphrase_too_large",
             "passphrase",
-        )?;
+        )?);
         runtime
-            .export_encrypted_backup(&destination_path, &passphrase, include_blobs)
+            .export_encrypted_backup(&destination_path, passphrase.as_str(), include_blobs)
             .map_err(|error| ffi_error("runtime_export_encrypted_backup_failed", error.to_string()))
     })
 }
@@ -94,15 +95,16 @@ pub(crate) fn runtime_restore_encrypted_backup_result(
             "path_too_large",
             "target data directory",
         )?;
-        let passphrase = read_c_string_with_max_bytes(
+        let passphrase = Zeroizing::new(read_c_string_with_max_bytes(
             passphrase,
             "passphrase",
             FFI_PASSPHRASE_MAX_BYTES,
             "passphrase_too_large",
             "passphrase",
-        )?;
-        LocalRuntime::restore_encrypted_backup(&backup_path, &target_data_dir, &passphrase).map_err(
-            |error| ffi_error("runtime_restore_encrypted_backup_failed", error.to_string()),
-        )
+        )?);
+        LocalRuntime::restore_encrypted_backup(&backup_path, &target_data_dir, passphrase.as_str())
+            .map_err(|error| {
+                ffi_error("runtime_restore_encrypted_backup_failed", error.to_string())
+            })
     })
 }

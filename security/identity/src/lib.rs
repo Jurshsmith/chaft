@@ -1,4 +1,5 @@
 use std::{
+    collections::VecDeque,
     fmt,
     fs::{self, OpenOptions},
     io::{Read, Write},
@@ -46,18 +47,20 @@ static IDENTITY_FILE_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 const IDENTITY_KDF_CACHE_MAX_ENTRIES: usize = 32;
 const IDENTITY_KDF_CACHE_CONTEXT: &str = "dev.chaft.identity-kdf-cache.v1";
 
-type IdentityKdfCache = Mutex<Vec<([u8; 32], Zeroizing<[u8; ENCRYPTED_IDENTITY_KEY_LEN]>)>>;
+type IdentityKdfCache =
+    Mutex<VecDeque<([u8; 32], Box<Zeroizing<[u8; ENCRYPTED_IDENTITY_KEY_LEN]>>)>>;
 static IDENTITY_KDF_CACHE: OnceLock<IdentityKdfCache> = OnceLock::new();
 
 fn identity_kdf_cache() -> &'static IdentityKdfCache {
-    IDENTITY_KDF_CACHE.get_or_init(|| Mutex::new(Vec::new()))
+    IDENTITY_KDF_CACHE.get_or_init(|| Mutex::new(VecDeque::new()))
 }
 
 /// Clears all process-cached Argon2id identity wrapping keys and zeroizes them.
 pub fn clear_identity_kdf_cache() {
-    if let Ok(mut cache) = identity_kdf_cache().lock() {
-        cache.clear();
-    }
+    let mut cache = identity_kdf_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    cache.clear();
 }
 
 fn identity_kdf_cache_key(passphrase: &str, kdf: &EncryptedIdentityKdf) -> [u8; 32] {
@@ -330,7 +333,10 @@ impl DeviceIdentity {
         if encrypted.sealed_payload.aad != aad {
             return Err(IdentityError::InvalidEncryptedIdentity);
         }
-        let plaintext = open_aes_256_gcm_siv(&wrapping_key, &encrypted.sealed_payload)?;
+        let plaintext = Zeroizing::new(open_aes_256_gcm_siv(
+            &wrapping_key,
+            &encrypted.sealed_payload,
+        )?);
         let persisted = serde_json::from_slice::<PersistedDeviceIdentity>(&plaintext)?;
         if persisted.device_id != encrypted.device_id {
             return Err(IdentityError::InvalidEncryptedIdentity);
@@ -637,10 +643,13 @@ fn derive_encrypted_identity_key(
     }
 
     let cache_key = identity_kdf_cache_key(passphrase, kdf);
-    if let Ok(cache) = identity_kdf_cache().lock()
-        && let Some((_, cached)) = cache.iter().find(|(key, _)| *key == cache_key)
     {
-        return Ok(ContentKey::from_bytes(**cached));
+        let cache = identity_kdf_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((_, cached)) = cache.iter().find(|(key, _)| *key == cache_key) {
+            return Ok(ContentKey::from_bytes(***cached));
+        }
     }
 
     let params = Params::new(
@@ -655,13 +664,16 @@ fn derive_encrypted_identity_key(
     argon2
         .hash_password_into(passphrase.as_bytes(), &kdf.salt, &mut *bytes)
         .map_err(|error| IdentityError::Kdf(format!("{error:?}")))?;
-    if let Ok(mut cache) = identity_kdf_cache().lock()
-        && !cache.iter().any(|(key, _)| *key == cache_key)
     {
-        if cache.len() >= IDENTITY_KDF_CACHE_MAX_ENTRIES {
-            cache.remove(0);
+        let mut cache = identity_kdf_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !cache.iter().any(|(key, _)| *key == cache_key) {
+            if cache.len() >= IDENTITY_KDF_CACHE_MAX_ENTRIES {
+                cache.pop_front();
+            }
+            cache.push_back((cache_key, Box::new(bytes.clone())));
         }
-        cache.push((cache_key, bytes.clone()));
     }
     Ok(ContentKey::from_bytes(*bytes))
 }

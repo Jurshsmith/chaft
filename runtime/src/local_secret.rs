@@ -1,4 +1,5 @@
 use std::{
+    collections::VecDeque,
     path::Path,
     sync::{Mutex, OnceLock},
 };
@@ -15,17 +16,18 @@ use crate::RuntimeError;
 const LOCAL_SECRET_KDF_CACHE_MAX_ENTRIES: usize = 64;
 const LOCAL_SECRET_KDF_CACHE_CONTEXT: &str = "dev.chaft.local-secret-kdf-cache.v1";
 
-type LocalSecretKdfCache = Mutex<Vec<([u8; 32], Zeroizing<[u8; LOCAL_SECRET_KEY_LEN]>)>>;
+type LocalSecretKdfCache = Mutex<VecDeque<([u8; 32], Box<Zeroizing<[u8; LOCAL_SECRET_KEY_LEN]>>)>>;
 static LOCAL_SECRET_KDF_CACHE: OnceLock<LocalSecretKdfCache> = OnceLock::new();
 
 fn local_secret_kdf_cache() -> &'static LocalSecretKdfCache {
-    LOCAL_SECRET_KDF_CACHE.get_or_init(|| Mutex::new(Vec::new()))
+    LOCAL_SECRET_KDF_CACHE.get_or_init(|| Mutex::new(VecDeque::new()))
 }
 
 pub(crate) fn clear_local_secret_kdf_cache() {
-    if let Ok(mut cache) = local_secret_kdf_cache().lock() {
-        cache.clear();
-    }
+    let mut cache = local_secret_kdf_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    cache.clear();
 }
 
 fn local_secret_kdf_cache_key(passphrase: &str, kdf: &LocalSecretKdf) -> [u8; 32] {
@@ -181,10 +183,13 @@ fn derive_local_secret_key(
     }
 
     let cache_key = local_secret_kdf_cache_key(passphrase, kdf);
-    if let Ok(cache) = local_secret_kdf_cache().lock()
-        && let Some((_, cached)) = cache.iter().find(|(key, _)| *key == cache_key)
     {
-        return Ok(ContentKey::from_bytes(**cached));
+        let cache = local_secret_kdf_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((_, cached)) = cache.iter().find(|(key, _)| *key == cache_key) {
+            return Ok(ContentKey::from_bytes(***cached));
+        }
     }
 
     let params = Params::new(
@@ -199,13 +204,16 @@ fn derive_local_secret_key(
     argon2
         .hash_password_into(passphrase.as_bytes(), &kdf.salt, &mut *bytes)
         .map_err(|error| RuntimeError::LocalSecretKdf(format!("{error:?}")))?;
-    if let Ok(mut cache) = local_secret_kdf_cache().lock()
-        && !cache.iter().any(|(key, _)| *key == cache_key)
     {
-        if cache.len() >= LOCAL_SECRET_KDF_CACHE_MAX_ENTRIES {
-            cache.remove(0);
+        let mut cache = local_secret_kdf_cache()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !cache.iter().any(|(key, _)| *key == cache_key) {
+            if cache.len() >= LOCAL_SECRET_KDF_CACHE_MAX_ENTRIES {
+                cache.pop_front();
+            }
+            cache.push_back((cache_key, Box::new(bytes.clone())));
         }
-        cache.push((cache_key, bytes.clone()));
     }
     Ok(ContentKey::from_bytes(*bytes))
 }

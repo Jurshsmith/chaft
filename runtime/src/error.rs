@@ -272,6 +272,10 @@ pub enum RuntimeError {
     UnsupportedEncryptedBackup,
     #[error("encrypted backup archive failed integrity verification")]
     InvalidEncryptedBackup,
+    #[error("encrypted backup destination must be outside Chaft runtime and identity storage")]
+    BackupDestinationInsideRuntime,
+    #[error("encrypted backup destination cannot replace a symbolic link or directory")]
+    BackupDestinationUnsafe,
     #[error("backup restore target directory must be empty")]
     BackupRestoreTargetNotEmpty,
 }

@@ -117,7 +117,50 @@ fn legacy_canary_v0_data_dir_upgrades_losslessly_with_automatic_pre_upgrade_snap
     assert!(!post_upgrade.event_id.is_empty());
 
     // 5. Clean upgrade shutdown WAL checkpoint succeeds.
-    upgraded.prepare_for_upgrade_shutdown().unwrap();
+    assert!(upgraded.prepare_for_upgrade_shutdown().unwrap());
+}
+
+#[test]
+fn forward_compatible_storage_format_envelope_is_not_downgraded_on_open() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let data_dir = tempdir.path();
+
+    let runtime = LocalRuntime::open(data_dir, None).unwrap();
+    let format_path = runtime.paths().storage_format_file();
+    drop(runtime);
+
+    // Format version 3 with minReaderVersion == CURRENT_STORAGE_FORMAT_VERSION (2) is
+    // forward-compatible and must open cleanly without downgrading any version field.
+    let forward_envelope = serde_json::json!({
+        "envelopeVersion": 1,
+        "storageFormatVersion": CURRENT_STORAGE_FORMAT_VERSION + 1,
+        "minReaderVersion": CURRENT_STORAGE_FORMAT_VERSION,
+        "lastWriterAppVersion": "2.0.0",
+        "sqliteEventsSchemaVersion": EVENT_STORE_SCHEMA_VERSION,
+        "sqliteSearchSchemaVersion": 5,
+        "openmlsStorageVersion": 4,
+        "createdAtMs": 100,
+        "lastMigratedAtMs": 200
+    });
+    fs::write(
+        &format_path,
+        serde_json::to_vec_pretty(&forward_envelope).unwrap(),
+    )
+    .unwrap();
+
+    let reopened = LocalRuntime::open(data_dir, None).unwrap();
+    let status = reopened.storage_format_status().unwrap();
+    assert_eq!(
+        status.storage_format_version,
+        CURRENT_STORAGE_FORMAT_VERSION + 1
+    );
+    assert_eq!(status.min_reader_version, CURRENT_STORAGE_FORMAT_VERSION);
+    assert_eq!(
+        status.sqlite_events_schema_version,
+        EVENT_STORE_SCHEMA_VERSION
+    );
+    assert_eq!(status.sqlite_search_schema_version, 5);
+    assert_eq!(status.openmls_storage_version, 4);
 }
 
 #[test]
@@ -188,18 +231,63 @@ fn encrypted_full_backup_and_restore_preserves_messages_keys_and_config() {
         .export_encrypted_backup(&backup_file, "correct-horse-battery-staple", true)
         .unwrap();
     assert!(exported.file_count >= 3);
-    assert!(exported.ciphertext_bytes > 0);
+    let disk_bytes = fs::read(&backup_file).unwrap();
+    assert!(disk_bytes.starts_with(b"CHFTBK01"));
+    assert_eq!(exported.ciphertext_bytes, disk_bytes.len());
+    assert_eq!(
+        exported.archive_blake3,
+        blake3::hash(&disk_bytes).to_hex().to_string()
+    );
+    // Compact binary container must stay compact (not 10x JSON-expanded).
+    let events_db_len = fs::metadata(&source.paths().event_store).unwrap().len() as usize;
+    assert!(
+        disk_bytes.len() < events_db_len.saturating_mul(2).saturating_add(16 * 1024),
+        "expected compact backup archive, got {} bytes for {} byte events.db",
+        disk_bytes.len(),
+        events_db_len
+    );
     drop(source);
 
-    // Wrong passphrase must fail cleanly.
-    let bad_restore = tempfile::tempdir().unwrap();
+    // Wrong passphrase must fail cleanly and leave restore target empty with no staging residue.
+    let bad_restore_parent = tempfile::tempdir().unwrap();
+    let bad_restore_target = bad_restore_parent.path().join("bad-restore");
     assert!(
         LocalRuntime::restore_encrypted_backup(
             &backup_file,
-            bad_restore.path(),
+            &bad_restore_target,
             "wrong-passphrase",
         )
         .is_err()
+    );
+    assert!(!bad_restore_target.exists());
+    assert!(
+        fs::read_dir(bad_restore_parent.path())
+            .unwrap()
+            .next()
+            .is_none()
+    );
+
+    // Tampered ciphertext must fail cleanly and leave no staging or partial target files.
+    let corrupt_file = backup_dir.path().join("corrupt.chaft-backup");
+    let mut tampered = disk_bytes.clone();
+    let last = tampered.last_mut().unwrap();
+    *last ^= 0xFF;
+    fs::write(&corrupt_file, &tampered).unwrap();
+    let corrupt_target = bad_restore_parent.path().join("corrupt-target");
+    assert!(
+        LocalRuntime::restore_encrypted_backup(
+            &corrupt_file,
+            &corrupt_target,
+            "correct-horse-battery-staple",
+        )
+        .is_err()
+    );
+    assert!(!corrupt_target.exists());
+    assert!(
+        fs::read_dir(bad_restore_parent.path())
+            .unwrap()
+            .next()
+            .is_none()
     );
 
     // Correct passphrase restores everything into a fresh directory.
@@ -223,4 +311,121 @@ fn encrypted_full_backup_and_restore_preserves_messages_keys_and_config() {
                 .body
                 .contains("Secret message preserved in encrypted backup")
     }));
+}
+
+#[test]
+fn encrypted_backup_rejects_destination_inside_data_dir_and_preserves_invite_dirs() {
+    let source_dir = tempfile::tempdir().unwrap();
+    let backup_dir = tempfile::tempdir().unwrap();
+    let restore_dir = tempfile::tempdir().unwrap();
+
+    let source = LocalRuntime::open(source_dir.path(), None).unwrap();
+    let _ = source.create_workspace("Extra Dirs", "general").unwrap();
+    fs::create_dir_all(source.paths().data_dir.join("invite-claims")).unwrap();
+    fs::write(
+        source
+            .paths()
+            .data_dir
+            .join("invite-claims")
+            .join("claim.json"),
+        b"{\"claim\":1}",
+    )
+    .unwrap();
+    fs::create_dir_all(source.paths().data_dir.join("join-request-inbox")).unwrap();
+    fs::write(
+        source
+            .paths()
+            .data_dir
+            .join("join-request-inbox")
+            .join("req.json"),
+        b"{\"req\":1}",
+    )
+    .unwrap();
+
+    // Destination inside data_dir (both direct and nested non-existent subdir) must be rejected.
+    let inside_direct = source.paths().data_dir.join("backup.chaft-backup");
+    assert!(matches!(
+        source.export_encrypted_backup(&inside_direct, "valid-passphrase", false),
+        Err(RuntimeError::BackupDestinationInsideRuntime)
+    ));
+    let inside_nested = source
+        .paths()
+        .data_dir
+        .join("nested-nonexistent")
+        .join("backup.chaft-backup");
+    assert!(matches!(
+        source.export_encrypted_backup(&inside_nested, "valid-passphrase", false),
+        Err(RuntimeError::BackupDestinationInsideRuntime)
+    ));
+    assert!(!source.paths().data_dir.join("nested-nonexistent").exists());
+
+    // Destination targeting an existing directory must be rejected.
+    assert!(matches!(
+        source.export_encrypted_backup(backup_dir.path(), "valid-passphrase", false),
+        Err(RuntimeError::BackupDestinationUnsafe)
+    ));
+
+    // Export outside data_dir includes invite-claims and join-request-inbox.
+    let backup_file = backup_dir.path().join("with-extra-dirs.chaft-backup");
+    source
+        .export_encrypted_backup(&backup_file, "valid-passphrase", false)
+        .unwrap();
+    drop(source);
+
+    let restored_target = restore_dir.path().join("restored");
+    LocalRuntime::restore_encrypted_backup(&backup_file, &restored_target, "valid-passphrase")
+        .unwrap();
+    assert_eq!(
+        fs::read(restored_target.join("invite-claims").join("claim.json")).unwrap(),
+        b"{\"claim\":1}"
+    );
+    assert_eq!(
+        fs::read(restored_target.join("join-request-inbox").join("req.json")).unwrap(),
+        b"{\"req\":1}"
+    );
+}
+
+#[test]
+fn concurrent_open_during_key_rotations_preserves_committed_keys() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let data_dir = tempdir.path().to_path_buf();
+
+    let runtime = LocalRuntime::open(&data_dir, None).unwrap();
+    let created = runtime
+        .create_workspace("Concurrent Open", "general")
+        .unwrap();
+    let workspace_id = WorkspaceId(created.workspace_id);
+    let channel_id = ChannelId(created.channel_id);
+
+    let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop_reader = std::sync::Arc::clone(&stop);
+    let reader_dir = data_dir.clone();
+    let reader = std::thread::spawn(move || {
+        while !stop_reader.load(std::sync::atomic::Ordering::Relaxed) {
+            let opened = LocalRuntime::open(&reader_dir, None).unwrap();
+            assert!(!opened.device_id().0.is_empty());
+        }
+    });
+
+    for index in 0..8 {
+        runtime.rotate_workspace_key(workspace_id.clone()).unwrap();
+        runtime
+            .send_message(
+                workspace_id.clone(),
+                channel_id.clone(),
+                format!("after rotation {index}"),
+            )
+            .unwrap();
+    }
+    stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    reader.join().unwrap();
+
+    let final_runtime = LocalRuntime::open(&data_dir, None).unwrap();
+    let snapshot = final_runtime
+        .decrypted_workspace_snapshot(workspace_id)
+        .unwrap();
+    for index in 0..8 {
+        let needle = format!("after rotation {index}");
+        assert!(snapshot.timeline.iter().any(|row| row.body == needle));
+    }
 }

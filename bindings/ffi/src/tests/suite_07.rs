@@ -813,3 +813,60 @@ fn passphrase_registry_canonicalizes_nonexistent_and_dot_paths() {
     assert!(unsafe { chaft_runtime_clear_identity_passphrase(normalized_c.as_ptr()) });
     assert!(identity_passphrase::runtime_identity_passphrase_for_path(&uncreated).is_none());
 }
+
+#[test]
+fn passphrase_registry_relative_path_key_is_stable_before_and_after_creation() {
+    assert_eq!(
+        identity_passphrase::lexical_normalize(std::path::Path::new("../foo/bar/../baz")),
+        std::path::PathBuf::from("../foo/baz")
+    );
+    assert_eq!(
+        identity_passphrase::lexical_normalize(std::path::Path::new("../../keep")),
+        std::path::PathBuf::from("../../keep")
+    );
+
+    let tempdir = tempfile::tempdir().unwrap();
+    let cwd = std::fs::canonicalize(std::env::current_dir().unwrap()).unwrap();
+    let target_abs = std::fs::canonicalize(tempdir.path())
+        .unwrap()
+        .join("relative-profile");
+
+    // Build a relative path from cwd to target_abs without mutating process current_dir.
+    let cwd_components: Vec<_> = cwd.components().collect();
+    let target_components: Vec<_> = target_abs.components().collect();
+    if cwd_components.first() != target_components.first() {
+        return;
+    }
+    let common_len = cwd_components
+        .iter()
+        .zip(target_components.iter())
+        .take_while(|(left, right)| left == right)
+        .count();
+    let mut relative = std::path::PathBuf::new();
+    for _ in common_len..cwd_components.len() {
+        relative.push("..");
+    }
+    for component in &target_components[common_len..] {
+        relative.push(component.as_os_str());
+    }
+    assert!(!relative.is_absolute());
+
+    let key_before = identity_passphrase::runtime_passphrase_key(&relative);
+    let rel_c = CString::new(relative.to_string_lossy().as_bytes()).unwrap();
+    let pass_c = CString::new("relative-path-passphrase").unwrap();
+    assert!(unsafe { chaft_runtime_set_identity_passphrase(rel_c.as_ptr(), pass_c.as_ptr()) });
+
+    std::fs::create_dir_all(&target_abs).unwrap();
+    let key_after = identity_passphrase::runtime_passphrase_key(&relative);
+    assert_eq!(key_before, key_after);
+    assert_eq!(
+        key_before,
+        identity_passphrase::runtime_passphrase_key(&target_abs)
+    );
+    assert!(identity_passphrase::runtime_identity_passphrase_for_path(&relative).is_some());
+    assert!(identity_passphrase::runtime_identity_passphrase_for_path(&target_abs).is_some());
+
+    let abs_c = CString::new(target_abs.to_string_lossy().as_bytes()).unwrap();
+    assert!(unsafe { chaft_runtime_clear_identity_passphrase(abs_c.as_ptr()) });
+    assert!(identity_passphrase::runtime_identity_passphrase_for_path(&relative).is_none());
+}

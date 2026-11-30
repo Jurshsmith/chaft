@@ -134,7 +134,7 @@ pub(crate) fn runtime_start_iroh_peer_result(
     runtime_start_iroh_peer_with_config_result(
         data_dir,
         identity_file,
-        IrohTransportConfig::from_environment(),
+        IrohTransportConfig::from_environment,
     )
 }
 
@@ -144,18 +144,24 @@ pub(crate) fn runtime_start_iroh_peer_with_policy_result(
     allow_public_relays: bool,
     allow_public_discovery: bool,
 ) -> FfiResult<HostedPeer> {
-    let mut config = IrohTransportConfig::from_environment();
-    config.allow_public_relays = allow_public_relays;
-    config.allow_public_discovery = allow_public_discovery;
-    runtime_start_iroh_peer_with_config_result(data_dir, identity_file, config)
+    runtime_start_iroh_peer_with_config_result(data_dir, identity_file, move || {
+        let mut config = IrohTransportConfig::from_environment();
+        config.allow_public_relays = allow_public_relays;
+        config.allow_public_discovery = allow_public_discovery;
+        config
+    })
 }
 
-fn runtime_start_iroh_peer_with_config_result(
+fn runtime_start_iroh_peer_with_config_result<F>(
     data_dir: *const c_char,
     identity_file: *const c_char,
-    config: IrohTransportConfig,
-) -> FfiResult<HostedPeer> {
+    build_config: F,
+) -> FfiResult<HostedPeer>
+where
+    F: FnOnce() -> IrohTransportConfig,
+{
     result_envelope(|| {
+        let config = build_config();
         let runtime = open_runtime_from_ffi(data_dir, identity_file)?;
         let iroh_secret_key = runtime.iroh_endpoint_secret_key_bytes();
         let paths = runtime.paths().clone();

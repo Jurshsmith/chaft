@@ -1,9 +1,14 @@
 use std::{
     collections::BTreeMap,
-    fs,
+    fs::{self, DirBuilder, OpenOptions},
+    io::{self, Read},
     path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
+
+#[cfg(unix)]
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 
 use chaft_search::SEARCH_INDEX_SCHEMA_VERSION;
 use chaft_store::{EVENT_STORE_SCHEMA_VERSION, EventStore};
@@ -21,6 +26,19 @@ pub const CURRENT_OPENMLS_STORAGE_VERSION: u32 = 1;
 pub const MAX_RETAINED_PRE_UPGRADE_SNAPSHOTS: usize = 3;
 const STORAGE_FORMAT_FILE_MAX_BYTES: usize = 64 * 1024;
 const PRE_UPGRADE_SNAPSHOT_PREFIX: &str = "pre-v";
+const SNAPSHOT_HASH_BUFFER_BYTES: usize = 64 * 1024;
+
+pub(crate) const EXTRA_STATE_DIRS: &[&str] = &[
+    "invite-claims",
+    "invite-response-receipts",
+    "invite-profile-finalization",
+    "join-request-inbox",
+    "join-request-outbox",
+    "join-response-inbox",
+    "join-response-outbox",
+];
+
+static PRE_UPGRADE_SNAPSHOT_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -76,6 +94,28 @@ pub(crate) struct PreparedStorageFormat {
     pub(crate) upgraded_from_version: Option<u32>,
 }
 
+struct SnapshotStagingGuard {
+    path: Option<PathBuf>,
+}
+
+impl SnapshotStagingGuard {
+    fn new(path: PathBuf) -> Self {
+        Self { path: Some(path) }
+    }
+
+    fn disarm(&mut self) {
+        self.path = None;
+    }
+}
+
+impl Drop for SnapshotStagingGuard {
+    fn drop(&mut self) {
+        if let Some(path) = self.path.take() {
+            let _ = fs::remove_dir_all(path);
+        }
+    }
+}
+
 impl RuntimePaths {
     pub fn storage_format_file(&self) -> PathBuf {
         self.data_dir.join("storage-format.json")
@@ -96,6 +136,57 @@ fn now_unix_ms() -> u64 {
         .unwrap_or_default()
         .as_millis();
     millis.min(u128::from(u64::MAX)) as u64
+}
+
+fn is_regular_file_no_follow(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .ok()
+        .is_some_and(|metadata| metadata.file_type().is_file())
+}
+
+fn is_directory_no_follow(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .ok()
+        .is_some_and(|metadata| metadata.file_type().is_dir())
+}
+
+fn private_dir_builder(recursive: bool) -> DirBuilder {
+    let mut builder = DirBuilder::new();
+    builder.recursive(recursive);
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder
+}
+
+fn ensure_private_dir(path: &Path) -> Result<(), RuntimeError> {
+    if !path.exists() {
+        private_dir_builder(true).create(path)?;
+    }
+    #[cfg(unix)]
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+    Ok(())
+}
+
+fn create_exclusive_private_dir(path: &Path) -> Result<(), RuntimeError> {
+    private_dir_builder(false).create(path)?;
+    #[cfg(unix)]
+    fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+    Ok(())
+}
+
+fn copy_private_file(src: &Path, dst: &Path) -> Result<(), RuntimeError> {
+    let mut reader = fs::File::open(src)?;
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut writer = options.open(dst)?;
+    io::copy(&mut reader, &mut writer)?;
+    writer.sync_all()?;
+    drop(writer);
+    #[cfg(unix)]
+    fs::set_permissions(dst, fs::Permissions::from_mode(0o600))?;
+    Ok(())
 }
 
 pub(crate) fn read_storage_format_envelope(
@@ -143,7 +234,7 @@ pub(crate) fn prepare_and_guard_data_dir(
         });
     }
 
-    let db_exists = paths.event_store.is_file();
+    let db_exists = is_regular_file_no_follow(&paths.event_store);
     let prior_db_schema = if db_exists {
         EventStore::read_file_schema_version_without_migration(&paths.event_store)?
     } else {
@@ -202,32 +293,43 @@ pub(crate) fn commit_storage_format_envelope(
     prepared: &PreparedStorageFormat,
 ) -> Result<StorageFormatEnvelope, RuntimeError> {
     let now = now_unix_ms();
-    let created_at_ms = prepared
-        .existing
-        .as_ref()
-        .map_or(now, |envelope| envelope.created_at_ms);
-    let last_migrated_at_ms =
-        if prepared.upgraded_from_version.is_some() || prepared.existing.is_none() {
-            now
-        } else {
-            prepared
-                .existing
-                .as_ref()
-                .map_or(now, |envelope| envelope.last_migrated_at_ms)
-        };
+    let existing = prepared.existing.as_ref();
+    let created_at_ms = existing.map_or(now, |envelope| envelope.created_at_ms);
+    let last_migrated_at_ms = if prepared.upgraded_from_version.is_some() || existing.is_none() {
+        now
+    } else {
+        existing.map_or(now, |envelope| envelope.last_migrated_at_ms)
+    };
     let envelope = StorageFormatEnvelope {
-        envelope_version: STORAGE_FORMAT_ENVELOPE_VERSION,
-        storage_format_version: CURRENT_STORAGE_FORMAT_VERSION,
-        min_reader_version: CURRENT_MIN_READER_STORAGE_FORMAT_VERSION,
+        envelope_version: existing.map_or(STORAGE_FORMAT_ENVELOPE_VERSION, |env| {
+            env.envelope_version.max(STORAGE_FORMAT_ENVELOPE_VERSION)
+        }),
+        storage_format_version: existing.map_or(CURRENT_STORAGE_FORMAT_VERSION, |env| {
+            env.storage_format_version
+                .max(CURRENT_STORAGE_FORMAT_VERSION)
+        }),
+        min_reader_version: existing.map_or(CURRENT_MIN_READER_STORAGE_FORMAT_VERSION, |env| {
+            env.min_reader_version
+                .max(CURRENT_MIN_READER_STORAGE_FORMAT_VERSION)
+        }),
         last_writer_app_version: env!("CARGO_PKG_VERSION").to_owned(),
-        sqlite_events_schema_version: EVENT_STORE_SCHEMA_VERSION,
-        sqlite_search_schema_version: SEARCH_INDEX_SCHEMA_VERSION,
-        openmls_storage_version: CURRENT_OPENMLS_STORAGE_VERSION,
+        sqlite_events_schema_version: existing.map_or(EVENT_STORE_SCHEMA_VERSION, |env| {
+            env.sqlite_events_schema_version
+                .max(EVENT_STORE_SCHEMA_VERSION)
+        }),
+        sqlite_search_schema_version: existing.map_or(SEARCH_INDEX_SCHEMA_VERSION, |env| {
+            env.sqlite_search_schema_version
+                .max(SEARCH_INDEX_SCHEMA_VERSION)
+        }),
+        openmls_storage_version: existing.map_or(CURRENT_OPENMLS_STORAGE_VERSION, |env| {
+            env.openmls_storage_version
+                .max(CURRENT_OPENMLS_STORAGE_VERSION)
+        }),
         created_at_ms,
         last_migrated_at_ms,
     };
 
-    let should_write = prepared.existing.as_ref() != Some(&envelope);
+    let should_write = existing != Some(&envelope);
     if should_write {
         let bytes = serde_json::to_vec_pretty(&envelope)?;
         write_secret_file(&paths.storage_format_file(), &bytes)?;
@@ -274,24 +376,25 @@ fn create_pre_upgrade_snapshot(
     to_sqlite: u32,
 ) -> Result<PathBuf, RuntimeError> {
     let backups_dir = paths.backups_dir();
-    fs::create_dir_all(&backups_dir)?;
+    ensure_private_dir(&backups_dir)?;
     let timestamp = now_unix_ms();
+    let seq = PRE_UPGRADE_SNAPSHOT_SEQ.fetch_add(1, Ordering::Relaxed);
     let dir_name = format!(
-        "{PRE_UPGRADE_SNAPSHOT_PREFIX}{from_format}-to-v{to_format}-{timestamp}-{}",
+        "{PRE_UPGRADE_SNAPSHOT_PREFIX}{from_format}-to-v{to_format}-{timestamp}-{}-{seq:06}",
         std::process::id()
     );
     let staging_dir = backups_dir.join(format!(".{dir_name}.staging"));
     let final_dir = backups_dir.join(&dir_name);
-    if staging_dir.exists() {
-        let _ = fs::remove_dir_all(&staging_dir);
-    }
-    fs::create_dir_all(&staging_dir)?;
+    create_exclusive_private_dir(&staging_dir)?;
+    let mut staging_guard = SnapshotStagingGuard::new(staging_dir.clone());
 
     let mut entries = BTreeMap::<String, PreUpgradeSnapshotFileEntry>::new();
 
     // 1. Consistent SQLite snapshot via read-only VACUUM INTO (safe under active WAL).
     let db_dest = staging_dir.join("events.db");
     EventStore::snapshot_file_without_migration(&paths.event_store, &db_dest)?;
+    #[cfg(unix)]
+    fs::set_permissions(&db_dest, fs::Permissions::from_mode(0o600))?;
     record_snapshot_entry(&mut entries, "events.db", &db_dest)?;
 
     // 2. Copy critical top-level metadata, identity, config, and ledger files if present.
@@ -305,29 +408,42 @@ fn create_pre_upgrade_snapshot(
         ),
     ];
     for (src, rel) in single_files {
-        if src.is_file() {
+        if is_regular_file_no_follow(src) {
             let dest = staging_dir.join(rel);
-            fs::copy(src, &dest)?;
+            copy_private_file(src, &dest)?;
             record_snapshot_entry(&mut entries, rel, &dest)?;
         }
     }
     for optional_name in ["desktop.json", "workspace-invite-artifacts.json"] {
         let src = paths.data_dir.join(optional_name);
-        if src.is_file() {
+        if is_regular_file_no_follow(&src) {
             let dest = staging_dir.join(optional_name);
-            fs::copy(&src, &dest)?;
+            copy_private_file(&src, &dest)?;
             record_snapshot_entry(&mut entries, optional_name, &dest)?;
         }
     }
 
     // 3. Copy keys/** recursively (content keys, OpenMLS groups & key packages).
-    if paths.workspace_keys_dir.is_dir() {
+    if is_directory_no_follow(&paths.workspace_keys_dir) {
         copy_dir_recursively(
             &paths.workspace_keys_dir,
             &staging_dir.join("keys"),
             "keys",
             &mut entries,
         )?;
+    }
+
+    // 4. Copy invite and join-request/response state directories if present.
+    for dir_name in EXTRA_STATE_DIRS {
+        let src_dir = paths.data_dir.join(dir_name);
+        if is_directory_no_follow(&src_dir) {
+            copy_dir_recursively(
+                &src_dir,
+                &staging_dir.join(dir_name),
+                dir_name,
+                &mut entries,
+            )?;
+        }
     }
 
     let manifest = PreUpgradeSnapshotManifest {
@@ -344,6 +460,7 @@ fn create_pre_upgrade_snapshot(
     write_secret_file(&staging_dir.join("snapshot-manifest.json"), &manifest_bytes)?;
 
     fs::rename(&staging_dir, &final_dir)?;
+    staging_guard.disarm();
     Ok(final_dir)
 }
 
@@ -353,7 +470,7 @@ fn copy_dir_recursively(
     rel_prefix: &str,
     entries: &mut BTreeMap<String, PreUpgradeSnapshotFileEntry>,
 ) -> Result<(), RuntimeError> {
-    fs::create_dir_all(dest_dir)?;
+    ensure_private_dir(dest_dir)?;
     for entry in fs::read_dir(source_dir)? {
         let entry = entry?;
         let file_type = entry.file_type()?;
@@ -365,7 +482,7 @@ fn copy_dir_recursively(
         if file_type.is_dir() {
             copy_dir_recursively(&src_path, &dst_path, &rel_path, entries)?;
         } else if file_type.is_file() {
-            fs::copy(&src_path, &dst_path)?;
+            copy_private_file(&src_path, &dst_path)?;
             record_snapshot_entry(entries, &rel_path, &dst_path)?;
         }
     }
@@ -377,14 +494,24 @@ fn record_snapshot_entry(
     relative_path: &str,
     file_path: &Path,
 ) -> Result<(), RuntimeError> {
-    let bytes = fs::read(file_path)?;
-    let blake3_hex = blake3::hash(&bytes).to_hex().to_string();
+    let mut file = fs::File::open(file_path)?;
+    let mut hasher = blake3::Hasher::new();
+    let mut buffer = [0u8; SNAPSHOT_HASH_BUFFER_BYTES];
+    let mut byte_len = 0u64;
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+        byte_len = byte_len.saturating_add(read as u64);
+    }
     entries.insert(
         relative_path.to_owned(),
         PreUpgradeSnapshotFileEntry {
             relative_path: relative_path.to_owned(),
-            byte_len: bytes.len() as u64,
-            blake3_hex,
+            byte_len,
+            blake3_hex: hasher.finalize().to_hex().to_string(),
         },
     );
     Ok(())
