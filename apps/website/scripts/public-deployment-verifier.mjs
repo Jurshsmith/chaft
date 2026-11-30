@@ -16,11 +16,10 @@ const STABLE_VERSION_PATTERN =
 const RELEASE_CHANNELS = new Set(["canary", "stable"]);
 const RELEASE_STATUSES = new Set(["coming-soon", "published"]);
 const RELEASE_FILE_TIMEOUT_MS = 120_000;
-const REQUIRED_ASSET_EVIDENCE = [
+const CORE_ASSET_EVIDENCE = [
   "checksums",
   "sbom",
   "provenance",
-  "verification",
 ];
 const REQUIRED_RELEASE_EVIDENCE = [
   "qtSource",
@@ -299,7 +298,7 @@ function canonicalDesktopTargetSet(manifest) {
   return targetSet;
 }
 
-function collectCanaryReleaseFiles(
+function collectReleaseFiles(
   manifest,
   {
     expectedReleaseStatus,
@@ -386,14 +385,15 @@ function collectCanaryReleaseFiles(
     return [];
   }
 
+  const isCanary = manifest.channel === "canary";
   assert(manifest.tag === expectedReleaseTag, "release tag does not match");
   assert(
     typeof manifest.publishedAt === "string" && manifest.publishedAt.length > 0,
-    "published canary must include publishedAt",
+    `published ${manifest.channel} must include publishedAt`,
   );
   assert(
     typeof manifest.commit === "string" && /^[a-f0-9]{40}$/.test(manifest.commit),
-    "published canary must include a full lowercase commit",
+    `published ${manifest.channel} must include a full lowercase commit`,
   );
   assertExactGitHubUrl(
     manifest.releaseUrl,
@@ -406,12 +406,25 @@ function collectCanaryReleaseFiles(
   for (const [index, asset] of manifest.assets.entries()) {
     const label = `release.assets[${index}]`;
     assert(asset.available === true, `${label} must be available`);
-    assert(
-      asset.signingStatus === "unsigned-canary" ||
-        (asset.os === "linux" && asset.signingStatus === "signed") ||
-        (asset.os === "macos" && asset.signingStatus === "notarized"),
-      `${label}.signingStatus must be unsigned-canary (or signed on Linux, or notarized on macOS)`,
-    );
+    if (isCanary) {
+      assert(
+        asset.signingStatus === "unsigned-canary" ||
+          (asset.os === "linux" && asset.signingStatus === "signed") ||
+          (asset.os === "macos" && asset.signingStatus === "notarized"),
+        `${label}.signingStatus must be unsigned-canary (or signed on Linux, or notarized on macOS)`,
+      );
+    } else {
+      const allowedStableStates = {
+        windows: ["signed"],
+        macos: ["notarized"],
+        linux: ["checksummed", "signed"],
+      }[asset.os];
+      assert(
+        Array.isArray(allowedStableStates) &&
+          allowedStableStates.includes(asset.signingStatus),
+        `${label}.signingStatus ${asset.signingStatus} is not valid for stable ${asset.os}`,
+      );
+    }
     assert(
       typeof asset.filename === "string" && asset.filename.includes(expectedReleaseVersion),
       `${label}.filename must contain ${expectedReleaseVersion}`,
@@ -447,10 +460,22 @@ function collectCanaryReleaseFiles(
     } else {
       assert(asset.evidence.signature === null, `${label}.evidence.signature must be null`);
     }
-    for (const key of REQUIRED_ASSET_EVIDENCE) {
+    for (const key of CORE_ASSET_EVIDENCE) {
       assert(
         asset.evidence[key] !== null && asset.evidence[key] !== undefined,
         `${label}.evidence.${key} is required`,
+      );
+    }
+    if (asset.signingStatus === "checksummed") {
+      assert(
+        asset.evidence.verification === null,
+        `${label}.evidence.verification must be null for checksummed artifacts`,
+      );
+    } else {
+      assert(
+        asset.evidence.verification !== null &&
+          asset.evidence.verification !== undefined,
+        `${label}.evidence.verification is required`,
       );
     }
     for (const [key, evidence] of Object.entries(asset.evidence)) {
@@ -464,36 +489,38 @@ function collectCanaryReleaseFiles(
       );
     }
   }
-  assert(
-    manifest.releaseEvidence &&
-      typeof manifest.releaseEvidence === "object" &&
-      !Array.isArray(manifest.releaseEvidence),
-    "releaseEvidence must be an object",
-  );
-  assert(
-    JSON.stringify(Object.keys(manifest.releaseEvidence).sort()) ===
-      JSON.stringify([...REQUIRED_RELEASE_EVIDENCE, ...(hasSignedLinux ? ["linuxSigningKey"] : [])].sort()),
-    "releaseEvidence keys changed",
-  );
-  if (hasSignedLinux) {
-    assert(manifest.releaseEvidence.linuxSigningKey?.filename === "chaft-linux-release-signing-key.gpg", "signed Linux canary must publish the release signing key");
-  }
-  for (const key of REQUIRED_RELEASE_EVIDENCE) {
+  if (isCanary || manifest.releaseEvidence !== null) {
     assert(
-      manifest.releaseEvidence[key] !== null &&
-        manifest.releaseEvidence[key] !== undefined,
-      `releaseEvidence.${key} is required`,
+      manifest.releaseEvidence &&
+        typeof manifest.releaseEvidence === "object" &&
+        !Array.isArray(manifest.releaseEvidence),
+      "releaseEvidence must be an object",
     );
-  }
-  for (const [key, evidence] of Object.entries(manifest.releaseEvidence)) {
-    if (evidence === null) continue;
-    declarations.push(
-      releaseFile(evidence, {
-        expectedTag: expectedReleaseTag,
-        label: `releaseEvidence.${key}`,
-        repository,
-      }),
+    assert(
+      JSON.stringify(Object.keys(manifest.releaseEvidence).sort()) ===
+        JSON.stringify([...REQUIRED_RELEASE_EVIDENCE, ...(hasSignedLinux ? ["linuxSigningKey"] : [])].sort()),
+      "releaseEvidence keys changed",
     );
+    if (hasSignedLinux) {
+      assert(manifest.releaseEvidence.linuxSigningKey?.filename === "chaft-linux-release-signing-key.gpg", "signed Linux release must publish the release signing key");
+    }
+    for (const key of REQUIRED_RELEASE_EVIDENCE) {
+      assert(
+        manifest.releaseEvidence[key] !== null &&
+          manifest.releaseEvidence[key] !== undefined,
+        `releaseEvidence.${key} is required`,
+      );
+    }
+    for (const [key, evidence] of Object.entries(manifest.releaseEvidence)) {
+      if (evidence === null) continue;
+      declarations.push(
+        releaseFile(evidence, {
+          expectedTag: expectedReleaseTag,
+          label: `releaseEvidence.${key}`,
+          repository,
+        }),
+      );
+    }
   }
 
   const uniqueFiles = new Map();
@@ -517,10 +544,23 @@ function collectCanaryReleaseFiles(
     "macos-all": 2,
     "macos-arm64": 1,
   }[desktopTargetSet];
-  const expectedReleaseFileCount = expectedTargetCount * 5 + 4 + (hasSignedLinux ? 2 : 0);
+  assert(
+    manifest.assets.length === expectedTargetCount,
+    `release must declare exactly ${expectedTargetCount} desktop targets`,
+  );
+  const perAssetFiles = manifest.assets.reduce((total, asset) => {
+    const hasVerification = asset.signingStatus !== "checksummed";
+    const hasDetachedSig = asset.os === "linux" && asset.signingStatus === "signed";
+    return total + 4 + (hasVerification ? 1 : 0) + (hasDetachedSig ? 1 : 0);
+  }, 0);
+  const releaseEvidenceFiles =
+    manifest.releaseEvidence === null
+      ? 0
+      : REQUIRED_RELEASE_EVIDENCE.length + (hasSignedLinux ? 1 : 0);
+  const expectedReleaseFileCount = perAssetFiles + releaseEvidenceFiles;
   assert(
     uniqueFiles.size === expectedReleaseFileCount,
-    `published canary must expose exactly ${expectedReleaseFileCount} release files`,
+    `published ${manifest.channel} must expose exactly ${expectedReleaseFileCount} release files`,
   );
   return [...uniqueFiles.values()];
 }
@@ -667,6 +707,7 @@ export async function verifyPublicDeployment({
     ["/definitely-not-a-page-chaft-verification", 404, "not-found", null],
   ];
   let homeHtml = "";
+  const releasePageHtml = new Map();
   for (const [pathname, status, label, expectedCanonical] of pages) {
     const response = await fetchImpl(`${origin}${pathname}`, {
       redirect: "manual",
@@ -681,13 +722,8 @@ export async function verifyPublicDeployment({
         `${label} canonical URL does not match ${origin}${expectedCanonical}`,
       );
     }
-    if (
-      expectedReleaseStatus === "published" &&
-      ["download", "releases", "release-version"].includes(label)
-    ) {
-      assertCanaryWarnings(html, label);
-    }
     if (["download", "releases", "release-version"].includes(label)) {
+      releasePageHtml.set(label, html);
       const visibleReleaseIdentity =
         expectedReleaseTag ?? `v${expectedReleaseVersion}`;
       assert(
@@ -754,6 +790,12 @@ export async function verifyPublicDeployment({
   const currentRelease = JSON.parse(currentReleaseText);
   record("current-release", currentReleaseResponse, "/releases/current.json");
 
+  if (expectedReleaseStatus === "published" && currentRelease.channel === "canary") {
+    for (const label of ["download", "releases", "release-version"]) {
+      assertCanaryWarnings(releasePageHtml.get(label) ?? "", label);
+    }
+  }
+
   const versionReleasePath = `/releases/${expectedReleaseVersion}.json`;
   const versionReleaseResponse = await fetchImpl(
     `${origin}${versionReleasePath}`,
@@ -785,7 +827,67 @@ export async function verifyPublicDeployment({
   );
   record("version-release", versionReleaseResponse, versionReleasePath);
 
-  const releaseFiles = collectCanaryReleaseFiles(currentRelease, {
+  const updateFeedEndpoints = [
+    ["/releases/updates/v1/index.json", "update-feed-index", null],
+    ["/releases/updates/v1/canary.json", "update-feed-canary", "canary"],
+    ["/releases/updates/v1/stable.json", "update-feed-stable", "stable"],
+  ];
+  for (const [pathname, label, expectedChannel] of updateFeedEndpoints) {
+    const response = await fetchImpl(`${origin}${pathname}`, {
+      redirect: "manual",
+      signal: AbortSignal.timeout(10_000),
+    });
+    assert(response.status === 200, `${label} must return 200`);
+    assertCommonHeaders(response, label);
+    assert(
+      headerIncludes(response.headers, "cache-control", "max-age=0") &&
+        headerIncludes(response.headers, "cache-control", "must-revalidate"),
+      `${label} must revalidate`,
+    );
+    assert(
+      headerIncludes(response.headers, "content-type", "application/json"),
+      `${label} must use application/json`,
+    );
+    const feedText = await body(response, label);
+    let feedDoc;
+    try {
+      feedDoc = JSON.parse(feedText);
+    } catch {
+      throw new Error(`${label} must return valid JSON`);
+    }
+    assert(
+      feedDoc && typeof feedDoc === "object" && !Array.isArray(feedDoc),
+      `${label} must be a JSON object`,
+    );
+    assert(
+      feedDoc.schemaVersion === 1,
+      `${label} schemaVersion must equal 1`,
+    );
+    if (expectedChannel === null) {
+      assert(
+        feedDoc.channels &&
+          typeof feedDoc.channels === "object" &&
+          !Array.isArray(feedDoc.channels) &&
+          typeof feedDoc.channels.canary?.feedUrl === "string" &&
+          typeof feedDoc.channels.stable?.feedUrl === "string",
+        `${label} must advertise canary and stable channel feeds`,
+      );
+    } else {
+      assert(
+        feedDoc.channel === expectedChannel,
+        `${label} channel must equal ${expectedChannel}`,
+      );
+      assert(
+        feedDoc.targets &&
+          typeof feedDoc.targets === "object" &&
+          !Array.isArray(feedDoc.targets),
+        `${label} targets must be a JSON object`,
+      );
+    }
+    record(label, response, pathname);
+  }
+
+  const releaseFiles = collectReleaseFiles(currentRelease, {
     expectedReleaseStatus,
     expectedReleaseTag,
     expectedReleaseVersion,

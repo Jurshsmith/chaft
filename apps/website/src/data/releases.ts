@@ -221,6 +221,55 @@ function parseVersion(value: unknown): string {
   return value;
 }
 
+const numericIdentifierPattern = /^(?:0|[1-9]\d*)$/;
+
+export function compareSemVer(left: string, right: string): number {
+  const splitVersion = (raw: string) => {
+    const withoutBuild = raw.split("+", 1)[0] ?? raw;
+    const dashIndex = withoutBuild.indexOf("-");
+    const corePart =
+      dashIndex === -1 ? withoutBuild : withoutBuild.slice(0, dashIndex);
+    const prereleasePart =
+      dashIndex === -1 ? null : withoutBuild.slice(dashIndex + 1);
+    const [major = 0, minor = 0, patch = 0] = corePart.split(".").map(Number);
+    return {
+      major,
+      minor,
+      patch,
+      prerelease: prereleasePart === null ? [] : prereleasePart.split("."),
+    };
+  };
+
+  const a = splitVersion(left);
+  const b = splitVersion(right);
+  if (a.major !== b.major) return a.major - b.major;
+  if (a.minor !== b.minor) return a.minor - b.minor;
+  if (a.patch !== b.patch) return a.patch - b.patch;
+
+  const aHasPre = a.prerelease.length > 0;
+  const bHasPre = b.prerelease.length > 0;
+  if (!aHasPre && !bHasPre) return 0;
+  if (!aHasPre && bHasPre) return 1;
+  if (aHasPre && !bHasPre) return -1;
+
+  const length = Math.min(a.prerelease.length, b.prerelease.length);
+  for (let index = 0; index < length; index += 1) {
+    const leftId = a.prerelease[index]!;
+    const rightId = b.prerelease[index]!;
+    if (leftId === rightId) continue;
+    const leftNumeric = numericIdentifierPattern.test(leftId);
+    const rightNumeric = numericIdentifierPattern.test(rightId);
+    if (leftNumeric && rightNumeric) {
+      return Number(leftId) - Number(rightId);
+    }
+    if (leftNumeric !== rightNumeric) {
+      return leftNumeric ? -1 : 1;
+    }
+    return leftId < rightId ? -1 : 1;
+  }
+  return a.prerelease.length - b.prerelease.length;
+}
+
 function isRfc3339DateTime(value: string): boolean {
   const match = value.match(
     /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|([+-])(\d{2}):(\d{2}))$/,
@@ -986,10 +1035,7 @@ export function buildReleaseCollection(
   historical.sort((left, right) => {
     const publishedDifference =
       Date.parse(right.publishedAt ?? "") - Date.parse(left.publishedAt ?? "");
-    return (
-      publishedDifference ||
-      right.version.localeCompare(left.version, undefined, { numeric: true })
-    );
+    return publishedDifference || compareSemVer(right.version, left.version);
   });
 
   return Object.freeze([current, ...historical]);
@@ -1037,6 +1083,75 @@ export function formatReleasePlatforms(
   return releaseOperatingSystems(release)
     .map((os) => operatingSystemLabels[os])
     .join(" · ");
+}
+
+function formatEnglishList(items: readonly string[]): string {
+  if (items.length <= 1) return items[0] ?? "";
+  if (items.length === 2) return `${items[0]} and ${items[1]}`;
+  return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
+}
+
+export function describeReleaseTargetCoverage(
+  release: Pick<ReleaseManifest, "assets">,
+): {
+  isPartial: boolean;
+  targetSummary: string;
+  missingSummary: string;
+} {
+  const includedTargets = new Set(
+    release.assets.map((asset) => `${asset.os}-${asset.arch}` as DesktopTargetName),
+  );
+  if (includedTargets.size >= canonicalDesktopTargetNames.length) {
+    return {
+      isPartial: false,
+      targetSummary: formatReleasePlatforms(release),
+      missingSummary: "",
+    };
+  }
+
+  const targetLabels: Record<DesktopTargetName, string> = {
+    "windows-x86_64": "Windows",
+    "macos-x86_64": "macOS Intel",
+    "macos-arm64": "macOS (Apple Silicon)",
+    "linux-x86_64": "Linux",
+  };
+  const bothMacosIncluded =
+    includedTargets.has("macos-x86_64") && includedTargets.has("macos-arm64");
+  const includedParts: string[] = [];
+  if (includedTargets.has("windows-x86_64")) includedParts.push("Windows");
+  if (bothMacosIncluded) {
+    includedParts.push("macOS");
+  } else {
+    if (includedTargets.has("macos-arm64")) {
+      includedParts.push(targetLabels["macos-arm64"]);
+    }
+    if (includedTargets.has("macos-x86_64")) {
+      includedParts.push(targetLabels["macos-x86_64"]);
+    }
+  }
+  if (includedTargets.has("linux-x86_64")) includedParts.push("Linux");
+
+  const bothMacosMissing =
+    !includedTargets.has("macos-x86_64") && !includedTargets.has("macos-arm64");
+  const missingParts: string[] = [];
+  if (bothMacosMissing) {
+    missingParts.push("macOS");
+  } else {
+    if (!includedTargets.has("macos-x86_64")) {
+      missingParts.push(targetLabels["macos-x86_64"]);
+    }
+    if (!includedTargets.has("macos-arm64")) {
+      missingParts.push(targetLabels["macos-arm64"]);
+    }
+  }
+  if (!includedTargets.has("windows-x86_64")) missingParts.push("Windows");
+  if (!includedTargets.has("linux-x86_64")) missingParts.push("Linux");
+
+  return {
+    isPartial: true,
+    targetSummary: formatEnglishList(includedParts),
+    missingSummary: formatEnglishList(missingParts),
+  };
 }
 
 export interface ResolvedTargetDownload {
@@ -1117,9 +1232,17 @@ export function buildUpdateFeed(
   resolveReleasePageUrl: (version: string) => string = (version) =>
     `https://chaft.ai/releases/${version}/`,
 ): UpdateFeedDocument {
-  const channelReleases = releases.filter(
-    (release) => release.status === "published" && release.channel === channel,
-  );
+  const channelReleases = releases
+    .filter(
+      (release) => release.status === "published" && release.channel === channel,
+    )
+    .sort((left, right) => {
+      const semverDifference = compareSemVer(right.version, left.version);
+      if (semverDifference !== 0) return semverDifference;
+      return (
+        Date.parse(right.publishedAt ?? "") - Date.parse(left.publishedAt ?? "")
+      );
+    });
   const targets: Partial<Record<DesktopTargetName, UpdateFeedTargetEntry>> = {};
   let latestPublishedAt: string | null = null;
 

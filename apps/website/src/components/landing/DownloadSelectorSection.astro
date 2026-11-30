@@ -11,26 +11,45 @@ import PlatformIcon from "./PlatformIcon.astro";
 
 const platforms = buildLatestDownloadPlatforms(allReleases);
 const defaultPlatform = platforms[0]?.id ?? "windows";
-const hasPublishedDownloads = platforms.some((platform) =>
-  platform.options.some((option) => option.asset.available),
+const shownAvailableOptions = platforms.flatMap((platform) =>
+  platform.options.filter((option) => option.asset.available),
 );
-const currentHasNotarizedMacos = currentRelease.assets.some(
-  (asset) => asset.os === "macos" && asset.signingStatus === "notarized",
+const hasPublishedDownloads = shownAvailableOptions.length > 0;
+const allShownNotarized =
+  hasPublishedDownloads &&
+  shownAvailableOptions.every(
+    (option) => option.asset.signingStatus === "notarized",
+  );
+const shownMacosOptions = shownAvailableOptions.filter(
+  (option) => option.asset.os === "macos",
 );
-const currentAllNotarized =
-  currentRelease.assets.length > 0 &&
-  currentRelease.assets.every((asset) => asset.signingStatus === "notarized");
-const currentHasAnySigned = currentRelease.assets.some(
-  (asset) =>
-    asset.signingStatus === "signed" || asset.signingStatus === "notarized",
+const shownNonMacosOptions = shownAvailableOptions.filter(
+  (option) => option.asset.os !== "macos",
+);
+const macosNotarizedOverUnsignedHistory =
+  shownMacosOptions.length > 0 &&
+  shownMacosOptions.every(
+    (option) => option.asset.signingStatus === "notarized",
+  ) &&
+  shownNonMacosOptions.some(
+    (option) => option.asset.signingStatus === "unsigned-canary",
+  );
+const shownHasAnySigned = shownAvailableOptions.some(
+  (option) =>
+    option.asset.signingStatus === "signed" ||
+    option.asset.signingStatus === "notarized",
 );
 const releaseStatusBadge = !hasPublishedDownloads
   ? "Packages pending"
-  : currentAllNotarized
-    ? "Signed and notarized canary"
-    : currentHasNotarizedMacos || currentHasAnySigned
-      ? "Canary release"
-      : "Unsigned canary";
+  : currentRelease.channel === "stable"
+    ? "Stable release"
+    : allShownNotarized
+      ? "Signed and notarized canary"
+      : macosNotarizedOverUnsignedHistory
+        ? "macOS signed & notarized"
+        : shownHasAnySigned
+          ? "Canary release"
+          : "Unsigned canary";
 const platformDescriptions = {
   windows: "Portable package for 64-bit Windows.",
   macos: "Choose the build that matches your Mac.",

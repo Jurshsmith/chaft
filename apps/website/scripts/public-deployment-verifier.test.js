@@ -28,13 +28,13 @@ function response(body, { headers = {}, status = 200 } = {}) {
   });
 }
 
-function html(pathname, { asset = false, warnings = false } = {}) {
+function html(pathname, { asset = false, warnings = false, displayTag = tag } = {}) {
   return `<!doctype html><html><head><link rel="canonical" href="${origin}${pathname}"></head>
     <body>
       ${pathname === "/" ? '<section class="hero" data-chaft-hero="baseline"></section>' : ""}
       ${asset ? '<script src="/_astro/site.hash.js"></script>' : ""}
       ${warnings ? `<strong>Unsigned canary</strong><p>${sensitiveUseWarning}</p>` : ""}
-      <span>${tag}</span>
+      <span>${displayTag}</span>
     </body></html>`;
 }
 
@@ -42,9 +42,9 @@ function digest(payload) {
   return createHash("sha256").update(payload).digest("hex");
 }
 
-function trackedFile(payloads, filename, contents) {
+function trackedFile(payloads, filename, contents, fileTag = tag) {
   const payload = new TextEncoder().encode(contents);
-  const url = `https://github.com/${repository}/releases/download/${tag}/${filename}`;
+  const url = `https://github.com/${repository}/releases/download/${fileTag}/${filename}`;
   payloads.set(url, payload);
   return {
     filename,
@@ -218,7 +218,7 @@ function releaseFixture(mutator) {
     }
     if (
       pathname === "/releases/current.json" ||
-      pathname === `/releases/${version}.json`
+      pathname === `/releases/${manifest.version}.json`
     ) {
       return response(JSON.stringify(manifest), {
         headers: {
@@ -226,6 +226,66 @@ function releaseFixture(mutator) {
           "Content-Type": "application/json; charset=utf-8",
         },
       });
+    }
+    if (pathname === "/releases/updates/v1/index.json") {
+      return response(
+        JSON.stringify({
+          schemaVersion: 1,
+          storageFormatVersion: 2,
+          channels: {
+            canary: {
+              feedUrl: `${origin}/releases/updates/v1/canary.json`,
+              generatedAt: manifest.channel === "canary" ? manifest.publishedAt : null,
+              targets: [],
+            },
+            stable: {
+              feedUrl: `${origin}/releases/updates/v1/stable.json`,
+              generatedAt: manifest.channel === "stable" ? manifest.publishedAt : null,
+              targets: [],
+            },
+          },
+        }),
+        {
+          headers: {
+            "Cache-Control": "public, max-age=0, must-revalidate",
+            "Content-Type": "application/json; charset=utf-8",
+          },
+        },
+      );
+    }
+    if (pathname === "/releases/updates/v1/canary.json") {
+      return response(
+        JSON.stringify({
+          schemaVersion: 1,
+          channel: "canary",
+          generatedAt: manifest.channel === "canary" ? manifest.publishedAt : null,
+          storageFormatVersion: 2,
+          targets: {},
+        }),
+        {
+          headers: {
+            "Cache-Control": "public, max-age=0, must-revalidate",
+            "Content-Type": "application/json; charset=utf-8",
+          },
+        },
+      );
+    }
+    if (pathname === "/releases/updates/v1/stable.json") {
+      return response(
+        JSON.stringify({
+          schemaVersion: 1,
+          channel: "stable",
+          generatedAt: manifest.channel === "stable" ? manifest.publishedAt : null,
+          storageFormatVersion: 2,
+          targets: {},
+        }),
+        {
+          headers: {
+            "Cache-Control": "public, max-age=0, must-revalidate",
+            "Content-Type": "application/json; charset=utf-8",
+          },
+        },
+      );
     }
     if (pathname === "/robots.txt") {
       return response(productionRobotsText(`${origin}/sitemap-index.xml`), {
@@ -326,6 +386,9 @@ describe("public deployment verifier", () => {
         "source-redirect",
         "current-release",
         "version-release",
+        "update-feed-index",
+        "update-feed-canary",
+        "update-feed-stable",
         "robots",
         "sitemap",
         "hashed-asset",
@@ -624,5 +687,202 @@ describe("public deployment verifier", () => {
     );
     expect(result.status).toBe(1);
     expect(result.stderr).toContain(`expected release tag must equal v${version}`);
+  });
+
+  it("verifies published stable releases without canary warnings and with checksummed or signed Linux", async () => {
+    const stableVersion = "1.0.0";
+    const stableTag = `v${stableVersion}`;
+    const makeStableFixture = ({ signedLinux = false } = {}) => {
+      const payloads = new Map();
+      const makeStableAsset = ({ arch, filename, format, os, platformLabel, signingStatus }) => {
+        const target = `${os}-${arch}`;
+        const pkg = trackedFile(payloads, filename, `stable:${target}:${stableVersion}`, stableTag);
+        return {
+          id: `${target}-${format}`,
+          os,
+          platformLabel,
+          arch,
+          format,
+          ...pkg,
+          available: true,
+          signingStatus,
+          evidence: {
+            checksums: trackedFile(payloads, `chaft-desktop-${target}-SHA256SUMS`, `sha:${target}`, stableTag),
+            sbom: trackedFile(payloads, `chaft-desktop-${target}-sbom.cdx.json`, `{"target":"${target}"}`, stableTag),
+            provenance: trackedFile(payloads, `chaft-desktop-${target}-provenance.json`, `{"target":"${target}"}`, stableTag),
+            signature:
+              os === "linux" && signingStatus === "signed"
+                ? {
+                    ...trackedFile(payloads, `${filename}.asc`, "linux-sig", stableTag),
+                    format: "asc",
+                  }
+                : null,
+            verification:
+              signingStatus === "checksummed"
+                ? null
+                : trackedFile(payloads, `chaft-desktop-${target}-verification.json`, `{"state":"${signingStatus}"}`, stableTag),
+          },
+        };
+      };
+      const manifest = {
+        schemaVersion: 2,
+        channel: "stable",
+        status: "published",
+        version: stableVersion,
+        tag: stableTag,
+        publishedAt: "2026-11-01T10:00:00Z",
+        commit: "c".repeat(40),
+        releaseUrl: `https://github.com/${repository}/releases/tag/${stableTag}`,
+        sourceUrl: `https://github.com/${repository}`,
+        releaseEvidence: null,
+        assets: [
+          makeStableAsset({
+            arch: "x86_64",
+            filename: `Chaft-${stableVersion}-Windows-x86_64.zip`,
+            format: "zip",
+            os: "windows",
+            platformLabel: "Windows",
+            signingStatus: "signed",
+          }),
+          makeStableAsset({
+            arch: "x86_64",
+            filename: `Chaft-${stableVersion}-macOS-x86_64.dmg`,
+            format: "dmg",
+            os: "macos",
+            platformLabel: "macOS Intel",
+            signingStatus: "notarized",
+          }),
+          makeStableAsset({
+            arch: "arm64",
+            filename: `Chaft-${stableVersion}-macOS-arm64.dmg`,
+            format: "dmg",
+            os: "macos",
+            platformLabel: "macOS Apple Silicon",
+            signingStatus: "notarized",
+          }),
+          makeStableAsset({
+            arch: "x86_64",
+            filename: `Chaft-${stableVersion}-Linux-x86_64.AppImage`,
+            format: "appimage",
+            os: "linux",
+            platformLabel: "Linux",
+            signingStatus: signedLinux ? "signed" : "checksummed",
+          }),
+        ],
+      };
+
+      const baseFixture = releaseFixture();
+      const fetchImpl = async (input, options = {}) => {
+        const url = new URL(input);
+        const payload = payloads.get(url.href);
+        if (payload) {
+          return response(payload);
+        }
+        const { pathname } = url;
+        if (
+          pathname === "/download/" ||
+          pathname === "/releases/" ||
+          pathname === `/releases/${stableVersion}/`
+        ) {
+          // Stable pages do NOT include canary warning banners.
+          return response(html(pathname, { warnings: false, displayTag: stableTag }));
+        }
+        if (
+          pathname === "/releases/current.json" ||
+          pathname === `/releases/${stableVersion}.json`
+        ) {
+          return response(JSON.stringify(manifest), {
+            headers: {
+              "Cache-Control": "public, max-age=0, must-revalidate",
+              "Content-Type": "application/json; charset=utf-8",
+            },
+          });
+        }
+        return baseFixture.fetchImpl(input, options);
+      };
+      return {
+        fetchImpl,
+        manifest,
+        manifestSha256: digest(JSON.stringify(manifest)),
+        payloads,
+      };
+    };
+
+    const checksummed = makeStableFixture({ signedLinux: false });
+    const checksummedReport = await verifyPublicDeployment({
+      alternateSiteUrl: "https://www.chaft.ai",
+      expectedCommit: commit,
+      expectedReleaseManifestSha256: checksummed.manifestSha256,
+      expectedReleaseStatus: "published",
+      expectedReleaseTag: stableTag,
+      expectedReleaseVersion: stableVersion,
+      fetchImpl: checksummed.fetchImpl,
+      repository,
+      siteUrl: origin,
+    });
+    expect(checksummedReport.result).toBe("passed");
+    expect(checksummedReport.releaseFilesVerified).toBe(19);
+    expect(checksummedReport.releaseFilesVerified).toBe(checksummed.payloads.size);
+
+    const signed = makeStableFixture({ signedLinux: true });
+    const signedReport = await verifyPublicDeployment({
+      alternateSiteUrl: "https://www.chaft.ai",
+      expectedCommit: commit,
+      expectedReleaseManifestSha256: signed.manifestSha256,
+      expectedReleaseStatus: "published",
+      expectedReleaseTag: stableTag,
+      expectedReleaseVersion: stableVersion,
+      fetchImpl: signed.fetchImpl,
+      repository,
+      siteUrl: origin,
+    });
+    expect(signedReport.result).toBe("passed");
+    expect(signedReport.releaseFilesVerified).toBe(21);
+    expect(signedReport.releaseFilesVerified).toBe(signed.payloads.size);
+  });
+
+  it("rejects live update feed endpoints with stale caching or invalid schemaVersion", async () => {
+    const fixture = releaseFixture();
+    const badCacheFetch = async (input, options) => {
+      if (new URL(input).pathname === "/releases/updates/v1/canary.json") {
+        return response(
+          JSON.stringify({
+            schemaVersion: 1,
+            channel: "canary",
+            generatedAt: null,
+            storageFormatVersion: 2,
+            targets: {},
+          }),
+          {
+            headers: {
+              "Cache-Control": "public, max-age=3600",
+              "Content-Type": "application/json; charset=utf-8",
+            },
+          },
+        );
+      }
+      return fixture.fetchImpl(input, options);
+    };
+    await expect(
+      verifyPublicDeployment(verificationOptions(fixture, badCacheFetch)),
+    ).rejects.toThrow(/update-feed-canary must revalidate/);
+
+    const badSchemaFetch = async (input, options) => {
+      if (new URL(input).pathname === "/releases/updates/v1/index.json") {
+        return response(
+          JSON.stringify({ schemaVersion: 2, channels: {} }),
+          {
+            headers: {
+              "Cache-Control": "public, max-age=0, must-revalidate",
+              "Content-Type": "application/json; charset=utf-8",
+            },
+          },
+        );
+      }
+      return fixture.fetchImpl(input, options);
+    };
+    await expect(
+      verifyPublicDeployment(verificationOptions(fixture, badSchemaFetch)),
+    ).rejects.toThrow(/update-feed-index schemaVersion must equal 1/);
   });
 });

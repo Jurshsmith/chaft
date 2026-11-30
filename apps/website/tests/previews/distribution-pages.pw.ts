@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
@@ -17,6 +17,19 @@ interface ReleaseManifest {
 const release = JSON.parse(
   readFileSync(new URL("../../src/data/release-manifest.json", import.meta.url), "utf8"),
 ) as ReleaseManifest;
+const historyFiles = readdirSync(
+  new URL("../../src/data/release-history/", import.meta.url),
+).filter((filename) => filename.endsWith(".json"));
+const expectedReleaseRowCount = 1 + historyFiles.length;
+const availableCurrentAssets = release.assets.filter(({ available }) => available);
+const expectedPackageLabel =
+  availableCurrentAssets.length === 1
+    ? "1 package"
+    : `${availableCurrentAssets.length} packages`;
+const expectedCurrentPlatformCount = new Set(release.assets.map((asset) => asset.os)).size;
+const expectedCurrentMacosArtifactCount = release.assets.filter(
+  (asset) => asset.os === "macos",
+).length;
 const safetyWarning =
   "Do not use Chaft canary builds for sensitive or production communication.";
 
@@ -85,10 +98,10 @@ test("presents a current-first release history and preserves JSON records", asyn
   await expect(page.locator("[data-release-warning]")).toHaveCount(1);
   await expect(page.locator("[data-release-warning]")).toContainText(safetyWarning);
   const rows = page.locator("[data-release-row]");
-  await expect(rows).toHaveCount(3);
+  await expect(rows).toHaveCount(expectedReleaseRowCount);
   await expect(rows.first()).toHaveAttribute("data-current", "true");
   await expect(rows.first()).toContainText(`v${release.version}`);
-  await expect(rows.first()).toContainText("4 packages");
+  await expect(rows.first()).toContainText(expectedPackageLabel);
 
   const currentJson = await request.get("/releases/current.json");
   expect(currentJson.ok()).toBe(true);
@@ -114,8 +127,12 @@ test("keeps release detail scannable by system and expands evidence on demand", 
   await expect(page.locator("[data-release-warning]")).toHaveCount(1);
   await expect(page.locator("[data-release-warning]")).toContainText(safetyWarning);
 
-  await expect(page.locator("[data-release-platform]")).toHaveCount(3);
-  await expect(page.locator('[data-release-platform="macos"] [data-release-artifact]')).toHaveCount(2);
+  await expect(page.locator("[data-release-platform]")).toHaveCount(
+    expectedCurrentPlatformCount,
+  );
+  await expect(
+    page.locator('[data-release-platform="macos"] [data-release-artifact]'),
+  ).toHaveCount(expectedCurrentMacosArtifactCount);
   await expect(page.locator("[data-release-artifact]")).toHaveCount(release.assets.length);
 
   const firstArtifact = page.locator("[data-release-artifact]").first();
