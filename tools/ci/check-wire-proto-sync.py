@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PROTO_PATH = ROOT / "proto/chaft/v1/event.proto"
-WIRE_RS_PATH = ROOT / "network/wire/src/lib.rs"
+WIRE_RS_PATH = ROOT / "network/wire/src/messages.rs"
 
 
 def parse_proto(text: str) -> tuple[dict[str, dict[int, str]], dict[str, dict[int, str]]]:

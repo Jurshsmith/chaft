@@ -1,0 +1,970 @@
+use std::{
+    net::SocketAddr,
+    sync::{Arc, Mutex},
+};
+
+use chaft_media::BlobStore;
+use chaft_net::NetError;
+use chaft_store::EventStore;
+use chaft_types::EventId;
+use chaft_wire::{
+    WireBlobEnvelope, WireSyncRequest, WireSyncRequestKind, WireSyncResponse, decode_sync_request,
+    encode_event_envelope, encode_sync_response,
+};
+use prost::Message as _;
+use tokio::{
+    io::{AsyncRead, AsyncWrite, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+    sync::oneshot,
+    task::JoinSet,
+};
+
+use crate::{client_wire::*, framing::*, traits::*, validation::*, *};
+
+pub struct DirectPeerServer {
+    listener: TcpListener,
+    sync_store: SyncPeerStore,
+}
+
+#[derive(Clone)]
+pub struct SyncPeerStore {
+    store: Arc<Mutex<EventStore>>,
+    blob_store: Option<Arc<BlobStore>>,
+    join_request_inbox: Option<Arc<dyn JoinRequestInbox>>,
+    join_response_inbox: Option<Arc<dyn JoinResponseInbox>>,
+}
+
+impl SyncPeerStore {
+    pub fn new(store: EventStore) -> Self {
+        Self {
+            store: Arc::new(Mutex::new(store)),
+            blob_store: None,
+            join_request_inbox: None,
+            join_response_inbox: None,
+        }
+    }
+
+    pub fn with_blobs(store: EventStore, blob_store: BlobStore) -> Self {
+        Self {
+            store: Arc::new(Mutex::new(store)),
+            blob_store: Some(Arc::new(blob_store)),
+            join_request_inbox: None,
+            join_response_inbox: None,
+        }
+    }
+
+    pub fn with_join_request_inbox(
+        store: EventStore,
+        join_request_inbox: Arc<dyn JoinRequestInbox>,
+    ) -> Self {
+        Self {
+            store: Arc::new(Mutex::new(store)),
+            blob_store: None,
+            join_request_inbox: Some(join_request_inbox),
+            join_response_inbox: None,
+        }
+    }
+
+    pub fn with_blobs_and_join_request_inbox(
+        store: EventStore,
+        blob_store: BlobStore,
+        join_request_inbox: Arc<dyn JoinRequestInbox>,
+    ) -> Self {
+        Self {
+            store: Arc::new(Mutex::new(store)),
+            blob_store: Some(Arc::new(blob_store)),
+            join_request_inbox: Some(join_request_inbox),
+            join_response_inbox: None,
+        }
+    }
+
+    pub fn with_access_envelope_inboxes(
+        store: EventStore,
+        join_request_inbox: Arc<dyn JoinRequestInbox>,
+        join_response_inbox: Arc<dyn JoinResponseInbox>,
+    ) -> Self {
+        Self {
+            store: Arc::new(Mutex::new(store)),
+            blob_store: None,
+            join_request_inbox: Some(join_request_inbox),
+            join_response_inbox: Some(join_response_inbox),
+        }
+    }
+
+    pub fn with_blobs_and_access_envelope_inboxes(
+        store: EventStore,
+        blob_store: BlobStore,
+        join_request_inbox: Arc<dyn JoinRequestInbox>,
+        join_response_inbox: Arc<dyn JoinResponseInbox>,
+    ) -> Self {
+        Self {
+            store: Arc::new(Mutex::new(store)),
+            blob_store: Some(Arc::new(blob_store)),
+            join_request_inbox: Some(join_request_inbox),
+            join_response_inbox: Some(join_response_inbox),
+        }
+    }
+
+    pub async fn serve_stream<S>(&self, stream: &mut S) -> Result<(), NetError>
+    where
+        S: AsyncRead + AsyncWrite + Unpin,
+    {
+        handle_sync_stream_with_join_request_inbox(
+            stream,
+            Arc::clone(&self.store),
+            self.blob_store.clone(),
+            self.join_request_inbox.clone(),
+            self.join_response_inbox.clone(),
+        )
+        .await
+    }
+}
+
+pub(crate) async fn resolve_bind_addr(
+    addr: impl tokio::net::ToSocketAddrs,
+) -> Result<SocketAddr, NetError> {
+    tokio::net::lookup_host(addr)
+        .await
+        .map_err(NetError::from)?
+        .next()
+        .ok_or_else(|| NetError::Protocol("no socket address resolved".to_owned()))
+}
+
+impl DirectPeerServer {
+    pub async fn bind(
+        addr: impl tokio::net::ToSocketAddrs,
+        store: EventStore,
+    ) -> Result<Self, NetError> {
+        let addr = resolve_bind_addr(addr).await?;
+        let listener = TcpListener::bind(addr).await?;
+
+        Ok(Self {
+            listener,
+            sync_store: SyncPeerStore::new(store),
+        })
+    }
+
+    pub async fn bind_with_blobs(
+        addr: impl tokio::net::ToSocketAddrs,
+        store: EventStore,
+        blob_store: BlobStore,
+    ) -> Result<Self, NetError> {
+        let addr = resolve_bind_addr(addr).await?;
+        let listener = TcpListener::bind(addr).await?;
+        let server = Self {
+            listener,
+            sync_store: SyncPeerStore::with_blobs(store, blob_store),
+        };
+        Ok(server)
+    }
+
+    pub async fn bind_with_join_request_inbox(
+        addr: impl tokio::net::ToSocketAddrs,
+        store: EventStore,
+        join_request_inbox: Arc<dyn JoinRequestInbox>,
+    ) -> Result<Self, NetError> {
+        let addr = resolve_bind_addr(addr).await?;
+        let listener = TcpListener::bind(addr).await?;
+        Ok(Self {
+            listener,
+            sync_store: SyncPeerStore::with_join_request_inbox(store, join_request_inbox),
+        })
+    }
+
+    pub async fn bind_with_blobs_and_join_request_inbox(
+        addr: impl tokio::net::ToSocketAddrs,
+        store: EventStore,
+        blob_store: BlobStore,
+        join_request_inbox: Arc<dyn JoinRequestInbox>,
+    ) -> Result<Self, NetError> {
+        let addr = resolve_bind_addr(addr).await?;
+        let listener = TcpListener::bind(addr).await?;
+        Ok(Self {
+            listener,
+            sync_store: SyncPeerStore::with_blobs_and_join_request_inbox(
+                store,
+                blob_store,
+                join_request_inbox,
+            ),
+        })
+    }
+
+    pub async fn bind_with_blobs_and_access_envelope_inboxes(
+        addr: impl tokio::net::ToSocketAddrs,
+        store: EventStore,
+        blob_store: BlobStore,
+        join_request_inbox: Arc<dyn JoinRequestInbox>,
+        join_response_inbox: Arc<dyn JoinResponseInbox>,
+    ) -> Result<Self, NetError> {
+        let addr = resolve_bind_addr(addr).await?;
+        let listener = TcpListener::bind(addr).await?;
+        Ok(Self {
+            listener,
+            sync_store: SyncPeerStore::with_blobs_and_access_envelope_inboxes(
+                store,
+                blob_store,
+                join_request_inbox,
+                join_response_inbox,
+            ),
+        })
+    }
+
+    pub fn local_addr(&self) -> Result<SocketAddr, NetError> {
+        Ok(self.listener.local_addr()?)
+    }
+
+    pub async fn serve_one(&self) -> Result<(), NetError> {
+        let (stream, _) = self.listener.accept().await?;
+        handle_connection(stream, self.sync_store.clone()).await
+    }
+
+    pub async fn serve_until_shutdown(
+        &self,
+        shutdown: oneshot::Receiver<()>,
+    ) -> Result<(), NetError> {
+        self.serve_until_shutdown_with_max_connections(shutdown, MAX_ACTIVE_DIRECT_CONNECTIONS)
+            .await
+    }
+
+    pub async fn serve_until_shutdown_with_max_connections(
+        &self,
+        shutdown: oneshot::Receiver<()>,
+        max_active_connections: usize,
+    ) -> Result<(), NetError> {
+        self.serve_until_shutdown_with_connection_limit(shutdown, max_active_connections)
+            .await
+    }
+
+    async fn serve_until_shutdown_with_connection_limit(
+        &self,
+        mut shutdown: oneshot::Receiver<()>,
+        max_active_connections: usize,
+    ) -> Result<(), NetError> {
+        if max_active_connections == 0 {
+            return Err(NetError::Protocol(
+                "direct peer connection limit must be greater than zero".to_owned(),
+            ));
+        }
+
+        let local_addr = self.listener.local_addr().ok();
+        tracing::info!(
+            ?local_addr,
+            max_active_connections,
+            "direct peer server listening"
+        );
+        let mut connections = JoinSet::new();
+        let mut active_connections = 0usize;
+
+        loop {
+            tokio::select! {
+                accept = self.listener.accept(), if active_connections < max_active_connections => {
+                    let (stream, _) = accept?;
+                    let sync_store = self.sync_store.clone();
+                    connections.spawn(async move {
+                        let _ = handle_connection(stream, sync_store).await;
+                    });
+                    active_connections += 1;
+                }
+                result = connections.join_next(), if active_connections > 0 => {
+                    if result.is_some() {
+                        active_connections -= 1;
+                    } else {
+                        active_connections = 0;
+                    }
+                }
+                _ = &mut shutdown => {
+                    tracing::info!(?local_addr, "direct peer server shutting down");
+                    return Ok(());
+                }
+            }
+        }
+    }
+}
+
+pub(crate) async fn handle_connection(
+    mut stream: TcpStream,
+    sync_store: SyncPeerStore,
+) -> Result<(), NetError> {
+    sync_store.serve_stream(&mut stream).await
+}
+
+pub(crate) async fn handle_sync_stream_with_join_request_inbox<S>(
+    stream: &mut S,
+    store: Arc<Mutex<EventStore>>,
+    blob_store: Option<Arc<BlobStore>>,
+    join_request_inbox: Option<Arc<dyn JoinRequestInbox>>,
+    join_response_inbox: Option<Arc<dyn JoinResponseInbox>>,
+) -> Result<(), NetError>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let request_bytes = read_frame(stream).await?;
+    let response = match decode_sync_request(&request_bytes)
+        .map_err(|error| NetError::Protocol(error.to_string()))
+    {
+        Ok(request) => match tokio::task::spawn_blocking(move || {
+            handle_request_with_join_request_inbox(
+                request,
+                store,
+                blob_store,
+                join_request_inbox,
+                join_response_inbox,
+            )
+        })
+        .await
+        {
+            Ok(Ok(response)) => response,
+            Ok(Err(error)) => sync_error_response(error),
+            Err(error) => sync_error_response(NetError::Protocol(format!(
+                "sync request worker failed: {error}"
+            ))),
+        },
+        Err(error) => sync_error_response(error),
+    };
+    write_frame(stream, &encode_sync_response_with_frame_limit(response)).await?;
+    stream.shutdown().await?;
+    Ok(())
+}
+
+pub(crate) fn sync_error_response(error: NetError) -> WireSyncResponse {
+    WireSyncResponse {
+        event_ids: Vec::new(),
+        events: Vec::new(),
+        error: Some(bounded_sync_response_error(&error.to_string())),
+        blobs: Vec::new(),
+        blob_descriptors: Vec::new(),
+        blob_availability: Vec::new(),
+        event_envelopes: Vec::new(),
+        inventory_total_count: None,
+    }
+}
+
+pub(crate) fn encode_sync_response_with_frame_limit(response: WireSyncResponse) -> Vec<u8> {
+    let response_bytes = encode_sync_response(&response);
+    if response_bytes.len() <= MAX_FRAME_LEN {
+        return response_bytes;
+    }
+
+    encode_sync_response(&sync_error_response(oversized_sync_response_error(
+        "sync",
+        response_bytes.len(),
+    )))
+}
+
+pub(crate) fn validate_sync_response_frame_len(
+    context: &str,
+    response: &WireSyncResponse,
+) -> Result<(), NetError> {
+    let len = response.encoded_len();
+    if len <= MAX_FRAME_LEN {
+        return Ok(());
+    }
+
+    Err(oversized_sync_response_error(context, len))
+}
+
+pub(crate) fn oversized_sync_response_error(context: &str, len: usize) -> NetError {
+    NetError::Protocol(format!(
+        "{context} response frame length {len} exceeds max {MAX_FRAME_LEN}"
+    ))
+}
+
+pub(crate) fn bounded_sync_response_error(error: &str) -> String {
+    if error.len() <= MAX_SYNC_RESPONSE_ERROR_BYTES {
+        return error.to_owned();
+    }
+
+    let mut end =
+        MAX_SYNC_RESPONSE_ERROR_BYTES.saturating_sub(SYNC_RESPONSE_ERROR_TRUNCATED_SUFFIX.len());
+    while end > 0 && !error.is_char_boundary(end) {
+        end -= 1;
+    }
+
+    let mut bounded = error[..end].to_owned();
+    bounded.push_str(SYNC_RESPONSE_ERROR_TRUNCATED_SUFFIX);
+    bounded
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct InventoryPageRequest {
+    start_index: usize,
+    limit: usize,
+}
+
+pub(crate) fn inventory_page_request(
+    request: &WireSyncRequest,
+) -> Result<Option<InventoryPageRequest>, NetError> {
+    match (request.inventory_start_index, request.inventory_limit) {
+        (None, None) => Ok(None),
+        (Some(_), None) => Err(NetError::Protocol(
+            "inventory_start_index requires inventory_limit".to_owned(),
+        )),
+        (start_index, Some(limit)) => {
+            let start_index =
+                inventory_page_value("inventory_start_index", start_index.unwrap_or_default())?;
+            let limit = inventory_page_value("inventory_limit", limit)?;
+            validate_request_item_count(
+                "inventory page",
+                limit,
+                MAX_INVENTORY_EVENT_IDS_PER_RESPONSE,
+            )?;
+            Ok(Some(InventoryPageRequest { start_index, limit }))
+        }
+    }
+}
+
+pub(crate) fn inventory_page_value(context: &str, value: u64) -> Result<usize, NetError> {
+    usize::try_from(value).map_err(|_| NetError::Protocol(format!("{context} is too large")))
+}
+
+#[cfg(test)]
+pub(crate) fn handle_request(
+    request: WireSyncRequest,
+    store: Arc<Mutex<EventStore>>,
+    blob_store: Option<Arc<BlobStore>>,
+) -> Result<WireSyncResponse, NetError> {
+    handle_request_with_join_request_inbox(request, store, blob_store, None, None)
+}
+
+pub(crate) fn handle_request_with_join_request_inbox(
+    request: WireSyncRequest,
+    store: Arc<Mutex<EventStore>>,
+    blob_store: Option<Arc<BlobStore>>,
+    join_request_inbox: Option<Arc<dyn JoinRequestInbox>>,
+    join_response_inbox: Option<Arc<dyn JoinResponseInbox>>,
+) -> Result<WireSyncResponse, NetError> {
+    let kind = WireSyncRequestKind::try_from(request.kind)
+        .map_err(|_| NetError::Protocol(format!("unknown sync request kind {}", request.kind)))?;
+
+    match kind {
+        WireSyncRequestKind::Inventory => {
+            validate_request_shape(
+                &request,
+                "inventory",
+                AllowedRequestFields {
+                    workspace_id: true,
+                    inventory_start_index: true,
+                    inventory_limit: true,
+                    ..AllowedRequestFields::empty()
+                },
+            )?;
+            validate_request_workspace_id_option("inventory", request.workspace_id.as_deref())?;
+            let inventory_page =
+                inventory_page_request(&request)?.unwrap_or(InventoryPageRequest {
+                    start_index: 0,
+                    limit: MAX_INVENTORY_EVENT_IDS_PER_RESPONSE,
+                });
+            let (event_ids, inventory_total_count) = {
+                let store = lock_event_store(&store)?;
+                match request.workspace_id {
+                    Some(workspace_id) => {
+                        let total_count = store
+                            .count_servable_events_for_workspace(&workspace_id)
+                            .map_err(|error| NetError::Protocol(error.to_string()))?;
+                        let event_ids = store
+                            .list_servable_event_ids_for_workspace_page(
+                                &workspace_id,
+                                inventory_page.start_index,
+                                inventory_page.limit,
+                            )
+                            .map_err(|error| NetError::Protocol(error.to_string()))?;
+                        (event_ids, Some(total_count as u64))
+                    }
+                    None => {
+                        let total_count = store
+                            .count_servable_events()
+                            .map_err(|error| NetError::Protocol(error.to_string()))?;
+                        let event_ids = store
+                            .list_servable_event_ids_page(
+                                inventory_page.start_index,
+                                inventory_page.limit,
+                            )
+                            .map_err(|error| NetError::Protocol(error.to_string()))?;
+                        (event_ids, Some(total_count as u64))
+                    }
+                }
+            };
+            Ok(WireSyncResponse {
+                event_ids: event_ids.into_iter().map(|event_id| event_id.0).collect(),
+                events: Vec::new(),
+                error: None,
+                blobs: Vec::new(),
+                blob_descriptors: Vec::new(),
+                blob_availability: Vec::new(),
+                event_envelopes: Vec::new(),
+                inventory_total_count,
+            })
+        }
+        WireSyncRequestKind::FetchEvents => {
+            validate_request_shape(
+                &request,
+                "fetch-events",
+                AllowedRequestFields {
+                    event_ids: true,
+                    ..AllowedRequestFields::empty()
+                },
+            )?;
+            validate_request_item_count(
+                "fetch-events event id",
+                request.event_ids.len(),
+                MAX_FETCH_EVENT_IDS_PER_REQUEST,
+            )?;
+            validate_request_items_unique("fetch-events event id", &request.event_ids)?;
+            validate_request_event_ids(request.event_ids.iter().map(String::as_str))?;
+            let events = {
+                let store = lock_event_store(&store)?;
+                let mut events = Vec::new();
+                for event_id in request.event_ids {
+                    if let Some(event) = store
+                        .get_servable_event(&EventId(event_id))
+                        .map_err(|error| NetError::Protocol(error.to_string()))?
+                    {
+                        events.push(event);
+                    }
+                }
+                events
+            };
+            let mut response = WireSyncResponse {
+                event_ids: Vec::new(),
+                events: Vec::new(),
+                error: None,
+                blobs: Vec::new(),
+                blob_descriptors: Vec::new(),
+                blob_availability: Vec::new(),
+                event_envelopes: Vec::new(),
+                inventory_total_count: None,
+            };
+            for event in &events {
+                response.event_envelopes.push(encode_event_envelope(event));
+                validate_sync_response_frame_len("fetch-events", &response)?;
+            }
+            Ok(response)
+        }
+        WireSyncRequestKind::PublishEvents => {
+            validate_request_shape(
+                &request,
+                "publish-events",
+                AllowedRequestFields {
+                    events: true,
+                    authorization_events: true,
+                    authorization_snapshots: true,
+                    workspace_id: true,
+                    event_envelopes: true,
+                    authorization_event_envelopes: true,
+                    authorization_snapshot_envelopes: true,
+                    ..AllowedRequestFields::empty()
+                },
+            )?;
+            validate_request_workspace_id_option(
+                "publish-events",
+                request.workspace_id.as_deref(),
+            )?;
+            validate_request_item_count(
+                "publish-events event",
+                request
+                    .event_envelopes
+                    .len()
+                    .saturating_add(request.events.len()),
+                MAX_PUBLISH_EVENTS_PER_REQUEST,
+            )?;
+            validate_request_item_count(
+                "publish-events authorization event",
+                request
+                    .authorization_event_envelopes
+                    .len()
+                    .saturating_add(request.authorization_events.len()),
+                MAX_AUTHORIZATION_EVENTS_PER_REQUEST,
+            )?;
+            validate_request_item_count(
+                "publish-events authorization snapshot",
+                request
+                    .authorization_snapshot_envelopes
+                    .len()
+                    .saturating_add(request.authorization_snapshots.len()),
+                MAX_AUTHORIZATION_SNAPSHOTS_PER_REQUEST,
+            )?;
+            let proof_events = decode_and_verify_events(
+                request.authorization_event_envelopes,
+                request.authorization_events,
+            )?;
+            let trust_snapshots = decode_and_verify_trust_snapshots(
+                request.authorization_snapshot_envelopes,
+                request.authorization_snapshots,
+            )?;
+            let publish_events = decode_and_verify_events(request.event_envelopes, request.events)?;
+            validate_publish_event_sets_unique(&proof_events, &publish_events)?;
+            validate_trust_snapshots_unique(&trust_snapshots)?;
+            let workspace_id = publish_request_workspace_id(
+                request.workspace_id.as_deref(),
+                &proof_events,
+                &trust_snapshots,
+                &publish_events,
+            )?;
+
+            let store = lock_event_store(&store)?;
+            let mut history = match workspace_id {
+                Some(workspace_id) => store
+                    .list_servable_events_for_workspace(&workspace_id.0)
+                    .map_err(|error| NetError::Protocol(error.to_string()))?,
+                None => Vec::new(),
+            };
+
+            authorize_proof_events(&mut history, proof_events)?;
+            authorize_and_store_publish_events(
+                &store,
+                &mut history,
+                &trust_snapshots,
+                publish_events,
+            )?;
+
+            Ok(WireSyncResponse {
+                event_ids: Vec::new(),
+                events: Vec::new(),
+                error: None,
+                blobs: Vec::new(),
+                blob_descriptors: Vec::new(),
+                blob_availability: Vec::new(),
+                event_envelopes: Vec::new(),
+                inventory_total_count: None,
+            })
+        }
+        WireSyncRequestKind::SubmitJoinRequest => {
+            validate_request_shape(
+                &request,
+                "submit-join-request",
+                AllowedRequestFields {
+                    events: true,
+                    workspace_id: true,
+                    ..AllowedRequestFields::empty()
+                },
+            )?;
+            validate_request_workspace_id_option(
+                "submit-join-request",
+                request.workspace_id.as_deref(),
+            )?;
+            validate_request_item_count(
+                "submit-join-request payload",
+                request.events.len(),
+                MAX_JOIN_REQUEST_SUBMISSIONS_PER_REQUEST,
+            )?;
+            if request.events.is_empty() {
+                return Err(NetError::Protocol(
+                    "submit-join-request payload is required".to_owned(),
+                ));
+            }
+            for submission in &request.events {
+                validate_join_request_submission_bytes(submission)?;
+            }
+            let Some(inbox) = join_request_inbox else {
+                return Err(NetError::Protocol(
+                    "join request inbox unavailable".to_owned(),
+                ));
+            };
+            let workspace_id = request.workspace_id.as_deref();
+            for submission in request.events {
+                inbox.submit_join_request(workspace_id, submission)?;
+            }
+            Ok(WireSyncResponse {
+                event_ids: Vec::new(),
+                events: Vec::new(),
+                error: None,
+                blobs: Vec::new(),
+                blob_descriptors: Vec::new(),
+                blob_availability: Vec::new(),
+                event_envelopes: Vec::new(),
+                inventory_total_count: None,
+            })
+        }
+        WireSyncRequestKind::SubmitJoinResponse => {
+            validate_request_shape(
+                &request,
+                "submit-join-response",
+                AllowedRequestFields {
+                    events: true,
+                    workspace_id: true,
+                    ..AllowedRequestFields::empty()
+                },
+            )?;
+            validate_request_workspace_id_option(
+                "submit-join-response",
+                request.workspace_id.as_deref(),
+            )?;
+            validate_request_item_count(
+                "submit-join-response payload",
+                request.events.len(),
+                MAX_JOIN_RESPONSE_SUBMISSIONS_PER_REQUEST,
+            )?;
+            if request.events.is_empty() {
+                return Err(NetError::Protocol(
+                    "submit-join-response payload is required".to_owned(),
+                ));
+            }
+            for submission in &request.events {
+                validate_join_response_submission_bytes(submission)?;
+            }
+            let Some(inbox) = join_response_inbox else {
+                return Err(NetError::Protocol(
+                    "join response inbox unavailable".to_owned(),
+                ));
+            };
+            let workspace_id = request.workspace_id.as_deref();
+            for submission in request.events {
+                inbox.submit_join_response(workspace_id, submission)?;
+            }
+            Ok(WireSyncResponse {
+                event_ids: Vec::new(),
+                events: Vec::new(),
+                error: None,
+                blobs: Vec::new(),
+                blob_descriptors: Vec::new(),
+                blob_availability: Vec::new(),
+                event_envelopes: Vec::new(),
+                inventory_total_count: None,
+            })
+        }
+        WireSyncRequestKind::FetchJoinRequests => {
+            validate_request_shape(
+                &request,
+                "fetch-join-requests",
+                AllowedRequestFields {
+                    workspace_id: true,
+                    inventory_limit: true,
+                    ..AllowedRequestFields::empty()
+                },
+            )?;
+            Err(NetError::Protocol(
+                "remote join request listing is disabled".to_owned(),
+            ))
+        }
+        WireSyncRequestKind::FetchJoinResponses => {
+            validate_request_shape(
+                &request,
+                "fetch-join-responses",
+                AllowedRequestFields {
+                    event_ids: true,
+                    workspace_id: true,
+                    inventory_limit: true,
+                    ..AllowedRequestFields::empty()
+                },
+            )?;
+            let workspace_id = required_request_workspace_id(
+                "fetch-join-responses",
+                request.workspace_id.as_deref(),
+            )?;
+            let limit = request_access_envelope_fetch_limit(
+                "fetch-join-responses",
+                request.inventory_limit,
+                MAX_FETCH_JOIN_RESPONSES_PER_REQUEST,
+            )?;
+            validate_request_item_count(
+                "fetch-join-responses request id",
+                request.event_ids.len(),
+                MAX_FETCH_JOIN_RESPONSES_PER_REQUEST,
+            )?;
+            validate_request_items_unique("fetch-join-responses request id", &request.event_ids)?;
+            let requested = validated_join_response_request_ids(&request.event_ids)?;
+            let Some(inbox) = join_response_inbox else {
+                return Err(NetError::Protocol(
+                    "join response inbox unavailable".to_owned(),
+                ));
+            };
+            let responses =
+                inbox.list_join_responses_for_requests(workspace_id, &request.event_ids, limit)?;
+            let envelopes = filter_join_responses_for_requests(responses, &requested, limit)?;
+            validate_request_item_count("fetch-join-responses payload", envelopes.len(), limit)?;
+            for envelope in &envelopes {
+                validate_join_response_submission_bytes(envelope)?;
+            }
+            let response = WireSyncResponse {
+                event_ids: Vec::new(),
+                events: envelopes,
+                error: None,
+                blobs: Vec::new(),
+                blob_descriptors: Vec::new(),
+                blob_availability: Vec::new(),
+                event_envelopes: Vec::new(),
+                inventory_total_count: None,
+            };
+            validate_sync_response_frame_len("fetch-join-responses", &response)?;
+            Ok(response)
+        }
+        WireSyncRequestKind::PutBlobs => {
+            validate_request_shape(
+                &request,
+                "put-blobs",
+                AllowedRequestFields {
+                    blobs: true,
+                    blob_descriptors: true,
+                    ..AllowedRequestFields::empty()
+                },
+            )?;
+            validate_request_item_count(
+                "put-blobs blob",
+                request.blobs.len(),
+                MAX_BLOB_UPLOAD_ENVELOPES_PER_REQUEST,
+            )?;
+            validate_request_item_count(
+                "put-blobs descriptor",
+                request.blob_descriptors.len(),
+                MAX_BLOB_UPLOAD_DESCRIPTORS_PER_REQUEST,
+            )?;
+            let descriptors = validate_put_blobs_request_uploads(&request)?;
+            let blob_store = blob_store
+                .as_ref()
+                .ok_or_else(|| NetError::Protocol("blob store unavailable".to_owned()))?;
+            if descriptors.is_empty() {
+                for blob in request.blobs {
+                    blob_store
+                        .put_bytes_with_hash(&blob.hash, &blob.bytes)
+                        .map_err(|error| NetError::Protocol(error.to_string()))?;
+                }
+            } else {
+                for descriptor in &descriptors {
+                    blob_store
+                        .put_manifest(descriptor)
+                        .map_err(|error| NetError::Protocol(error.to_string()))?;
+                }
+                for blob in request.blobs {
+                    blob_store
+                        .put_chunk_with_hash(&blob.hash, &blob.bytes)
+                        .map_err(|error| NetError::Protocol(error.to_string()))?;
+                }
+            }
+            Ok(WireSyncResponse {
+                event_ids: Vec::new(),
+                events: Vec::new(),
+                error: None,
+                blobs: Vec::new(),
+                blob_descriptors: Vec::new(),
+                blob_availability: Vec::new(),
+                event_envelopes: Vec::new(),
+                inventory_total_count: None,
+            })
+        }
+        WireSyncRequestKind::FetchBlobs => {
+            validate_request_shape(
+                &request,
+                "fetch-blobs",
+                AllowedRequestFields {
+                    blob_hashes: true,
+                    ..AllowedRequestFields::empty()
+                },
+            )?;
+            validate_request_item_count(
+                "fetch-blobs blob hash",
+                request.blob_hashes.len(),
+                MAX_FETCH_BLOB_HASHES_PER_REQUEST,
+            )?;
+            validate_request_items_unique("fetch-blobs blob hash", &request.blob_hashes)?;
+            validate_request_blob_hashes(&request.blob_hashes)?;
+            let blob_store = blob_store
+                .as_ref()
+                .ok_or_else(|| NetError::Protocol("blob store unavailable".to_owned()))?;
+            let mut response = WireSyncResponse {
+                event_ids: Vec::new(),
+                events: Vec::new(),
+                error: None,
+                blobs: Vec::new(),
+                blob_descriptors: Vec::new(),
+                blob_availability: Vec::new(),
+                event_envelopes: Vec::new(),
+                inventory_total_count: None,
+            };
+            for hash in request.blob_hashes {
+                if let Some(availability) = blob_store
+                    .availability(&hash)
+                    .map_err(|error| NetError::Protocol(error.to_string()))?
+                {
+                    response
+                        .blob_availability
+                        .push(availability_to_wire(&availability));
+                    validate_sync_response_frame_len("fetch-blobs", &response)?;
+                }
+                if let Some(bytes) = blob_store
+                    .get_bytes(&hash)
+                    .map_err(|error| NetError::Protocol(error.to_string()))?
+                {
+                    response.blobs.push(WireBlobEnvelope {
+                        hash: hash.clone(),
+                        bytes,
+                    });
+                    validate_sync_response_frame_len("fetch-blobs", &response)?;
+                } else if let Some(bytes) = blob_store
+                    .get_chunk(&hash)
+                    .map_err(|error| NetError::Protocol(error.to_string()))?
+                {
+                    response.blobs.push(WireBlobEnvelope {
+                        hash: hash.clone(),
+                        bytes,
+                    });
+                    validate_sync_response_frame_len("fetch-blobs", &response)?;
+                }
+                if let Some(descriptor) = blob_store
+                    .get_manifest(&hash)
+                    .map_err(|error| NetError::Protocol(error.to_string()))?
+                {
+                    response
+                        .blob_descriptors
+                        .push(descriptor_to_wire(&descriptor));
+                    validate_sync_response_frame_len("fetch-blobs", &response)?;
+                }
+            }
+            Ok(response)
+        }
+        WireSyncRequestKind::FetchBlobAvailability => {
+            validate_request_shape(
+                &request,
+                "fetch-blob-availability",
+                AllowedRequestFields {
+                    blob_hashes: true,
+                    ..AllowedRequestFields::empty()
+                },
+            )?;
+            validate_request_item_count(
+                "fetch-blob-availability blob hash",
+                request.blob_hashes.len(),
+                MAX_FETCH_BLOB_HASHES_PER_REQUEST,
+            )?;
+            validate_request_items_unique(
+                "fetch-blob-availability blob hash",
+                &request.blob_hashes,
+            )?;
+            validate_request_blob_hashes(&request.blob_hashes)?;
+            let blob_store = blob_store
+                .as_ref()
+                .ok_or_else(|| NetError::Protocol("blob store unavailable".to_owned()))?;
+            let mut response = WireSyncResponse {
+                event_ids: Vec::new(),
+                events: Vec::new(),
+                error: None,
+                blobs: Vec::new(),
+                blob_descriptors: Vec::new(),
+                blob_availability: Vec::new(),
+                event_envelopes: Vec::new(),
+                inventory_total_count: None,
+            };
+            for hash in request.blob_hashes {
+                if let Some(availability) = blob_store
+                    .availability(&hash)
+                    .map_err(|error| NetError::Protocol(error.to_string()))?
+                {
+                    response
+                        .blob_availability
+                        .push(availability_to_wire(&availability));
+                    validate_sync_response_frame_len("fetch-blob-availability", &response)?;
+                }
+            }
+            Ok(response)
+        }
+        WireSyncRequestKind::Unspecified => Ok(WireSyncResponse {
+            event_ids: Vec::new(),
+            events: Vec::new(),
+            error: Some("unspecified sync request kind".to_owned()),
+            blobs: Vec::new(),
+            blob_descriptors: Vec::new(),
+            blob_availability: Vec::new(),
+            event_envelopes: Vec::new(),
+            inventory_total_count: None,
+        }),
+    }
+}

@@ -1,9 +1,10 @@
 use chaft_types::{
     AttachmentRef, ChannelId, ContentKeyScope, DeviceId, DeviceKeyPackageId, EncryptedBlobRef,
-    EventBody, EventId, MessageId, PayloadEncryption, PersonId, SealedPayload, SignableEvent,
-    SignedEvent, SignedTrustSnapshot, TrustSnapshot, TrustSnapshotChannel,
+    EventBody, EventId, MessageId, PayloadEncryption, PersonId, ReplicaStorageClass, SealedPayload,
+    SignableEvent, SignedEvent, SignedTrustSnapshot, TrustSnapshot, TrustSnapshotChannel,
     TrustSnapshotEventChannel, TrustSnapshotMessage, TrustSnapshotPersonDeviceLink,
-    TrustSnapshotRole, WorkspaceId, WorkspaceRole,
+    TrustSnapshotRole, WorkspaceAccessPolicy, WorkspaceId, WorkspaceInviteResolution,
+    WorkspaceJoinRequestResolution, WorkspaceRole,
 };
 use prost::Message as _;
 
