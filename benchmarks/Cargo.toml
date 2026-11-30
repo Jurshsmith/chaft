@@ -24,3 +24,6 @@ chaft-types = { path = "../domain/types" }
 criterion = "0.8.2"
 tempfile.workspace = true
 tokio.workspace = true
+
+[lints]
+workspace = true

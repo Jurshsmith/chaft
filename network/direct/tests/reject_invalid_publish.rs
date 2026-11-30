@@ -1,3 +1,5 @@
+#![allow(clippy::unwrap_used, clippy::panic)]
+
 use chaft_net::{ChaftTransport, PeerAddress, PeerId};
 use chaft_net_direct::{DirectPeerServer, DirectTransport};
 use chaft_store::EventStore;

@@ -42,3 +42,6 @@ chaft-net-iroh = { path = "../network/iroh" }
 jsonschema.workspace = true
 rusqlite.workspace = true
 tokio.workspace = true
+
+[lints]
+workspace = true

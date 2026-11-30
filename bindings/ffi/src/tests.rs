@@ -1,3 +1,5 @@
+#![allow(clippy::undocumented_unsafe_blocks)]
+
 use std::{
     collections::HashSet,
     ffi::CStr,

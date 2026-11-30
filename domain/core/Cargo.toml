@@ -9,3 +9,6 @@ version.workspace = true
 [dependencies]
 chaft-types = { path = "../types" }
 thiserror.workspace = true
+
+[lints]
+workspace = true

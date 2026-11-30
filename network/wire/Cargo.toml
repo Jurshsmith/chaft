@@ -11,3 +11,6 @@ chaft-types = { path = "../../domain/types" }
 prost.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+
+[lints]
+workspace = true
