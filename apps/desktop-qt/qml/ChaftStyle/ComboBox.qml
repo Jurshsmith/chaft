@@ -61,22 +61,31 @@ T.ComboBox {
 
     background: Rectangle {
         implicitWidth: 100
-        implicitHeight: 28
+        implicitHeight: 34
         radius: Tokens.radiusSm
         color: control.down || control.popup.visible
-            ? Qt.rgba(Tokens.textStrong.r, Tokens.textStrong.g, Tokens.textStrong.b, 0.16)
+            ? Tokens.pressedWash
             : control.hovered
-                ? Qt.rgba(Tokens.textStrong.r, Tokens.textStrong.g, Tokens.textStrong.b, 0.12)
-                : Qt.rgba(Tokens.textStrong.r, Tokens.textStrong.g, Tokens.textStrong.b, 0.08)
+                ? Qt.rgba(Tokens.textStrong.r, Tokens.textStrong.g, Tokens.textStrong.b, Tokens.isDark ? 0.11 : 0.07)
+                : Qt.rgba(Tokens.textStrong.r, Tokens.textStrong.g, Tokens.textStrong.b, Tokens.isDark ? 0.06 : 0.04)
         border.width: control.visualFocus ? 2 : 1
-        border.color: control.visualFocus ? Tokens.accent : Tokens.borderSubtle
+        border.color: control.visualFocus ? Tokens.accent : Tokens.cardBorder
+
+        Behavior on color {
+            enabled: Tokens.motionEnabled
+            ColorAnimation { duration: Tokens.motionQuickMs; easing.type: Easing.OutCubic }
+        }
+        Behavior on border.color {
+            enabled: Tokens.motionEnabled
+            ColorAnimation { duration: Tokens.motionQuickMs; easing.type: Easing.OutCubic }
+        }
     }
 
     popup: T.Popup {
-        y: control.height + 2
+        y: control.height + 4
         width: control.width
         implicitHeight: contentItem.implicitHeight + topPadding + bottomPadding
-        padding: 4
+        padding: 5
 
         contentItem: ListView {
             clip: true
@@ -86,10 +95,10 @@ T.ComboBox {
         }
 
         background: Rectangle {
-            radius: Tokens.radiusSm
+            radius: Tokens.radiusMd
             color: Tokens.surfaceRaised
             border.width: 1
-            border.color: Tokens.borderSubtle
+            border.color: Tokens.cardBorder
         }
     }
 }

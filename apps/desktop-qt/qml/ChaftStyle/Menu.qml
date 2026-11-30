@@ -11,7 +11,7 @@ T.Menu {
                              contentHeight + topPadding + bottomPadding)
 
     margins: 0
-    padding: 4
+    padding: 5
     overlap: 2
 
     delegate: MenuItem {}
@@ -27,11 +27,11 @@ T.Menu {
     }
 
     background: Rectangle {
-        implicitWidth: 180
-        radius: Tokens.radiusSm
+        implicitWidth: 184
+        radius: Tokens.radiusMd
         color: Tokens.surfaceRaised
         border.width: 1
-        border.color: Tokens.borderSubtle
+        border.color: Tokens.cardBorder
     }
 
     T.Overlay.modal: Rectangle {

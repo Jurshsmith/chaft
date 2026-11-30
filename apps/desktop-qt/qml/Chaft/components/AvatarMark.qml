@@ -149,7 +149,7 @@ Rectangle {
         anchors.centerIn: parent
         visible: !root.relaymarkVisible
         text: root.warning ? "!" : AvatarCatalog.initials(root.displayName)
-        color: root.warning ? Tokens.onAccent : Tokens.textStrong
+        color: root.warning ? Tokens.textOnAccent : Tokens.textStrong
         font.pixelSize: Math.max(Tokens.fontSizeXs, Math.min(root.width, root.height) * 0.34)
         font.weight: Font.DemiBold
     }
