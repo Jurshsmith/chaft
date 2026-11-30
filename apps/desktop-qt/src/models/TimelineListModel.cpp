@@ -92,9 +92,17 @@ void TimelineListModel::clear() {
 void TimelineListModel::syncFromVariantList(const QVariantList &rows) {
   QVector<Entry> nextEntries;
   nextEntries.reserve(rows.size());
+  QHash<QString, int> seenKeyCounts;
+  seenKeyCounts.reserve(rows.size());
   for (int i = 0; i < rows.size(); ++i) {
     const auto map = rows.at(i).toMap();
-    nextEntries.push_back(Entry{stableKeyForRow(map, i), map});
+    auto key = stableKeyForRow(map, i);
+    const int occurrence = seenKeyCounts.value(key, 0);
+    seenKeyCounts.insert(key, occurrence + 1);
+    if (occurrence > 0) {
+      key = QStringLiteral("%1#dup:%2").arg(key).arg(occurrence);
+    }
+    nextEntries.push_back(Entry{std::move(key), map});
   }
 
   const int oldCount = static_cast<int>(m_entries.size());
@@ -188,6 +196,14 @@ void TimelineListModel::syncFromVariantList(const QVariantList &rows) {
         emit dataChanged(idx, idx);
       }
     }
+  }
+
+  if (static_cast<int>(m_entries.size()) > newCount) {
+    beginRemoveRows(QModelIndex(), newCount,
+                    static_cast<int>(m_entries.size()) - 1);
+    m_entries.resize(newCount);
+    endRemoveRows();
+    countDidChange = true;
   }
 
   if (countDidChange) {

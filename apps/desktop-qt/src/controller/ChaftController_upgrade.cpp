@@ -9,6 +9,8 @@
 #include <QPointer>
 #include <QUrl>
 
+#include <memory>
+
 namespace chaft::desktop {
 
 QObject *ChaftController::timelineModel() { return &m_timelineModel; }
@@ -109,6 +111,14 @@ bool ChaftController::exportEncryptedBackup(const QString &destinationPath,
         {});
     return false;
   }
+  if (m_runtimeAccessSuspendedUntilUnlock || m_runtimeUnlockRequired) {
+    emit encryptedBackupFinished(
+        false,
+        QStringLiteral(
+            "Unlock the workspace before creating an encrypted backup."),
+        {});
+    return false;
+  }
   if (!validateRuntimeDataDirForDispatch()) {
     emit encryptedBackupFinished(
         false, QStringLiteral("Runtime data directory is invalid."), {});
@@ -124,22 +134,31 @@ bool ChaftController::exportEncryptedBackup(const QString &destinationPath,
   const auto freeString = m_freeString;
   const QPointer<ChaftController> guard(this);
   const auto alive = m_executor.aliveToken();
+  auto passBytes = std::shared_ptr<QByteArray>(
+      new QByteArray(passphrase.toUtf8()), [](QByteArray *buf) {
+        if (buf != nullptr) {
+          secureWipeByteArray(*buf);
+          delete buf;
+        }
+      });
 
-  return m_executor.submit([alive, guard, exportFn, freeString, runtimeDir,
-                            identityFile, normalizedDest, passphrase,
-                            includeBlobs]() {
-    auto passCopy = passphrase;
-    auto passBytes = passCopy.toUtf8();
-    secureWipeString(passCopy);
+  const bool submitted = m_executor.submit([alive, guard, exportFn, freeString,
+                                            runtimeDir, identityFile,
+                                            normalizedDest, passBytes,
+                                            includeBlobs]() {
+    if (!alive->load(std::memory_order_acquire)) {
+      secureWipeByteArray(*passBytes);
+      return;
+    }
 
     const auto runtimeDirBytes = runtimeDir.toUtf8();
     const auto identityFileBytes = identityFile.toUtf8();
     const auto destBytes = normalizedDest.toUtf8();
     char *raw = exportFn(runtimeDirBytes.constData(),
                          nullableUtf8(identityFileBytes),
-                         destBytes.constData(), passBytes.constData(),
+                         destBytes.constData(), passBytes->constData(),
                          includeBlobs);
-    secureWipeByteArray(passBytes);
+    secureWipeByteArray(*passBytes);
 
     QString error;
     const auto json = takeFfiString(raw, freeString, &error);
@@ -157,6 +176,7 @@ bool ChaftController::exportEncryptedBackup(const QString &destinationPath,
           guard->m_encryptedBackupInFlight = false;
           emit guard->encryptedBackupInFlightChanged();
           if (value.isEmpty()) {
+            guard->handleRuntimeUnlockFailure(error);
             emit guard->encryptedBackupFinished(
                 false,
                 error.isEmpty()
@@ -173,6 +193,15 @@ bool ChaftController::exportEncryptedBackup(const QString &destinationPath,
         },
         Qt::QueuedConnection);
   });
+  if (!submitted) {
+    secureWipeByteArray(*passBytes);
+    m_encryptedBackupInFlight = false;
+    emit encryptedBackupInFlightChanged();
+    emit encryptedBackupFinished(
+        false, QStringLiteral("Encrypted backup could not start."), {});
+    return false;
+  }
+  return true;
 }
 
 bool ChaftController::restoreEncryptedBackup(const QString &backupPath,
@@ -221,18 +250,27 @@ bool ChaftController::restoreEncryptedBackup(const QString &backupPath,
   const auto freeString = m_freeString;
   const QPointer<ChaftController> guard(this);
   const auto alive = m_executor.aliveToken();
+  auto passBytes = std::shared_ptr<QByteArray>(
+      new QByteArray(passphrase.toUtf8()), [](QByteArray *buf) {
+        if (buf != nullptr) {
+          secureWipeByteArray(*buf);
+          delete buf;
+        }
+      });
 
-  return m_executor.submit([alive, guard, restoreFn, freeString,
-                            normalizedBackup, normalizedTarget, passphrase]() {
-    auto passCopy = passphrase;
-    auto passBytes = passCopy.toUtf8();
-    secureWipeString(passCopy);
+  const bool submitted = m_executor.submit([alive, guard, restoreFn, freeString,
+                                            normalizedBackup, normalizedTarget,
+                                            passBytes]() {
+    if (!alive->load(std::memory_order_acquire)) {
+      secureWipeByteArray(*passBytes);
+      return;
+    }
 
     const auto backupBytes = normalizedBackup.toUtf8();
     const auto targetBytes = normalizedTarget.toUtf8();
     char *raw = restoreFn(backupBytes.constData(), targetBytes.constData(),
-                          passBytes.constData());
-    secureWipeByteArray(passBytes);
+                          passBytes->constData());
+    secureWipeByteArray(*passBytes);
 
     QString error;
     const auto json = takeFfiString(raw, freeString, &error);
@@ -266,6 +304,15 @@ bool ChaftController::restoreEncryptedBackup(const QString &backupPath,
         },
         Qt::QueuedConnection);
   });
+  if (!submitted) {
+    secureWipeByteArray(*passBytes);
+    m_encryptedBackupInFlight = false;
+    emit encryptedBackupInFlightChanged();
+    emit encryptedBackupRestored(
+        false, QStringLiteral("Encrypted backup restore could not start."), {});
+    return false;
+  }
+  return true;
 }
 
 } // namespace chaft::desktop

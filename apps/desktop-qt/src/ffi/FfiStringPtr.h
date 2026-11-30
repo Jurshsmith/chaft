@@ -9,7 +9,16 @@
 #include <memory>
 
 #if defined(Q_OS_WIN)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
 #include <windows.h>
+#elif defined(__GLIBC__) || defined(__linux__) || defined(__FreeBSD__) || \
+    defined(__OpenBSD__)
+#include <strings.h>
 #endif
 
 namespace chaft::desktop {
@@ -83,10 +92,10 @@ inline void secureWipeBytes(void *data, std::size_t size) noexcept {
   }
 #if defined(Q_OS_WIN)
   SecureZeroMemory(data, size);
-#elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || \
-    defined(__NetBSD__)
+#elif defined(__APPLE__)
   memset_s(data, size, 0, size);
-#elif defined(__GLIBC__) || defined(__linux__)
+#elif defined(__GLIBC__) || defined(__linux__) || defined(__FreeBSD__) || \
+    defined(__OpenBSD__)
   explicit_bzero(data, size);
 #else
   volatile unsigned char *p = static_cast<volatile unsigned char *>(data);

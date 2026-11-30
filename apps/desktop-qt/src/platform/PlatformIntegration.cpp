@@ -8,7 +8,9 @@
 #include <QLocalSocket>
 #include <QMutex>
 #include <QMutexLocker>
+#include <QThread>
 
+#include <atomic>
 #include <cstdio>
 
 namespace chaft::desktop {
@@ -28,8 +30,8 @@ QString &logFilePath() {
   return path;
 }
 
-QtMessageHandler &previousMessageHandler() {
-  static QtMessageHandler prev = nullptr;
+std::atomic<QtMessageHandler> &previousMessageHandler() {
+  static std::atomic<QtMessageHandler> prev{nullptr};
   return prev;
 }
 
@@ -86,7 +88,8 @@ void desktopLogMessageHandler(QtMsgType type, const QMessageLogContext &context,
     }
   }
 
-  if (auto prev = previousMessageHandler(); prev != nullptr) {
+  if (auto prev = previousMessageHandler().load(std::memory_order_acquire);
+      prev != nullptr) {
     prev(type, context, msg);
   } else if (type != QtDebugMsg) {
     std::fprintf(stderr, "[%s] %s\n", levelTag(type), qPrintable(msg));
@@ -107,13 +110,20 @@ void installDesktopFileLogger(const QString &runtimeDir) {
     QMutexLocker locker(&logMutex());
     logFilePath() = QDir(logsDir).filePath(QStringLiteral("desktop.log"));
   }
-  if (previousMessageHandler() == nullptr) {
-    previousMessageHandler() = qInstallMessageHandler(desktopLogMessageHandler);
+  static std::atomic<bool> loggerInstalled{false};
+  if (!loggerInstalled.exchange(true, std::memory_order_acq_rel)) {
+    previousMessageHandler().store(
+        qInstallMessageHandler(desktopLogMessageHandler),
+        std::memory_order_release);
   }
 }
 
 QString singleInstanceServerName(const QString &runtimeDir) {
-  const auto canonical = QFileInfo(runtimeDir).absoluteFilePath();
+  const QFileInfo info(runtimeDir);
+  auto canonical = info.canonicalFilePath();
+  if (canonical.isEmpty()) {
+    canonical = info.absoluteFilePath();
+  }
   const auto hash = QCryptographicHash::hash(canonical.toUtf8(),
                                              QCryptographicHash::Sha256)
                         .toHex()
@@ -150,15 +160,22 @@ SingleInstanceGuard::acquire(const QString &runtimeDir,
   if (!m_lockFile->tryLock(0)) {
     const auto serverName = singleInstanceServerName(runtimeDir);
     if (allowActivateExisting) {
-      QLocalSocket probe;
-      probe.connectToServer(serverName, QIODevice::ReadWrite);
-      if (probe.waitForConnected(400)) {
-        probe.write("ACTIVATE\n");
-        probe.flush();
-        probe.waitForBytesWritten(300);
-        if (probe.waitForReadyRead(400) &&
-            probe.readAll().trimmed() == "OK") {
-          return AcquireResult::ActivatedExisting;
+      constexpr int kMaxConnectAttempts = 5;
+      constexpr unsigned long kRetryDelayMs = 40;
+      for (int attempt = 0; attempt < kMaxConnectAttempts; ++attempt) {
+        QLocalSocket probe;
+        probe.connectToServer(serverName, QIODevice::ReadWrite);
+        if (probe.waitForConnected(400)) {
+          probe.write("ACTIVATE\n");
+          probe.flush();
+          probe.waitForBytesWritten(300);
+          if (probe.waitForReadyRead(400) &&
+              probe.readAll().trimmed() == "OK") {
+            return AcquireResult::ActivatedExisting;
+          }
+        }
+        if (attempt + 1 < kMaxConnectAttempts) {
+          QThread::msleep(kRetryDelayMs);
         }
       }
     }
@@ -198,17 +215,28 @@ void SingleInstanceGuard::handleIncomingConnection() {
     return;
   }
   while (auto *client = m_server->nextPendingConnection()) {
-    connect(client, &QLocalSocket::readyRead, client, [this, client]() {
-      const auto command = client->readAll().trimmed();
-      if (command == "ACTIVATE") {
-        client->write("OK\n");
-        client->flush();
-        if (m_activateCallback) {
-          m_activateCallback();
-        }
-      }
-      client->disconnectFromServer();
-    });
+    auto buffer = std::make_shared<QByteArray>();
+    connect(client, &QLocalSocket::readyRead, client,
+            [this, client, buffer]() {
+              buffer->append(client->readAll());
+              constexpr qsizetype kMaxCommandBytes = 256;
+              const auto newlineIdx = buffer->indexOf('\n');
+              if (newlineIdx < 0) {
+                if (buffer->size() > kMaxCommandBytes) {
+                  client->disconnectFromServer();
+                }
+                return;
+              }
+              const auto command = buffer->left(newlineIdx).trimmed();
+              if (command == "ACTIVATE") {
+                client->write("OK\n");
+                client->flush();
+                if (m_activateCallback) {
+                  m_activateCallback();
+                }
+              }
+              client->disconnectFromServer();
+            });
     connect(client, &QLocalSocket::disconnected, client,
             &QLocalSocket::deleteLater);
   }

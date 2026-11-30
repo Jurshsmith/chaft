@@ -927,14 +927,18 @@ void ChaftController::expireHostedPeerEndpoint(const QString &endpointId,
 void ChaftController::runDirectPeerStart(const QString &listenEndpoint) {
     setPeerHostingInFlight(true);
     const QPointer<ChaftController> guard(this);
+    const auto alive = m_executor.aliveToken();
     const auto startFn = m_startDirectPeerJson;
     const auto stopFn = m_stopDirectPeerJson;
     const auto freeString = m_freeString;
     const auto runtimeDir = m_runtimeDir;
     const auto identityFile = m_identityFile;
-    m_executor.submit([guard, startFn, stopFn, freeString,
-                                    runtimeDir, identityFile,
-                                    listenEndpoint]() {
+    const bool submitted = m_executor.submit([alive, guard, startFn, stopFn,
+                                              freeString, runtimeDir,
+                                              identityFile, listenEndpoint]() {
+      if (!alive->load(std::memory_order_acquire)) {
+        return;
+      }
       const auto runtimeDirBytes = runtimeDir.toUtf8();
       const auto identityFileBytes = identityFile.toUtf8();
       const auto listenBytes = listenEndpoint.toUtf8();
@@ -948,17 +952,25 @@ void ChaftController::runDirectPeerStart(const QString &listenEndpoint) {
       const auto value = resultValueFromWorkerJson(json, &error);
       const auto peerId = value.value(QStringLiteral("peerId")).toString();
       const auto endpoint = value.value(QStringLiteral("endpoint")).toString();
-      if (!value.isEmpty() && (peerId.isEmpty() || endpoint.isEmpty())) {
+      const bool invalidStartedPeer =
+          !value.isEmpty() && (peerId.isEmpty() || endpoint.isEmpty());
+      if (invalidStartedPeer) {
         stopWorkerPeer(stopFn, freeString, peerId);
       }
-      if (guard.isNull()) {
-        stopWorkerPeer(stopFn, freeString, peerId);
+      if (!alive->load(std::memory_order_acquire) || guard.isNull()) {
+        if (!invalidStartedPeer) {
+          stopWorkerPeer(stopFn, freeString, peerId);
+        }
         return;
       }
       QMetaObject::invokeMethod(
           guard.data(),
-          [guard, value, error, peerId, endpoint]() {
-            if (guard.isNull()) {
+          [alive, guard, stopFn, freeString, invalidStartedPeer, value, error,
+           peerId, endpoint]() {
+            if (guard.isNull() || !alive->load(std::memory_order_acquire)) {
+              if (!invalidStartedPeer) {
+                stopWorkerPeer(stopFn, freeString, peerId);
+              }
               return;
             }
             guard->setPeerHostingInFlight(false);
@@ -1003,6 +1015,9 @@ void ChaftController::runDirectPeerStart(const QString &listenEndpoint) {
           },
           Qt::QueuedConnection);
     });
+    if (!submitted) {
+      setPeerHostingInFlight(false);
+    }
   }
 
 void ChaftController::runIrohPeerStart(bool allowPublicRelays,
@@ -1014,15 +1029,21 @@ void ChaftController::runIrohPeerStart(bool allowPublicRelays,
     }
     setPeerHostingInFlight(true);
     const QPointer<ChaftController> guard(this);
+    const auto alive = m_executor.aliveToken();
     const auto startFn = m_startIrohPeerJson;
     const auto startWithPolicyFn = m_startIrohPeerWithPolicyJson;
     const auto stopFn = m_stopDirectPeerJson;
     const auto freeString = m_freeString;
     const auto runtimeDir = m_runtimeDir;
     const auto identityFile = m_identityFile;
-    m_executor.submit([guard, startFn, startWithPolicyFn, stopFn,
-                                    freeString, runtimeDir, identityFile,
-                                    allowPublicRelays, allowPublicDiscovery]() {
+    const bool submitted = m_executor.submit([alive, guard, startFn,
+                                              startWithPolicyFn, stopFn,
+                                              freeString, runtimeDir,
+                                              identityFile, allowPublicRelays,
+                                              allowPublicDiscovery]() {
+      if (!alive->load(std::memory_order_acquire)) {
+        return;
+      }
       const auto runtimeDirBytes = runtimeDir.toUtf8();
       const auto identityFileBytes = identityFile.toUtf8();
       QString error;
@@ -1042,17 +1063,25 @@ void ChaftController::runIrohPeerStart(bool allowPublicRelays,
       const auto value = resultValueFromWorkerJson(json, &error);
       const auto peerId = value.value(QStringLiteral("peerId")).toString();
       const auto endpoint = value.value(QStringLiteral("endpoint")).toString();
-      if (!value.isEmpty() && (peerId.isEmpty() || endpoint.isEmpty())) {
+      const bool invalidStartedPeer =
+          !value.isEmpty() && (peerId.isEmpty() || endpoint.isEmpty());
+      if (invalidStartedPeer) {
         stopWorkerPeer(stopFn, freeString, peerId);
       }
-      if (guard.isNull()) {
-        stopWorkerPeer(stopFn, freeString, peerId);
+      if (!alive->load(std::memory_order_acquire) || guard.isNull()) {
+        if (!invalidStartedPeer) {
+          stopWorkerPeer(stopFn, freeString, peerId);
+        }
         return;
       }
       QMetaObject::invokeMethod(
           guard.data(),
-          [guard, value, error, peerId, endpoint]() {
-            if (guard.isNull()) {
+          [alive, guard, stopFn, freeString, invalidStartedPeer, value, error,
+           peerId, endpoint]() {
+            if (guard.isNull() || !alive->load(std::memory_order_acquire)) {
+              if (!invalidStartedPeer) {
+                stopWorkerPeer(stopFn, freeString, peerId);
+              }
               return;
             }
             guard->setPeerHostingInFlight(false);
@@ -1112,6 +1141,9 @@ void ChaftController::runIrohPeerStart(bool allowPublicRelays,
           },
           Qt::QueuedConnection);
     });
+    if (!submitted) {
+      setPeerHostingInFlight(false);
+    }
   }
 
 void ChaftController::runPeerStop(const QString &peerId, const QString &endpoint,

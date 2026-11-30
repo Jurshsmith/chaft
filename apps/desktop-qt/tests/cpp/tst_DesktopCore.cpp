@@ -133,11 +133,42 @@ private slots:
     QCOMPARE(model.indexOfKey(QStringLiteral("evt:evt_3")), 1);
   }
 
+  void timelineModelHandlesDuplicateKeysWithoutStaleTrailingRows() {
+    TimelineListModel model;
+    QVariantList duplicated = {
+        QVariantMap{{QStringLiteral("eventId"), QStringLiteral("evt_dup")},
+                    {QStringLiteral("bodyText"), QStringLiteral("first")}},
+        QVariantMap{{QStringLiteral("eventId"), QStringLiteral("evt_dup")},
+                    {QStringLiteral("bodyText"), QStringLiteral("second")}},
+        QVariantMap{{QStringLiteral("eventId"), QStringLiteral("evt_dup")},
+                    {QStringLiteral("bodyText"), QStringLiteral("third")}},
+    };
+    model.syncFromVariantList(duplicated);
+    QCOMPARE(model.rowCount(), 3);
+    QCOMPARE(model.rowAt(0).value(QStringLiteral("bodyText")).toString(),
+             QStringLiteral("first"));
+    QCOMPARE(model.rowAt(1).value(QStringLiteral("bodyText")).toString(),
+             QStringLiteral("second"));
+    QCOMPARE(model.rowAt(2).value(QStringLiteral("bodyText")).toString(),
+             QStringLiteral("third"));
+
+    // Shrinking duplicate list must not leave stale trailing rows behind.
+    QVariantList shrunk = {
+        QVariantMap{{QStringLiteral("eventId"), QStringLiteral("evt_dup")},
+                    {QStringLiteral("bodyText"), QStringLiteral("only-one")}},
+    };
+    model.syncFromVariantList(shrunk);
+    QCOMPARE(model.rowCount(), 1);
+    QCOMPARE(model.rowAt(0).value(QStringLiteral("bodyText")).toString(),
+             QStringLiteral("only-one"));
+  }
+
   void ffiStringPtrFreesExactlyOnceAndSecureWipes() {
     gFreedCount = 0;
     const char *sample = "hello-ffi";
-    char *heapBuf = new char[std::strlen(sample) + 1];
-    std::strcpy(heapBuf, sample);
+    const auto sampleLen = std::strlen(sample) + 1;
+    char *heapBuf = new char[sampleLen];
+    std::memcpy(heapBuf, sample, sampleLen);
 
     QString err;
     const auto bytes = takeFfiString(heapBuf, mockFreeString, &err);
@@ -171,35 +202,119 @@ private slots:
     QCOMPARE(UpdateController::compareSemVer(QStringLiteral("0.1.0"),
                                              QStringLiteral("0.1.0")),
              0);
+    // Equal numeric prerelease identifiers must continue comparing instead of
+    // returning > 0.
+    QCOMPARE(UpdateController::compareSemVer(QStringLiteral("0.1.0-canary.01"),
+                                             QStringLiteral("0.1.0-canary.1")),
+             0);
+    QVERIFY(UpdateController::compareSemVer(QStringLiteral("0.1.0-canary.01.a"),
+                                            QStringLiteral("0.1.0-canary.1.b")) <
+            0);
+    // Huge numeric prerelease identifiers overflowing 64-bit integers.
+    QVERIFY(UpdateController::compareSemVer(
+                QStringLiteral("0.1.0-canary.99999999999999999999998"),
+                QStringLiteral("0.1.0-canary.99999999999999999999999")) < 0);
+    // Malformed versions must never fall back to lexicographic QString compare.
+    QCOMPARE(UpdateController::compareSemVer(QStringLiteral("0.1.0"),
+                                             QStringLiteral("zzz-not-semver")),
+             0);
 
     UpdateController updater;
     const auto target = updater.releaseTarget();
-    const QJsonObject feed{
-        {QStringLiteral("schemaVersion"), 1},
-        {QStringLiteral("channel"), QStringLiteral("canary")},
-        {QStringLiteral("targets"),
-         QJsonObject{
-             {target,
-              QJsonObject{
-                  {QStringLiteral("version"), QStringLiteral("9.9.9")},
-                  {QStringLiteral("signingStatus"),
-                   QStringLiteral("notarized")},
-                  {QStringLiteral("downloadUrl"),
-                   QStringLiteral("https://chaft.ai/releases/download/v9.9.9/Chaft.dmg")},
-                  {QStringLiteral("releasePageUrl"),
-                   QStringLiteral("https://chaft.ai/releases")},
-                  {QStringLiteral("sha256"),
-                   QStringLiteral("deadbeef")},
-              }},
-         }},
+    const auto channel = updater.releaseChannel();
+    const auto buildFeed = [](const QString &feedChannel,
+                              const QJsonObject &targetsObj) {
+      return QJsonDocument(
+                 QJsonObject{{QStringLiteral("schemaVersion"), 1},
+                             {QStringLiteral("channel"), feedChannel},
+                             {QStringLiteral("targets"), targetsObj}})
+          .toJson(QJsonDocument::Compact);
     };
+
+    const QJsonObject validEntry{
+        {QStringLiteral("version"), QStringLiteral("9.9.9")},
+        {QStringLiteral("signingStatus"), QStringLiteral("notarized")},
+        {QStringLiteral("downloadUrl"),
+         QStringLiteral("https://chaft.ai/releases/download/v9.9.9/Chaft.dmg")},
+        {QStringLiteral("releasePageUrl"),
+         QStringLiteral("https://chaft.ai/releases")},
+        {QStringLiteral("sha256"), QStringLiteral("deadbeef")},
+    };
+
+    // Reject channel mismatch.
     QString parseError;
+    const auto wrongChannel =
+        channel == QStringLiteral("canary") ? QStringLiteral("stable")
+                                            : QStringLiteral("canary");
+    QVERIFY(!updater.applyUpdateFeedPayload(
+        buildFeed(wrongChannel, QJsonObject{{target, validEntry}}),
+        &parseError));
+    QVERIFY(!parseError.isEmpty());
+    QVERIFY(!updater.updateAvailable());
+
+    // Reject invalid SemVer version.
+    parseError.clear();
+    auto badVersionEntry = validEntry;
+    badVersionEntry.insert(QStringLiteral("version"),
+                           QStringLiteral("zzz-invalid"));
+    QVERIFY(!updater.applyUpdateFeedPayload(
+        buildFeed(channel, QJsonObject{{target, badVersionEntry}}),
+        &parseError));
+    QVERIFY(!parseError.isEmpty());
+    QVERIFY(!updater.updateAvailable());
+
+    // Reject untrusted downloadUrl.
+    parseError.clear();
+    auto untrustedDownloadEntry = validEntry;
+    untrustedDownloadEntry.insert(
+        QStringLiteral("downloadUrl"),
+        QStringLiteral("https://evil.example/Chaft.dmg"));
+    QVERIFY(!updater.applyUpdateFeedPayload(
+        buildFeed(channel, QJsonObject{{target, untrustedDownloadEntry}}),
+        &parseError));
+    QVERIFY(!parseError.isEmpty());
+    QVERIFY(!updater.updateAvailable());
+
+    // Reject untrusted releasePageUrl.
+    parseError.clear();
+    auto untrustedReleaseEntry = validEntry;
+    untrustedReleaseEntry.insert(
+        QStringLiteral("releasePageUrl"),
+        QStringLiteral("https://evil.example/releases"));
+    QVERIFY(!updater.applyUpdateFeedPayload(
+        buildFeed(channel, QJsonObject{{target, untrustedReleaseEntry}}),
+        &parseError));
+    QVERIFY(!parseError.isEmpty());
+    QVERIFY(!updater.updateAvailable());
+
+    // Accept valid feed with trusted host (also verify github/subdomain hosts).
+    parseError.clear();
+    auto githubEntry = validEntry;
+    githubEntry.insert(
+        QStringLiteral("downloadUrl"),
+        QStringLiteral(
+            "https://objects.githubusercontent.com/chaft/Chaft.dmg"));
+    githubEntry.insert(
+        QStringLiteral("releasePageUrl"),
+        QStringLiteral("https://github.com/Jurshsmith/chaft/releases"));
     QVERIFY(updater.applyUpdateFeedPayload(
-        QJsonDocument(feed).toJson(QJsonDocument::Compact), &parseError));
+        buildFeed(channel, QJsonObject{{target, githubEntry}}), &parseError));
     QVERIFY(parseError.isEmpty());
     QVERIFY(updater.updateAvailable());
     QCOMPARE(updater.latestVersion(), QStringLiteral("9.9.9"));
     QCOMPARE(updater.latestSigningStatus(), QStringLiteral("notarized"));
+
+    // When target entry is absent, stale latest* fields must be cleared.
+    parseError.clear();
+    QVERIFY(updater.applyUpdateFeedPayload(buildFeed(channel, QJsonObject{}),
+                                           &parseError));
+    QVERIFY(parseError.isEmpty());
+    QVERIFY(!updater.updateAvailable());
+    QVERIFY(updater.latestVersion().isEmpty());
+    QVERIFY(updater.latestSigningStatus().isEmpty());
+    QVERIFY(updater.latestDownloadUrl().isEmpty());
+    QVERIFY(updater.latestReleasePageUrl().isEmpty());
+    QVERIFY(updater.latestSha256().isEmpty());
   }
 };
 

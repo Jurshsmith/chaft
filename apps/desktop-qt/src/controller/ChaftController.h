@@ -152,6 +152,7 @@ public:
   explicit ChaftController(QVariantMap fallbackSnapshot,
                            QObject *parent = nullptr);
   ~ChaftController() override;
+  void shutdown();
   QVariantMap workspaceSnapshot() const;
   QVariantList workspaceSummaries() const;
   QString selectedWorkspaceId() const;
@@ -1209,6 +1210,7 @@ private:
       nullptr;
   QVariantMap m_storageFormatStatus;
   bool m_encryptedBackupInFlight = false;
+  bool m_shutDown = false;
 };
 
 } // namespace chaft::desktop

@@ -564,7 +564,7 @@ fi
 trap - EXIT HUP INT TERM
 
 if [ "$skip_launch" -eq 0 ] && [ "$skip_open" -eq 0 ]; then
-  open -n "$final_app"
+  open "$final_app"
 fi
 
 printf '\nChaft local build installed successfully.\n'
@@ -574,7 +574,7 @@ printf 'Qt policy: developer (Homebrew)\n'
 printf 'Qt version: %s\n' "$qt_version"
 printf 'architecture: %s\n' "$architecture"
 printf 'app path: %s\n' "$final_app"
-printf 'launch command: open -n "%s"\n' "$final_app"
+printf 'launch command: open "%s"\n' "$final_app"
 printf '%s\n' \
   'Signing: local ad-hoc signature only; this is not Apple Developer ID signing or notarization.'
 printf '%s\n' \

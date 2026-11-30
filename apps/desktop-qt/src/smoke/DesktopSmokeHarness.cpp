@@ -17,6 +17,8 @@
 #include <QTimer>
 
 #include <cstdio>
+#include <functional>
+#include <memory>
 
 namespace chaft::desktop {
 
@@ -51,18 +53,26 @@ void applyDesktopLaunchEnvironment(int argc, char *argv[]) {
   for (int index = 1; index < argc; ++index) {
     const auto argument = QString::fromLocal8Bit(argv[index]);
     QString value;
+#if !defined(CHAFT_RELEASE_HARDENED)
     if (argument == QStringLiteral("--local-development-networking")) {
       qputenv("CHAFT_DESKTOP_ALLOW_LOOPBACK_FALLBACK", "1");
       qputenv("CHAFT_IROH_ALLOW_PUBLIC_RELAYS", "0");
       qputenv("CHAFT_IROH_ALLOW_PUBLIC_DISCOVERY", "0");
-    } else if (launchOptionValue(argument, QStringLiteral("--ffi-library"),
-                                 &index, argc, argv, &value)) {
+      continue;
+    }
+    if (launchOptionValue(argument, QStringLiteral("--ffi-library"), &index,
+                          argc, argv, &value)) {
       setLaunchEnvironmentValue("CHAFT_FFI_LIBRARY", value);
-    } else if (launchOptionValue(argument, QStringLiteral("--qml-import-root"),
-                                 &index, argc, argv, &value)) {
+      continue;
+    }
+    if (launchOptionValue(argument, QStringLiteral("--qml-import-root"), &index,
+                          argc, argv, &value)) {
       setLaunchEnvironmentValue("CHAFT_DESKTOP_QML_IMPORT_ROOT", value);
-    } else if (launchOptionValue(argument, QStringLiteral("--runtime-dir"),
-                                 &index, argc, argv, &value)) {
+      continue;
+    }
+#endif
+    if (launchOptionValue(argument, QStringLiteral("--runtime-dir"), &index,
+                          argc, argv, &value)) {
       setLaunchEnvironmentValue("CHAFT_RUNTIME_DIR", value);
     } else if (launchOptionValue(argument, QStringLiteral("--instance-label"),
                                  &index, argc, argv, &value)) {

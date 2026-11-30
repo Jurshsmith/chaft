@@ -68,9 +68,7 @@ int main(int argc, char *argv[]) {
       QStringLiteral("io.github.jurshsmith.chaft"));
 #endif
 
-  if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE")) {
-    qputenv("QT_QUICK_CONTROLS_STYLE", "ChaftStyle");
-  }
+  qputenv("QT_QUICK_CONTROLS_STYLE", "ChaftStyle");
   if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_FALLBACK_STYLE")) {
     qputenv("QT_QUICK_CONTROLS_FALLBACK_STYLE", "Basic");
   }
@@ -120,9 +118,7 @@ int main(int argc, char *argv[]) {
       &engine, &QQmlApplicationEngine::objectCreationFailed, &app,
       []() { QCoreApplication::exit(-1); }, Qt::QueuedConnection);
   QObject::connect(&app, &QCoreApplication::aboutToQuit, &chaftController,
-                   [&chaftController]() {
-                     chaftController.prepareForUpgradeShutdown();
-                   });
+                   [&chaftController]() { chaftController.shutdown(); });
 
   addDesktopQmlImportPaths(&engine);
   loadDesktopQml(&engine);

@@ -194,6 +194,17 @@ endif()
 if(CHAFT_RELEASE_HARDENED)
     target_compile_definitions(ChaftDesktopCore PUBLIC CHAFT_RELEASE_HARDENED=1)
 endif()
+if(WIN32)
+    target_compile_definitions(ChaftDesktopCore PUBLIC
+        NOMINMAX
+        WIN32_LEAN_AND_MEAN
+    )
+endif()
+if(UNIX AND NOT APPLE)
+    target_compile_definitions(ChaftDesktopCore PUBLIC
+        CHAFT_INSTALL_LIBDIR="${CMAKE_INSTALL_LIBDIR}"
+    )
+endif()
 if(MSVC)
     target_compile_options(ChaftDesktopCore PRIVATE /W4 /bigobj)
 else()
@@ -513,6 +524,20 @@ if(CHAFT_FFI_LIBRARY_PATH)
                 endif()
             endif()
         ")
+        if(NOT CHAFT_MACOS_SKIP_ADHOC_SIGN)
+            install(CODE "
+                set(_chaft_ffi_installed \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/Chaft.app/Contents/Frameworks/libchaft_ffi.dylib\")
+                if(EXISTS \"\${_chaft_ffi_installed}\")
+                    execute_process(
+                        COMMAND /usr/bin/codesign --force --sign - \"\${_chaft_ffi_installed}\"
+                        RESULT_VARIABLE _chaft_cs_res
+                    )
+                    if(NOT _chaft_cs_res EQUAL 0)
+                        message(FATAL_ERROR \"codesign failed for \${_chaft_ffi_installed}\")
+                    endif()
+                endif()
+            ")
+        endif()
     elseif(UNIX)
         install(FILES "${CHAFT_FFI_LIBRARY_PATH}"
             DESTINATION ${CMAKE_INSTALL_LIBDIR}

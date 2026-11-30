@@ -8,6 +8,7 @@
 #include <QStandardPaths>
 #include <QUrl>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 
@@ -708,6 +709,15 @@ QStringList ffiLibraryCandidates() {
       QDir(appDir).filePath(QStringLiteral("../Frameworks/") + libraryName));
 #endif
   appendDesktopPathCandidate(&candidates, QDir(appDir).filePath(libraryName));
+#if defined(Q_OS_UNIX) && !defined(Q_OS_MACOS) && defined(CHAFT_INSTALL_LIBDIR)
+  const auto installLibDir = QStringLiteral(CHAFT_INSTALL_LIBDIR).trimmed();
+  if (!installLibDir.isEmpty() && installLibDir != QStringLiteral("lib")) {
+    appendDesktopPathCandidate(
+        &candidates,
+        QDir(appDir).filePath(QStringLiteral("../") + installLibDir +
+                              QStringLiteral("/") + libraryName));
+  }
+#endif
   appendDesktopPathCandidate(
       &candidates,
       QDir(appDir).filePath(QStringLiteral("../lib/") + libraryName));
@@ -754,19 +764,24 @@ void addDesktopQmlImportPath(QQmlApplicationEngine *engine, QStringList *added,
 void addDesktopQmlImportPaths(QQmlApplicationEngine *engine) {
   QStringList added;
   const auto appDir = QDir(QCoreApplication::applicationDirPath());
+#if !defined(CHAFT_RELEASE_HARDENED)
   const auto currentDir = QDir::current();
-  const auto envImportRoot =
-      normalizedEnvironmentPath(qEnvironmentVariable("CHAFT_DESKTOP_QML_IMPORT_ROOT"));
+  const auto envImportRoot = normalizedEnvironmentPath(
+      qEnvironmentVariable("CHAFT_DESKTOP_QML_IMPORT_ROOT"));
 
   addDesktopQmlImportPath(engine, &added, envImportRoot);
   if (!envImportRoot.isEmpty()) {
     return;
   }
+#endif
   addDesktopQmlImportPath(engine, &added, appDir.absolutePath());
+#if !defined(CHAFT_RELEASE_HARDENED)
   addDesktopQmlImportPath(engine, &added, appDir.absoluteFilePath("../../.."));
+#endif
   addDesktopQmlImportPath(engine, &added,
                           appDir.absoluteFilePath("../Resources/qml"));
 
+#if !defined(CHAFT_RELEASE_HARDENED)
   for (const auto &preset :
        {QStringLiteral("desktop-debug"), QStringLiteral("desktop-release")}) {
     const auto buildModuleRoot =
@@ -779,6 +794,7 @@ void addDesktopQmlImportPaths(QQmlApplicationEngine *engine) {
 
   addDesktopQmlImportPath(engine, &added,
                           currentDir.absoluteFilePath("apps/desktop-qt/qml"));
+#endif
 }
 
 void loadDesktopQml(QQmlApplicationEngine *engine) {

@@ -169,11 +169,31 @@ ChaftController::ChaftController(QVariantMap fallbackSnapshot,
     }
   }
 
-ChaftController::~ChaftController() {
-  m_executor.shutdown();
-  if (!m_peerHostingInFlight) {
-    stopLocalPeerBlocking();
+ChaftController::~ChaftController() { shutdown(); }
+
+void ChaftController::shutdown() {
+  if (m_shutDown) {
+    return;
   }
+  m_shutDown = true;
+
+  if (m_hostedStoreRefreshTimer != nullptr) {
+    m_hostedStoreRefreshTimer->stop();
+  }
+  stopRuntimeStoreWatcher();
+  if (m_runtimeStoreWatcher != nullptr) {
+    const auto watchedFiles = m_runtimeStoreWatcher->files();
+    if (!watchedFiles.isEmpty()) {
+      m_runtimeStoreWatcher->removePaths(watchedFiles);
+    }
+    const auto watchedDirs = m_runtimeStoreWatcher->directories();
+    if (!watchedDirs.isEmpty()) {
+      m_runtimeStoreWatcher->removePaths(watchedDirs);
+    }
+  }
+
+  m_executor.shutdown();
+  stopLocalPeerBlocking();
   prepareForUpgradeShutdown();
   secureWipeString(m_identityPassphrase);
 }

@@ -26,6 +26,7 @@
 #include <QUuid>
 
 #include <algorithm>
+#include <memory>
 #include <utility>
 
 namespace chaft::desktop {
@@ -398,8 +399,9 @@ void ChaftController::loadFfi() {
 
       m_ffiAbiVersion = reinterpret_cast<FfiAbiVersionFn>(
           m_library.resolve("chaft_ffi_abi_version"));
-      if (m_ffiAbiVersion != nullptr &&
+      if (m_ffiAbiVersion == nullptr ||
           m_ffiAbiVersion() != CHAFT_FFI_EXPECTED_ABI_VERSION) {
+        m_ffiAbiVersion = nullptr;
         m_library.unload();
         continue;
       }
