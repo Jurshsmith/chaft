@@ -85,6 +85,42 @@ class GuardrailsTest(unittest.TestCase):
             self.assertIn("runtime/src/sample.rs:15", findings[1])
             self.assertIn("rust-unsafe-boundary", findings[1])
 
+    def test_rust_production_hygiene_handles_nested_block_comments_and_multiline_strings(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src = root / "runtime/src/lexer_edge_cases.rs"
+            src.parent.mkdir(parents=True)
+            src.write_text(
+                "/* outer comment\n"
+                "   /* inner comment\n"
+                "      todo!();\n"
+                "   */\n"
+                "   still inside outer comment: todo!();\n"
+                "*/\n"
+                "pub fn raw_and_normal_strings() -> &'static str {\n"
+                '    let _raw = r#"/* not a comment\n'
+                '        todo!() and "embedded quotes"\n'
+                '    "#;\n'
+                '    let _raw_double = r##"/* still not a comment "#\n'
+                "        unimplemented!()\n"
+                '    "##;\n'
+                '    let _normal = "/* multi-line normal string\n'
+                '        \\"dbg!(x)\\"\n'
+                '    ";\n'
+                "    /* /* nested inline */ */ todo!();\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            findings = guardrails.check_rust_production_hygiene(
+                ["runtime/src/lexer_edge_cases.rs"],
+                root,
+            )
+            self.assertEqual(len(findings), 1, findings)
+            self.assertIn("runtime/src/lexer_edge_cases.rs:17", findings[0])
+            self.assertIn("rust-panic-hygiene", findings[0])
+
     def test_run_checks_reads_ffi_exports_from_custom_root(self) -> None:
         import json
         import shutil

@@ -6,10 +6,12 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 TOOLS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = TOOLS_DIR.parent.parent
@@ -239,7 +241,12 @@ class SelectiveMacosReleaseTests(unittest.TestCase):
                             "ref": "main",
                             "dirty": False,
                         },
-                        "github": {},
+                        "github": {
+                            "GITHUB_REPOSITORY": REPO,
+                            "GITHUB_RUN_ID": "5000",
+                            "GITHUB_SHA": COMMIT,
+                            "CHAFT_RELEASE_COMMIT": COMMIT,
+                        },
                         "platform": {
                             "system": "Darwin",
                             "release": "24.0.0",
@@ -397,7 +404,8 @@ class SelectiveMacosReleaseTests(unittest.TestCase):
         return manifest
 
     def test_macos_arm64_single_target_notarized_canary_pipeline(self) -> None:
-        manifest = self._run_end_to_end("macos-arm64")
+        with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}):
+            manifest = self._run_end_to_end("macos-arm64")
         self.assertEqual(manifest["channel"], "canary")
         self.assertEqual(len(manifest["assets"]), 1)
         asset = manifest["assets"][0]
@@ -405,7 +413,8 @@ class SelectiveMacosReleaseTests(unittest.TestCase):
         self.assertEqual(asset["signingStatus"], "notarized")
 
     def test_macos_all_dual_arch_notarized_canary_pipeline(self) -> None:
-        manifest = self._run_end_to_end("macos-all")
+        with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}):
+            manifest = self._run_end_to_end("macos-all")
         self.assertEqual([asset["id"] for asset in manifest["assets"]], [
             "macos-x86_64-dmg",
             "macos-arm64-dmg",
@@ -417,15 +426,16 @@ class SelectiveMacosReleaseTests(unittest.TestCase):
     def test_macos_all_rejects_missing_intel_target(self) -> None:
         assets_dir, _ = self._populate_release_dir("macos-arm64")
         noop_qt = lambda bundle, checksum: canary_assets.verify_qt_sidecar(bundle, checksum)
-        with self.assertRaisesRegex(canary_assets.CanaryReleaseAssetError, "exactly 10 assets"):
-            canary_assets.verify_base_assets(
-                assets_dir,
-                version=VERSION,
-                tag=TAG,
-                commit=COMMIT,
-                targets="macos-all",
-                qt_verifier=noop_qt,
-            )
+        with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}):
+            with self.assertRaisesRegex(canary_assets.CanaryReleaseAssetError, "exactly 10 assets"):
+                canary_assets.verify_base_assets(
+                    assets_dir,
+                    version=VERSION,
+                    tag=TAG,
+                    commit=COMMIT,
+                    targets="macos-all",
+                    qt_verifier=noop_qt,
+                )
 
 
 if __name__ == "__main__":

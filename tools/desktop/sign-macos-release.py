@@ -260,7 +260,7 @@ def collect_inside_out_sign_targets(app: Path) -> tuple[list[Path], list[Path], 
             if candidate.resolve() == main_executable:
                 continue
             relative_parts = candidate.relative_to(app).parts
-            if len(relative_parts) >= 2 and relative_parts[:2] == ("Contents", "MacOS"):
+            if len(relative_parts) == 3 and relative_parts[:2] == ("Contents", "MacOS"):
                 helper_executables.append(candidate)
             else:
                 nested_machos.append(candidate)

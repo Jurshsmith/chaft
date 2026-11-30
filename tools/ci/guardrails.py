@@ -9,6 +9,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 import json
 import re
 import subprocess
@@ -74,29 +75,63 @@ def collect_oversized_files(
     return dict(sorted(oversized.items()))
 
 
+@dataclass
+class _RustScanState:
+    block_comment_depth: int = 0
+    in_string: bool = False
+    raw_string_hashes: int | None = None
+
+
 def _strip_rust_comments_and_literals(
-    line: str, in_block_comment: bool
-) -> tuple[str, bool]:
+    line: str, state: _RustScanState
+) -> tuple[str, _RustScanState]:
     out: list[str] = []
     i = 0
     n = len(line)
+    block_comment_depth = state.block_comment_depth
+    in_string = state.in_string
+    raw_string_hashes = state.raw_string_hashes
+
     while i < n:
-        if in_block_comment:
-            end = line.find("*/", i)
-            if end == -1:
-                return "".join(out), True
-            in_block_comment = False
-            i = end + 2
+        if block_comment_depth > 0:
+            if line[i] == "/" and i + 1 < n and line[i + 1] == "*":
+                block_comment_depth += 1
+                i += 2
+            elif line[i] == "*" and i + 1 < n and line[i + 1] == "/":
+                block_comment_depth -= 1
+                i += 2
+            else:
+                i += 1
             continue
+
+        if raw_string_hashes is not None:
+            closing = '"' + ("#" * raw_string_hashes)
+            end = line.find(closing, i)
+            if end == -1:
+                break
+            raw_string_hashes = None
+            i = end + len(closing)
+            continue
+
+        if in_string:
+            if line[i] == "\\":
+                i += 2 if i + 1 < n else 1
+            elif line[i] == '"':
+                in_string = False
+                i += 1
+            else:
+                i += 1
+            continue
+
         ch = line[i]
         if ch == "/" and i + 1 < n and line[i + 1] == "/":
             break
         if ch == "/" and i + 1 < n and line[i + 1] == "*":
-            in_block_comment = True
+            block_comment_depth = 1
             i += 2
             continue
-        # Raw string literal on one line: r"...", r#"..."#, br#"..."#
-        if ch in ("r", "b") and (i == 0 or not (line[i - 1].isalnum() or line[i - 1] == "_")):
+        # Raw string literal (single- or multi-line): r"...", r#"..."#, br#"..."#, cr#"..."#
+        if ch in ("r", "b", "c") and (i == 0 or not (line[i - 1].isalnum() or line[i - 1] == "_")):
             j = i + 1 if ch == "r" else (i + 2 if i + 1 < n and line[i + 1] == "r" else -1)
             if j != -1:
                 hashes = 0
@@ -104,32 +139,30 @@ def _strip_rust_comments_and_literals(
                     hashes += 1
                     j += 1
                 if j < n and line[j] == '"':
-                    closing = '"' + ("#" * hashes)
-                    end = line.find(closing, j + 1)
-                    if end != -1:
-                        i = end + len(closing)
-                        continue
-        if ch == '"':
-            i += 1
-            while i < n:
-                if line[i] == "\\" and i + 1 < n:
-                    i += 2
+                    raw_string_hashes = hashes
+                    i = j + 1
                     continue
-                if line[i] == '"':
-                    i += 1
-                    break
-                i += 1
+        if ch == '"':
+            in_string = True
+            i += 1
             continue
         if ch == "'" and i + 2 < n:
-            if line[i + 1] == "\\" and i + 3 < n and line[i + 3] == "'":
-                i += 4
-                continue
+            if line[i + 1] == "\\":
+                close_quote = line.find("'", i + 3)
+                if close_quote != -1:
+                    i = close_quote + 1
+                    continue
             if line[i + 1] != "\\" and line[i + 2] == "'":
                 i += 3
                 continue
         out.append(ch)
         i += 1
-    return "".join(out), in_block_comment
+
+    return "".join(out), _RustScanState(
+        block_comment_depth=block_comment_depth,
+        in_string=in_string,
+        raw_string_hashes=raw_string_hashes,
+    )
 
 
 def _consume_cfg_test_item_header(code: str) -> tuple[bool, int]:
@@ -156,11 +189,11 @@ def check_rust_production_hygiene(files: list[str], root: Path = ROOT) -> list[s
         if not path.is_file():
             continue
         lines = path.read_text(encoding="utf-8").splitlines()
-        in_block_comment = False
+        scan_state = _RustScanState()
         pending_cfg_test = False
         test_brace_depth = 0
         for lineno, line in enumerate(lines, start=1):
-            code, in_block_comment = _strip_rust_comments_and_literals(line, in_block_comment)
+            code, scan_state = _strip_rust_comments_and_literals(line, scan_state)
             stripped = code.strip()
             if test_brace_depth > 0:
                 test_brace_depth = max(0, test_brace_depth + code.count("{") - code.count("}"))

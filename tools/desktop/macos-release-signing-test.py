@@ -404,6 +404,91 @@ class MacosReleaseSigningTests(unittest.TestCase):
                 )
         self.assertNotIn("p12-secret-password", str(ctx.exception))
 
+    def test_nested_bundles_under_contents_macos_signed_inside_out(self) -> None:
+        app = self.root / "Chaft.app"
+        (app / "Contents" / "MacOS").mkdir(parents=True)
+        (app / "Contents" / "MacOS" / "Chaft").write_bytes(MACH_O_ARM64)
+        direct_helper = app / "Contents" / "MacOS" / "chaft-helper"
+        direct_helper.write_bytes(MACH_O_ARM64)
+
+        nested_app = app / "Contents" / "MacOS" / "Helper.app"
+        nested_app_bin = nested_app / "Contents" / "MacOS" / "HelperApp"
+        nested_app_bin.parent.mkdir(parents=True)
+        nested_app_bin.write_bytes(MACH_O_ARM64)
+
+        nested_xpc = app / "Contents" / "MacOS" / "Worker.xpc"
+        nested_xpc_bin = nested_xpc / "Contents" / "MacOS" / "Worker"
+        nested_xpc_bin.parent.mkdir(parents=True)
+        nested_xpc_bin.write_bytes(MACH_O_ARM64)
+
+        nested_machos, nested_bundles, helper_executables = (
+            sign_macos.collect_inside_out_sign_targets(app)
+        )
+        self.assertIn(nested_app_bin, nested_machos)
+        self.assertIn(nested_xpc_bin, nested_machos)
+        self.assertNotIn(nested_app_bin, helper_executables)
+        self.assertNotIn(nested_xpc_bin, helper_executables)
+        self.assertEqual(helper_executables, [direct_helper])
+        self.assertIn(nested_app, nested_bundles)
+        self.assertIn(nested_xpc, nested_bundles)
+
+        # Verify end-to-end codesign ordering signs inner executables before their
+        # enclosing nested bundles, and all nested bundles before Chaft.app.
+        pkg_dir, dmg_path = write_sample_package_dir(self.root, "macos-arm64")
+        base_handler = self.make_happy_handler()
+
+        def handler_with_nested_macos_bundles(call: tuple[str, ...]):
+            result = base_handler(call)
+            if call[:2] == ("hdiutil", "attach"):
+                mountpoint = Path(call[call.index("-mountpoint") + 1])
+                mounted_app = mountpoint / "Chaft.app"
+                (mounted_app / "Contents" / "MacOS" / "chaft-helper").write_bytes(MACH_O_ARM64)
+                inner_app_bin = (
+                    mounted_app
+                    / "Contents"
+                    / "MacOS"
+                    / "Helper.app"
+                    / "Contents"
+                    / "MacOS"
+                    / "HelperApp"
+                )
+                inner_app_bin.parent.mkdir(parents=True)
+                inner_app_bin.write_bytes(MACH_O_ARM64)
+                inner_xpc_bin = (
+                    mounted_app
+                    / "Contents"
+                    / "MacOS"
+                    / "Worker.xpc"
+                    / "Contents"
+                    / "MacOS"
+                    / "Worker"
+                )
+                inner_xpc_bin.parent.mkdir(parents=True)
+                inner_xpc_bin.write_bytes(MACH_O_ARM64)
+            return result
+
+        runner = FakeRunner(handler_with_nested_macos_bundles)
+        with mock.patch.dict(os.environ, self.env, clear=False):
+            sign_macos.sign_and_notarize(
+                package_dir=pkg_dir,
+                target_name="macos-arm64",
+                entitlements_path=self.entitlements,
+                expected_team_id=TEAM_ID,
+                runner=runner,
+                temp_parent=str(self.root),
+            )
+
+        sign_calls = [call for call in runner.calls if call[0] == "codesign" and "--sign" in call]
+        signed_names = [Path(call[-1]).name for call in sign_calls]
+        self.assertEqual(signed_names.count("HelperApp"), 1)
+        self.assertEqual(signed_names.count("Worker"), 1)
+        self.assertLess(signed_names.index("HelperApp"), signed_names.index("Helper.app"))
+        self.assertLess(signed_names.index("Worker"), signed_names.index("Worker.xpc"))
+        self.assertLess(signed_names.index("Helper.app"), signed_names.index("chaft-helper"))
+        self.assertLess(signed_names.index("Worker.xpc"), signed_names.index("chaft-helper"))
+        self.assertLess(signed_names.index("chaft-helper"), signed_names.index("Chaft.app"))
+        self.assertLess(signed_names.index("Chaft.app"), signed_names.index(dmg_path.name))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
