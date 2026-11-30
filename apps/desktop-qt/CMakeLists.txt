@@ -91,9 +91,9 @@ if(CHAFT_QT_POLICY STREQUAL "developer")
     endif()
     find_package(Qt6 6.11.1 REQUIRED COMPONENTS Network Qml Quick Widgets)
     find_package(Qt6 6.11.1 QUIET COMPONENTS Test)
-    if(Qt6_VERSION VERSION_GREATER_EQUAL "6.12.0")
+    if(Qt6_VERSION VERSION_GREATER_EQUAL "6.13.0")
         message(FATAL_ERROR
-            "Developer Qt policy accepts Qt >=6.11.1 and <6.12.0; found "
+            "Developer Qt policy accepts Qt >=6.11.1 and <6.13.0; found "
             "${Qt6_VERSION}"
         )
     endif()

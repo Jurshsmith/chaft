@@ -162,8 +162,10 @@ notice = notice_path.read_text(encoding="utf-8")
 normalized_notice = " ".join(notice.split())
 if "Homebrew's open-source Qt" not in normalized_notice:
     raise SystemExit("Chaft local app Qt notice does not identify Homebrew Qt")
-if re.search(r"\bQt 6\.11\.[1-9][0-9]*\b", normalized_notice) is None:
-    raise SystemExit("Chaft local app Qt notice has no supported Qt 6.11 version")
+if re.search(r"\bQt 6\.(?:11\.[1-9][0-9]*|12\.[0-9]+)\b", normalized_notice) is None:
+    raise SystemExit(
+        "Chaft local app Qt notice has no supported Qt 6.11/6.12 version"
+    )
 if "verified Chaft Qt 6.8.4 release SDK provenance" not in normalized_notice:
     raise SystemExit("Chaft local app Qt notice does not distinguish release provenance")
 PY

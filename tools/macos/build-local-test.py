@@ -194,23 +194,24 @@ class MacosBuildLocalContracts(unittest.TestCase):
         }
 
     def test_developer_policy_accepts_only_supported_homebrew_qt(self) -> None:
-        with tempfile.TemporaryDirectory(prefix="chaft-qt-policy-test-") as name:
-            root = Path(name)
-            bin_dir, env = self.qt_environment(root, "6.11.1")
-            accepted = self.run_script(PREFLIGHT, path=bin_dir, environment=env)
-            self.assertEqual(
-                accepted.returncode,
-                0,
-                msg=accepted.stdout + accepted.stderr,
-            )
-            self.assertIn("Qt policy: developer", accepted.stdout)
+        for supported_version in ("6.11.1", "6.12.0"):
+            with tempfile.TemporaryDirectory(prefix="chaft-qt-policy-test-") as name:
+                root = Path(name)
+                bin_dir, env = self.qt_environment(root, supported_version)
+                accepted = self.run_script(PREFLIGHT, path=bin_dir, environment=env)
+                self.assertEqual(
+                    accepted.returncode,
+                    0,
+                    msg=accepted.stdout + accepted.stderr,
+                )
+                self.assertIn("Qt policy: developer", accepted.stdout)
 
         with tempfile.TemporaryDirectory(prefix="chaft-qt-policy-test-") as name:
             root = Path(name)
-            bin_dir, env = self.qt_environment(root, "6.12.0")
+            bin_dir, env = self.qt_environment(root, "6.13.0")
             rejected = self.run_script(PREFLIGHT, path=bin_dir, environment=env)
             self.assertNotEqual(rejected.returncode, 0)
-            self.assertIn("Qt >=6.11.1 and <6.12.0", rejected.stderr)
+            self.assertIn("Qt >=6.11.1 and <6.13.0", rejected.stderr)
 
         with tempfile.TemporaryDirectory(prefix="chaft-qt-policy-test-") as name:
             root = Path(name)
@@ -401,6 +402,45 @@ class MacosBuildLocalContracts(unittest.TestCase):
                 msg=verified.stdout + verified.stderr,
             )
             self.assertIn("verified native arm64", verified.stdout)
+
+            (documentation / "QT-LOCAL-BUILD-NOTICE.txt").write_text(
+                "Built with Homebrew's open-source Qt 6.12.0. "
+                "This does not claim verified Chaft Qt 6.8.4 release SDK provenance.\n",
+                encoding="utf-8",
+            )
+            verified_612 = self.run_script(
+                VERIFY_APP,
+                "--expected-arch",
+                "arm64",
+                str(app),
+                path=bin_dir,
+            )
+            self.assertEqual(
+                verified_612.returncode,
+                0,
+                msg=verified_612.stdout + verified_612.stderr,
+            )
+
+            (documentation / "QT-LOCAL-BUILD-NOTICE.txt").write_text(
+                "Built with Homebrew's open-source Qt 6.13.0. "
+                "This does not claim verified Chaft Qt 6.8.4 release SDK provenance.\n",
+                encoding="utf-8",
+            )
+            rejected_613 = self.run_script(
+                VERIFY_APP,
+                "--expected-arch",
+                "arm64",
+                str(app),
+                path=bin_dir,
+            )
+            self.assertNotEqual(rejected_613.returncode, 0)
+            self.assertIn("no supported Qt 6.11/6.12 version", rejected_613.stderr)
+
+            (documentation / "QT-LOCAL-BUILD-NOTICE.txt").write_text(
+                "Built with Homebrew's open-source Qt 6.11.1. "
+                "This does not claim verified Chaft Qt 6.8.4 release SDK provenance.\n",
+                encoding="utf-8",
+            )
 
             relative_app = os.path.relpath(app, ROOT)
             launched = self.run_script(

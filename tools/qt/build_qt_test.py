@@ -538,7 +538,7 @@ class VerificationContractTests(unittest.TestCase):
         self.assertIn('if policy == "release":', preflight)
         self.assertIn("if parsed != (6, 8, 4):", preflight)
         self.assertIn("official builds require exactly Qt 6.8.4", preflight)
-        self.assertIn('elif not ((6, 11, 1) <= parsed < (6, 12, 0)):', preflight)
+        self.assertIn('elif not ((6, 11, 1) <= parsed < (6, 13, 0)):', preflight)
         self.assertIn('case "$policy" in', preflight)
 
     def test_probe_requires_exact_quick_qml_and_desktop_components(self) -> None:
