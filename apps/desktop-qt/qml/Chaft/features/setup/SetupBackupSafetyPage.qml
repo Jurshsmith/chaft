@@ -11,7 +11,7 @@ ColumnLayout {
     property alias hostingBackupSection: hostingBackupSection
     property alias securityToolsSection: securityToolsSection
     Layout.fillWidth: true
-    spacing: Tokens.space2
+    spacing: Tokens.space4
 
     SetupSection {
         id: hostingBackupSection
@@ -257,8 +257,11 @@ ColumnLayout {
         LabeledField {
             id: fullBackupPassphraseField
             Layout.fillWidth: true
-            label: "Backup passphrase (minimum 12 characters)"
-            placeholderText: "Enter a strong passphrase for this backup archive"
+            label: "Backup passphrase"
+            placeholderText: "Enter a strong passphrase (at least 12 characters)"
+            supportText: fullBackupPassphraseField.text.trim().length >= 12
+                ? "Passphrase ready for Argon2id + ChaCha20-Poly1305 archive encryption."
+                : "Enter at least 12 characters (" + String(fullBackupPassphraseField.text.trim().length) + "/12)."
             echoMode: TextInput.Password
         }
 
@@ -273,6 +276,7 @@ ColumnLayout {
             spacing: Tokens.space2
 
             Button {
+                highlighted: true
                 text: chaftController.encryptedBackupInFlight
                     ? "Saving backup..."
                     : "Export encrypted backup..."
@@ -286,7 +290,7 @@ ColumnLayout {
                 visible: encryptedFullBackupSection.backupStatusMessage.length > 0
                 text: encryptedFullBackupSection.backupStatusMessage
                 color: encryptedFullBackupSection.backupStatusError
-                    ? Tokens.danger
+                    ? Tokens.warningText
                     : Tokens.secure
                 font.pixelSize: Tokens.fontSizeXs
                 wrapMode: Text.WordWrap
@@ -335,9 +339,9 @@ ColumnLayout {
             Layout.fillWidth: true
             implicitHeight: versionMetaLayout.implicitHeight + Tokens.space3 * 2
             radius: Tokens.radiusSm
-            color: Tokens.surfaceRaised
+            color: Tokens.surfaceBase
             border.width: 1
-            border.color: Tokens.borderSubtle
+            border.color: Tokens.hairlineBorder
 
             ColumnLayout {
                 id: versionMetaLayout
@@ -403,6 +407,7 @@ ColumnLayout {
             }
 
             Button {
+                highlighted: true
                 visible: updateController.updateAvailable
                 text: "Download " + updateController.latestVersion
                 onClicked: updateController.openUpdateDownload()

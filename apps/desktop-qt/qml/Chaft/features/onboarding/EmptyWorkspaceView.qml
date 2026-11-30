@@ -416,23 +416,51 @@ Item {
                     onActivated: root.app.openWorkspaceEntry("create")
                 }
 
-                RowLayout {
+                Rectangle {
                     Layout.fillWidth: true
-                    spacing: Tokens.space2
+                    implicitHeight: joinRow.implicitHeight + Tokens.space3 * 2
+                    radius: Tokens.radiusLg
+                    color: Tokens.surfaceRaised
+                    border.width: 1
+                    border.color: Tokens.cardBorder
 
-                    Text {
-                        Layout.fillWidth: true
-                        text: "Already have a workspace?"
-                        color: Tokens.textMuted
-                        font.pixelSize: Tokens.fontSizeSm
-                        elide: Text.ElideRight
-                    }
+                    RowLayout {
+                        id: joinRow
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: Tokens.space4
+                        anchors.rightMargin: Tokens.space4
+                        spacing: Tokens.space3
 
-                    Button {
-                        text: "Join workspace"
-                        enabled: root.app.runtimeAccessReady
-                        Accessible.description: "Use an invite, request link, or access file"
-                        onClicked: root.app.openWorkspaceEntry("join")
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: "Already have a workspace?"
+                                color: Tokens.textStrong
+                                font.pixelSize: Tokens.fontSizeSm
+                                font.weight: Font.DemiBold
+                                elide: Text.ElideRight
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: "Open an invite link, request code, or access file."
+                                color: Tokens.textMuted
+                                font.pixelSize: Tokens.fontSizeXs
+                                elide: Text.ElideRight
+                            }
+                        }
+
+                        Button {
+                            text: "Join workspace"
+                            enabled: root.app.runtimeAccessReady
+                            Accessible.description: "Use an invite, request link, or access file"
+                            onClicked: root.app.openWorkspaceEntry("join")
+                        }
                     }
                 }
 
@@ -483,27 +511,37 @@ Item {
                         required property var modelData
 
                         Layout.fillWidth: true
-                        spacing: Tokens.space2
+                        spacing: Tokens.space3
 
-                        Text {
+                        Rectangle {
                             Layout.alignment: Qt.AlignTop
-                            text: stepDelegate.modelData.step
-                            color: Tokens.accent
-                            font.family: Tokens.fontMono
-                            font.pixelSize: Tokens.fontSizeMd
-                            font.weight: Font.Bold
+                            Layout.preferredWidth: 24
+                            Layout.preferredHeight: 24
+                            radius: Tokens.radiusPill
+                            color: Tokens.accentSoft
+                            border.width: 1
+                            border.color: Tokens.accentBorder
+
+                            Text {
+                                anchors.centerIn: parent
+                                text: stepDelegate.modelData.step
+                                color: Tokens.accent
+                                font.family: Tokens.fontMono
+                                font.pixelSize: Tokens.fontSizeXs
+                                font.weight: Font.Bold
+                            }
                         }
 
                         ColumnLayout {
                             Layout.fillWidth: true
-                            spacing: 1
+                            spacing: 2
 
                             Text {
                                 Layout.fillWidth: true
                                 text: stepDelegate.modelData.title
                                 color: Tokens.textStrong
                                 font.pixelSize: Tokens.fontSizeSm
-                                font.weight: Font.Medium
+                                font.weight: Font.DemiBold
                             }
 
                             Text {

@@ -11,7 +11,7 @@ ColumnLayout {
     property alias displayNameField: displayNameField
     property alias profileAvatarPicker: profileAvatarPicker
     Layout.fillWidth: true
-    spacing: Tokens.space2
+    spacing: Tokens.space4
 
     SetupSection {
         id: identityProfileSection
@@ -57,6 +57,7 @@ ColumnLayout {
             }
 
             Button {
+                highlighted: true
                 Layout.alignment: Qt.AlignVCenter
                 text: "Save"
                 enabled: app.runtimeWorkReady
@@ -140,7 +141,7 @@ ColumnLayout {
 
             Button {
                 text: "Copy"
-                Layout.preferredWidth: 56
+                Layout.preferredWidth: 64
                 Accessible.name: "Copy support code"
                 onClicked: setupScroll.app.copyTextToClipboard(chaftController.deviceId, "support code")
             }

@@ -38,7 +38,6 @@ QtObject {
     // Named textOnAccent rather than onAccent because QML treats `on[A-Z]*:`
     // property bindings as signal handlers, silently leaving the property #000000.
     readonly property color textOnAccent: activeTheme.onAccent
-    readonly property color onAccent: activeTheme.onAccent
     readonly property color success: activeTheme.success
     readonly property color secure: activeTheme.secure
     readonly property color secureSurface: activeTheme.secureSurface
