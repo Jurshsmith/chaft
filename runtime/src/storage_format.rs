@@ -159,8 +159,32 @@ fn private_dir_builder(recursive: bool) -> DirBuilder {
 }
 
 fn ensure_private_dir(path: &Path) -> Result<(), RuntimeError> {
-    if !path.exists() {
-        private_dir_builder(true).create(path)?;
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            if metadata.file_type().is_symlink() || !metadata.file_type().is_dir() {
+                return Err(RuntimeError::Io(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "refusing to use symlink or non-directory as private directory: {}",
+                        path.display()
+                    ),
+                )));
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            private_dir_builder(true).create(path)?;
+            let metadata = fs::symlink_metadata(path)?;
+            if metadata.file_type().is_symlink() || !metadata.file_type().is_dir() {
+                return Err(RuntimeError::Io(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "refusing to use symlink or non-directory as private directory: {}",
+                        path.display()
+                    ),
+                )));
+            }
+        }
+        Err(error) => return Err(error.into()),
     }
     #[cfg(unix)]
     fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
@@ -553,4 +577,55 @@ fn prune_old_pre_upgrade_snapshots(
         let _ = fs::remove_dir_all(stale);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ensure_private_dir_creates_dir_and_rejects_regular_files() {
+        let tempdir = tempfile::tempdir().unwrap();
+        let private_dir = tempdir.path().join("private-backups");
+        ensure_private_dir(&private_dir).unwrap();
+        assert!(is_directory_no_follow(&private_dir));
+        #[cfg(unix)]
+        {
+            let mode = fs::symlink_metadata(&private_dir)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o700);
+        }
+
+        let regular_file = tempdir.path().join("not-a-dir");
+        fs::write(&regular_file, b"hello").unwrap();
+        assert!(ensure_private_dir(&regular_file).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ensure_private_dir_rejects_symlinks_without_modifying_target_permissions() {
+        use std::os::unix::fs::symlink;
+
+        let tempdir = tempfile::tempdir().unwrap();
+        let outside_target = tempdir.path().join("outside-target");
+        fs::create_dir(&outside_target).unwrap();
+        fs::set_permissions(&outside_target, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let dir_link = tempdir.path().join("backups-link");
+        symlink(&outside_target, &dir_link).unwrap();
+        assert!(ensure_private_dir(&dir_link).is_err());
+        let mode_after = fs::symlink_metadata(&outside_target)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode_after, 0o755);
+
+        let dangling_link = tempdir.path().join("dangling-link");
+        symlink(tempdir.path().join("does-not-exist"), &dangling_link).unwrap();
+        assert!(ensure_private_dir(&dangling_link).is_err());
+    }
 }

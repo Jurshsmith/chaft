@@ -4,7 +4,7 @@ use std::fs;
 
 use chaft_runtime::{CURRENT_STORAGE_FORMAT_VERSION, LocalRuntime, RuntimeError};
 use chaft_store::{EVENT_STORE_SCHEMA_VERSION, EventStore};
-use chaft_types::{ChannelId, WorkspaceId};
+use chaft_types::{ChannelId, MessageId, WorkspaceId};
 use rusqlite::{Connection, params};
 
 #[test]
@@ -427,5 +427,349 @@ fn concurrent_open_during_key_rotations_preserves_committed_keys() {
     for index in 0..8 {
         let needle = format!("after rotation {index}");
         assert!(snapshot.timeline.iter().any(|row| row.body == needle));
+    }
+}
+
+fn copy_dir_tree(src: &std::path::Path, dst: &std::path::Path) {
+    fs::create_dir_all(dst).unwrap();
+    for entry in fs::read_dir(src).unwrap() {
+        let entry = entry.unwrap();
+        let file_type = entry.file_type().unwrap();
+        let target = dst.join(entry.file_name());
+        if file_type.is_dir() {
+            copy_dir_tree(&entry.path(), &target);
+        } else if file_type.is_file() {
+            fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+#[test]
+fn local_runtime_open_recovers_crash_wal_and_refuses_newer_schema_crash_wal_without_mutating() {
+    let live_dir = tempfile::tempdir().unwrap();
+    let runtime = LocalRuntime::open(live_dir.path(), None).unwrap();
+    let created = runtime.create_workspace("Crash WAL", "general").unwrap();
+    let workspace_id = WorkspaceId(created.workspace_id.clone());
+    let channel_id = ChannelId(created.channel_id.clone());
+    let sent = runtime
+        .send_message(
+            workspace_id.clone(),
+            channel_id,
+            "Uncheckpointed crash WAL message",
+        )
+        .unwrap();
+    let live_db = runtime.paths().event_store.clone();
+    let live_wal = live_dir.path().join("events.db-wal");
+    drop(runtime);
+
+    // Hold a live WAL connection with autocheckpoint disabled so a new WAL frame exists without
+    // checkpointing into events.db, then copy events.db + events.db-wal WITHOUT events.db-shm.
+    let conn = Connection::open(&live_db).unwrap();
+    conn.pragma_update(None, "journal_mode", "WAL").unwrap();
+    conn.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
+    conn.execute(
+        "INSERT OR REPLACE INTO local_state_entries (namespace, entry_key, schema_version, payload, updated_at_ms) VALUES ('test', 'wal', 1, X'01', 1)",
+        [],
+    )
+    .unwrap();
+    assert!(fs::metadata(&live_wal).unwrap().len() > 0);
+
+    let crashed_ok_dir = tempfile::tempdir().unwrap();
+    copy_dir_tree(
+        &live_dir.path().join("keys"),
+        &crashed_ok_dir.path().join("keys"),
+    );
+    fs::copy(
+        live_dir.path().join("device.json"),
+        crashed_ok_dir.path().join("device.json"),
+    )
+    .unwrap();
+    fs::copy(
+        live_dir.path().join("storage-format.json"),
+        crashed_ok_dir.path().join("storage-format.json"),
+    )
+    .unwrap();
+    fs::copy(&live_db, crashed_ok_dir.path().join("events.db")).unwrap();
+    fs::copy(&live_wal, crashed_ok_dir.path().join("events.db-wal")).unwrap();
+    assert!(!crashed_ok_dir.path().join("events.db-shm").exists());
+
+    let recovered = LocalRuntime::open(crashed_ok_dir.path(), None).unwrap();
+    let snapshot = recovered
+        .decrypted_workspace_snapshot(workspace_id)
+        .unwrap();
+    assert!(snapshot.timeline.iter().any(|row| {
+        row.message_id.as_deref() == Some(sent.message_id.as_str())
+            && row.body.contains("Uncheckpointed crash WAL message")
+    }));
+
+    // Now write user_version = 99 ONLY in the uncheckpointed WAL and verify LocalRuntime::open
+    // refuses it with NewerStorageFormat without mutating events.db, events.db-wal, or creating -shm.
+    conn.pragma_update(None, "user_version", 99).unwrap();
+    let crashed_newer_dir = tempfile::tempdir().unwrap();
+    copy_dir_tree(
+        &live_dir.path().join("keys"),
+        &crashed_newer_dir.path().join("keys"),
+    );
+    fs::copy(
+        live_dir.path().join("device.json"),
+        crashed_newer_dir.path().join("device.json"),
+    )
+    .unwrap();
+    fs::copy(&live_db, crashed_newer_dir.path().join("events.db")).unwrap();
+    fs::copy(&live_wal, crashed_newer_dir.path().join("events.db-wal")).unwrap();
+    drop(conn);
+
+    let newer_db = crashed_newer_dir.path().join("events.db");
+    let newer_wal = crashed_newer_dir.path().join("events.db-wal");
+    let newer_shm = crashed_newer_dir.path().join("events.db-shm");
+    let db_before = fs::read(&newer_db).unwrap();
+    let wal_before = fs::read(&newer_wal).unwrap();
+    assert!(!newer_shm.exists());
+
+    let err = LocalRuntime::open(crashed_newer_dir.path(), None);
+    assert!(matches!(
+        err,
+        Err(RuntimeError::NewerStorageFormat {
+            min_reader_version: 99,
+            ..
+        })
+    ));
+    assert_eq!(fs::read(&newer_db).unwrap(), db_before);
+    assert_eq!(fs::read(&newer_wal).unwrap(), wal_before);
+    assert!(!newer_shm.exists());
+}
+
+#[test]
+fn search_index_rebuild_backfills_after_write_first_and_across_multiple_workspaces() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let runtime = LocalRuntime::open(tempdir.path(), None).unwrap();
+
+    let ws_a = runtime.create_workspace("Alpha Space", "general").unwrap();
+    let ws_b = runtime.create_workspace("Beta Space", "general").unwrap();
+    let ws_a_id = WorkspaceId(ws_a.workspace_id);
+    let ch_a_id = ChannelId(ws_a.channel_id);
+    let ws_b_id = WorkspaceId(ws_b.workspace_id);
+    let ch_b_id = ChannelId(ws_b.channel_id);
+
+    runtime
+        .send_message(
+            ws_a_id.clone(),
+            ch_a_id.clone(),
+            "alpha historical searchable needle",
+        )
+        .unwrap();
+    runtime
+        .send_message(
+            ws_b_id.clone(),
+            ch_b_id.clone(),
+            "beta historical searchable needle",
+        )
+        .unwrap();
+    let doomed_b = runtime
+        .send_message(ws_b_id.clone(), ch_b_id.clone(), "beta doomed needle")
+        .unwrap();
+
+    assert_eq!(
+        runtime
+            .search_workspace_messages(ws_a_id.clone(), "alpha")
+            .unwrap()
+            .hits
+            .len(),
+        1
+    );
+    assert_eq!(
+        runtime
+            .search_workspace_messages(ws_b_id.clone(), "beta")
+            .unwrap()
+            .hits
+            .len(),
+        2
+    );
+
+    // Simulate a newer-schema search.db that must be rebuilt.
+    let search_db = runtime.paths().search_index.clone();
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = fs::remove_file(format!("{}{suffix}", search_db.display()));
+    }
+    {
+        let conn = Connection::open(&search_db).unwrap();
+        conn.pragma_update(None, "user_version", 99).unwrap();
+    }
+
+    // Write-first BEFORE any search: send in Workspace A and delete in Workspace B.
+    runtime
+        .send_message(
+            ws_a_id.clone(),
+            ch_a_id.clone(),
+            "alpha post-rebuild searchable needle",
+        )
+        .unwrap();
+    runtime
+        .delete_message(ws_b_id.clone(), MessageId(doomed_b.message_id))
+        .unwrap();
+
+    // Searching Workspace A must backfill historical + new messages.
+    let hits_a = runtime
+        .search_workspace_messages(ws_a_id.clone(), "alpha")
+        .unwrap();
+    assert_eq!(hits_a.hits.len(), 2);
+    assert!(
+        hits_a
+            .hits
+            .iter()
+            .any(|hit| hit.body.contains("alpha historical searchable needle"))
+    );
+    assert!(
+        hits_a
+            .hits
+            .iter()
+            .any(|hit| hit.body.contains("alpha post-rebuild searchable needle"))
+    );
+
+    // Searching Workspace B afterwards must ALSO backfill Workspace B independently.
+    let hits_b = runtime
+        .search_workspace_messages(ws_b_id.clone(), "beta")
+        .unwrap();
+    assert_eq!(hits_b.hits.len(), 1);
+    assert!(
+        hits_b.hits[0]
+            .body
+            .contains("beta historical searchable needle")
+    );
+
+    // Corrupt search.db, perform a write-first send in Workspace B, reopen runtime, and verify both
+    // workspaces backfill cleanly across restarts.
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = fs::remove_file(format!("{}{suffix}", search_db.display()));
+    }
+    fs::write(&search_db, b"corrupt search index bytes").unwrap();
+    runtime
+        .send_message(ws_b_id.clone(), ch_b_id, "beta post-corrupt needle")
+        .unwrap();
+    drop(runtime);
+
+    let reopened = LocalRuntime::open(tempdir.path(), None).unwrap();
+    let reopened_b = reopened.search_workspace_messages(ws_b_id, "beta").unwrap();
+    assert_eq!(reopened_b.hits.len(), 2);
+    let reopened_a = reopened
+        .search_workspace_messages(ws_a_id, "alpha")
+        .unwrap();
+    assert_eq!(reopened_a.hits.len(), 2);
+}
+
+#[test]
+fn encrypted_backup_enforces_export_restore_size_caps_and_normalizes_dot_restore_targets() {
+    let source_dir = tempfile::tempdir().unwrap();
+    let backup_dir = tempfile::tempdir().unwrap();
+    let restore_parent = tempfile::tempdir().unwrap();
+
+    let source = LocalRuntime::open(source_dir.path(), None).unwrap();
+    let created = source.create_workspace("Size And Dot", "general").unwrap();
+    let workspace_id = WorkspaceId(created.workspace_id);
+    let channel_id = ChannelId(created.channel_id);
+    let sent = source
+        .send_message(workspace_id.clone(), channel_id, "Dot target message")
+        .unwrap();
+
+    // 1. Per-entry cap (512 MiB): exporting with an oversized blob must fail before archiving.
+    let blobs_dir = source.paths().blob_store.clone();
+    fs::create_dir_all(&blobs_dir).unwrap();
+    let huge_blob = blobs_dir.join("oversized.blob");
+    let huge_file = fs::File::create(&huge_blob).unwrap();
+    huge_file.set_len(512 * 1024 * 1024 + 1).unwrap();
+    drop(huge_file);
+
+    let rejected_backup = backup_dir.path().join("rejected.chaft-backup");
+    assert!(matches!(
+        source.export_encrypted_backup(&rejected_backup, "size-cap-passphrase", true),
+        Err(RuntimeError::MetadataFieldTooLarge {
+            field: "encrypted backup entry",
+            ..
+        })
+    ));
+    assert!(!rejected_backup.exists());
+    fs::remove_file(&huge_blob).unwrap();
+
+    // 2. Cumulative cap (1 GiB): 3 x 400 MiB blobs are each under 512 MiB but sum to 1.2 GiB.
+    for index in 0..3 {
+        let blob_path = blobs_dir.join(format!("cumulative_{index}.blob"));
+        let file = fs::File::create(&blob_path).unwrap();
+        file.set_len(400 * 1024 * 1024).unwrap();
+    }
+    assert!(matches!(
+        source.export_encrypted_backup(&rejected_backup, "size-cap-passphrase", true),
+        Err(RuntimeError::MetadataFieldTooLarge {
+            field: "encrypted backup extracted payload",
+            ..
+        })
+    ));
+    assert!(!rejected_backup.exists());
+
+    // 3. Exporting without blobs succeeds even while oversized blobs exist on disk.
+    let backup_file = backup_dir.path().join("clean.chaft-backup");
+    source
+        .export_encrypted_backup(&backup_file, "size-cap-passphrase", false)
+        .unwrap();
+    drop(source);
+
+    // 4. Restore into an existing empty target with trailing `/.` must stage in its parent, not
+    //    inside the target directory.
+    let existing_target = restore_parent.path().join("existing-target");
+    fs::create_dir_all(&existing_target).unwrap();
+    let existing_summary = LocalRuntime::restore_encrypted_backup(
+        &backup_file,
+        existing_target.join("."),
+        "size-cap-passphrase",
+    )
+    .unwrap();
+    assert_eq!(existing_summary.target_data_dir, existing_target);
+    for entry in fs::read_dir(&existing_target).unwrap() {
+        let name = entry.unwrap().file_name();
+        assert!(!name.to_string_lossy().starts_with(".chaft-restore-staging"));
+    }
+    let reopened_existing = LocalRuntime::open(&existing_target, None).unwrap();
+    let snapshot_existing = reopened_existing
+        .decrypted_workspace_snapshot(workspace_id.clone())
+        .unwrap();
+    assert!(snapshot_existing.timeline.iter().any(|row| {
+        row.message_id.as_deref() == Some(sent.message_id.as_str())
+            && row.body.contains("Dot target message")
+    }));
+
+    // 5. Restore into a non-existent target with trailing `/.` also normalizes cleanly.
+    let fresh_target = restore_parent.path().join("fresh-target");
+    let fresh_summary = LocalRuntime::restore_encrypted_backup(
+        &backup_file,
+        fresh_target.join("."),
+        "size-cap-passphrase",
+    )
+    .unwrap();
+    assert_eq!(fresh_summary.target_data_dir, fresh_target);
+    let reopened_fresh = LocalRuntime::open(&fresh_target, None).unwrap();
+    let snapshot_fresh = reopened_fresh
+        .decrypted_workspace_snapshot(workspace_id)
+        .unwrap();
+    assert!(snapshot_fresh.timeline.iter().any(|row| {
+        row.message_id.as_deref() == Some(sent.message_id.as_str())
+            && row.body.contains("Dot target message")
+    }));
+
+    // 6. Symlink target with trailing `/.` must still be rejected.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+
+        let real_empty = restore_parent.path().join("real-empty");
+        fs::create_dir_all(&real_empty).unwrap();
+        let symlink_target = restore_parent.path().join("symlink-target");
+        symlink(&real_empty, &symlink_target).unwrap();
+        assert!(matches!(
+            LocalRuntime::restore_encrypted_backup(
+                &backup_file,
+                symlink_target.join("."),
+                "size-cap-passphrase",
+            ),
+            Err(RuntimeError::BackupRestoreTargetNotEmpty)
+        ));
     }
 }

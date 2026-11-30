@@ -208,11 +208,12 @@ impl LocalRuntime {
         let snapshot_db = staging_dir.path().join("events.db");
         self.store.snapshot_vacuum_into(&snapshot_db)?;
 
-        let mut payload_files = BTreeMap::<String, Zeroizing<Vec<u8>>>::new();
-        payload_files.insert(
-            "events.db".to_owned(),
-            Zeroizing::new(fs::read(&snapshot_db)?),
+        let mut payload_plan = BackupPayloadPlan::new(
+            FULL_BACKUP_MAX_ARCHIVE_BYTES,
+            FULL_BACKUP_MAX_EXTRACTED_BYTES,
+            FULL_BACKUP_MAX_ENTRIES - 1,
         );
+        payload_plan.add_file("events.db".to_owned(), snapshot_db)?;
 
         let single_files: &[(&Path, &str)] = &[
             (&self.paths.identity_file, "device.json"),
@@ -228,35 +229,29 @@ impl LocalRuntime {
         ];
         for (src, rel) in single_files {
             if is_regular_file_no_follow(src) {
-                payload_files.insert((*rel).to_owned(), Zeroizing::new(fs::read(src)?));
+                payload_plan.add_file((*rel).to_owned(), src.to_path_buf())?;
             }
         }
         for optional_name in ["desktop.json", "workspace-invite-artifacts.json"] {
             let src = self.paths.data_dir.join(optional_name);
             if is_regular_file_no_follow(&src) {
-                payload_files.insert(optional_name.to_owned(), Zeroizing::new(fs::read(&src)?));
+                payload_plan.add_file(optional_name.to_owned(), src)?;
             }
         }
         if is_directory_no_follow(&self.paths.workspace_keys_dir) {
-            collect_dir_bytes(&self.paths.workspace_keys_dir, "keys", &mut payload_files)?;
+            payload_plan.add_dir_recursively(&self.paths.workspace_keys_dir, "keys")?;
         }
         for dir_name in EXTRA_STATE_DIRS {
             let src_dir = self.paths.data_dir.join(dir_name);
             if is_directory_no_follow(&src_dir) {
-                collect_dir_bytes(&src_dir, dir_name, &mut payload_files)?;
+                payload_plan.add_dir_recursively(&src_dir, dir_name)?;
             }
         }
         if include_blobs && is_directory_no_follow(&self.paths.blob_store) {
-            collect_dir_bytes(&self.paths.blob_store, "blobs", &mut payload_files)?;
+            payload_plan.add_dir_recursively(&self.paths.blob_store, "blobs")?;
         }
 
-        if payload_files.len() >= FULL_BACKUP_MAX_ENTRIES {
-            return Err(RuntimeError::MetadataFieldTooLarge {
-                field: "encrypted backup entry count",
-                actual_bytes: payload_files.len(),
-                max_bytes: FULL_BACKUP_MAX_ENTRIES - 1,
-            });
-        }
+        let payload_files = payload_plan.read_all_bounded()?;
 
         let storage_format_version = read_storage_format_envelope(&self.paths)?
             .map_or(CURRENT_STORAGE_FORMAT_VERSION, |env| {
@@ -277,6 +272,13 @@ impl LocalRuntime {
                 .collect(),
         };
         let manifest_json = Zeroizing::new(serde_json::to_vec(&manifest)?);
+        if manifest_json.len() > FULL_BACKUP_MAX_MANIFEST_BYTES {
+            return Err(RuntimeError::MetadataFieldTooLarge {
+                field: "encrypted backup manifest",
+                actual_bytes: manifest_json.len(),
+                max_bytes: FULL_BACKUP_MAX_MANIFEST_BYTES,
+            });
+        }
 
         let mut zip_buffer = Zeroizing::new(Vec::new());
         {
@@ -393,13 +395,14 @@ impl LocalRuntime {
         validate_runtime_path(backup_file, "encrypted backup file")?;
         validate_runtime_path(target_data_dir, "backup restore target directory")?;
         validate_backup_passphrase(passphrase)?;
+        let normalized_target = normalize_restore_target_path(target_data_dir)?;
 
-        let target_existed = match fs::symlink_metadata(target_data_dir) {
+        let target_existed = match fs::symlink_metadata(&normalized_target) {
             Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
                 return Err(RuntimeError::BackupRestoreTargetNotEmpty);
             }
             Ok(_) => {
-                if fs::read_dir(target_data_dir)?.next().is_some() {
+                if fs::read_dir(&normalized_target)?.next().is_some() {
                     return Err(RuntimeError::BackupRestoreTargetNotEmpty);
                 }
                 true
@@ -497,7 +500,7 @@ impl LocalRuntime {
             }
         }
 
-        let mut staging_guard = create_restore_staging_dir(target_data_dir)?;
+        let mut staging_guard = create_restore_staging_dir(&normalized_target)?;
         let staging_root = staging_guard.path().to_path_buf();
 
         let mut restored_paths = BTreeSet::<String>::new();
@@ -565,12 +568,12 @@ impl LocalRuntime {
             let _ = verified_store.checkpoint_truncate()?;
         }
 
-        finalize_restore_staging_dir(&mut staging_guard, target_data_dir, target_existed)?;
+        finalize_restore_staging_dir(&mut staging_guard, &normalized_target, target_existed)?;
 
         Ok(EncryptedBackupRestoreSummary {
             kind: FULL_BACKUP_KIND.to_owned(),
             schema_version: FULL_BACKUP_SCHEMA_VERSION,
-            target_data_dir: target_data_dir.to_path_buf(),
+            target_data_dir: normalized_target,
             restored_file_count: restored_paths.len(),
             includes_blobs: manifest.includes_blobs,
             source_storage_format_version: manifest.storage_format_version,
@@ -698,19 +701,55 @@ fn private_dir_builder() -> DirBuilder {
     builder
 }
 
-fn create_restore_staging_dir(target_data_dir: &Path) -> Result<RestoreStagingGuard, RuntimeError> {
-    let parent = target_data_dir
+fn is_same_or_inside(candidate: &Path, target: &Path) -> bool {
+    candidate == target || candidate.starts_with(target)
+}
+
+fn create_restore_staging_dir(
+    normalized_target: &Path,
+) -> Result<RestoreStagingGuard, RuntimeError> {
+    let parent = normalized_target
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
+        .ok_or_else(|| {
+            RuntimeError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "backup restore target directory must have a parent directory",
+            ))
+        })?;
     fs::create_dir_all(parent)?;
+    let canonical_parent = fs::canonicalize(parent)?;
+    let canonical_target = fs::canonicalize(normalized_target).ok();
     for _ in 0..64 {
         let seq = RESTORE_STAGING_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let candidate = parent.join(format!(".chaft-restore-staging-{}-{seq}", process::id()));
+        let candidate =
+            canonical_parent.join(format!(".chaft-restore-staging-{}-{seq}", process::id()));
+        if is_same_or_inside(&candidate, normalized_target)
+            || canonical_target
+                .as_ref()
+                .is_some_and(|target| is_same_or_inside(&candidate, target))
+        {
+            return Err(RuntimeError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "restore staging directory must be strictly outside target directory",
+            )));
+        }
         match private_dir_builder().create(&candidate) {
             Ok(()) => {
                 #[cfg(unix)]
                 fs::set_permissions(&candidate, fs::Permissions::from_mode(0o700))?;
+                let canonical_staging = fs::canonicalize(&candidate)?;
+                if is_same_or_inside(&canonical_staging, normalized_target)
+                    || canonical_target
+                        .as_ref()
+                        .is_some_and(|target| is_same_or_inside(&canonical_staging, target))
+                {
+                    let _ = fs::remove_dir(&candidate);
+                    return Err(RuntimeError::Io(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "restore staging directory must be strictly outside target directory",
+                    )));
+                }
                 return Ok(RestoreStagingGuard::new(candidate));
             }
             Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -802,11 +841,11 @@ fn finalize_restore_staging_dir(
     Ok(())
 }
 
-fn resolve_path_from_existing_ancestor(path: &Path) -> Result<PathBuf, RuntimeError> {
+fn normalize_path_with_base(path: &Path, base_dir: &Path) -> PathBuf {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
     } else {
-        std::env::current_dir()?.join(path)
+        base_dir.join(path)
     };
     let mut normalized = PathBuf::new();
     for component in absolute.components() {
@@ -828,6 +867,34 @@ fn resolve_path_from_existing_ancestor(path: &Path) -> Result<PathBuf, RuntimeEr
             other => normalized.push(other.as_os_str()),
         }
     }
+    normalized
+}
+
+fn normalize_restore_target_path(target_data_dir: &Path) -> Result<PathBuf, RuntimeError> {
+    let normalized = if target_data_dir.is_absolute() {
+        normalize_path_with_base(target_data_dir, Path::new(""))
+    } else {
+        normalize_path_with_base(target_data_dir, &std::env::current_dir()?)
+    };
+    if normalized
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .is_none()
+    {
+        return Err(RuntimeError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "backup restore target directory must have a parent directory",
+        )));
+    }
+    Ok(normalized)
+}
+
+fn resolve_path_from_existing_ancestor(path: &Path) -> Result<PathBuf, RuntimeError> {
+    let normalized = if path.is_absolute() {
+        normalize_path_with_base(path, Path::new(""))
+    } else {
+        normalize_path_with_base(path, &std::env::current_dir()?)
+    };
 
     let mut existing = normalized.as_path();
     let mut missing_components = Vec::<OsString>::new();
@@ -854,23 +921,133 @@ fn resolve_path_from_existing_ancestor(path: &Path) -> Result<PathBuf, RuntimeEr
     Ok(resolved)
 }
 
-fn collect_dir_bytes(
-    dir: &Path,
-    prefix: &str,
-    out: &mut BTreeMap<String, Zeroizing<Vec<u8>>>,
-) -> Result<(), RuntimeError> {
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
-        let file_type = entry.file_type()?;
-        let name = entry.file_name();
-        let rel = format!("{prefix}/{}", name.to_string_lossy());
-        if file_type.is_dir() {
-            collect_dir_bytes(&entry.path(), &rel, out)?;
-        } else if file_type.is_file() {
-            out.insert(rel, Zeroizing::new(fs::read(entry.path())?));
+struct BackupPayloadPlan {
+    sources: BTreeMap<String, PathBuf>,
+    planned_total_bytes: u64,
+    max_entry_bytes: usize,
+    max_extracted_bytes: u64,
+    max_entries: usize,
+}
+
+impl BackupPayloadPlan {
+    fn new(max_entry_bytes: usize, max_extracted_bytes: u64, max_entries: usize) -> Self {
+        Self {
+            sources: BTreeMap::new(),
+            planned_total_bytes: 0,
+            max_entry_bytes,
+            max_extracted_bytes,
+            max_entries,
         }
     }
-    Ok(())
+
+    fn add_file(
+        &mut self,
+        relative_path: String,
+        source_path: PathBuf,
+    ) -> Result<(), RuntimeError> {
+        let metadata = fs::symlink_metadata(&source_path)?;
+        if !metadata.file_type().is_file() {
+            return Ok(());
+        }
+        let next_count = if self.sources.contains_key(&relative_path) {
+            self.sources.len()
+        } else {
+            self.sources.len().saturating_add(1)
+        };
+        if next_count > self.max_entries {
+            return Err(RuntimeError::MetadataFieldTooLarge {
+                field: "encrypted backup entry count",
+                actual_bytes: next_count,
+                max_bytes: self.max_entries,
+            });
+        }
+        let file_len = metadata.len();
+        if file_len > self.max_entry_bytes as u64 {
+            return Err(RuntimeError::MetadataFieldTooLarge {
+                field: "encrypted backup entry",
+                actual_bytes: usize::try_from(file_len).unwrap_or(usize::MAX),
+                max_bytes: self.max_entry_bytes,
+            });
+        }
+        let next_total = self.planned_total_bytes.checked_add(file_len).ok_or(
+            RuntimeError::MetadataFieldTooLarge {
+                field: "encrypted backup extracted payload",
+                actual_bytes: usize::MAX,
+                max_bytes: usize::try_from(self.max_extracted_bytes).unwrap_or(usize::MAX),
+            },
+        )?;
+        if next_total > self.max_extracted_bytes {
+            return Err(RuntimeError::MetadataFieldTooLarge {
+                field: "encrypted backup extracted payload",
+                actual_bytes: usize::try_from(next_total).unwrap_or(usize::MAX),
+                max_bytes: usize::try_from(self.max_extracted_bytes).unwrap_or(usize::MAX),
+            });
+        }
+        self.planned_total_bytes = next_total;
+        self.sources.insert(relative_path, source_path);
+        Ok(())
+    }
+
+    fn add_dir_recursively(&mut self, dir: &Path, prefix: &str) -> Result<(), RuntimeError> {
+        for entry in fs::read_dir(dir)? {
+            let entry = entry?;
+            let file_type = entry.file_type()?;
+            let name = entry.file_name();
+            let rel = format!("{prefix}/{}", name.to_string_lossy());
+            if file_type.is_dir() {
+                self.add_dir_recursively(&entry.path(), &rel)?;
+            } else if file_type.is_file() {
+                self.add_file(rel, entry.path())?;
+            }
+        }
+        Ok(())
+    }
+
+    fn read_all_bounded(self) -> Result<BTreeMap<String, Zeroizing<Vec<u8>>>, RuntimeError> {
+        let mut out = BTreeMap::new();
+        let mut cumulative_bytes = 0u64;
+        for (relative_path, source_path) in self.sources {
+            let metadata = fs::symlink_metadata(&source_path)?;
+            if !metadata.file_type().is_file() {
+                continue;
+            }
+            let remaining_cumulative = self.max_extracted_bytes.saturating_sub(cumulative_bytes);
+            let read_limit = (self.max_entry_bytes as u64).min(remaining_cumulative);
+            let file = fs::File::open(&source_path)?;
+            let mut limited = file.take(read_limit.saturating_add(1));
+            let mut bytes = Zeroizing::new(Vec::with_capacity(
+                metadata
+                    .len()
+                    .min(read_limit)
+                    .min(FULL_BACKUP_PREALLOC_CAP_BYTES as u64) as usize,
+            ));
+            limited.read_to_end(&mut bytes)?;
+            if bytes.len() > self.max_entry_bytes {
+                return Err(RuntimeError::MetadataFieldTooLarge {
+                    field: "encrypted backup entry",
+                    actual_bytes: bytes.len(),
+                    max_bytes: self.max_entry_bytes,
+                });
+            }
+            let next_total = cumulative_bytes.checked_add(bytes.len() as u64).ok_or(
+                RuntimeError::MetadataFieldTooLarge {
+                    field: "encrypted backup extracted payload",
+                    actual_bytes: usize::MAX,
+                    max_bytes: usize::try_from(self.max_extracted_bytes).unwrap_or(usize::MAX),
+                },
+            )?;
+            if next_total > self.max_extracted_bytes {
+                return Err(RuntimeError::MetadataFieldTooLarge {
+                    field: "encrypted backup extracted payload",
+                    actual_bytes: usize::try_from(next_total).unwrap_or(usize::MAX),
+                    max_bytes: usize::try_from(self.max_extracted_bytes).unwrap_or(usize::MAX),
+                });
+            }
+            cumulative_bytes = next_total;
+            out.insert(relative_path, bytes);
+        }
+        Ok(out)
+    }
 }
 
 fn safe_restore_path(root: &Path, relative: &str) -> Option<PathBuf> {
@@ -990,5 +1167,87 @@ fn decode_hex_nibble(byte: u8) -> Result<u8, RuntimeError> {
         b'a'..=b'f' => Ok(byte - b'a' + 10),
         b'A'..=b'F' => Ok(byte - b'A' + 10),
         _ => Err(RuntimeError::InvalidEncryptedBackup),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_restore_target_resolves_dot_and_places_staging_outside_target() {
+        let parent = tempfile::tempdir().unwrap();
+        let target = parent.path().join("restore-target");
+        fs::create_dir_all(&target).unwrap();
+
+        let from_dot = normalize_path_with_base(Path::new("."), &target);
+        assert_eq!(from_dot, target);
+        assert_eq!(
+            normalize_path_with_base(&target.join("."), parent.path()),
+            target
+        );
+        assert_eq!(
+            normalize_path_with_base(Path::new("restore-target/."), parent.path()),
+            target
+        );
+        assert!(normalize_restore_target_path(Path::new("/")).is_err());
+
+        let staging = create_restore_staging_dir(&from_dot).unwrap();
+        let canonical_target = fs::canonicalize(&target).unwrap();
+        let canonical_staging = fs::canonicalize(staging.path()).unwrap();
+        assert_eq!(canonical_staging.parent(), canonical_target.parent());
+        assert!(!is_same_or_inside(&canonical_staging, &canonical_target));
+        assert!(fs::read_dir(&target).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn backup_payload_plan_enforces_per_entry_cumulative_and_growth_caps() {
+        let tempdir = tempfile::tempdir().unwrap();
+        let small_a = tempdir.path().join("a.bin");
+        let small_b = tempdir.path().join("b.bin");
+        let large_entry = tempdir.path().join("large.bin");
+        fs::write(&small_a, vec![1u8; 64]).unwrap();
+        fs::write(&small_b, vec![2u8; 64]).unwrap();
+        fs::write(&large_entry, vec![3u8; 81]).unwrap();
+
+        // 1. Per-entry cap rejects a single oversized file before reading.
+        let mut entry_cap_plan = BackupPayloadPlan::new(80, 200, 10);
+        assert!(matches!(
+            entry_cap_plan.add_file("large.bin".to_owned(), large_entry),
+            Err(RuntimeError::MetadataFieldTooLarge {
+                field: "encrypted backup entry",
+                actual_bytes: 81,
+                max_bytes: 80,
+            })
+        ));
+
+        // 2. Cumulative cap rejects multiple valid-sized files whose sum exceeds cap.
+        let mut cumulative_plan = BackupPayloadPlan::new(80, 100, 10);
+        cumulative_plan
+            .add_file("a.bin".to_owned(), small_a.clone())
+            .unwrap();
+        assert!(matches!(
+            cumulative_plan.add_file("b.bin".to_owned(), small_b.clone()),
+            Err(RuntimeError::MetadataFieldTooLarge {
+                field: "encrypted backup extracted payload",
+                actual_bytes: 128,
+                max_bytes: 100,
+            })
+        ));
+
+        // 3. Pass-2 bounded read still rejects a file that grows beyond the cap after planning.
+        let mut growth_plan = BackupPayloadPlan::new(80, 100, 10);
+        growth_plan
+            .add_file("a.bin".to_owned(), small_a.clone())
+            .unwrap();
+        fs::write(&small_a, vec![9u8; 85]).unwrap();
+        assert!(matches!(
+            growth_plan.read_all_bounded(),
+            Err(RuntimeError::MetadataFieldTooLarge {
+                field: "encrypted backup entry",
+                max_bytes: 80,
+                ..
+            })
+        ));
     }
 }

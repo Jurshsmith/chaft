@@ -639,9 +639,8 @@ fn runtime_search_skips_history_materialization_when_raw_hits_are_stale() {
         .create_workspace("Search Stale Raw Hits", "general")
         .unwrap();
     let workspace_id = WorkspaceId(created.workspace_id.clone());
-    runtime
-        .open_search_index()
-        .unwrap()
+    let index = runtime.open_search_index().unwrap();
+    index
         .index_message(
             &workspace_id,
             &ChannelId(created.channel_id),
@@ -651,6 +650,8 @@ fn runtime_search_skips_history_materialization_when_raw_hits_are_stale() {
             "staleonly raw hit",
         )
         .unwrap();
+    index.mark_workspace_indexed(&workspace_id).unwrap();
+    drop(index);
     insert_corrupt_event_json(
         tempdir.path(),
         &workspace_id,
@@ -723,6 +724,7 @@ fn runtime_search_limit_is_applied_after_stale_rows_are_filtered() {
             )
             .unwrap();
     }
+    index.mark_workspace_indexed(&workspace_id).unwrap();
     drop(index);
     runtime
         .send_message(workspace_id.clone(), channel_id, "needle visible result")
@@ -831,9 +833,8 @@ fn runtime_search_ignores_invalid_self_contained_signature_events() {
     forged.signature[0] ^= 1;
     let forged_event_id = forged.event_id.clone();
     runtime.store.append_event(&forged).unwrap();
-    runtime
-        .open_search_index()
-        .unwrap()
+    let index = runtime.open_search_index().unwrap();
+    index
         .index_message(
             &workspace_id,
             &channel_id,
@@ -843,6 +844,8 @@ fn runtime_search_ignores_invalid_self_contained_signature_events() {
             "forged searchable needle",
         )
         .unwrap();
+    index.mark_workspace_indexed(&workspace_id).unwrap();
+    drop(index);
 
     let stale_hits = runtime
         .search_workspace_messages(workspace_id.clone(), "forged")
@@ -890,6 +893,7 @@ fn runtime_search_raw_limit_prefers_newest_indexed_rows() {
             )
             .unwrap();
     }
+    index.mark_workspace_indexed(&workspace_id).unwrap();
     drop(index);
     let first_visible = runtime
         .send_message(

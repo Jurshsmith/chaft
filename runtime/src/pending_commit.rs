@@ -11,7 +11,7 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use chaft_store::EventStore;
 use chaft_types::EventId;
 use serde::{Deserialize, Serialize};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
     RuntimeError, RuntimePaths,
@@ -24,46 +24,89 @@ const PENDING_COMMIT_SCHEMA_VERSION: u32 = 1;
 const PENDING_COMMIT_MAX_BYTES: usize = 8 * 1024 * 1024;
 const PENDING_COMMIT_LOCK_FILE: &str = ".pending-commits.lock";
 
-type InProcessLockTable = Mutex<HashMap<PathBuf, Arc<(Mutex<bool>, Condvar)>>>;
+struct InProcessLockState {
+    locked: bool,
+    waiters: usize,
+}
+
+struct InProcessLockEntry {
+    state: Mutex<InProcessLockState>,
+    cvar: Condvar,
+}
+
+type InProcessLockTable = Mutex<HashMap<PathBuf, Arc<InProcessLockEntry>>>;
 static PENDING_COMMIT_IN_PROCESS_LOCKS: OnceLock<InProcessLockTable> = OnceLock::new();
 
+fn in_process_lock_table() -> &'static InProcessLockTable {
+    PENDING_COMMIT_IN_PROCESS_LOCKS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 struct InProcessDataDirGuard {
-    state: Arc<(Mutex<bool>, Condvar)>,
+    key: PathBuf,
+    entry: Arc<InProcessLockEntry>,
 }
 
 impl InProcessDataDirGuard {
     fn acquire(data_dir: &Path) -> Self {
         let key = fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
-        let table = PENDING_COMMIT_IN_PROCESS_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
-        let state = {
-            let mut guard = table
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            Arc::clone(
-                guard
-                    .entry(key)
-                    .or_insert_with(|| Arc::new((Mutex::new(false), Condvar::new()))),
-            )
-        };
-        let (lock, cvar) = &*state;
-        let mut held = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        while *held {
-            held = cvar
-                .wait(held)
+        let table = in_process_lock_table();
+        let mut map = table
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let entry = Arc::clone(map.entry(key.clone()).or_insert_with(|| {
+            Arc::new(InProcessLockEntry {
+                state: Mutex::new(InProcessLockState {
+                    locked: false,
+                    waiters: 0,
+                }),
+                cvar: Condvar::new(),
+            })
+        }));
+        let mut state = entry
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !state.locked {
+            state.locked = true;
+            drop(state);
+            drop(map);
+            return Self { key, entry };
+        }
+        state.waiters += 1;
+        drop(map);
+        while state.locked {
+            state = entry
+                .cvar
+                .wait(state)
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
         }
-        *held = true;
-        drop(held);
-        Self { state }
+        state.waiters -= 1;
+        state.locked = true;
+        drop(state);
+        Self { key, entry }
     }
 }
 
 impl Drop for InProcessDataDirGuard {
     fn drop(&mut self) {
-        let (lock, cvar) = &*self.state;
-        let mut held = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        *held = false;
-        cvar.notify_one();
+        let table = in_process_lock_table();
+        let mut map = table
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut state = self
+            .entry
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.locked = false;
+        if state.waiters > 0 {
+            self.entry.cvar.notify_one();
+        } else if map
+            .get(&self.key)
+            .is_some_and(|existing| Arc::ptr_eq(existing, &self.entry))
+        {
+            map.remove(&self.key);
+        }
     }
 }
 
@@ -105,6 +148,22 @@ struct PendingKeyCommitRecord {
     event_id: String,
     target_relative_path: String,
     previous_bytes: Option<Vec<u8>>,
+}
+
+impl Zeroize for PendingKeyCommitRecord {
+    fn zeroize(&mut self) {
+        self.event_id.zeroize();
+        self.target_relative_path.zeroize();
+        if let Some(bytes) = self.previous_bytes.as_mut() {
+            bytes.zeroize();
+        }
+    }
+}
+
+impl Drop for PendingKeyCommitRecord {
+    fn drop(&mut self) {
+        self.zeroize();
+    }
 }
 
 /// Captures a crash-recovery intent record before mutating a key/MLS file and appending its
@@ -243,7 +302,9 @@ pub(crate) fn reconcile_pending_key_commits(
             let _ = fs::remove_file(&path);
             continue;
         }
-        let event_present = store.get_event(&EventId(record.event_id))?.is_some();
+        let event_present = store
+            .get_event(&EventId(record.event_id.clone()))?
+            .is_some();
         if !event_present {
             tracing::warn!(
                 target_path = %record.target_relative_path,
@@ -404,5 +465,74 @@ mod tests {
         assert_eq!(opened_device_id, runtime.device_id().0);
         // The committed key mutation must still be intact.
         assert_eq!(fs::read(&key_path).unwrap(), new_bytes);
+    }
+
+    #[test]
+    fn pending_key_commit_record_zeroizes_previous_bytes() {
+        let mut record = PendingKeyCommitRecord {
+            schema_version: PENDING_COMMIT_SCHEMA_VERSION,
+            event_id: "evt_secret".to_owned(),
+            target_relative_path: "keys/secret.json".to_owned(),
+            previous_bytes: Some(b"super-secret-key-material".to_vec()),
+        };
+        record.zeroize();
+        assert!(record.event_id.is_empty());
+        assert!(record.target_relative_path.is_empty());
+        assert!(
+            record
+                .previous_bytes
+                .as_ref()
+                .unwrap()
+                .iter()
+                .all(|&byte| byte == 0)
+        );
+    }
+
+    #[test]
+    fn in_process_lock_table_prunes_idle_entries_after_last_waiter_unlocks() {
+        let tempdir = tempfile::tempdir().unwrap();
+        let canonical = fs::canonicalize(tempdir.path()).unwrap();
+
+        let first_guard = InProcessDataDirGuard::acquire(tempdir.path());
+        assert!(
+            in_process_lock_table()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .contains_key(&canonical)
+        );
+
+        let (waiting_tx, waiting_rx) = mpsc::channel();
+        let (acquired_tx, acquired_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let dir_for_thread = tempdir.path().to_path_buf();
+        let waiter = thread::spawn(move || {
+            waiting_tx.send(()).unwrap();
+            let second_guard = InProcessDataDirGuard::acquire(&dir_for_thread);
+            acquired_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+            drop(second_guard);
+        });
+
+        waiting_rx.recv().unwrap();
+        thread::sleep(Duration::from_millis(50));
+        // Dropping first_guard hands ownership to waiter; key must remain in map while held.
+        drop(first_guard);
+        acquired_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(
+            in_process_lock_table()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .contains_key(&canonical)
+        );
+
+        // Once the last waiter unlocks, the idle map entry must be pruned.
+        release_tx.send(()).unwrap();
+        waiter.join().unwrap();
+        assert!(
+            !in_process_lock_table()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .contains_key(&canonical)
+        );
     }
 }

@@ -37,6 +37,15 @@ pub struct SearchHit {
     pub markdown_truncated: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchIndexEntry {
+    pub channel_id: ChannelId,
+    pub message_id: MessageId,
+    pub event_id: EventId,
+    pub physical_ms: i64,
+    pub markdown: String,
+}
+
 pub struct SearchIndex {
     connection: Connection,
 }
@@ -91,11 +100,11 @@ impl SearchIndex {
     }
 
     fn configure(&self) -> Result<(), SearchError> {
+        self.connection
+            .pragma_update(None, "busy_timeout", 10_000)?;
         self.connection.pragma_update(None, "journal_mode", "WAL")?;
         self.connection
             .pragma_update(None, "synchronous", "NORMAL")?;
-        self.connection
-            .pragma_update(None, "busy_timeout", 10_000)?;
         self.connection.pragma_update(None, "secure_delete", "ON")?;
         self.connection
             .pragma_update(None, "temp_store", "MEMORY")?;
@@ -128,6 +137,7 @@ impl SearchIndex {
         } else {
             self.create_messages_table()?;
         }
+        self.create_indexed_workspaces_table()?;
         if user_version < i64::from(SEARCH_INDEX_SCHEMA_VERSION) {
             self.connection
                 .pragma_update(None, "application_id", SEARCH_INDEX_APPLICATION_ID)?;
@@ -137,6 +147,17 @@ impl SearchIndex {
                 i64::from(SEARCH_INDEX_SCHEMA_VERSION),
             )?;
         }
+        Ok(())
+    }
+
+    fn create_indexed_workspaces_table(&self) -> Result<(), SearchError> {
+        self.connection.execute_batch(
+            "
+            CREATE TABLE IF NOT EXISTS search_indexed_workspaces (
+                workspace_id TEXT PRIMARY KEY NOT NULL
+            );
+            ",
+        )?;
         Ok(())
     }
 
@@ -245,10 +266,88 @@ impl SearchIndex {
     }
 
     pub fn clear_workspace(&self, workspace_id: &WorkspaceId) -> Result<(), SearchError> {
-        self.connection.execute(
+        let tx = Transaction::new_unchecked(&self.connection, TransactionBehavior::Immediate)?;
+        tx.execute(
             "DELETE FROM messages_fts WHERE workspace_id = ?1",
             params![workspace_id.0],
         )?;
+        tx.execute(
+            "DELETE FROM search_indexed_workspaces WHERE workspace_id = ?1",
+            params![workspace_id.0],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn mark_workspace_indexed(&self, workspace_id: &WorkspaceId) -> Result<(), SearchError> {
+        self.connection.execute(
+            "
+            INSERT OR IGNORE INTO search_indexed_workspaces (workspace_id)
+            VALUES (?1)
+            ",
+            params![workspace_id.0],
+        )?;
+        Ok(())
+    }
+
+    pub fn is_workspace_indexed(&self, workspace_id: &WorkspaceId) -> Result<bool, SearchError> {
+        let indexed: i64 = self.connection.query_row(
+            "
+            SELECT EXISTS(
+                SELECT 1
+                FROM search_indexed_workspaces
+                WHERE workspace_id = ?1
+            )
+            ",
+            params![workspace_id.0],
+            |row| row.get(0),
+        )?;
+        Ok(indexed != 0)
+    }
+
+    pub fn replace_workspace_messages(
+        &self,
+        workspace_id: &WorkspaceId,
+        entries: &[SearchIndexEntry],
+    ) -> Result<(), SearchError> {
+        let tx = Transaction::new_unchecked(&self.connection, TransactionBehavior::Immediate)?;
+        tx.execute(
+            "DELETE FROM messages_fts WHERE workspace_id = ?1",
+            params![workspace_id.0],
+        )?;
+        {
+            let mut insert = tx.prepare(
+                "
+                INSERT INTO messages_fts(
+                    event_id,
+                    message_id,
+                    workspace_id,
+                    channel_id,
+                    physical_ms,
+                    markdown
+                )
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                ",
+            )?;
+            for entry in entries {
+                insert.execute(params![
+                    entry.event_id.0,
+                    entry.message_id.0,
+                    workspace_id.0,
+                    entry.channel_id.0,
+                    entry.physical_ms,
+                    entry.markdown,
+                ])?;
+            }
+        }
+        tx.execute(
+            "
+            INSERT OR IGNORE INTO search_indexed_workspaces (workspace_id)
+            VALUES (?1)
+            ",
+            params![workspace_id.0],
+        )?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -800,5 +899,55 @@ mod tests {
                 max_supported: 1,
             }
         ));
+    }
+
+    #[test]
+    fn workspace_indexed_tracking_persists_and_resets_on_clear_or_rebuild() {
+        let tempdir = tempfile::tempdir().unwrap();
+        let db_path = tempdir.path().join("search.db");
+        let workspace_a = WorkspaceId::new();
+        let workspace_b = WorkspaceId::new();
+        let channel_id = ChannelId::new();
+
+        let index = SearchIndex::open(&db_path).unwrap();
+        let busy_timeout: i64 = index
+            .connection
+            .pragma_query_value(None, "busy_timeout", |row| row.get(0))
+            .unwrap();
+        assert_eq!(busy_timeout, 10_000);
+        assert!(!index.is_workspace_indexed(&workspace_a).unwrap());
+        assert!(!index.is_workspace_indexed(&workspace_b).unwrap());
+
+        index
+            .replace_workspace_messages(
+                &workspace_a,
+                &[SearchIndexEntry {
+                    channel_id,
+                    message_id: MessageId("msg_a".to_owned()),
+                    event_id: EventId("evt_a".to_owned()),
+                    physical_ms: 1_000,
+                    markdown: "alpha indexed message".to_owned(),
+                }],
+            )
+            .unwrap();
+        assert!(index.is_workspace_indexed(&workspace_a).unwrap());
+        assert!(!index.is_workspace_indexed(&workspace_b).unwrap());
+        index.mark_workspace_indexed(&workspace_b).unwrap();
+        assert!(index.is_workspace_indexed(&workspace_b).unwrap());
+        index.clear_workspace(&workspace_b).unwrap();
+        assert!(!index.is_workspace_indexed(&workspace_b).unwrap());
+        drop(index);
+
+        let reopened = SearchIndex::open(&db_path).unwrap();
+        assert!(reopened.is_workspace_indexed(&workspace_a).unwrap());
+        assert!(!reopened.is_workspace_indexed(&workspace_b).unwrap());
+        assert_eq!(reopened.search(&workspace_a, "alpha").unwrap().len(), 1);
+        drop(reopened);
+
+        // Rebuild clears search_indexed_workspaces so every workspace reindexes lazily.
+        std::fs::write(&db_path, b"corrupt search db").unwrap();
+        let (rebuilt, was_rebuilt) = SearchIndex::open_or_rebuild(&db_path).unwrap();
+        assert!(was_rebuilt);
+        assert!(!rebuilt.is_workspace_indexed(&workspace_a).unwrap());
     }
 }

@@ -1460,3 +1460,28 @@ fn snapshot_file_without_migration_recovers_uncheckpointed_crash_wal() {
     let reopened = EventStore::open(&snapshot_db).unwrap();
     assert_eq!(reopened.get_event(&event.event_id).unwrap(), Some(event));
 }
+
+#[test]
+fn read_file_schema_version_recovers_crash_wal_without_mutating_source() {
+    let tmp = tempfile::tempdir().unwrap();
+    let live = tmp.path().join("live.db");
+    let crashed = tmp.path().join("crashed.db");
+    let crashed_wal = tmp.path().join("crashed.db-wal");
+    let crashed_shm = tmp.path().join("crashed.db-shm");
+
+    let store = EventStore::open(&live).unwrap();
+    let conn = &store.connection;
+    conn.pragma_update(None, "wal_autocheckpoint", 0).unwrap();
+    for expected in [1u32, 99u32] {
+        conn.pragma_update(None, "user_version", expected).unwrap();
+        std::fs::copy(&live, &crashed).unwrap();
+        std::fs::copy(tmp.path().join("live.db-wal"), &crashed_wal).unwrap();
+        let db_before = std::fs::read(&crashed).unwrap();
+        let wal_before = std::fs::read(&crashed_wal).unwrap();
+        let found = EventStore::read_file_schema_version_without_migration(&crashed).unwrap();
+        assert_eq!(found, expected);
+        assert_eq!(std::fs::read(&crashed).unwrap(), db_before);
+        assert_eq!(std::fs::read(&crashed_wal).unwrap(), wal_before);
+        assert!(!crashed_shm.exists());
+    }
+}
