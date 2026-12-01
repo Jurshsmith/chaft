@@ -1,22 +1,34 @@
 ---
+import { currentRelease } from "../data/releases";
 import { sitePath } from "../lib/site-path";
+
+const macosAssets = currentRelease.assets.filter(
+  (asset) => asset.os === "macos" && asset.available,
+);
+const macosNotarized =
+  macosAssets.length > 0 &&
+  macosAssets.every((asset) => asset.signingStatus === "notarized");
+const warningLead = macosNotarized
+  ? "Signed and notarized for macOS (Apple Silicon & Intel), but unaudited."
+  : "Early preview for macOS (Apple Silicon & Intel)—unaudited.";
 ---
 
 <aside class="canary-notice" aria-labelledby="canary-notice-title">
   <div>
-    <p class="canary-notice__label">Current desktop preview</p>
-    <h2 id="canary-notice-title">Try the early build with a test workspace.</h2>
+    <p class="canary-notice__label">Available now for macOS</p>
+    <h2 id="canary-notice-title">Try Chaft on macOS with a test workspace.</h2>
   </div>
   <div class="canary-notice__details">
     <p class="canary-notice__warning">
       <span aria-hidden="true">!</span>
-      Unsigned and unaudited. Do not use Chaft canary builds for sensitive or production communication.
+      {warningLead} Do not use Chaft canary builds for sensitive or production communication.
     </p>
     <div class="button-row">
-      <a class="button" href={sitePath("/download/")}>Download the early build</a>
+      <a class="button" href={sitePath("/download/")}>Download for macOS</a>
       <a class="button button--secondary" href={sitePath("/releases/")}>Release notes</a>
     </div>
     <p class="canary-notice__reporting">
+      Currently supporting macOS users only—Windows and Linux builds are coming soon.
       Found a product bug? <a href="https://github.com/Jurshsmith/chaft/issues">Open a public issue</a>.
       Found a vulnerability? <a href="https://github.com/Jurshsmith/chaft/blob/main/SECURITY.md">Use the private reporting process</a>.
     </p>

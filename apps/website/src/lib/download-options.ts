@@ -45,8 +45,21 @@ export interface DownloadPlatform {
   code: string;
   id: OperatingSystem;
   label: string;
+  availability: "available" | "coming-soon";
+  comingSoonNote?: string;
   options: DownloadOption[];
 }
+
+export const publicSupportedOperatingSystems: readonly OperatingSystem[] = [
+  "macos",
+];
+
+const comingSoonNotes: Partial<Record<OperatingSystem, string>> = {
+  windows:
+    "Windows builds are coming soon. Chaft currently supports macOS (Apple Silicon and Intel) only.",
+  linux:
+    "Linux builds are coming soon. Chaft currently supports macOS (Apple Silicon and Intel) only.",
+};
 
 export function formatArtifactLabel(format: string): string {
   return formatLabels[format.toLowerCase()] ?? format;
@@ -93,6 +106,7 @@ export function buildDownloadPlatforms(
       return {
         ...details,
         id,
+        availability: "available" as const,
         options: assets.map(({ asset }) => {
           const formatLabel = formatArtifactLabel(asset.format);
           return {
@@ -108,6 +122,58 @@ export function buildDownloadPlatforms(
       };
     })
     .filter((platform) => platform.options.length > 0);
+}
+
+export function buildPublicDownloadPlatforms(
+  release: Pick<ReleaseManifest, "assets" | "version">,
+): DownloadPlatform[] {
+  const platformOrder: OperatingSystem[] = ["macos", "windows", "linux"];
+  const supported = new Set<OperatingSystem>(publicSupportedOperatingSystems);
+
+  return platformOrder.map((id) => {
+    const details = platformDetails[id];
+    if (!supported.has(id)) {
+      return {
+        ...details,
+        id,
+        availability: "coming-soon",
+        comingSoonNote:
+          comingSoonNotes[id] ??
+          `${details.label} builds are coming soon. Chaft currently supports macOS only.`,
+        options: [],
+      };
+    }
+
+    const assets = sortPlatformOptions(
+      id,
+      release.assets
+        .filter((asset) => asset.os === id)
+        .map((asset) => ({ asset })),
+    );
+
+    return {
+      ...details,
+      id,
+      availability: assets.some(({ asset }) => asset.available)
+        ? "available"
+        : "coming-soon",
+      ...(assets.some(({ asset }) => asset.available)
+        ? {}
+        : { comingSoonNote: `${details.label} packages are being prepared.` }),
+      options: assets.map(({ asset }) => {
+        const formatLabel = formatArtifactLabel(asset.format);
+        return {
+          asset,
+          formatLabel,
+          variantLabel: formatVariantLabel(asset),
+          accessibleName: `Download Chaft ${release.version} for ${details.label} ${asset.arch} as ${formatLabel}`,
+          releaseVersion: release.version,
+          isFromCurrentRelease: true,
+          signingLabel: formatSigningStatus(asset.signingStatus),
+        };
+      }),
+    };
+  });
 }
 
 export function buildLatestDownloadPlatforms(
@@ -127,6 +193,7 @@ export function buildLatestDownloadPlatforms(
       return {
         ...details,
         id,
+        availability: "available" as const,
         options: entries.map((entry) => {
           const formatLabel = formatArtifactLabel(entry.asset.format);
           return {

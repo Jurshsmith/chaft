@@ -66,11 +66,12 @@ test("groups the detailed download page into three operating-system choices", as
   const grid = page.locator("[data-download-grid]");
   const cards = grid.locator("[data-download-card]");
   await expect(cards).toHaveCount(3);
-  for (const os of ["windows", "macos", "linux"] as const) {
-    await expect(grid.locator(`[data-download-card][data-os="${os}"]`)).toHaveCount(1);
-  }
+  await expect(cards.nth(0)).toHaveAttribute("data-os", "macos");
+  await expect(cards.nth(1)).toHaveAttribute("data-os", "windows");
+  await expect(cards.nth(2)).toHaveAttribute("data-os", "linux");
 
   const macos = grid.locator('[data-download-card][data-os="macos"]');
+  await expect(macos).toHaveAttribute("data-availability", "available");
   await expect(macos.locator("[data-download-option]")).toHaveCount(2);
   await expect(macos).toContainText("Apple Silicon · arm64");
   await expect(macos).toContainText("Intel · x86_64");
@@ -78,7 +79,17 @@ test("groups the detailed download page into three operating-system choices", as
   await expect(macos.locator("[data-recommended]")).toBeVisible();
   await expect(grid.locator("[data-recommended]:visible")).toHaveCount(1);
 
-  for (const asset of release.assets.filter(({ available }) => available)) {
+  for (const upcomingOs of ["windows", "linux"] as const) {
+    const card = grid.locator(`[data-download-card][data-os="${upcomingOs}"]`);
+    await expect(card).toHaveAttribute("data-availability", "coming-soon");
+    await expect(card.locator("[data-coming-soon-badge]")).toHaveText("Coming soon");
+    await expect(card.locator("[data-download-option]")).toHaveCount(0);
+    await expect(card.locator("[data-coming-soon-panel]")).toContainText(/coming soon/i);
+  }
+
+  for (const asset of release.assets.filter(
+    ({ available, os }) => available && os === "macos",
+  )) {
     const option = grid.locator(`[data-download-option="${asset.id}"]`);
     await expect(option).toHaveCount(1);
     await expect(option.locator(`a[href="${asset.url}"]`)).toBeVisible();
