@@ -17,6 +17,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
+import time
 from typing import Callable, Protocol, Sequence
 
 import release_targets
@@ -57,6 +58,8 @@ NESTED_BUNDLE_SUFFIXES = (
     ".plugin",
 )
 NOTARY_KEYCHAIN_PROFILE = "chaft-notary"
+HDIUTIL_CREATE_MAX_ATTEMPTS = 5
+HDIUTIL_CREATE_RETRY_DELAY_SECONDS = 3.0
 IDENTITY_LINE_PATTERN = re.compile(
     r'^\s*\d+\)\s+([0-9A-Fa-f]{40})\s+"(Developer ID Application:[^"]+)"\s*$',
     re.MULTILINE,
@@ -404,6 +407,47 @@ def parse_existing_keychains(output: str) -> list[str]:
     return result
 
 
+def create_udzo_dmg(
+    runner: Runner,
+    *,
+    stage_dir: Path,
+    volname: str,
+    output_dmg: Path,
+    package_name: str,
+    max_attempts: int = HDIUTIL_CREATE_MAX_ATTEMPTS,
+    retry_delay_seconds: float = HDIUTIL_CREATE_RETRY_DELAY_SECONDS,
+    sleep_fn: Callable[[float], None] = time.sleep,
+) -> None:
+    """Create a compressed UDZO DMG, retrying transient macOS Resource busy races."""
+
+    args = [
+        "hdiutil",
+        "create",
+        "-volname",
+        volname,
+        "-srcfolder",
+        str(stage_dir),
+        "-ov",
+        "-format",
+        "UDZO",
+        str(output_dmg),
+    ]
+    description = f"create signed UDZO DMG {package_name}"
+    for attempt in range(1, max_attempts + 1):
+        result = runner.run(args, env=command_environment())
+        if result.returncode == 0:
+            return
+        detail = (result.stderr or result.stdout).strip().replace("\n", " ")[:800]
+        if attempt < max_attempts and "resource busy" in detail.lower():
+            output_dmg.unlink(missing_ok=True)
+            sleep_fn(retry_delay_seconds * attempt)
+            continue
+        suffix = f": {detail}" if detail else ""
+        raise MacSigningError(
+            f"{description} failed with exit code {result.returncode}{suffix}"
+        )
+
+
 def parse_notary_result(stdout: str) -> tuple[str, str]:
     try:
         payload = json.loads(stdout)
@@ -631,21 +675,12 @@ def sign_and_notarize(
 
             # Build compressed UDZO DMG and sign the container.
             volname = package.stem
-            run_step(
+            create_udzo_dmg(
                 exec_runner,
-                [
-                    "hdiutil",
-                    "create",
-                    "-volname",
-                    volname,
-                    "-srcfolder",
-                    str(stage_dir),
-                    "-ov",
-                    "-format",
-                    "UDZO",
-                    str(signed_dmg),
-                ],
-                description=f"create signed UDZO DMG {package.name}",
+                stage_dir=stage_dir,
+                volname=volname,
+                output_dmg=signed_dmg,
+                package_name=package.name,
             )
             run_step(
                 exec_runner,

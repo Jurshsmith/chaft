@@ -716,6 +716,10 @@ jobs:
 
   publish:
     name: Publish the canary manifest branch for review
+    if: >-
+      always() &&
+      !cancelled() &&
+      needs.prepare.result == 'success'
     needs: prepare
     runs-on: ubuntu-22.04
     permissions:
