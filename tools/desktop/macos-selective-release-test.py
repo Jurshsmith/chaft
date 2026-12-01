@@ -437,6 +437,63 @@ class SelectiveMacosReleaseTests(unittest.TestCase):
                     qt_verifier=noop_qt,
                 )
 
+    def test_canary_workflow_downstream_jobs_handle_skipped_optional_signing_ancestors(
+        self,
+    ) -> None:
+        """Guard against GitHub Actions transitive-skipped propagation in release DAGs."""
+
+        def extract_job_block(workflow_text: str, job_name: str) -> str:
+            lines = workflow_text.splitlines()
+            start = None
+            for idx, line in enumerate(lines):
+                if line == f"  {job_name}:":
+                    start = idx
+                    break
+            self.assertIsNotNone(start, f"missing job {job_name}")
+            assert start is not None
+            end = len(lines)
+            for idx in range(start + 1, len(lines)):
+                if (
+                    lines[idx].startswith("  ")
+                    and not lines[idx].startswith("    ")
+                    and lines[idx].rstrip().endswith(":")
+                ):
+                    end = idx
+                    break
+            return "\n".join(lines[start:end])
+
+        publish_wf = (
+            REPO_ROOT / ".github" / "workflows" / "publish-desktop-canary.yml"
+        ).read_text(encoding="utf-8")
+        expected_publish_gates = {
+            "audit_base": ("preflight", "qt_source", "actions_smoke"),
+            "create_draft": ("preflight", "audit_base"),
+            "release_smoke": ("preflight", "create_draft"),
+            "finalize_draft": ("preflight", "create_draft", "release_smoke"),
+            "verify_draft": ("preflight", "create_draft", "finalize_draft"),
+            "publish": ("preflight", "create_draft", "verify_draft"),
+            "verify_published": ("preflight", "create_draft", "publish"),
+            "promote_website": ("preflight", "verify_published"),
+        }
+        for job, deps in expected_publish_gates.items():
+            block = extract_job_block(publish_wf, job)
+            self.assertIn("always() &&", block, f"{job} must guard against transitive skips")
+            self.assertIn("!cancelled() &&", block, f"{job} must respect cancellation")
+            for dep in deps:
+                self.assertIn(
+                    f"needs.{dep}.result == 'success'",
+                    block,
+                    f"{job} must explicitly require {dep} success",
+                )
+
+        promote_wf = (
+            REPO_ROOT / ".github" / "workflows" / "promote-desktop-canary.yml"
+        ).read_text(encoding="utf-8")
+        promote_publish = extract_job_block(promote_wf, "publish")
+        self.assertIn("always() &&", promote_publish)
+        self.assertIn("!cancelled() &&", promote_publish)
+        self.assertIn("needs.prepare.result == 'success'", promote_publish)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

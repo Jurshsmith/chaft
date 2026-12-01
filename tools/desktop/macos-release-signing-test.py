@@ -489,6 +489,61 @@ class MacosReleaseSigningTests(unittest.TestCase):
         self.assertLess(signed_names.index("chaft-helper"), signed_names.index("Chaft.app"))
         self.assertLess(signed_names.index("Chaft.app"), signed_names.index(dmg_path.name))
 
+    def test_hdiutil_create_retries_transient_resource_busy_and_cleans_partial_output(
+        self,
+    ) -> None:
+        stage_dir = self.root / "dmg-stage"
+        stage_dir.mkdir()
+        out_dmg = self.root / "Chaft-0.1.0-canary.5-macOS-x86_64.dmg"
+        attempts = {"count": 0}
+        sleeps: list[float] = []
+
+        def handler(call: tuple[str, ...]):
+            attempts["count"] += 1
+            if attempts["count"] < 3:
+                out_dmg.write_bytes(b"partial")
+                return sign_macos.CommandResult(
+                    1, stderr="hdiutil: create failed - Resource busy\n"
+                )
+            self.assertFalse(out_dmg.exists())
+            out_dmg.write_bytes(b"final-udzo-dmg")
+            return sign_macos.CommandResult(0)
+
+        runner = FakeRunner(handler)
+        sign_macos.create_udzo_dmg(
+            runner,
+            stage_dir=stage_dir,
+            volname="Chaft-0.1.0-canary.5-macOS-x86_64",
+            output_dmg=out_dmg,
+            package_name=out_dmg.name,
+            sleep_fn=sleeps.append,
+        )
+        self.assertEqual(attempts["count"], 3)
+        self.assertEqual(sleeps, [3.0, 6.0])
+        self.assertEqual(out_dmg.read_bytes(), b"final-udzo-dmg")
+
+    def test_hdiutil_create_fails_immediately_on_non_transient_error(self) -> None:
+        stage_dir = self.root / "dmg-stage"
+        stage_dir.mkdir()
+        out_dmg = self.root / "Chaft-0.1.0-canary.5-macOS-x86_64.dmg"
+        sleeps: list[float] = []
+        runner = FakeRunner(
+            lambda _call: sign_macos.CommandResult(
+                1, stderr="hdiutil: create failed - No space left on device\n"
+            )
+        )
+        with self.assertRaisesRegex(sign_macos.MacSigningError, "No space left on device"):
+            sign_macos.create_udzo_dmg(
+                runner,
+                stage_dir=stage_dir,
+                volname="Chaft-0.1.0-canary.5-macOS-x86_64",
+                output_dmg=out_dmg,
+                package_name=out_dmg.name,
+                sleep_fn=sleeps.append,
+            )
+        self.assertEqual(len(runner.calls), 1)
+        self.assertEqual(sleeps, [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

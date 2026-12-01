@@ -84,6 +84,26 @@ case "$(uname -s)" in
   Linux)
     "$script_dir/package-linux-appimage.sh" "$profile"
     ;;
+  Darwin)
+    attempt=1
+    max_attempts=5
+    while :; do
+      rm -rf "$package_dir/_CPack_Packages"
+      if cpack --config "$build_dir/CPackConfig.cmake"; then
+        break
+      fi
+      status=$?
+      if [ "$attempt" -ge "$max_attempts" ]; then
+        exit "$status"
+      fi
+      printf 'cpack attempt %d/%d failed (status %d); cleaning staging and retrying...\n' \
+        "$attempt" "$max_attempts" "$status" >&2
+      rm -rf "$package_dir/_CPack_Packages" "$package_dir"/*.dmg
+      sleep $((attempt * 3))
+      attempt=$((attempt + 1))
+    done
+    rm -rf "$package_dir/_CPack_Packages"
+    ;;
   *)
     cpack --config "$build_dir/CPackConfig.cmake"
     rm -rf "$package_dir/_CPack_Packages"

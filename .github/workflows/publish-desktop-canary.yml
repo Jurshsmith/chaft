@@ -776,6 +776,12 @@ jobs:
 
   audit_base:
     name: Audit exact canary base
+    if: >-
+      always() &&
+      !cancelled() &&
+      needs.preflight.result == 'success' &&
+      needs.qt_source.result == 'success' &&
+      needs.actions_smoke.result == 'success'
     needs:
       - preflight
       - qt_source
@@ -864,6 +870,11 @@ jobs:
 
   create_draft:
     name: Create draft prerelease after native validation
+    if: >-
+      always() &&
+      !cancelled() &&
+      needs.preflight.result == 'success' &&
+      needs.audit_base.result == 'success'
     needs:
       - preflight
       - audit_base
@@ -1021,6 +1032,11 @@ jobs:
 
   release_smoke:
     name: Smoke ${{ matrix.display-name }} draft download
+    if: >-
+      always() &&
+      !cancelled() &&
+      needs.preflight.result == 'success' &&
+      needs.create_draft.result == 'success'
     needs:
       - preflight
       - create_draft
@@ -1211,6 +1227,12 @@ jobs:
 
   finalize_draft:
     name: Finalize exact canary draft
+    if: >-
+      always() &&
+      !cancelled() &&
+      needs.preflight.result == 'success' &&
+      needs.create_draft.result == 'success' &&
+      needs.release_smoke.result == 'success'
     needs:
       - preflight
       - create_draft
@@ -1302,6 +1324,12 @@ jobs:
 
   verify_draft:
     name: Redownload and verify complete draft
+    if: >-
+      always() &&
+      !cancelled() &&
+      needs.preflight.result == 'success' &&
+      needs.create_draft.result == 'success' &&
+      needs.finalize_draft.result == 'success'
     needs:
       - preflight
       - create_draft
@@ -1363,6 +1391,12 @@ jobs:
 
   publish:
     name: Publish immutable prerelease
+    if: >-
+      always() &&
+      !cancelled() &&
+      needs.preflight.result == 'success' &&
+      needs.create_draft.result == 'success' &&
+      needs.verify_draft.result == 'success'
     needs:
       - preflight
       - create_draft
@@ -1402,6 +1436,12 @@ jobs:
 
   verify_published:
     name: Verify immutable published release
+    if: >-
+      always() &&
+      !cancelled() &&
+      needs.preflight.result == 'success' &&
+      needs.create_draft.result == 'success' &&
+      needs.publish.result == 'success'
     needs:
       - preflight
       - create_draft
@@ -1515,6 +1555,11 @@ jobs:
 
   promote_website:
     name: Dispatch exact canary website promotion
+    if: >-
+      always() &&
+      !cancelled() &&
+      needs.preflight.result == 'success' &&
+      needs.verify_published.result == 'success'
     needs:
       - preflight
       - verify_published
