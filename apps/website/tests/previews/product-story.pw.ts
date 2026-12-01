@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 import { expectedPreviewHero, openLandingPage } from "./support";
 
 const canaryWarning =
-  "Unsigned and unaudited. Do not use Chaft canary builds for sensitive or production communication.";
+  "Do not use Chaft canary builds for sensitive or production communication.";
 
 test.describe("production landing-page product story", () => {
   test.skip(
@@ -25,8 +25,11 @@ test.describe("production landing-page product story", () => {
     );
 
     await expect(
-      hero.getByRole("link", { name: /(?:download|view) the early build/i }),
+      hero.getByRole("link", { name: /(?:download for macos|view the early build)/i }),
     ).toHaveAttribute("href", "/download/");
+    await expect(hero.locator(".hero__note")).toContainText(
+      /available now for macos.*windows and linux coming soon/i,
+    );
     await expect(hero.getByRole("link", { name: "See how it works" })).toHaveAttribute(
       "href",
       "#how-it-works",

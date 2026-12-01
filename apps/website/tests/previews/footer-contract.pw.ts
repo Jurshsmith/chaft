@@ -30,7 +30,7 @@ test.describe("shared footer contract", () => {
       "Legal",
     ]);
     await expect(footer.locator(".site-footer__status")).toHaveText(
-      "Canary · unsigned and unaudited",
+      "Canary · not independently audited",
     );
 
     for (const [label, href] of [

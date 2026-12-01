@@ -8,6 +8,7 @@ import {
 import {
   buildDownloadPlatforms,
   buildLatestDownloadPlatforms,
+  buildPublicDownloadPlatforms,
   formatArtifactLabel,
   formatVariantLabel,
 } from "./download-options";
@@ -210,5 +211,44 @@ describe("download options", () => {
     expect(macosOptions[1]?.asset.arch).toBe("x86_64");
     expect(macosOptions[1]?.releaseVersion).toBe(historicalFull.version);
     expect(macosOptions[1]?.isFromCurrentRelease).toBe(false);
+  });
+
+  it("leads public downloads with macOS and marks Windows and Linux as coming soon", () => {
+    const fullRelease = fourTargetReleaseFixture("0.1.0-canary.4");
+    const platforms = buildPublicDownloadPlatforms(fullRelease);
+
+    expect(platforms.map(({ id }) => id)).toEqual(["macos", "windows", "linux"]);
+
+    const macos = platforms[0];
+    expect(macos?.availability).toBe("available");
+    expect(macos?.options.map(({ variantLabel }) => variantLabel)).toEqual([
+      "Apple Silicon · arm64",
+      "Intel · x86_64",
+    ]);
+
+    for (const upcoming of platforms.slice(1)) {
+      expect(upcoming.availability).toBe("coming-soon");
+      expect(upcoming.options).toEqual([]);
+      expect(upcoming.comingSoonNote).toMatch(/coming soon/i);
+    }
+  });
+
+  it("handles a macos-all signed and notarized release identically for public downloads", () => {
+    const historicalFull = fourTargetReleaseFixture("0.1.0-canary.4");
+    const macosNotarized: ReleaseManifest = {
+      ...structuredClone(historicalFull),
+      version: "0.1.0-canary.5",
+      tag: "v0.1.0-canary.5",
+      assets: historicalFull.assets
+        .filter((asset) => asset.os === "macos")
+        .map((asset) => ({ ...asset, signingStatus: "notarized" as const })),
+    };
+
+    const platforms = buildPublicDownloadPlatforms(macosNotarized);
+    expect(platforms.map(({ id }) => id)).toEqual(["macos", "windows", "linux"]);
+    expect(platforms[0]?.availability).toBe("available");
+    expect(platforms[0]?.options.every((opt) => opt.signingLabel === "Signed and notarized")).toBe(true);
+    expect(platforms[1]?.availability).toBe("coming-soon");
+    expect(platforms[2]?.availability).toBe("coming-soon");
   });
 });

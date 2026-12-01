@@ -1,16 +1,15 @@
 ---
 import {
-  allReleases,
   currentRelease,
   formatBytes,
   unsignedCanaryWarning,
 } from "../../data/releases";
-import { buildLatestDownloadPlatforms } from "../../lib/download-options";
+import { buildPublicDownloadPlatforms } from "../../lib/download-options";
 import { sitePath } from "../../lib/site-path";
 import PlatformIcon from "./PlatformIcon.astro";
 
-const platforms = buildLatestDownloadPlatforms(allReleases);
-const defaultPlatform = platforms[0]?.id ?? "windows";
+const platforms = buildPublicDownloadPlatforms(currentRelease);
+const defaultPlatform = platforms[0]?.id ?? "macos";
 const shownAvailableOptions = platforms.flatMap((platform) =>
   platform.options.filter((option) => option.asset.available),
 );
@@ -19,20 +18,6 @@ const allShownNotarized =
   hasPublishedDownloads &&
   shownAvailableOptions.every(
     (option) => option.asset.signingStatus === "notarized",
-  );
-const shownMacosOptions = shownAvailableOptions.filter(
-  (option) => option.asset.os === "macos",
-);
-const shownNonMacosOptions = shownAvailableOptions.filter(
-  (option) => option.asset.os !== "macos",
-);
-const macosNotarizedOverUnsignedHistory =
-  shownMacosOptions.length > 0 &&
-  shownMacosOptions.every(
-    (option) => option.asset.signingStatus === "notarized",
-  ) &&
-  shownNonMacosOptions.some(
-    (option) => option.asset.signingStatus === "unsigned-canary",
   );
 const shownHasAnySigned = shownAvailableOptions.some(
   (option) =>
@@ -44,16 +29,14 @@ const releaseStatusBadge = !hasPublishedDownloads
   : currentRelease.channel === "stable"
     ? "Stable release"
     : allShownNotarized
-      ? "Signed and notarized canary"
-      : macosNotarizedOverUnsignedHistory
-        ? "macOS signed & notarized"
-        : shownHasAnySigned
-          ? "Canary release"
-          : "Unsigned canary";
+      ? "macOS signed & notarized"
+      : shownHasAnySigned
+        ? "Canary release"
+        : "Available for macOS";
 const platformDescriptions = {
-  windows: "Portable package for 64-bit Windows.",
-  macos: "Choose the build that matches your Mac.",
-  linux: "Portable AppImage for 64-bit Linux.",
+  windows: "Coming soon for 64-bit Windows.",
+  macos: "Available now. Choose the build that matches your Mac.",
+  linux: "Coming soon for 64-bit Linux.",
 } as const;
 ---
 
@@ -66,16 +49,16 @@ const platformDescriptions = {
 >
   <div class="shell landing-download__grid">
     <div class="landing-download__copy" data-download-copy>
-      <p class="eyebrow">Desktop canary</p>
+      <p class="eyebrow">macOS release</p>
       <h2>
         {hasPublishedDownloads
-          ? "Download Chaft."
+          ? "Download Chaft for macOS."
           : "Desktop packages are being prepared."}
       </h2>
       <p class="body-copy">
         {hasPublishedDownloads
-          ? "Choose your platform. Full checksums and release evidence are on the download page."
-          : "Windows, macOS, and Linux packages will appear after their release evidence is complete."}
+          ? "Available now for Apple Silicon and Intel Macs. Windows and Linux builds are coming soon."
+          : "macOS packages will appear after their release evidence is complete."}
       </p>
 
       <div class="landing-download__status" aria-label="Current desktop release">
@@ -162,54 +145,64 @@ const platformDescriptions = {
               )}
 
               <div class="download-artifacts">
-                {platform.options.map((option, optionIndex) => (
-                  <article
-                    class="download-artifact"
-                    id={`download-artifact-${option.asset.id}`}
-                    data-download-artifact-panel={option.asset.id}
-                    data-initial-visible={optionIndex === 0 ? "" : undefined}
-                  >
-                    <p class="availability-state">
-                      {option.asset.available
-                        ? `${option.signingLabel}${option.isFromCurrentRelease ? "" : ` · v${option.releaseVersion} (release history)`}`
-                        : "Package pending"}
-                    </p>
-                    <dl class="artifact-meta">
-                      <div>
-                        <dt>Version</dt>
-                        <dd>v{option.releaseVersion}</dd>
-                      </div>
-                      <div>
-                        <dt>Architecture</dt>
-                        <dd>{option.asset.arch}</dd>
-                      </div>
-                      <div>
-                        <dt>Format</dt>
-                        <dd>{option.formatLabel}</dd>
-                      </div>
-                      <div>
-                        <dt>Size</dt>
-                        <dd>{formatBytes(option.asset.sizeBytes)}</dd>
-                      </div>
-                    </dl>
-
-                    {option.asset.available ? (
-                      <a
-                        class="download-primary"
-                        href={option.asset.url}
-                        aria-label={option.accessibleName}
-                        data-download-asset={option.asset.id}
-                      >
-                        <span>Download {option.formatLabel}</span>
-                        <span aria-hidden="true">↓</span>
-                      </a>
-                    ) : (
-                      <span class="download-primary download-primary--pending">
-                        Package pending
-                      </span>
-                    )}
+                {platform.availability === "coming-soon" ? (
+                  <article class="download-artifact" data-initial-visible>
+                    <p class="availability-state">Coming soon</p>
+                    <p>{platform.comingSoonNote}</p>
+                    <span class="download-primary download-primary--pending">
+                      Coming soon
+                    </span>
                   </article>
-                ))}
+                ) : (
+                  platform.options.map((option, optionIndex) => (
+                    <article
+                      class="download-artifact"
+                      id={`download-artifact-${option.asset.id}`}
+                      data-download-artifact-panel={option.asset.id}
+                      data-initial-visible={optionIndex === 0 ? "" : undefined}
+                    >
+                      <p class="availability-state">
+                        {option.asset.available
+                          ? `${option.signingLabel}${option.isFromCurrentRelease ? "" : ` · v${option.releaseVersion} (release history)`}`
+                          : "Package pending"}
+                      </p>
+                      <dl class="artifact-meta">
+                        <div>
+                          <dt>Version</dt>
+                          <dd>v{option.releaseVersion}</dd>
+                        </div>
+                        <div>
+                          <dt>Architecture</dt>
+                          <dd>{option.asset.arch}</dd>
+                        </div>
+                        <div>
+                          <dt>Format</dt>
+                          <dd>{option.formatLabel}</dd>
+                        </div>
+                        <div>
+                          <dt>Size</dt>
+                          <dd>{formatBytes(option.asset.sizeBytes)}</dd>
+                        </div>
+                      </dl>
+
+                      {option.asset.available ? (
+                        <a
+                          class="download-primary"
+                          href={option.asset.url}
+                          aria-label={option.accessibleName}
+                          data-download-asset={option.asset.id}
+                        >
+                          <span>Download {option.formatLabel}</span>
+                          <span aria-hidden="true">↓</span>
+                        </a>
+                      ) : (
+                        <span class="download-primary download-primary--pending">
+                          Package pending
+                        </span>
+                      )}
+                    </article>
+                  ))
+                )}
               </div>
             </section>
           ))}

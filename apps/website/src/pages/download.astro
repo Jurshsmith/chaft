@@ -1,19 +1,19 @@
 ---
 import DownloadGrid from "../components/DownloadGrid.astro";
 import ReleaseSafetyNotice from "../components/ReleaseSafetyNotice.astro";
-import {
-  currentRelease,
-  describeReleaseTargetCoverage,
-} from "../data/releases";
+import { currentRelease } from "../data/releases";
 import BaseLayout from "../layouts/BaseLayout.astro";
 import { sitePath } from "../lib/site-path";
 
 const description =
-  "Download the Chaft desktop preview for Windows, macOS, or Linux, with checksums and release evidence.";
-const hasPublishedDownloads = currentRelease.assets.some((asset) => asset.available);
-const targetCoverage = describeReleaseTargetCoverage(currentRelease);
-const currentPlatforms = targetCoverage.targetSummary;
-const hasSelectiveTargets = targetCoverage.isPartial;
+  "Download Chaft for macOS (Apple Silicon and Intel), with checksums and release evidence. Windows and Linux builds are coming soon.";
+const macosAssets = currentRelease.assets.filter(
+  (asset) => asset.os === "macos" && asset.available,
+);
+const hasPublishedDownloads = macosAssets.length > 0;
+const macosNotarized =
+  hasPublishedDownloads &&
+  macosAssets.every((asset) => asset.signingStatus === "notarized");
 const publishedDate = currentRelease.publishedAt
   ? new Intl.DateTimeFormat("en", {
       day: "numeric",
@@ -28,25 +28,31 @@ const publishedDate = currentRelease.publishedAt
   <section class="download-hero" aria-labelledby="download-title">
     <div class="shell download-hero__layout">
       <div>
-        <p class="eyebrow">Desktop preview</p>
+        <p class="eyebrow">macOS release</p>
         <h1 id="download-title">Download Chaft.</h1>
         <p class="lede">
-          Choose a package for Windows, macOS, or Linux. Architecture,
-          checksum, and build evidence stay attached to every download.
+          Chaft is available now for macOS (Apple Silicon and Intel).
+          Architecture, checksum, and build evidence stay attached to every
+          download. Windows and Linux builds are coming soon.
         </p>
       </div>
 
       <aside class="current-release" aria-label="Current release">
         <span class="status">
-          {hasPublishedDownloads ? "Available" : "Packages pending"}
+          {macosNotarized
+            ? "macOS signed & notarized"
+            : hasPublishedDownloads
+              ? "Available for macOS"
+              : "Packages pending"}
         </span>
         <div>
-          <span>Current canary</span>
+          <span>Current release</span>
           <strong>v{currentRelease.version}</strong>
         </div>
         <dl>
           <div><dt>Published</dt><dd>{publishedDate}</dd></div>
-          <div><dt>Platforms</dt><dd>{currentPlatforms}</dd></div>
+          <div><dt>Supported now</dt><dd>macOS (Apple Silicon &amp; Intel)</dd></div>
+          <div><dt>Coming soon</dt><dd>Windows &amp; Linux</dd></div>
         </dl>
         <a href={sitePath(`/releases/${currentRelease.version}/`)}>
           View release details <span aria-hidden="true">→</span>
@@ -59,27 +65,22 @@ const publishedDate = currentRelease.publishedAt
     <div class="shell">
       <div class="platforms-heading">
         <div>
-          <p class="eyebrow">Early build</p>
-          <h2 id="platforms-title">Choose your system.</h2>
+          <p class="eyebrow">Available now for macOS</p>
+          <h2 id="platforms-title">Choose your Mac build.</h2>
         </div>
         <p>
-          Device detection highlights one likely match. You still choose the
-          package and architecture.
+          Chaft currently supports macOS users (Apple Silicon and Intel).
+          Windows and Linux builds are coming soon.
         </p>
       </div>
 
       <ReleaseSafetyNotice />
-      {hasSelectiveTargets && (
-        <p>
-          <strong>v{currentRelease.version}</strong> targets {currentPlatforms}.
-          Downloads for {targetCoverage.missingSummary} remain available below from
-          release history, clearly labeled with their own release versions.
-        </p>
-      )}
       <p>
-        Windows code signing through SignPath Foundation is planned, subject to
-        acceptance into its program. Current Windows canary downloads are unsigned.
-        Read our <a href={sitePath("/code-signing/")}>Code signing policy</a>.
+        {macosNotarized
+          ? "macOS packages are signed with an Apple Developer ID certificate and notarized with Apple Notary Service. Windows and Linux support are coming soon."
+          : "macOS (Apple Silicon and Intel) is the supported desktop platform while Windows and Linux support are being prepared."}
+        {" "}Read our <a href={sitePath("/code-signing/")}>Code signing policy</a> or
+        inspect earlier builds in <a href={sitePath("/releases/")}>release history</a>.
       </p>
       <DownloadGrid />
     </div>
@@ -107,15 +108,15 @@ const publishedDate = currentRelease.publishedAt
       <details class="checksum-help">
         <summary>Checksum commands</summary>
         <div>
-          <span>Linux</span>
-          <code>sha256sum &lt;package-file&gt;</code>
-        </div>
-        <div>
           <span>macOS</span>
           <code>shasum -a 256 &lt;package-file&gt;</code>
         </div>
         <div>
-          <span>Windows PowerShell</span>
+          <span>Linux (coming soon)</span>
+          <code>sha256sum &lt;package-file&gt;</code>
+        </div>
+        <div>
+          <span>Windows PowerShell (coming soon)</span>
           <code>Get-FileHash &lt;package-file&gt; -Algorithm SHA256</code>
         </div>
       </details>

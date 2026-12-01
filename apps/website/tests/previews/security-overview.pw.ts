@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { type Page, expect, test } from "@playwright/test";
 
 const warning =
-  "Unsigned and unaudited. Do not use Chaft canary builds for sensitive or production communication.";
+  "Early preview—unaudited. Do not use Chaft canary builds for sensitive or production communication.";
 
 async function openSecurityPage(page: Page) {
   const response = await page.goto("/security/", { waitUntil: "domcontentloaded" });
@@ -97,7 +97,7 @@ test("presents the current trust boundary, limits, and private reporting path", 
     "Independent review",
     "Local device exposure",
     "Visible metadata",
-    "Unsigned distribution",
+    "Release signing",
     "Availability",
     "Recovery and revocation",
   ]) {

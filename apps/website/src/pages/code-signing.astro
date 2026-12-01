@@ -6,12 +6,18 @@ import { sitePath } from "../lib/site-path";
 <PolicyLayout title="Code signing policy" description="Chaft's release signing status, maintainer responsibilities, and planned SignPath approval process.">
   <h2>Current signing status</h2>
   <p>
-    Windows Authenticode signing through SignPath Foundation is planned. Chaft has
-    not yet been accepted into the program and does not currently publish
-    SignPath-signed releases. Windows canary packages remain unsigned. Linux
-    canary.4 includes a detached OpenPGP signature; macOS canaries are unsigned
-    and are not notarized. Check the signing status and evidence for each exact
-    package on the <a href={sitePath("/releases/")}>release pages</a>.
+    Chaft currently supports <strong>macOS</strong> (Apple Silicon and Intel),
+    with releases signed using an Apple Developer ID Application certificate
+    (<code>SYNARK TECHNOLOGIES LIMITED</code>) and notarized through Apple
+    Notary Service starting with <code>v0.1.0-canary.5</code>.
+  </p>
+  <p>
+    Windows and Linux public builds are coming soon. Windows Authenticode
+    signing through SignPath Foundation is planned, subject to acceptance into
+    the program; historical Windows canaries remain unsigned and Linux
+    <code>canary.4</code> in release history includes a detached OpenPGP
+    signature. Check the exact signing status and evidence for every package on
+    the <a href={sitePath("/releases/")}>release pages</a>.
   </p>
 
   <h2>Planned SignPath attribution</h2>

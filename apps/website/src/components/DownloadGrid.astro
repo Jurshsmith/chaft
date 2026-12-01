@@ -1,9 +1,9 @@
 ---
 import {
-  allReleases,
+  currentRelease,
   formatBytes,
 } from "../data/releases";
-import { buildLatestDownloadPlatforms } from "../lib/download-options";
+import { buildPublicDownloadPlatforms } from "../lib/download-options";
 import { sitePath } from "../lib/site-path";
 
 interface Props {
@@ -11,7 +11,7 @@ interface Props {
 }
 
 const { compact = false } = Astro.props;
-const platforms = buildLatestDownloadPlatforms(allReleases);
+const platforms = buildPublicDownloadPlatforms(currentRelease);
 ---
 
 <div
@@ -20,97 +20,121 @@ const platforms = buildLatestDownloadPlatforms(allReleases);
 >
   {platforms.map((platform) => (
     <article
-      class="download-card"
+      class:list={[
+        "download-card",
+        { "download-card--coming-soon": platform.availability === "coming-soon" },
+      ]}
       id={`download-${platform.id}`}
       data-download-card
       data-os={platform.id}
+      data-availability={platform.availability}
     >
       <header class="download-card__header">
         <div>
           <span class="platform-code" aria-hidden="true">{platform.code}</span>
           <h3>{platform.label}</h3>
         </div>
-        <span
-          class="recommended"
-          data-recommended
-          aria-label="Recommended for this device"
-          hidden
-        >
-          Recommended
-        </span>
+        {platform.availability === "available" ? (
+          <span
+            class="recommended"
+            data-recommended
+            aria-label="Recommended for this device"
+            hidden
+          >
+            Recommended
+          </span>
+        ) : (
+          <span class="coming-soon-badge" data-coming-soon-badge>
+            Coming soon
+          </span>
+        )}
       </header>
 
-      <div class="download-options">
-        {platform.options.map(({
-          asset,
-          accessibleName,
-          formatLabel,
-          variantLabel,
-          releaseVersion,
-          isFromCurrentRelease,
-          signingLabel,
-        }) => (
-          <div class="download-option" data-download-option={asset.id}>
-            <div class="download-option__summary">
-              <div>
-                <strong>{variantLabel}</strong>
-                <span>{formatLabel} · {formatBytes(asset.sizeBytes)} · {signingLabel}</span>
-                {!isFromCurrentRelease && (
-                  <span class="download-option__version">
-                    v{releaseVersion} · from release history
+      {platform.availability === "available" ? (
+        <div class="download-options">
+          {platform.options.map(({
+            asset,
+            accessibleName,
+            formatLabel,
+            variantLabel,
+            releaseVersion,
+            isFromCurrentRelease,
+            signingLabel,
+          }) => (
+            <div class="download-option" data-download-option={asset.id}>
+              <div class="download-option__summary">
+                <div>
+                  <strong>{variantLabel}</strong>
+                  <span>{formatLabel} · {formatBytes(asset.sizeBytes)} · {signingLabel}</span>
+                  {!isFromCurrentRelease && (
+                    <span class="download-option__version">
+                      v{releaseVersion} · from release history
+                    </span>
+                  )}
+                </div>
+                {asset.available ? (
+                  <a
+                    class="download-action"
+                    href={asset.url}
+                    aria-label={accessibleName}
+                  >
+                    Download
+                    <span aria-hidden="true">↓</span>
+                  </a>
+                ) : (
+                  <span class="download-action download-action--pending">
+                    Package pending
                   </span>
                 )}
               </div>
-              {asset.available ? (
-                <a
-                  class="download-action"
-                  href={asset.url}
-                  aria-label={accessibleName}
-                >
-                  Download
-                  <span aria-hidden="true">↓</span>
-                </a>
-              ) : (
-                <span class="download-action download-action--pending">
-                  Package pending
-                </span>
+
+              {asset.available && (
+                <details class="package-evidence">
+                  <summary>Verify this package</summary>
+                  <dl>
+                    <div>
+                      <dt>Release</dt>
+                      <dd>v{releaseVersion}</dd>
+                    </div>
+                    <div>
+                      <dt>File</dt>
+                      <dd>{asset.filename ?? "Not published"}</dd>
+                    </div>
+                    <div>
+                      <dt>Signing</dt>
+                      <dd>{signingLabel}</dd>
+                    </div>
+                    <div class="package-evidence__digest">
+                      <dt>SHA-256</dt>
+                      <dd><code>{asset.sha256 ?? "Not published"}</code></dd>
+                    </div>
+                  </dl>
+                  <div class="package-evidence__links">
+                    {asset.evidence.checksums && (
+                      <a href={asset.evidence.checksums.url}>Checksums</a>
+                    )}
+                    <a href={sitePath(`/releases/${releaseVersion}/#${asset.id}`)}>
+                      All evidence
+                    </a>
+                  </div>
+                </details>
               )}
             </div>
-
-            {asset.available && (
-              <details class="package-evidence">
-                <summary>Verify this package</summary>
-                <dl>
-                  <div>
-                    <dt>Release</dt>
-                    <dd>v{releaseVersion}</dd>
-                  </div>
-                  <div>
-                    <dt>File</dt>
-                    <dd>{asset.filename ?? "Not published"}</dd>
-                  </div>
-                  <div>
-                    <dt>Signing</dt>
-                    <dd>{signingLabel}</dd>
-                  </div>
-                  <div class="package-evidence__digest">
-                    <dt>SHA-256</dt>
-                    <dd><code>{asset.sha256 ?? "Not published"}</code></dd>
-                  </div>
-                </dl>
-                <div class="package-evidence__links">
-                  {asset.evidence.checksums && (
-                    <a href={asset.evidence.checksums.url}>Checksums</a>
-                  )}
-                  <a href={sitePath(`/releases/${releaseVersion}/#${asset.id}`)}>
-                    All evidence
-                  </a>
-                </div>
-              </details>
-            )}
+          ))}
+        </div>
+      ) : (
+        <div class="coming-soon-panel" data-coming-soon-panel>
+          <p>{platform.comingSoonNote}</p>
+          <div class="coming-soon-panel__links">
+            <a href={sitePath("/docs/getting-started/build-desktop/")}>
+              Build from source
+            </a>
+            <a href={sitePath("/releases/")}>
+              Release archive
+            </a>
           </div>
-        ))}
-      </div>
+        </div>
+      )}
     </article>
   ))}
 </div>
@@ -144,8 +168,10 @@ const platforms = buildLatestDownloadPlatforms(allReleases);
       if (!card) return;
 
       card.dataset.platformMatch = "true";
-      const label = card.querySelector<HTMLElement>("[data-recommended]");
-      label?.removeAttribute("hidden");
+      if (card.dataset.availability === "available") {
+        const label = card.querySelector<HTMLElement>("[data-recommended]");
+        label?.removeAttribute("hidden");
+      }
     });
   }
 </script>
@@ -217,6 +243,55 @@ const platforms = buildLatestDownloadPlatforms(allReleases);
     font-size: 0.69rem;
     line-height: 1.25;
     text-align: center;
+  }
+
+  .download-card--coming-soon {
+    background: var(--surface-base);
+  }
+
+  .download-card--coming-soon .platform-code {
+    color: var(--text-faint);
+  }
+
+  .coming-soon-badge {
+    max-width: 9rem;
+    padding: 0.35rem 0.55rem;
+    border: 1px solid var(--border-subtle);
+    border-radius: 999px;
+    background: var(--surface-raised);
+    color: var(--text-soft);
+    font-family: var(--font-mono);
+    font-size: 0.69rem;
+    line-height: 1.25;
+    text-align: center;
+  }
+
+  .coming-soon-panel {
+    display: grid;
+    gap: 1rem;
+    padding: 1rem;
+    border: 1px dashed var(--border-subtle);
+    border-radius: var(--radius-sm);
+    background: var(--surface-raised);
+  }
+
+  .coming-soon-panel p {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: 0.9rem;
+    line-height: 1.55;
+  }
+
+  .coming-soon-panel__links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1rem;
+    font-size: 0.8rem;
+  }
+
+  .coming-soon-panel__links a {
+    color: var(--accent);
+    font-weight: 500;
   }
 
   .download-options {
