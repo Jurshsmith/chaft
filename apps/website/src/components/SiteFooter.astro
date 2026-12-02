@@ -74,7 +74,16 @@ const groups = [
     <div class="site-footer__monument">
       <a class="footer-brand" href={sitePath("/")} aria-label="Chaft home">
         <span class="footer-brand__mark" aria-hidden="true">
-          <Image src={mark} alt="" width={72} height={72} format="webp" quality={90} loading="lazy" />
+          <Image
+            src={mark}
+            alt=""
+            width={192}
+            height={192}
+            format="webp"
+            quality={92}
+            loading="eager"
+            decoding="async"
+          />
         </span>
         <span class="footer-brand__word">chaft</span>
       </a>

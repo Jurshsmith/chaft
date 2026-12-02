@@ -6,16 +6,6 @@ import heroRelayArt from "../../assets/editorial/security-hero-relay.jpg";
 import heroVerifyArt from "../../assets/editorial/security-hero-verify.jpg";
 import { sitePath } from "../../lib/site-path";
 
-const canaryWarning =
-  "Early preview, unaudited. Do not use Chaft canary builds for sensitive or production communication.";
-
-const boundaries = [
-  { label: "Content", value: "Encrypted before sync", tone: "protected" },
-  { label: "Metadata", value: "Visible", tone: "notice" },
-  { label: "Audit", value: "Not completed", tone: "notice" },
-  { label: "Use", value: "Non-sensitive testing", tone: "notice" },
-] as const;
-
 const trustStages = [
   {
     id: "encrypt",
@@ -23,7 +13,7 @@ const trustStages = [
     title: "Device A",
     role: "Signs & encrypts",
     badge: "Encrypted content",
-    detail: "Messages and attachments sealed before sync · Metadata visible",
+    detail: "Content encrypted before sync · Metadata visible",
     image: heroEncryptArt,
     alt: "Brushed aluminum monolith and translucent Swiss Cobalt optical glass block casting sapphire light caustics onto matte dark basalt",
     eager: true,
@@ -34,7 +24,7 @@ const trustStages = [
     title: "Optional replica",
     role: "Carries ciphertext",
     badge: "Untrusted transport",
-    detail: "Signed history and ciphertext relayed untouched · Never authoritative",
+    detail: "Signed history relayed untouched · No keys",
     image: heroRelayArt,
     alt: "Twin vertical smoked optical glass planes and a brushed steel cylinder framing a collimated blue light beam on matte dark basalt",
     eager: false,
@@ -45,7 +35,7 @@ const trustStages = [
     title: "Device B",
     role: "Verifies locally",
     badge: "Verified on-device",
-    detail: "Signature and causal history checked locally before display",
+    detail: "Signature checked on arrival",
     image: heroVerifyArt,
     alt: "Precision brushed aluminum circular aperture housing with a clear faceted crystal lens focusing a cobalt light beam onto matte dark basalt",
     eager: false,
@@ -62,17 +52,11 @@ const trustStages = [
   <div class="shell security-trust-hero__inner">
     <div class="security-trust-hero__grid">
       <div class="security-trust-hero__copy" data-security-trust-copy>
-        <p class="security-trust-hero__kicker">Security · Canary</p>
         <h1 id="security-page-title">What Chaft protects today.</h1>
         <p class="body-copy security-trust-hero__lede">
-          Chaft encrypts message and attachment content before sync, signs events on the
-          sending device, and verifies received events locally. Peers and optional replicas
-          only relay data; they never hold authority over history.
+          Messages and files are encrypted before sync, signed by each device, and
+          verified locally. Peers and replicas carry data without authority.
         </p>
-
-        <aside class="security-trust-hero__warning" aria-label="Canary warning">
-          <p>{canaryWarning}</p>
-        </aside>
 
         <div class="security-trust-hero__actions">
           <a class="button" href={sitePath("/docs/concepts/security-model/")}>
@@ -110,7 +94,6 @@ const trustStages = [
               Signed event
             </span>
             <span class="trust-path__pill trust-path__pill--status" data-trust-active-badge>
-              <i aria-hidden="true"></i>
               Encrypted content
             </span>
           </div>
@@ -163,20 +146,10 @@ const trustStages = [
         </div>
 
         <figcaption id="trust-path-caption">
-          The receiving device verifies the signed event. The peer or replica that carried it
-          is never authoritative.
+          Every device verifies signed history locally. No relay is authoritative.
         </figcaption>
       </figure>
     </div>
-
-    <dl class="security-boundary-rail" aria-label="Current security boundary">
-      {boundaries.map((boundary) => (
-        <div data-tone={boundary.tone}>
-          <dt>{boundary.label}</dt>
-          <dd>{boundary.value}</dd>
-        </div>
-      ))}
-    </dl>
   </div>
 </section>
 
@@ -203,7 +176,7 @@ const trustStages = [
           tab.focus();
         }
         if (selected && badgeEl instanceof HTMLElement && tab.dataset.securityBadge) {
-          badgeEl.innerHTML = `<i aria-hidden="true"></i>${tab.dataset.securityBadge}`;
+          badgeEl.textContent = tab.dataset.securityBadge;
         }
       });
 
@@ -242,7 +215,7 @@ const trustStages = [
   .security-trust-hero {
     position: relative;
     overflow: clip;
-    padding-block: clamp(3.5rem, 7vw, 6rem) 0;
+    padding-block: clamp(4.25rem, 8vw, 6.75rem);
     background: var(--obsidian);
     color: var(--paper);
   }
@@ -269,65 +242,26 @@ const trustStages = [
   }
 
   .security-trust-hero__copy {
-    max-width: 35rem;
+    max-width: 34rem;
     min-width: 0;
   }
 
-  .security-trust-hero__kicker {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.55rem;
-    margin-block-end: 1.1rem;
-    color: var(--cobalt-sky);
-    font-family: var(--font-mono);
-    font-size: 0.74rem;
-    font-weight: 500;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-  }
-
-  .security-trust-hero__kicker::before {
-    width: 0.45rem;
-    height: 0.45rem;
-    border-radius: 50%;
-    background: var(--cobalt-sky);
-    box-shadow: 0 0 10px rgb(120 183 236 / 70%);
-    content: "";
-  }
-
   .security-trust-hero h1 {
-    max-width: 12ch;
+    max-width: 11ch;
     margin-block-end: 1.35rem;
     color: var(--paper);
-    font-size: clamp(2.85rem, 5.4vw, 4.9rem);
+    font-size: clamp(2.9rem, 5.5vw, 5rem);
     letter-spacing: -0.048em;
     line-height: 0.96;
     text-wrap: balance;
   }
 
   .security-trust-hero__lede {
-    max-width: 39ch;
-    margin-block-end: 0;
+    max-width: 37ch;
+    margin-block-end: 2rem;
     color: #c2cce0;
-    font-size: clamp(1.02rem, 1.45vw, 1.16rem);
+    font-size: clamp(1.04rem, 1.48vw, 1.18rem);
     line-height: 1.62;
-  }
-
-  .security-trust-hero__warning {
-    margin-block: 1.75rem;
-    padding: 0.95rem 1.15rem;
-    border: 1px solid rgb(120 183 236 / 16%);
-    border-left: 2px solid var(--cobalt-sky);
-    border-radius: 0 6px 6px 0;
-    background: linear-gradient(90deg, rgb(120 183 236 / 10%), rgb(120 183 236 / 3%));
-  }
-
-  .security-trust-hero__warning p {
-    margin: 0;
-    color: #e4ebf7;
-    font-family: var(--font-body);
-    font-size: 0.9rem;
-    line-height: 1.52;
   }
 
   .security-trust-hero__actions {
@@ -412,14 +346,6 @@ const trustStages = [
   .trust-path__pill--status {
     border-color: rgb(120 183 236 / 32%);
     color: #b4dcff;
-  }
-
-  .trust-path__pill--status :global(i) {
-    width: 0.42rem;
-    height: 0.42rem;
-    border-radius: 50%;
-    background: var(--cobalt-sky);
-    box-shadow: 0 0 8px rgb(120 183 236 / 90%);
   }
 
   .trust-path__panels {
@@ -575,65 +501,6 @@ const trustStages = [
     line-height: 1.48;
   }
 
-  .security-boundary-rail {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    margin: clamp(3.25rem, 6vw, 4.75rem) 0 0;
-    border-top: 1px solid rgb(255 255 255 / 13%);
-  }
-
-  .security-boundary-rail > div {
-    min-width: 0;
-    display: grid;
-    gap: 0.35rem;
-    padding: 1.35rem clamp(0.85rem, 2vw, 1.5rem) 1.65rem;
-  }
-
-  .security-boundary-rail > div + div {
-    border-inline-start: 1px solid rgb(255 255 255 / 10%);
-  }
-
-  .security-boundary-rail > div:first-child {
-    padding-inline-start: 0;
-  }
-
-  .security-boundary-rail dt {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.48rem;
-    color: #a5b2c7;
-    font-family: var(--font-mono);
-    font-size: 0.68rem;
-    font-weight: 500;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-  }
-
-  .security-boundary-rail dt::before {
-    width: 0.42rem;
-    height: 0.42rem;
-    flex: 0 0 auto;
-    border-radius: 50%;
-    border: 1.5px solid rgb(120 183 236 / 65%);
-    background: transparent;
-    content: "";
-  }
-
-  .security-boundary-rail > div[data-tone="protected"] dt::before {
-    border-color: var(--cobalt-sky);
-    background: var(--cobalt-sky);
-    box-shadow: 0 0 8px rgb(120 183 236 / 75%);
-  }
-
-  .security-boundary-rail dd {
-    margin: 0;
-    color: var(--paper);
-    font-family: var(--font-body);
-    font-size: 0.94rem;
-    font-weight: 500;
-    line-height: 1.35;
-  }
-
   @media (max-width: 900px) {
     .security-trust-hero__grid {
       grid-template-columns: 1fr;
@@ -648,28 +515,11 @@ const trustStages = [
       width: min(100%, 42rem);
       justify-self: center;
     }
-
-    .security-boundary-rail {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-
-    .security-boundary-rail > div:first-child {
-      padding-inline-start: clamp(0.85rem, 2vw, 1.5rem);
-    }
-
-    .security-boundary-rail > div:nth-child(odd) {
-      border-inline-start: 0;
-      padding-inline-start: 0;
-    }
-
-    .security-boundary-rail > div:nth-child(n + 3) {
-      border-top: 1px solid rgb(255 255 255 / 10%);
-    }
   }
 
   @media (max-width: 560px) {
     .security-trust-hero {
-      padding-top: 3rem;
+      padding-block: 3.25rem;
     }
 
     .security-trust-hero h1 {
@@ -712,10 +562,6 @@ const trustStages = [
     .trust-path__tab + .trust-path__tab {
       border-inline-start: 0;
       border-top: 1px solid rgb(255 255 255 / 9%);
-    }
-
-    .security-boundary-rail dd {
-      font-size: 0.88rem;
     }
   }
 

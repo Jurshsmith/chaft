@@ -8,38 +8,33 @@ import SecurityTrustHero from "../components/security/SecurityTrustHero.astro";
 import BaseLayout from "../layouts/BaseLayout.astro";
 
 const description =
-  "Chaft's current security boundaries, known canary limits, and private vulnerability reporting process.";
+  "What Chaft encrypts and verifies today, current architectural limits, and private vulnerability reporting.";
 
 const securityProperties = [
   {
     id: "verified",
     title: "Verified locally",
-    body:
-      "Each device builds workspace state from signed history. No server, peer, or replica holds authority.",
+    body: "Each device builds state from signed history with no central authority.",
   },
   {
     id: "signed",
     title: "Signed by devices",
-    body:
-      "Persistent device keys sign every event, and receiving Macs verify each signature before applying it.",
+    body: "Device keys sign every event; receivers verify signatures before applying.",
   },
   {
     id: "closed",
     title: "Authorization fails closed",
-    body:
-      "Membership and admin changes are checked against prior history. Missing authorization context is rejected and flagged as a history gap.",
+    body: "Admin and membership changes require valid prior history or get rejected.",
   },
   {
     id: "encrypted",
     title: "Content encrypted before sync",
-    body:
-      "Message and attachment content is encrypted before sync. Routing and activity metadata stays visible.",
+    body: "Messages and attachments encrypt on-device before leaving your Mac.",
   },
   {
     id: "bounded",
     title: "Untrusted input is bounded",
-    body:
-      "Incoming frames, events, fields, and attachments face strict size and count limits before processing.",
+    body: "Incoming frames, events, and files face strict size and count limits.",
   },
 ] as const;
 
@@ -47,37 +42,32 @@ const canaryLimits = [
   {
     id: "audit",
     title: "Independent review",
-    body: "No independent security audit has been completed.",
+    body: "No third-party security audit has been completed yet.",
   },
   {
     id: "device",
-    title: "Local device exposure",
-    body:
-      "OS keychain and user-unlocked vault integration are not finished. The local database and search index are not an encrypted vault.",
+    title: "Local device storage",
+    body: "OS keychain vaulting is unfinished; the local database is not full-disk encrypted.",
   },
   {
     id: "metadata",
     title: "Visible metadata",
-    body:
-      "Encryption protects content, not metadata. Authors, timestamps, endpoints, membership, and message sizes remain visible.",
+    body: "Authors, timestamps, endpoints, membership, and payload sizes remain visible.",
   },
   {
     id: "signing",
     title: "Release signing",
-    body:
-      "macOS builds from v0.1.0-canary.5 onward are Apple signed and notarized. Windows and Linux builds are coming soon, and verified auto-updates are not yet available.",
+    body: "macOS builds are Apple notarized; Windows, Linux, and auto-updates are pending.",
   },
   {
     id: "availability",
     title: "Availability",
-    body:
-      "Public relay and discovery are off by default. Delivery depends on reachable devices or replicas and is not guaranteed.",
+    body: "Public relays are off by default; delivery requires reachable peers or replicas.",
   },
   {
     id: "recovery",
     title: "Recovery and revocation",
-    body:
-      "Recovery bundles do not restore a full workspace. Removing a member stops future access, not copies already saved on their device.",
+    body: "No full workspace recovery; removing a member cannot erase prior copies.",
   },
 ] as const;
 
@@ -97,11 +87,10 @@ const securityPolicyUrl = "https://github.com/Jurshsmith/chaft/blob/main/SECURIT
     <div class="shell security-properties__layout">
       <div class="security-properties__rail">
         <div class="security-properties__intro" data-reveal>
-          <p class="eyebrow security-eyebrow">Implemented guarantees</p>
+          <p class="eyebrow security-eyebrow">Protections</p>
           <h2 id="current-security-properties-title">Current security properties</h2>
           <p class="security-properties__lede">
-            These protections run in the current build. They do not guarantee hidden
-            metadata, complete history, or uninterrupted delivery.
+            Active in every build. Content is encrypted; routing metadata remains visible.
           </p>
         </div>
 
@@ -178,11 +167,10 @@ const securityPolicyUrl = "https://github.com/Jurshsmith/chaft/blob/main/SECURIT
     <div class="shell">
       <div class="security-limits__top">
         <div class="security-limits__intro" data-reveal>
-          <p class="eyebrow security-eyebrow">Known boundaries</p>
-          <h2 id="canary-limits-title">Why the canary is not production ready</h2>
+          <p class="eyebrow security-eyebrow">Boundaries</p>
+          <h2 id="canary-limits-title">Current limits</h2>
           <p class="security-limits__lede">
-            Strong cryptography is only part of production safety. Device storage, updates,
-            recovery, and an independent audit are still incomplete.
+            What is still unfinished before production use.
           </p>
         </div>
 
@@ -198,7 +186,7 @@ const securityPolicyUrl = "https://github.com/Jurshsmith/chaft/blob/main/SECURIT
               loading="lazy"
             />
           </div>
-          <figcaption>Explicit trust boundaries · Unaudited preview</figcaption>
+          <figcaption>Explicit trust boundaries</figcaption>
         </figure>
       </div>
 
@@ -273,7 +261,7 @@ const securityPolicyUrl = "https://github.com/Jurshsmith/chaft/blob/main/SECURIT
             loading="lazy"
           />
         </div>
-        <figcaption>Private advisories · Coordinated disclosure</figcaption>
+        <figcaption>Coordinated disclosure</figcaption>
       </figure>
 
       <div class="security-report__content" data-reveal>
@@ -281,12 +269,8 @@ const securityPolicyUrl = "https://github.com/Jurshsmith/chaft/blob/main/SECURIT
         <h2 id="security-report-title">Report a vulnerability privately</h2>
         <div class="security-report__body">
           <p>
-            Open a private advisory for suspected key or plaintext leaks, signature or
-            permission bypasses, malformed-input bugs, or denial-of-service issues.
-          </p>
-          <p>
-            Never post exploit details in a public issue. If advisories are unavailable,
-            share minimal context until a private channel is set up.
+            Use a private advisory for key leaks, signature bypasses, malformed-input bugs,
+            or denial of service. Never post exploit details in a public issue.
           </p>
         </div>
         <div class="security-report__actions">
