@@ -404,6 +404,8 @@ fn legacy_json_body_still_decodes() {
         body: None,
         schema_version: None,
         raw_signable_bytes: None,
+        author_seq: None,
+        author_prev_event_id: None,
     };
 
     let decoded = decode_event(&wire.encode_to_vec()).unwrap();
@@ -517,7 +519,9 @@ fn trust_snapshot_encoding_uses_typed_protobuf_body() {
     let signed = sample_signed_trust_snapshot();
     let encoded = encode_trust_snapshot(&signed);
 
-    let decoded = WireSignedTrustSnapshot::decode(encoded.as_slice()).unwrap();
+    assert!(encoded.starts_with(TRUST_SNAPSHOT_WIRE_MAGIC));
+    let payload = &encoded[TRUST_SNAPSHOT_WIRE_MAGIC.len()..];
+    let decoded = WireSignedTrustSnapshot::decode(payload).unwrap();
 
     assert_ne!(encoded.first(), Some(&b'{'));
     assert!(decoded.snapshot.is_some());
@@ -583,6 +587,8 @@ fn sync_request_round_trip_preserves_event_ids() {
         authorization_snapshot_envelopes: Vec::new(),
         inventory_start_index: Some(32),
         inventory_limit: Some(128),
+        inventory_after_rowid: Some(900),
+        rbsr_ranges: Vec::new(),
     };
 
     let decoded = decode_sync_request(&encode_sync_request(&request)).unwrap();
@@ -643,6 +649,8 @@ fn sync_request_round_trip_preserves_typed_event_envelopes() {
         authorization_snapshot_envelopes: vec![encode_trust_snapshot_envelope(&snapshot)],
         inventory_start_index: None,
         inventory_limit: None,
+        inventory_after_rowid: None,
+        rbsr_ranges: Vec::new(),
     };
 
     let decoded = decode_sync_request(&encode_sync_request(&request)).unwrap();
@@ -655,4 +663,249 @@ fn sync_request_round_trip_preserves_typed_event_envelopes() {
     );
     assert_eq!(decoded.authorization_event_envelopes.len(), 1);
     assert_eq!(decoded.authorization_snapshot_envelopes.len(), 1);
+}
+
+fn sample_123_byte_signed_trust_snapshot() -> SignedTrustSnapshot {
+    // Construct a real SignedTrustSnapshot whose inner WireTrustSnapshot encodes to exactly 123 (0x7B)
+    // bytes so unprefixed protobuf begins with `[0x0A, 0x7B, ...]`.
+    // schema_version=1 (2 bytes) + workspace_id (2+20=22 bytes) + root_event_id (2+68=70 bytes)
+    // + root_author_device_id (2+27=29 bytes) = 123 bytes.
+    let workspace_id = WorkspaceId("wrk_1234567890123456".to_owned());
+    let root_author_device_id = DeviceId("dev_12345678901234567890123".to_owned());
+    let root_event = SignedEvent::from_author_signature(
+        SignableEvent::new(
+            workspace_id.clone(),
+            None,
+            root_author_device_id.clone(),
+            EventBody::WorkspaceCreated {
+                name: "123 Byte Snapshot".to_owned(),
+            },
+        ),
+        vec![9, 8, 7],
+        vec![6, 5, 4],
+    );
+    assert_eq!(root_event.event_id.0.len(), 68);
+
+    SignedTrustSnapshot {
+        snapshot: TrustSnapshot {
+            schema_version: 1,
+            workspace_id,
+            root_event_id: root_event.event_id.clone(),
+            root_author_device_id,
+            roles: Vec::new(),
+            channels: Vec::new(),
+            messages: Vec::new(),
+            event_channels: Vec::new(),
+            person_device_links: Vec::new(),
+        },
+        root_event,
+        author_public_key: vec![9, 8, 7],
+        signature: vec![3, 2, 1],
+    }
+}
+
+#[test]
+fn trust_snapshot_123_byte_0x0a_0x7b_round_trips_with_and_without_magic() {
+    let signed = sample_123_byte_signed_trust_snapshot();
+    let unprefixed = encode_trust_snapshot_envelope(&signed).encode_to_vec();
+    assert_eq!(&unprefixed[..2], &[0x0A, 0x7B]);
+
+    let decoded_legacy = decode_trust_snapshot(&unprefixed).unwrap();
+    assert_eq!(decoded_legacy, signed);
+
+    let prefixed = encode_trust_snapshot(&signed);
+    assert!(prefixed.starts_with(TRUST_SNAPSHOT_WIRE_MAGIC));
+    let decoded_prefixed = decode_trust_snapshot(&prefixed).unwrap();
+    assert_eq!(decoded_prefixed, signed);
+}
+
+#[test]
+fn trust_snapshot_magic_prefix_rejects_json_without_fallback() {
+    let signed = sample_signed_trust_snapshot();
+    let mut magic_plus_json = TRUST_SNAPSHOT_WIRE_MAGIC.to_vec();
+    magic_plus_json.extend_from_slice(&serde_json::to_vec(&signed).unwrap());
+
+    let error = decode_trust_snapshot(&magic_plus_json).unwrap_err();
+    assert!(matches!(error, WireError::Decode(_)));
+}
+
+#[test]
+fn legacy_json_trust_snapshot_verifies_root_event_id_and_schema_version() {
+    let mut tampered = sample_signed_trust_snapshot();
+    tampered.root_event.event_id = EventId("evt_tampered".to_owned());
+    let json = serde_json::to_vec(&tampered).unwrap();
+    let error = decode_trust_snapshot(&json).unwrap_err();
+    assert!(matches!(error, WireError::EventIdMismatch { .. }));
+
+    let mut zero_schema = sample_signed_trust_snapshot();
+    zero_schema.root_event.event.schema_version = 0;
+    zero_schema.root_event = SignedEvent::from_author_signature(
+        zero_schema.root_event.event,
+        zero_schema.root_event.author_public_key,
+        zero_schema.root_event.signature,
+    );
+    let json_zero = serde_json::to_vec(&zero_schema).unwrap();
+    let error_zero = decode_trust_snapshot(&json_zero).unwrap_err();
+    assert!(matches!(error_zero, WireError::InvalidSchemaVersion(0)));
+}
+
+#[test]
+fn peer_endpoint_published_preserves_raw_strings_without_trim_mutation() {
+    let signed = signed_with_body(EventBody::PeerEndpointPublished {
+        endpoint_id: "ep_ws".to_owned(),
+        endpoint: "direct+tcp://127.0.0.1:7777".to_owned(),
+        transport: "direct-tcp".to_owned(),
+        is_backup_peer: true,
+        expires_at_ms: None,
+        replica_storage_class: None,
+        replica_retention_hint: Some("   ".to_owned()),
+    });
+
+    let decoded = decode_event(&encode_event(&signed)).unwrap();
+    assert_eq!(decoded, signed);
+
+    let mut wire = encode_event_envelope(&signed);
+    if let Some(wire_event_body::Kind::PeerEndpointPublished(ep)) =
+        wire.body.as_mut().and_then(|b| b.kind.as_mut())
+    {
+        ep.replica_storage_class = Some("   ".to_owned());
+    }
+    let error = decode_event_envelope(wire).unwrap_err();
+    assert!(matches!(error, WireError::ReplicaStorageClass(raw) if raw == "   "));
+}
+
+#[test]
+fn event_envelope_rejects_non_utf8_parent_ids() {
+    let signed = signed_with_body(message_created_body("utf8 test"));
+    let mut wire = encode_event_envelope(&signed);
+    wire.parent_ids.push(vec![0xFF, 0xFE, 0xFD]);
+
+    let error = decode_event_envelope(wire).unwrap_err();
+    assert!(matches!(error, WireError::InvalidParentIdUtf8(_)));
+}
+
+#[test]
+fn event_envelope_rejects_conflicting_body_and_zero_schema_version() {
+    let signed = signed_with_body(message_created_body("conflict test"));
+
+    let mut conflict = encode_event_envelope(&signed);
+    conflict.body_json = serde_json::to_vec(&signed.event.body).unwrap();
+    let error = decode_event_envelope(conflict).unwrap_err();
+    assert!(matches!(error, WireError::ConflictingEventBody));
+
+    let mut zero_schema = encode_event_envelope(&signed);
+    zero_schema.schema_version = Some(0);
+    let error_zero = decode_event_envelope(zero_schema).unwrap_err();
+    assert!(matches!(error_zero, WireError::InvalidSchemaVersion(0)));
+}
+
+#[test]
+fn event_envelope_preserves_and_validates_raw_signable_bytes() {
+    let signed = signed_with_body(message_created_body("raw signable test"));
+    let raw = signed.event.signing_bytes();
+    let wire = encode_event_envelope_with_raw_signable_bytes(&signed, Some(raw.clone()));
+    let encoded = wire.encode_to_vec();
+
+    let decoded_wire = decode_wire_envelope(&encoded).unwrap();
+    assert_eq!(
+        decoded_wire.raw_signable_bytes.as_deref(),
+        Some(raw.as_slice())
+    );
+    let decoded_event = decode_event_envelope(decoded_wire).unwrap();
+    assert_eq!(decoded_event, signed);
+
+    let mut empty_raw = encode_event_envelope(&signed);
+    empty_raw.raw_signable_bytes = Some(Vec::new());
+    assert!(matches!(
+        decode_event_envelope(empty_raw),
+        Err(WireError::InvalidRawSignableBytes(_))
+    ));
+
+    let other = signed_with_body(message_created_body("other body"));
+    let mut mismatched_raw = encode_event_envelope(&signed);
+    mismatched_raw.raw_signable_bytes = Some(other.event.signing_bytes());
+    assert!(matches!(
+        decode_event_envelope(mismatched_raw),
+        Err(WireError::InvalidRawSignableBytes(_))
+    ));
+}
+
+#[test]
+fn encrypted_message_without_sealed_markdown_returns_sealed_payload_missing() {
+    let signed = signed_with_body(EventBody::MessageCreatedEncrypted {
+        message_id: MessageId("msg_enc".to_owned()),
+        sealed_markdown: sample_sealed_payload(),
+        attachments: Vec::new(),
+    });
+    let mut wire = encode_event_envelope(&signed);
+    if let Some(wire_event_body::Kind::MessageCreatedEncrypted(msg)) =
+        wire.body.as_mut().and_then(|b| b.kind.as_mut())
+    {
+        msg.sealed_markdown = None;
+    }
+
+    let error = decode_event_envelope(wire).unwrap_err();
+    assert!(matches!(error, WireError::SealedPayloadMissing));
+}
+
+#[test]
+fn rbsr_sync_request_and_response_round_trip() {
+    let bound_low = WireRbsrBound {
+        physical_ms: 1_700_000_000_000,
+        event_id: "evt_0001".to_owned(),
+    };
+    let bound_high = WireRbsrBound {
+        physical_ms: 1_700_000_100_000,
+        event_id: "evt_ffff".to_owned(),
+    };
+    let range = WireRbsrRange {
+        lower_bound: Some(bound_low.clone()),
+        upper_bound: Some(bound_high.clone()),
+        fingerprint: vec![0xAB; 16],
+        count: 42,
+    };
+
+    let request = WireSyncRequest {
+        kind: WireSyncRequestKind::RbsrReconcile as i32,
+        event_ids: Vec::new(),
+        events: Vec::new(),
+        authorization_events: Vec::new(),
+        blob_hashes: Vec::new(),
+        blobs: Vec::new(),
+        blob_descriptors: Vec::new(),
+        workspace_id: Some("wrk_rbsr".to_owned()),
+        authorization_snapshots: Vec::new(),
+        event_envelopes: Vec::new(),
+        authorization_event_envelopes: Vec::new(),
+        authorization_snapshot_envelopes: Vec::new(),
+        inventory_start_index: None,
+        inventory_limit: Some(256),
+        inventory_after_rowid: Some(1024),
+        rbsr_ranges: vec![range.clone()],
+    };
+    let decoded_req = decode_sync_request(&encode_sync_request(&request)).unwrap();
+    assert_eq!(decoded_req, request);
+
+    let response = WireSyncResponse {
+        event_ids: Vec::new(),
+        events: Vec::new(),
+        error: None,
+        blobs: Vec::new(),
+        blob_descriptors: Vec::new(),
+        blob_availability: Vec::new(),
+        event_envelopes: Vec::new(),
+        inventory_total_count: Some(42),
+        inventory_next_cursor: Some(1280),
+        rbsr_results: vec![WireRbsrRangeResult {
+            lower_bound: Some(bound_low),
+            upper_bound: Some(bound_high),
+            matched: false,
+            fingerprint: vec![0xCD; 16],
+            count: 2,
+            subranges: vec![range],
+            event_ids: vec!["evt_a".to_owned(), "evt_b".to_owned()],
+        }],
+    };
+    let decoded_resp = decode_sync_response(&encode_sync_response(&response)).unwrap();
+    assert_eq!(decoded_resp, response);
 }

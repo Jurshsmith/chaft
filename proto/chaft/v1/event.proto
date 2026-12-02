@@ -19,6 +19,8 @@ message EventEnvelope {
   optional uint32 schema_version = 12;
   // Optional canonical signable bytes for forward-compatible verification.
   optional bytes raw_signable_bytes = 13;
+  optional uint64 author_seq = 14;
+  optional string author_prev_event_id = 15;
 }
 
 enum WorkspaceRole {
@@ -227,6 +229,8 @@ message OpenMlsWorkspaceGroupMemberAdded {
   bytes commit = 8;
   bytes welcome = 9;
   bytes ratchet_tree = 10;
+  optional string commit_event_id = 11;
+  optional string parent_commit_event_id = 12;
 }
 
 message OpenMlsWorkspaceGroupMemberRemoved {
@@ -237,6 +241,8 @@ message OpenMlsWorkspaceGroupMemberRemoved {
   uint64 epoch = 5;
   bytes commit = 6;
   bytes ratchet_tree = 7;
+  optional string commit_event_id = 8;
+  optional string parent_commit_event_id = 9;
 }
 
 message OpenMlsChannelGroupMemberAdded {
@@ -251,6 +257,8 @@ message OpenMlsChannelGroupMemberAdded {
   bytes commit = 9;
   bytes welcome = 10;
   bytes ratchet_tree = 11;
+  optional string commit_event_id = 12;
+  optional string parent_commit_event_id = 13;
 }
 
 message OpenMlsChannelGroupMemberRemoved {
@@ -262,6 +270,8 @@ message OpenMlsChannelGroupMemberRemoved {
   uint64 epoch = 6;
   bytes commit = 7;
   bytes ratchet_tree = 8;
+  optional string commit_event_id = 9;
+  optional string parent_commit_event_id = 10;
 }
 
 message OpenMlsWorkspaceGroupSelfUpdated {
@@ -271,6 +281,8 @@ message OpenMlsWorkspaceGroupSelfUpdated {
   uint64 epoch = 4;
   bytes commit = 5;
   bytes ratchet_tree = 6;
+  optional string commit_event_id = 7;
+  optional string parent_commit_event_id = 8;
 }
 
 message OpenMlsChannelGroupSelfUpdated {
@@ -281,6 +293,8 @@ message OpenMlsChannelGroupSelfUpdated {
   uint64 epoch = 5;
   bytes commit = 6;
   bytes ratchet_tree = 7;
+  optional string commit_event_id = 8;
+  optional string parent_commit_event_id = 9;
 }
 
 message ContentKeyEpochPublished {
@@ -417,6 +431,23 @@ message TrustSnapshotPersonDeviceLink {
   string device_id = 2;
 }
 
+message TrustSnapshotInvite {
+  string invite_id = 1;
+  string invitee_device_id = 2;
+  WorkspaceRole role = 3;
+  string status = 4;
+  optional string capability_public_key = 5;
+  optional uint32 max_claims = 6;
+  uint32 claim_count = 7;
+}
+
+message TrustSnapshotJoinRequest {
+  string request_id = 1;
+  string requester_device_id = 2;
+  string status = 3;
+  optional string source_invite_id = 4;
+}
+
 message TrustSnapshot {
   uint32 schema_version = 1;
   string workspace_id = 2;
@@ -427,6 +458,9 @@ message TrustSnapshot {
   repeated TrustSnapshotMessage messages = 7;
   repeated TrustSnapshotEventChannel event_channels = 8;
   repeated TrustSnapshotPersonDeviceLink person_device_links = 9;
+  repeated TrustSnapshotInvite invites = 10;
+  repeated TrustSnapshotJoinRequest join_requests = 11;
+  repeated string removed_device_ids = 12;
 }
 
 message SignedTrustSnapshot {
@@ -448,6 +482,7 @@ enum SyncRequestKind {
   SYNC_REQUEST_KIND_SUBMIT_JOIN_RESPONSE = 8;
   SYNC_REQUEST_KIND_FETCH_JOIN_REQUESTS = 9;
   SYNC_REQUEST_KIND_FETCH_JOIN_RESPONSES = 10;
+  SYNC_REQUEST_KIND_RBSR_RECONCILE = 11;
 }
 
 message BlobEnvelope {
@@ -470,6 +505,28 @@ message BlobAvailability {
   repeated string missing_chunk_hashes = 5;
 }
 
+message RbsrBound {
+  int64 physical_ms = 1;
+  string event_id = 2;
+}
+
+message RbsrRange {
+  optional RbsrBound lower_bound = 1;
+  optional RbsrBound upper_bound = 2;
+  bytes fingerprint = 3;
+  uint64 count = 4;
+}
+
+message RbsrRangeResult {
+  optional RbsrBound lower_bound = 1;
+  optional RbsrBound upper_bound = 2;
+  bool matched = 3;
+  bytes fingerprint = 4;
+  uint64 count = 5;
+  repeated RbsrRange subranges = 6;
+  repeated string event_ids = 7;
+}
+
 message SyncRequest {
   SyncRequestKind kind = 1;
   repeated string event_ids = 2;
@@ -488,6 +545,8 @@ message SyncRequest {
   repeated SignedTrustSnapshot authorization_snapshot_envelopes = 12;
   optional uint64 inventory_start_index = 13;
   optional uint64 inventory_limit = 14;
+  optional uint64 inventory_after_rowid = 15;
+  repeated RbsrRange rbsr_ranges = 16;
 }
 
 message SyncResponse {
@@ -500,4 +559,6 @@ message SyncResponse {
   repeated BlobAvailability blob_availability = 6;
   repeated EventEnvelope event_envelopes = 7;
   optional uint64 inventory_total_count = 8;
+  optional uint64 inventory_next_cursor = 9;
+  repeated RbsrRangeResult rbsr_results = 10;
 }

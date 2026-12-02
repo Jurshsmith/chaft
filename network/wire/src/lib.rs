@@ -7,6 +7,7 @@ pub use codec::*;
 pub use messages::*;
 
 pub const SYNC_FRAME_MAX_BYTES: usize = 16 * 1024 * 1024;
+pub const TRUST_SNAPSHOT_WIRE_MAGIC: &[u8; 8] = b"CHFTTS01";
 
 #[derive(Debug, Error)]
 pub enum WireError {
@@ -18,6 +19,16 @@ pub enum WireError {
     EventBody(#[from] serde_json::Error),
     #[error("event body protobuf kind missing")]
     EventBodyKindMissing,
+    #[error("sealed markdown payload missing")]
+    SealedPayloadMissing,
+    #[error("event envelope has both typed body and non-empty legacy body_json")]
+    ConflictingEventBody,
+    #[error("event envelope schema_version must be >= 1, got {0}")]
+    InvalidSchemaVersion(u32),
+    #[error("event parent_id is not valid UTF-8: {0}")]
+    InvalidParentIdUtf8(#[from] std::str::Utf8Error),
+    #[error("invalid raw_signable_bytes: {0}")]
+    InvalidRawSignableBytes(String),
     #[error("content key scope missing")]
     ContentKeyScopeMissing,
     #[error("unknown payload encryption mode {0}")]
