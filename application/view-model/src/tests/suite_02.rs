@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn workspace_channel_page_containing_channel_returns_sorted_window() {
     let workspace_id = WorkspaceId("wrk_channel_page_containing".to_owned());
-    let owner = DeviceId("dev_owner".to_owned());
+    let owner = test_device("dev_owner");
     let workspace = signed(SignableEvent::new(
         workspace_id.clone(),
         None,
@@ -35,7 +35,7 @@ fn workspace_channel_page_containing_channel_returns_sorted_window() {
     let gamma = signed(SignableEvent::new(
         workspace_id.clone(),
         None,
-        owner,
+        owner.clone(),
         EventBody::ChannelCreated {
             channel_id: ChannelId("chn_gamma".to_owned()),
             name: "gamma".to_owned(),
@@ -93,7 +93,7 @@ fn workspace_channel_page_containing_channel_returns_sorted_window() {
 #[test]
 fn workspace_channel_search_filters_sorted_channels_with_bound() {
     let workspace_id = WorkspaceId("wrk_channel_search".to_owned());
-    let owner = DeviceId("dev_owner".to_owned());
+    let owner = test_device("dev_owner");
     let workspace = signed(SignableEvent::new(
         workspace_id.clone(),
         None,
@@ -125,7 +125,7 @@ fn workspace_channel_search_filters_sorted_channels_with_bound() {
     let gamma = signed(SignableEvent::new(
         workspace_id.clone(),
         None,
-        owner,
+        owner.clone(),
         EventBody::ChannelCreated {
             channel_id: ChannelId("chn_gamma".to_owned()),
             name: "gamma".to_owned(),
@@ -141,7 +141,7 @@ fn workspace_channel_search_filters_sorted_channels_with_bound() {
         &state,
         &report,
         &events,
-        &DeviceId("dev_owner".to_owned()),
+        &owner,
         &HashMap::new(),
         "a",
         2,
@@ -163,7 +163,7 @@ fn workspace_channel_search_filters_sorted_channels_with_bound() {
         &state,
         &report,
         &events,
-        &DeviceId("dev_owner".to_owned()),
+        &owner,
         &HashMap::new(),
         "a",
         0,
@@ -182,7 +182,7 @@ fn workspace_channel_search_ignores_termless_queries() {
     assert!(query_has_channel_search_terms("こんにちは"));
 
     let workspace_id = WorkspaceId("wrk_channel_termless_search".to_owned());
-    let owner = DeviceId("dev_owner".to_owned());
+    let owner = test_device("dev_owner");
     let workspace = signed(SignableEvent::new(
         workspace_id.clone(),
         None,
@@ -194,7 +194,7 @@ fn workspace_channel_search_ignores_termless_queries() {
     let general = signed(SignableEvent::new(
         workspace_id.clone(),
         None,
-        owner,
+        owner.clone(),
         EventBody::ChannelCreated {
             channel_id: ChannelId("chn_general".to_owned()),
             name: "general".to_owned(),
@@ -210,7 +210,7 @@ fn workspace_channel_search_ignores_termless_queries() {
         &state,
         &report,
         &events,
-        &DeviceId("dev_owner".to_owned()),
+        &owner,
         &HashMap::new(),
         " \t --- ___ ",
         10,
@@ -225,7 +225,7 @@ fn workspace_channel_search_ignores_termless_queries() {
 #[test]
 fn snapshot_caps_profile_rows_after_sorting_while_preserving_total_count() {
     let workspace_id = WorkspaceId("wrk_capped_profiles".to_owned());
-    let owner = DeviceId("dev_owner".to_owned());
+    let owner = test_device("dev_owner");
     let workspace = signed(SignableEvent::new(
         workspace_id.clone(),
         None,
@@ -238,7 +238,7 @@ fn snapshot_caps_profile_rows_after_sorting_while_preserving_total_count() {
     let mut events = vec![workspace];
 
     for index in 0..total_profile_count {
-        let profile_device_id = DeviceId(format!("dev_profile_{index:03}"));
+        let profile_device_id = test_device(&format!("dev_profile_{index:03}"));
         events.push(signed(SignableEvent::new(
             workspace_id.clone(),
             None,
@@ -283,8 +283,8 @@ fn snapshot_caps_profile_rows_after_sorting_while_preserving_total_count() {
 #[test]
 fn reader_snapshot_keeps_local_profile_when_profile_rows_are_capped() {
     let workspace_id = WorkspaceId("wrk_reader_capped_profiles".to_owned());
-    let owner = DeviceId("dev_owner".to_owned());
-    let reader = DeviceId("dev_reader".to_owned());
+    let owner = test_device("dev_owner");
+    let reader = test_device("dev_reader");
     let workspace = signed(SignableEvent::new(
         workspace_id.clone(),
         None,
@@ -297,7 +297,7 @@ fn reader_snapshot_keeps_local_profile_when_profile_rows_are_capped() {
     let mut events = vec![workspace];
 
     for index in 0..total_remote_profile_count {
-        let profile_device_id = DeviceId(format!("dev_profile_{index:03}"));
+        let profile_device_id = test_device(&format!("dev_profile_{index:03}"));
         events.push(signed(SignableEvent::new(
             workspace_id.clone(),
             None,
@@ -338,7 +338,8 @@ fn reader_snapshot_keeps_local_profile_when_profile_rows_are_capped() {
 
     let snapshot =
         WorkspaceSnapshot::from_events_for_device(workspace_id, &events, &reader).unwrap();
-    let replaced_profile_device_id = format!("dev_profile_{:03}", MAX_PROFILE_SNAPSHOT_ROWS - 1);
+    let replaced_profile_device_id =
+        test_device(&format!("dev_profile_{:03}", MAX_PROFILE_SNAPSHOT_ROWS - 1));
 
     assert_eq!(snapshot.profile_count, total_remote_profile_count + 1);
     assert_eq!(snapshot.profiles.len(), MAX_PROFILE_SNAPSHOT_ROWS);
@@ -352,14 +353,14 @@ fn reader_snapshot_keeps_local_profile_when_profile_rows_are_capped() {
         !snapshot
             .profiles
             .iter()
-            .any(|profile| profile.device_id == replaced_profile_device_id.as_str())
+            .any(|profile| profile.device_id == replaced_profile_device_id.0.as_str())
     );
 }
 
 #[test]
 fn snapshot_caps_member_rows_after_sorting_while_preserving_total_count() {
     let workspace_id = WorkspaceId("wrk_capped_members".to_owned());
-    let owner = DeviceId("dev_owner".to_owned());
+    let owner = test_device("dev_owner");
     let workspace = signed(SignableEvent::new(
         workspace_id.clone(),
         None,
@@ -393,7 +394,7 @@ fn snapshot_caps_member_rows_after_sorting_while_preserving_total_count() {
             .members
             .first()
             .map(|member| member.device_id.as_str()),
-        Some("dev_owner")
+        Some(owner.0.as_str())
     );
     assert_eq!(
         snapshot
@@ -407,7 +408,7 @@ fn snapshot_caps_member_rows_after_sorting_while_preserving_total_count() {
 #[test]
 fn workspace_member_page_returns_exact_sorted_window() {
     let workspace_id = WorkspaceId("wrk_member_page".to_owned());
-    let owner = DeviceId("dev_owner".to_owned());
+    let owner = test_device("dev_owner");
     let workspace = signed(SignableEvent::new(
         workspace_id.clone(),
         None,
@@ -469,8 +470,8 @@ fn workspace_member_page_returns_exact_sorted_window() {
 #[test]
 fn snapshot_includes_workspace_members_with_roles_and_profile_names() {
     let workspace_id = WorkspaceId::new();
-    let owner = DeviceId("dev_owner".to_owned());
-    let member = DeviceId("dev_member".to_owned());
+    let owner = test_device("dev_owner");
+    let member = test_device("dev_member");
     let workspace = signed(SignableEvent::new(
         workspace_id.clone(),
         None,
@@ -482,7 +483,7 @@ fn snapshot_includes_workspace_members_with_roles_and_profile_names() {
     let invite = signed(SignableEvent::new(
         workspace_id.clone(),
         None,
-        owner,
+        owner.clone(),
         EventBody::MemberInvited {
             invitee_device_id: member.clone(),
             role: WorkspaceRole::Admin,
@@ -491,7 +492,7 @@ fn snapshot_includes_workspace_members_with_roles_and_profile_names() {
     let profile = signed(SignableEvent::new(
         workspace_id.clone(),
         None,
-        member,
+        member.clone(),
         EventBody::DeviceProfileUpdated {
             display_name: "Nia".to_owned(),
             avatar_id: String::new(),
@@ -502,10 +503,10 @@ fn snapshot_includes_workspace_members_with_roles_and_profile_names() {
         WorkspaceSnapshot::from_events(workspace_id, &[workspace, invite, profile]).unwrap();
 
     assert_eq!(snapshot.members.len(), 2);
-    assert_eq!(snapshot.members[0].device_id, "dev_owner");
+    assert_eq!(snapshot.members[0].device_id, owner.0);
     assert_eq!(snapshot.members[0].role, WorkspaceRole::Owner);
     assert_eq!(snapshot.members[0].display_name, None);
-    assert_eq!(snapshot.members[1].device_id, "dev_member");
+    assert_eq!(snapshot.members[1].device_id, member.0);
     assert_eq!(snapshot.members[1].role, WorkspaceRole::Admin);
     assert_eq!(snapshot.members[1].display_name.as_deref(), Some("Nia"));
     assert!(snapshot.members[1].profile_event_id.is_some());
@@ -514,7 +515,7 @@ fn snapshot_includes_workspace_members_with_roles_and_profile_names() {
 #[test]
 fn snapshot_includes_workspace_join_requests() {
     let workspace_id = WorkspaceId::new();
-    let owner = DeviceId("dev_owner".to_owned());
+    let owner = test_device("dev_owner");
     let requester = DeviceId("dev_requester".to_owned());
     let workspace = signed(SignableEvent::new(
         workspace_id.clone(),
@@ -585,8 +586,8 @@ fn snapshot_includes_workspace_join_requests() {
 #[test]
 fn snapshot_tracks_workspace_invites_until_invitee_activity_accepts() {
     let workspace_id = WorkspaceId::new();
-    let owner = DeviceId("dev_owner".to_owned());
-    let invitee = DeviceId("dev_invitee".to_owned());
+    let owner = test_device("dev_owner");
+    let invitee = test_device("dev_invitee");
     let workspace = signed(SignableEvent::new(
         workspace_id.clone(),
         None,
@@ -631,7 +632,7 @@ fn snapshot_tracks_workspace_invites_until_invitee_activity_accepts() {
     let invitee_profile = signed(SignableEvent::new(
         workspace_id.clone(),
         None,
-        invitee,
+        invitee.clone(),
         EventBody::DeviceProfileUpdated {
             display_name: "Rina Cole".to_owned(),
             avatar_id: String::new(),
@@ -664,7 +665,7 @@ fn snapshot_tracks_workspace_invites_until_invitee_activity_accepts() {
     assert_eq!(invited_snapshot.invites.len(), 1);
     let invited = &invited_snapshot.invites[0];
     assert_eq!(invited.invite_id, "inv_snapshot");
-    assert_eq!(invited.invitee_device_id, "dev_invitee");
+    assert_eq!(invited.invitee_device_id, invitee.0);
     assert_eq!(invited.invitee_display_name.as_deref(), Some("Rina"));
     assert_eq!(invited.display_name, "Rina");
     assert!(invited.invite_label.is_empty());
@@ -697,8 +698,8 @@ fn snapshot_tracks_workspace_invites_until_invitee_activity_accepts() {
 #[test]
 fn snapshot_keeps_claimable_invite_label_separate_from_claimant_profile() {
     let workspace_id = WorkspaceId::new();
-    let owner = DeviceId("dev_owner".to_owned());
-    let invitee = DeviceId("dev_invitee".to_owned());
+    let owner = test_device("dev_owner");
+    let invitee = test_device("dev_invitee");
     let workspace = signed(SignableEvent::new(
         workspace_id.clone(),
         None,
@@ -743,7 +744,7 @@ fn snapshot_keeps_claimable_invite_label_separate_from_claimant_profile() {
     let profile = signed(SignableEvent::new(
         workspace_id.clone(),
         None,
-        invitee,
+        invitee.clone(),
         EventBody::DeviceProfileUpdated {
             display_name: "Sam Rivera".to_owned(),
             avatar_id: String::new(),
@@ -778,19 +779,19 @@ fn snapshot_keeps_claimable_invite_label_separate_from_claimant_profile() {
     let claimed = &claimed.invites[0];
     assert_eq!(claimed.invite_label, "Design team");
     assert!(claimed.display_name.is_empty());
-    assert_eq!(claimed.invitee_device_id, "dev_invitee");
+    assert_eq!(claimed.invitee_device_id, invitee.0);
     assert_eq!(claimed.invitee_display_name, None);
 
     let profiled = &profiled.invites[0];
     assert_eq!(profiled.invite_label, "Design team");
-    assert_eq!(profiled.invitee_device_id, "dev_invitee");
+    assert_eq!(profiled.invitee_device_id, invitee.0);
     assert_eq!(profiled.invitee_display_name.as_deref(), Some("Sam Rivera"));
 }
 
 #[test]
 fn snapshot_reports_multi_claim_invite_capacity_and_exhaustion() {
     let workspace_id = WorkspaceId::new();
-    let owner = DeviceId("dev_owner".to_owned());
+    let owner = test_device("dev_owner");
     let first_invitee = DeviceId("dev_first".to_owned());
     let second_invitee = DeviceId("dev_second".to_owned());
     let workspace = signed(SignableEvent::new(
@@ -876,7 +877,7 @@ fn snapshot_reports_multi_claim_invite_capacity_and_exhaustion() {
 #[test]
 fn snapshot_includes_device_key_package_metadata() {
     let workspace_id = WorkspaceId("wrk_key_packages".to_owned());
-    let owner = DeviceId("dev_owner".to_owned());
+    let owner = test_device("dev_owner");
     let key_package_id = DeviceKeyPackageId("dkp_owner".to_owned());
     let workspace = signed(SignableEvent::new(
         workspace_id.clone(),
@@ -922,7 +923,7 @@ fn snapshot_includes_device_key_package_metadata() {
 #[test]
 fn snapshot_caps_key_package_hints_per_device_protocol_after_priority_sorting() {
     let workspace_id = WorkspaceId("wrk_capped_key_packages".to_owned());
-    let owner = DeviceId("dev_owner".to_owned());
+    let owner = test_device("dev_owner");
     let workspace = signed(SignableEvent::new(
         workspace_id.clone(),
         None,
@@ -991,7 +992,7 @@ fn snapshot_caps_key_package_hints_per_device_protocol_after_priority_sorting() 
 #[test]
 fn snapshot_includes_latest_peer_endpoint_hints() {
     let workspace_id = WorkspaceId("wrk_peer_endpoints".to_owned());
-    let owner = DeviceId("dev_owner".to_owned());
+    let owner = test_device("dev_owner");
     let workspace = signed(SignableEvent::new(
         workspace_id.clone(),
         None,
@@ -1076,7 +1077,7 @@ fn snapshot_includes_latest_peer_endpoint_hints() {
 #[test]
 fn snapshot_caps_peer_endpoint_hints_per_kind_after_priority_sorting() {
     let workspace_id = WorkspaceId("wrk_capped_peer_endpoints".to_owned());
-    let owner = DeviceId("dev_owner".to_owned());
+    let owner = test_device("dev_owner");
     let workspace = signed(SignableEvent::new(
         workspace_id.clone(),
         None,

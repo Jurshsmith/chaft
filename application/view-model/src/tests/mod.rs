@@ -1,6 +1,9 @@
 #![allow(unused_imports, dead_code, clippy::unwrap_used, clippy::panic)]
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    sync::{Mutex, OnceLock},
+};
 
 use crate::dto::*;
 use crate::projection::*;
@@ -16,8 +19,44 @@ use chaft_types::{
 
 use super::*;
 
+static TEST_IDENTITIES: OnceLock<Mutex<HashMap<String, DeviceIdentity>>> = OnceLock::new();
+
+fn register_identity(identity: &DeviceIdentity) -> DeviceId {
+    let mut registry = TEST_IDENTITIES
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap();
+    let device_id = identity.device_id().clone();
+    registry.insert(device_id.0.clone(), identity.clone());
+    device_id
+}
+
+fn test_device(label: &str) -> DeviceId {
+    let mut seed = [0u8; 32];
+    let bytes = label.as_bytes();
+    for (idx, byte) in bytes.iter().enumerate() {
+        seed[idx % 32] ^= byte.rotate_left((idx % 8) as u32);
+    }
+    seed[31] ^= u8::try_from(bytes.len()).unwrap_or(0xff);
+    let identity = DeviceIdentity::from_signing_key_bytes(seed);
+    register_identity(&identity)
+}
+
 fn signed(event: SignableEvent) -> SignedEvent {
-    SignedEvent::from_signed_bytes(event, vec![9, 9, 9])
+    let identity = {
+        let registry = TEST_IDENTITIES
+            .get_or_init(|| Mutex::new(HashMap::new()))
+            .lock()
+            .unwrap();
+        registry.get(&event.author_device_id.0).cloned()
+    }
+    .unwrap_or_else(|| {
+        panic!(
+            "test device {} must be created via test_device(...) or register_identity(...) before signing",
+            event.author_device_id.0
+        )
+    });
+    identity.sign_event(event)
 }
 
 fn sealed_payload() -> SealedPayload {

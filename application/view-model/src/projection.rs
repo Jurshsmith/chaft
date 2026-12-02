@@ -1,9 +1,9 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chaft_core::{CoreError, MaterializationReport, WorkspaceInviteStatus, WorkspaceState};
 use chaft_types::{ChannelId, ContentKeyScope, DeviceId, EventBody, SignedEvent, WorkspaceId};
 
-use crate::{dto::*, timeline::*};
+use crate::{dto::*, helpers::*, timeline::*};
 
 impl WorkspaceSnapshot {
     pub fn from_events(
@@ -91,14 +91,14 @@ impl WorkspaceSnapshot {
         body_overrides_by_event_id: &HashMap<String, String>,
         options: &WorkspaceSnapshotOptions,
     ) -> Result<Self, CoreError> {
-        let (events, invalid_signatures) = verified_events_for_snapshot(events);
+        let (verified_events, invalid_signatures) = verified_events_for_snapshot(events);
         let mut state = WorkspaceState::new(workspace_id.clone());
-        let report = state.apply_batch(&events)?;
+        let report = state.apply_batch(&verified_events)?;
         Ok(Self::from_state_report_reader_body_overrides_and_options(
             workspace_id,
             &state,
             &report,
-            &events,
+            events,
             SnapshotRenderOptions {
                 reader_device_id,
                 body_overrides_by_event_id,
@@ -195,14 +195,15 @@ impl WorkspaceSnapshot {
         events: &[SignedEvent],
         render_options: SnapshotRenderOptions<'_>,
     ) -> Self {
-        let events_by_id = events
+        let all_events_by_id = events
             .iter()
             .map(|event| (event.event_id.0.as_str(), event))
             .collect::<HashMap<_, _>>();
+        let verified_events_by_id = verified_events_by_id(events);
         let mut channels = channel_snapshots_from_state_report(
             state,
             report,
-            &events_by_id,
+            &verified_events_by_id,
             render_options.reader_device_id,
             render_options.body_overrides_by_event_id,
         );
@@ -366,11 +367,26 @@ impl WorkspaceSnapshot {
             true
         });
 
-        let gap_count = report.gaps.len();
-        let gaps = bounded_gap_snapshots(report, &events_by_id);
+        let visible_gaps = visible_gaps_for_reader(
+            report,
+            &all_events_by_id,
+            state,
+            render_options.reader_device_id,
+        );
+        let gap_count = visible_gaps.len();
+        let gaps = bounded_gap_snapshots(&visible_gaps, &all_events_by_id);
+        let visible_invalid_signatures = visible_invalid_signatures_for_reader(
+            render_options.invalid_signatures,
+            &all_events_by_id,
+            state,
+            render_options.reader_device_id,
+        );
+        let invalid_signature_count = visible_invalid_signatures.len();
+        let invalid_signatures = bounded_invalid_signatures(&visible_invalid_signatures);
         let timeline_rows = timeline_rows_for_window(
             report,
-            &events_by_id,
+            &verified_events_by_id,
+            &all_events_by_id,
             state,
             render_options.reader_device_id,
             render_options.invalid_signatures,
@@ -378,13 +394,14 @@ impl WorkspaceSnapshot {
             render_options.window,
         );
         let thread_parent_message_ids =
-            timeline_window_message_ids(&timeline_rows.rows, &events_by_id);
+            timeline_window_message_ids(&timeline_rows.rows, &verified_events_by_id);
         let thread_reply_index =
-            thread_reply_index(state, &events_by_id, &thread_parent_message_ids);
+            thread_reply_index(state, &verified_events_by_id, &thread_parent_message_ids);
         let timeline = render_timeline_rows(
             &timeline_rows.rows,
             timeline_rows.row_before_window,
-            &events_by_id,
+            timeline_rows.last_utc_day_before_window,
+            &verified_events_by_id,
             &thread_reply_index,
             state,
             render_options.reader_device_id,
@@ -422,8 +439,8 @@ impl WorkspaceSnapshot {
             timeline,
             gap_count,
             gaps,
-            invalid_signature_count: render_options.invalid_signatures.len(),
-            invalid_signatures: bounded_invalid_signatures(render_options.invalid_signatures),
+            invalid_signature_count,
+            invalid_signatures,
         }
     }
 }
@@ -557,15 +574,12 @@ impl WorkspaceChannelPage {
         start_index: usize,
         limit: usize,
     ) -> Self {
-        let events_by_id = events
-            .iter()
-            .map(|event| (event.event_id.0.as_str(), event))
-            .collect::<HashMap<_, _>>();
+        let verified_events_by_id = verified_events_by_id(events);
         channel_page_from_sorted_channels(
             channel_snapshots_from_state_report(
                 state,
                 report,
-                &events_by_id,
+                &verified_events_by_id,
                 reader_device_id,
                 body_overrides_by_event_id,
             ),
@@ -583,15 +597,12 @@ impl WorkspaceChannelPage {
         channel_id: &ChannelId,
         limit: usize,
     ) -> Option<Self> {
-        let events_by_id = events
-            .iter()
-            .map(|event| (event.event_id.0.as_str(), event))
-            .collect::<HashMap<_, _>>();
+        let verified_events_by_id = verified_events_by_id(events);
         channel_page_containing_channel_from_sorted_channels(
             channel_snapshots_from_state_report(
                 state,
                 report,
-                &events_by_id,
+                &verified_events_by_id,
                 reader_device_id,
                 body_overrides_by_event_id,
             ),
@@ -611,14 +622,12 @@ impl WorkspaceChannelSearch {
         query: &str,
         limit: usize,
     ) -> Self {
+        let verified_events_by_id = verified_events_by_id(events);
         Self::from_sorted_channels(
             channel_snapshots_from_state_report(
                 state,
                 report,
-                &events
-                    .iter()
-                    .map(|event| (event.event_id.0.as_str(), event))
-                    .collect::<HashMap<_, _>>(),
+                &verified_events_by_id,
                 Some(reader_device_id),
                 body_overrides_by_event_id,
             ),
@@ -667,18 +676,19 @@ impl WorkspaceChannelSearch {
 pub(crate) fn channel_snapshots_from_state_report(
     state: &WorkspaceState,
     report: &MaterializationReport,
-    events_by_id: &HashMap<&str, &SignedEvent>,
+    verified_events_by_id: &HashMap<&str, &SignedEvent>,
     reader_device_id: Option<&DeviceId>,
     body_overrides_by_event_id: &HashMap<String, String>,
 ) -> Vec<ChannelSnapshot> {
     let channel_projection = channel_projection_by_channel(
         state,
         report,
-        events_by_id,
+        verified_events_by_id,
         reader_device_id,
         body_overrides_by_event_id,
     );
-    let access_history_by_channel = channel_access_history_by_channel(state, events_by_id);
+    let access_history_by_channel =
+        channel_access_history_by_channel(state, report, verified_events_by_id, reader_device_id);
     let mut channels = state
         .channels
         .values()
@@ -739,59 +749,82 @@ pub(crate) fn channel_snapshots_from_state_report(
 
 pub(crate) fn channel_access_history_by_channel(
     state: &WorkspaceState,
-    events_by_id: &HashMap<&str, &SignedEvent>,
+    report: &MaterializationReport,
+    verified_events_by_id: &HashMap<&str, &SignedEvent>,
+    reader_device_id: Option<&DeviceId>,
 ) -> HashMap<ChannelId, Vec<ChannelAccessHistorySnapshot>> {
-    let mut rows_by_channel: HashMap<ChannelId, Vec<ChannelAccessHistorySnapshot>> = HashMap::new();
-    let mut events = events_by_id.values().copied().collect::<Vec<_>>();
-    events.sort_by(|left, right| {
-        left.event
-            .timestamp
-            .cmp(&right.event.timestamp)
-            .then_with(|| left.event_id.0.cmp(&right.event_id.0))
-    });
+    let mut seen_event_ids = HashSet::new();
+    let mut events_by_channel: HashMap<
+        ChannelId,
+        Vec<(&SignedEvent, ChannelAccessHistorySnapshot)>,
+    > = HashMap::new();
 
-    for event in events {
+    for event_id in &report.applied_events {
+        if !seen_event_ids.insert(event_id.0.as_str()) {
+            continue;
+        }
+        let Some(event) = verified_events_by_id.get(event_id.0.as_str()).copied() else {
+            continue;
+        };
         let Some((channel_id, kind, target_device_id, title, detail)) =
             channel_access_history_row_parts(state, event)
         else {
             continue;
         };
-        rows_by_channel
+        let Some(channel) = state.channels.get(&channel_id) else {
+            continue;
+        };
+        if !channel.is_private && !channel.direct_message {
+            continue;
+        }
+        if reader_device_id.is_some_and(|reader| !state.channel_accessible_to(&channel_id, reader))
+        {
+            continue;
+        }
+
+        let row = ChannelAccessHistorySnapshot {
+            event_id: event.event_id.0.clone(),
+            kind,
+            actor_device_id: event.event.author_device_id.0.clone(),
+            actor_display_name: profile_display_name(state, &event.event.author_device_id),
+            actor_avatar_id: profile_avatar_id(state, &event.event.author_device_id),
+            target_device_id: target_device_id
+                .as_ref()
+                .map(|device_id| device_id.0.clone()),
+            target_display_name: target_device_id
+                .as_ref()
+                .and_then(|device_id| profile_display_name(state, device_id)),
+            target_avatar_id: target_device_id
+                .as_ref()
+                .map(|device_id| profile_avatar_id(state, device_id))
+                .unwrap_or_default(),
+            physical_ms: event.event.timestamp.physical_ms,
+            title,
+            detail,
+        };
+        events_by_channel
             .entry(channel_id)
             .or_default()
-            .push(ChannelAccessHistorySnapshot {
-                event_id: event.event_id.0.clone(),
-                kind,
-                actor_device_id: event.event.author_device_id.0.clone(),
-                actor_display_name: profile_display_name(state, &event.event.author_device_id),
-                actor_avatar_id: profile_avatar_id(state, &event.event.author_device_id),
-                target_device_id: target_device_id
-                    .as_ref()
-                    .map(|device_id| device_id.0.clone()),
-                target_display_name: target_device_id
-                    .as_ref()
-                    .and_then(|device_id| profile_display_name(state, device_id)),
-                target_avatar_id: target_device_id
-                    .as_ref()
-                    .map(|device_id| profile_avatar_id(state, device_id))
-                    .unwrap_or_default(),
-                physical_ms: event.event.timestamp.physical_ms,
-                title,
-                detail,
+            .push((event, row));
+    }
+
+    events_by_channel
+        .into_iter()
+        .map(|(channel_id, mut entries)| {
+            entries.sort_by(|(left_event, _), (right_event, _)| {
+                right_event
+                    .event
+                    .timestamp
+                    .cmp(&left_event.event.timestamp)
+                    .then_with(|| right_event.event_id.0.cmp(&left_event.event_id.0))
             });
-    }
-
-    for rows in rows_by_channel.values_mut() {
-        rows.sort_by(|left, right| {
-            right
-                .physical_ms
-                .cmp(&left.physical_ms)
-                .then_with(|| right.event_id.cmp(&left.event_id))
-        });
-        rows.truncate(MAX_CHANNEL_ACCESS_HISTORY_ROWS);
-    }
-
-    rows_by_channel
+            entries.truncate(MAX_CHANNEL_ACCESS_HISTORY_ROWS);
+            (
+                channel_id,
+                entries.into_iter().map(|(_, row)| row).collect(),
+            )
+        })
+        .collect()
 }
 
 pub(crate) fn channel_access_history_row_parts(
