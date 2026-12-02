@@ -135,8 +135,8 @@ const boundaries = [
     position: absolute;
     inset: 0;
     background:
-      radial-gradient(circle at 76% 30%, rgb(230 118 78 / 11%), transparent 42%),
-      radial-gradient(circle at 22% 82%, rgb(223 220 240 / 8%), transparent 44%);
+      radial-gradient(circle at 76% 30%, rgb(36 82 178 / 19%), transparent 44%),
+      radial-gradient(circle at 22% 82%, rgb(120 183 236 / 9%), transparent 46%);
     pointer-events: none;
   }
 
@@ -158,7 +158,7 @@ const boundaries = [
 
   .security-trust-hero__kicker {
     margin-block-end: 1.1rem;
-    color: var(--terracotta);
+    color: var(--cobalt-sky);
     font-family: var(--font-mono);
     font-size: 0.74rem;
     font-weight: 500;
@@ -179,7 +179,7 @@ const boundaries = [
   .security-trust-hero__lede {
     max-width: 38ch;
     margin-block-end: 0;
-    color: #c8c9d1;
+    color: #c2cce0;
     font-size: clamp(1.02rem, 1.45vw, 1.16rem);
     line-height: 1.62;
   }
@@ -187,14 +187,14 @@ const boundaries = [
   .security-trust-hero__warning {
     margin-block: 1.75rem;
     padding: 0.95rem 1.15rem;
-    border-left: 2px solid var(--terracotta);
+    border-left: 2px solid var(--cobalt-sky);
     border-radius: 0 4px 4px 0;
-    background: rgb(255 255 255 / 4.5%);
+    background: rgb(120 183 236 / 6%);
   }
 
   .security-trust-hero__warning p {
     margin: 0;
-    color: #e2e3ea;
+    color: #e2e9f5;
     font-family: var(--font-body);
     font-size: 0.9rem;
     line-height: 1.52;
@@ -212,7 +212,7 @@ const boundaries = [
     min-height: 2.95rem;
     align-items: center;
     gap: 0.45rem;
-    color: #e6e6ea;
+    color: #e2e8f2;
     font-size: 0.92rem;
     font-weight: 500;
     text-decoration: none;
@@ -224,8 +224,8 @@ const boundaries = [
   }
 
   .security-trust-hero__text-link:hover {
-    color: var(--terracotta);
-    border-color: var(--terracotta);
+    color: var(--cobalt-sky);
+    border-color: var(--cobalt-sky);
   }
 
   .trust-path {
@@ -234,10 +234,10 @@ const boundaries = [
     overflow: hidden;
     border: 1px solid rgb(255 255 255 / 13%);
     border-radius: 10px;
-    background: #14151a;
+    background: #111622;
     color: var(--paper);
     box-shadow:
-      0 32px 80px rgb(0 0 0 / 45%),
+      0 32px 80px rgb(0 0 0 / 48%),
       inset 0 1px 0 rgb(255 255 255 / 8%);
   }
 
@@ -253,7 +253,7 @@ const boundaries = [
   .trust-path__head {
     border-bottom: 1px solid rgb(255 255 255 / 10%);
     background: rgb(255 255 255 / 2.5%);
-    color: #9e9fa8;
+    color: #9aa7bd;
     font-family: var(--font-mono);
     font-size: 0.68rem;
     letter-spacing: 0.08em;
@@ -264,7 +264,7 @@ const boundaries = [
     display: inline-flex;
     align-items: center;
     gap: 0.42rem;
-    color: var(--terracotta);
+    color: var(--cobalt-sky);
     font-weight: 500;
   }
 
@@ -272,14 +272,14 @@ const boundaries = [
     width: 0.42rem;
     height: 0.42rem;
     border-radius: 50%;
-    background: var(--terracotta);
+    background: var(--cobalt-sky);
   }
 
   .trust-path__stage {
     position: relative;
     background:
-      radial-gradient(circle at 50% 42%, rgb(230 118 78 / 12%), transparent 56%),
-      #101116;
+      radial-gradient(circle at 50% 42%, rgb(36 82 178 / 18%), transparent 58%),
+      #0d121c;
   }
 
   .trust-path__lines {
@@ -296,12 +296,12 @@ const boundaries = [
   }
 
   .trust-line--peer {
-    stroke: rgb(230 118 78 / 48%);
+    stroke: rgb(120 183 236 / 54%);
     stroke-dasharray: 5 5;
   }
 
   .trust-line--replica {
-    stroke: rgb(223 220 240 / 32%);
+    stroke: rgb(184 206 238 / 30%);
     stroke-dasharray: 4 5;
   }
 
@@ -312,7 +312,7 @@ const boundaries = [
     grid-template-areas:
       "author event reader"
       ". replica .";
-    grid-template-columns: minmax(0, 0.78fr) minmax(0, 1.38fr) minmax(0, 0.78fr);
+    grid-template-columns: minmax(0, 0.75fr) minmax(0, 1.5fr) minmax(0, 0.75fr);
     gap: clamp(0.8rem, 2vw, 1.35rem);
     align-items: center;
     min-height: clamp(18rem, 29vw, 21.5rem);
@@ -331,7 +331,7 @@ const boundaries = [
     padding: 0.95rem 0.65rem;
     border: 1px solid rgb(255 255 255 / 12%);
     border-radius: 8px;
-    background: #181a21;
+    background: #141b29;
   }
 
   .trust-path__node--author {
@@ -346,7 +346,7 @@ const boundaries = [
     grid-area: replica;
     border-style: dashed;
     border-color: rgb(255 255 255 / 18%);
-    background: rgb(20 21 26 / 88%);
+    background: rgb(17 22 34 / 88%);
     padding: 0.8rem 1rem;
   }
 
@@ -358,17 +358,17 @@ const boundaries = [
     margin-bottom: 0.2rem;
     border-radius: 6px;
     background: rgb(255 255 255 / 6%);
-    color: #e6e6ea;
+    color: #e2e8f2;
   }
 
   .trust-path__glyph--verified {
-    background: rgb(230 118 78 / 14%);
-    color: var(--terracotta);
+    background: rgb(120 183 236 / 15%);
+    color: var(--cobalt-sky);
   }
 
   .trust-path__glyph--replica {
-    background: rgb(223 220 240 / 10%);
-    color: #dfdcf0;
+    background: rgb(255 255 255 / 7%);
+    color: #c7d5ea;
   }
 
   .trust-path__node strong,
@@ -381,7 +381,7 @@ const boundaries = [
 
   .trust-path__node > span:last-child,
   .trust-path__event > span {
-    color: #a4a5ae;
+    color: #9faec4;
     font-family: var(--font-body);
     font-size: clamp(0.66rem, 0.95vw, 0.74rem);
     line-height: 1.38;
@@ -391,16 +391,16 @@ const boundaries = [
     grid-area: event;
     gap: 0.35rem;
     padding: clamp(1rem, 2vw, 1.3rem) 0.9rem;
-    border: 1px solid rgb(230 118 78 / 55%);
+    border: 1px solid rgb(120 183 236 / 48%);
     border-radius: 8px;
     background:
-      linear-gradient(180deg, rgb(230 118 78 / 14%), rgb(230 118 78 / 5%)),
-      #191a21;
-    box-shadow: 0 12px 32px rgb(0 0 0 / 32%);
+      linear-gradient(180deg, rgb(36 82 178 / 24%), rgb(36 82 178 / 7%)),
+      #141c2b;
+    box-shadow: 0 12px 32px rgb(0 0 0 / 34%);
   }
 
   .trust-path__event-label {
-    color: var(--terracotta) !important;
+    color: var(--cobalt-sky) !important;
     font-family: var(--font-mono) !important;
     font-size: 0.64rem !important;
     font-weight: 500;
@@ -414,7 +414,8 @@ const boundaries = [
     border-top: 1px solid rgb(255 255 255 / 11%);
     color: #b5b6bf;
     font-family: var(--font-mono);
-    font-size: 0.62rem;
+    font-size: 0.6rem;
+    letter-spacing: -0.01em;
     line-height: 1.45;
   }
 

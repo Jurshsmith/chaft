@@ -240,7 +240,7 @@ function isFragmentLink(link: HeaderLink): boolean {
     left: 0;
     z-index: 5;
     height: 2px;
-    background: var(--terracotta);
+    background: linear-gradient(90deg, var(--cobalt) 0%, #4d94e6 100%);
     transform: scaleX(0);
     transform-origin: left center;
     pointer-events: none;
@@ -265,7 +265,7 @@ function isFragmentLink(link: HeaderLink): boolean {
     align-items: center;
     gap: 0.55rem;
     padding-inline: clamp(1.1rem, 2.2vw, 1.75rem);
-    background: var(--ink);
+    background: var(--obsidian);
     color: var(--paper);
     font-size: 1.15rem;
     font-weight: 600;
@@ -276,11 +276,11 @@ function isFragmentLink(link: HeaderLink): boolean {
   }
 
   .brand:hover {
-    background: #232429;
+    background: #161d2b;
   }
 
   .brand:focus-visible {
-    outline-color: var(--terracotta);
+    outline-color: var(--cobalt-sky);
     outline-offset: -3px;
   }
 
@@ -301,7 +301,7 @@ function isFragmentLink(link: HeaderLink): boolean {
   .brand-context {
     padding-left: 0.55rem;
     border-left: 1px solid rgb(255 255 255 / 20%);
-    color: #b8b9c0;
+    color: #b4c0d4;
     font-family: var(--font-mono);
     font-size: 0.68rem;
     font-weight: 400;
@@ -320,8 +320,8 @@ function isFragmentLink(link: HeaderLink): boolean {
     gap: 1.35rem;
     min-height: var(--header-height);
     padding-inline: 1.4rem;
-    background: var(--terracotta);
-    color: var(--ink);
+    background: var(--cobalt);
+    color: var(--paper);
     cursor: pointer;
     font-size: 0.88rem;
     font-weight: 500;
@@ -337,11 +337,11 @@ function isFragmentLink(link: HeaderLink): boolean {
 
   .header-drawer__trigger:hover,
   .header-drawer[open] .header-drawer__trigger {
-    background: var(--terracotta-hover);
+    background: var(--cobalt-hover);
   }
 
   .header-drawer__trigger:focus-visible {
-    outline: 2px solid var(--ink);
+    outline: 2px solid var(--paper);
     outline-offset: -4px;
   }
 
@@ -363,9 +363,9 @@ function isFragmentLink(link: HeaderLink): boolean {
     left: 0;
     z-index: 50;
     width: min(24rem, calc(100vw - 1rem));
-    background: var(--terracotta);
-    box-shadow: 0 24px 64px rgb(17 17 19 / 18%);
-    color: var(--ink);
+    background: var(--cobalt);
+    box-shadow: 0 24px 64px rgb(11 14 20 / 24%);
+    color: var(--paper);
   }
 
   .header-drawer__meta {
@@ -374,7 +374,8 @@ function isFragmentLink(link: HeaderLink): boolean {
     justify-content: space-between;
     gap: 0.75rem;
     padding: 0.8rem 1.35rem;
-    border-bottom: 1px solid rgb(17 17 19 / 14%);
+    border-bottom: 1px solid rgb(255 255 255 / 14%);
+    color: #d4e4f9;
     font-family: var(--font-mono);
     font-size: 0.68rem;
     font-weight: 500;
@@ -392,8 +393,8 @@ function isFragmentLink(link: HeaderLink): boolean {
     justify-content: space-between;
     gap: 1rem;
     padding: 1.05rem 1.35rem;
-    border-bottom: 1px solid rgb(17 17 19 / 14%);
-    color: var(--ink);
+    border-bottom: 1px solid rgb(255 255 255 / 14%);
+    color: var(--paper);
     text-decoration: none;
     transition: background-color var(--motion-quick), color var(--motion-quick);
   }
@@ -412,7 +413,7 @@ function isFragmentLink(link: HeaderLink): boolean {
   .header-drawer__item small {
     font-family: var(--font-mono);
     font-size: 0.72rem;
-    color: #291610;
+    color: #cee0f7;
   }
 
   .header-drawer__arrow {
@@ -420,25 +421,26 @@ function isFragmentLink(link: HeaderLink): boolean {
     width: 2rem;
     height: 2rem;
     place-items: center;
-    border: 1px solid rgb(17 17 19 / 30%);
+    border: 1px solid rgb(255 255 255 / 32%);
+    border-radius: 3px;
     font-family: var(--font-mono);
     font-size: 0.88rem;
     transition: transform var(--motion-quick), border-color var(--motion-quick);
   }
 
   .header-drawer__item:hover {
-    background: var(--ink);
+    background: var(--obsidian);
     color: var(--paper);
   }
 
   .header-drawer__item:hover small {
-    color: #b8b9c0;
+    color: #a6b6cc;
   }
 
   .header-drawer__item:hover .header-drawer__arrow {
-    border-color: var(--terracotta);
-    background: var(--terracotta);
-    color: var(--ink);
+    border-color: var(--cobalt-sky);
+    background: var(--cobalt-sky);
+    color: var(--obsidian);
     transform: translateY(2px);
   }
 
@@ -446,7 +448,7 @@ function isFragmentLink(link: HeaderLink): boolean {
     display: grid;
     gap: 0.35rem;
     padding: 1rem 1.35rem 1.15rem;
-    background: var(--alabaster);
+    background: var(--mist);
   }
 
   .header-drawer__all {
@@ -460,7 +462,7 @@ function isFragmentLink(link: HeaderLink): boolean {
   }
 
   .header-drawer__all:hover {
-    color: var(--terracotta-deep);
+    color: var(--cobalt);
   }
 
   .header-drawer__foot p {
@@ -544,8 +546,8 @@ function isFragmentLink(link: HeaderLink): boolean {
     display: inline-flex;
     align-items: center;
     padding-inline: 1rem;
-    background: var(--terracotta);
-    color: var(--ink);
+    background: var(--cobalt);
+    color: var(--paper);
     font-size: 0.82rem;
     font-weight: 500;
     text-decoration: none;
@@ -623,12 +625,12 @@ function isFragmentLink(link: HeaderLink): boolean {
 
   .mobile-nav nav a[aria-current],
   .mobile-nav nav a:hover {
-    background: var(--alabaster);
+    background: var(--mist);
   }
 
   .mobile-nav nav a.mobile-nav__download {
-    background: var(--terracotta);
-    color: var(--ink);
+    background: var(--cobalt);
+    color: var(--paper);
     font-weight: 600;
   }
 

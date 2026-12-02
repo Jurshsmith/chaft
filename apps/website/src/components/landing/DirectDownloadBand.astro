@@ -126,8 +126,8 @@ const publishedDate = currentRelease.publishedAt
     position: absolute;
     inset: 0;
     background:
-      radial-gradient(circle at 18% 20%, rgb(230 118 78 / 12%), transparent 42%),
-      radial-gradient(circle at 82% 80%, rgb(223 220 240 / 8%), transparent 46%);
+      radial-gradient(circle at 18% 20%, rgb(36 82 178 / 20%), transparent 44%),
+      radial-gradient(circle at 82% 80%, rgb(120 183 236 / 10%), transparent 46%);
     pointer-events: none;
   }
 
@@ -147,7 +147,7 @@ const publishedDate = currentRelease.publishedAt
 
   .direct-download__kicker {
     margin: 0;
-    color: var(--terracotta);
+    color: var(--cobalt-sky);
     font-family: var(--font-mono);
     font-size: 0.74rem;
     font-weight: 500;
@@ -237,15 +237,16 @@ const publishedDate = currentRelease.publishedAt
   }
 
   .dl-tile--primary {
-    border-color: var(--terracotta);
-    background: var(--terracotta);
-    color: var(--ink);
+    border-color: #3a69cc;
+    background: var(--cobalt-bright);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 18%);
+    color: var(--paper);
   }
 
   .dl-tile--primary:hover {
     border-color: var(--paper);
     background: var(--paper);
-    color: var(--ink);
+    color: var(--obsidian);
   }
 
   .dl-tile--secondary {
@@ -255,8 +256,8 @@ const publishedDate = currentRelease.publishedAt
   }
 
   .dl-tile--secondary:hover {
-    border-color: var(--terracotta);
-    background: #1d1f25;
+    border-color: var(--cobalt-sky);
+    background: #182030;
   }
 
   .dl-tile__top {
@@ -274,8 +275,16 @@ const publishedDate = currentRelease.publishedAt
     text-transform: uppercase;
   }
 
+  .dl-tile--primary .dl-tile__arch {
+    color: #dbe8fb;
+  }
+
+  .dl-tile--primary:hover .dl-tile__arch {
+    color: var(--cobalt);
+  }
+
   .dl-tile--secondary .dl-tile__arch {
-    color: var(--terracotta);
+    color: var(--cobalt-sky);
   }
 
   .dl-tile__arrow {
@@ -325,14 +334,14 @@ const publishedDate = currentRelease.publishedAt
   }
 
   .install-strip span {
-    color: var(--terracotta);
+    color: var(--cobalt-sky);
     font-family: var(--font-mono);
     font-size: 0.72rem;
     font-weight: 500;
   }
 
   .install-strip strong {
-    color: #e6e6ea;
+    color: #e4eaf4;
     font-size: 0.86rem;
     font-weight: 500;
   }
@@ -343,7 +352,7 @@ const publishedDate = currentRelease.publishedAt
     align-items: center;
     justify-content: space-between;
     gap: 0.75rem 1.5rem;
-    color: #9a9ba3;
+    color: #96a2b6;
     font-size: 0.86rem;
   }
 
@@ -360,7 +369,7 @@ const publishedDate = currentRelease.publishedAt
   }
 
   .direct-download__links a:hover {
-    color: var(--terracotta);
+    color: var(--cobalt-sky);
   }
 
   @media (max-width: 960px) {
