@@ -1,8 +1,4 @@
 ---
-import { getImage } from "astro:assets";
-
-import mark from "../../../desktop-qt/resources/branding/chaft-mark.png";
-
 import SiteFooter from "../components/SiteFooter.astro";
 import SiteHeader from "../components/SiteHeader.astro";
 import {
@@ -40,7 +36,6 @@ const canonical = new URL(Astro.url.pathname, canonicalBase);
 const socialImage = new URL(sitePath("/og-chaft-v3.png"), canonicalBase);
 const socialImageAlt =
   "Chaft, open-source desktop chat for small teams.";
-const favicon = await getImage({ src: mark, width: 64, height: 64, format: "png" });
 const robotsPolicy = deployment.isPreview
   ? PREVIEW_ROBOTS_POLICY
   : noindex
@@ -54,11 +49,18 @@ const robotsPolicy = deployment.isPreview
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width" />
     <meta name="generator" content={Astro.generator} />
-    <meta name="theme-color" content="#ffffff" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#0b0e14" media="(prefers-color-scheme: dark)" />
+    <meta name="apple-mobile-web-app-title" content="Chaft" />
     <meta name="description" content={description} />
     {robotsPolicy && <meta name="robots" content={robotsPolicy} />}
     <link rel="canonical" href={canonical} />
-    <link rel="icon" type="image/png" href={favicon.src} sizes="64x64" />
+    <link rel="icon" href={sitePath("/favicon.ico")} sizes="any" />
+    <link rel="icon" type="image/svg+xml" href={sitePath("/favicon.svg")} />
+    <link rel="icon" type="image/png" sizes="32x32" href={sitePath("/favicon-32x32.png")} />
+    <link rel="icon" type="image/png" sizes="16x16" href={sitePath("/favicon-16x16.png")} />
+    <link rel="apple-touch-icon" sizes="180x180" href={sitePath("/apple-touch-icon.png")} />
+    <link rel="manifest" href={sitePath("/site.webmanifest")} />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content={siteName} />
     <meta property="og:title" content={socialTitle} />

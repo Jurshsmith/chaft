@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="1024" height="1024">
+  <defs>
+    
+    <linearGradient id="mk_f1" x1="0.1" y1="0" x2="0.92" y2="0.95">
+      <stop offset="0%" stop-color="#8BD1FA"/>
+      <stop offset="46%" stop-color="#3F82E6"/>
+      <stop offset="100%" stop-color="#1E4AA6"/>
+    </linearGradient>
+    <linearGradient id="mk_f2" x1="0.05" y1="0.05" x2="0.95" y2="0.95">
+      <stop offset="0%" stop-color="#356FD9"/>
+      <stop offset="52%" stop-color="#1D4598"/>
+      <stop offset="100%" stop-color="#102963"/>
+    </linearGradient>
+    <linearGradient id="mk_f3" x1="0.1" y1="0" x2="0.92" y2="1">
+      <stop offset="0%" stop-color="#9BDBFC"/>
+      <stop offset="52%" stop-color="#4893EB"/>
+      <stop offset="100%" stop-color="#2255B8"/>
+    </linearGradient>
+    <linearGradient id="mk_f4" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#D7EBFD"/>
+      <stop offset="46%" stop-color="#6DA8EA"/>
+      <stop offset="100%" stop-color="#295ABC"/>
+    </linearGradient>
+    <linearGradient id="mk_core" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="70%" stop-color="#F6F9FD"/>
+      <stop offset="100%" stop-color="#E5EDF8"/>
+    </linearGradient>
+    <linearGradient id="mk_speech" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#142342"/>
+      <stop offset="100%" stop-color="#09101E"/>
+    </linearGradient>
+  
+    <filter id="mk_core_shadow" x="-12%" y="-12%" width="124%" height="128%">
+      <feDropShadow dx="0" dy="5" stdDeviation="7" flood-color="#071024" flood-opacity="0.26"/>
+    </filter>
+  </defs>
+  
+    <g transform="translate(256 256) scale(1.31) translate(-256 -256)">
+      <g >
+        <!-- Seamless underlying join core so rounded corners of the white chamber sit over rich cobalt -->
+        <rect x="140" y="140" width="232" height="232" fill="#1D4696"/>
+        <path d="M 140,210 L 140,140 L 214,66 L 346,66 Q 372,66 372,92 L 372,210 Z" fill="url(#mk_f1)"/>
+        <path d="M 140,210 L 140,140 L 214,66 L 346,66 Q 372,66 372,92 L 372,210 Z" transform="rotate(90 256 256)" fill="url(#mk_f2)"/>
+        <path d="M 140,210 L 140,140 L 214,66 L 346,66 Q 372,66 372,92 L 372,210 Z" transform="rotate(180 256 256)" fill="url(#mk_f3)"/>
+        <path d="M 140,210 L 140,140 L 214,66 L 346,66 Q 372,66 372,92 L 372,210 Z" transform="rotate(270 256 256)" fill="url(#mk_f4)"/>
+        <!-- Subtle machined specular edge along upper-left 45-deg chamfers -->
+        <path d="M 152,130 L 215,67.5 L 344,67.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.34" stroke-width="2" stroke-linecap="round"/>
+        <path d="M 152,130 L 215,67.5 L 344,67.5" transform="rotate(270 256 256)" fill="none" stroke="#FFFFFF" stroke-opacity="0.40" stroke-width="2" stroke-linecap="round"/>
+      </g>
+      
+        <g filter="url(#mk_core_shadow)">
+          <rect x="140" y="140" width="232" height="232" rx="34" fill="url(#mk_core)"/>
+          <rect x="141.5" y="141.5" width="229" height="229" rx="32.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.9" stroke-width="2"/>
+          <path d="M 258,184 C 298,184 328,213 328,252 C 328,291 298,320 258,320 L 188,320 C 184,320 182,315 185,312 L 203,294 C 194,282 188,268 188,252 C 188,213 218,184 258,184 Z"  fill="url(#mk_speech)"/>
+        </g>
+    </g>
+  
+</svg>

@@ -14,7 +14,7 @@ const markPath = join(
 );
 const outputPath = join(websiteRoot, "public", "og-chaft-v3.png");
 const mark = await sharp(markPath)
-  .resize(64, 64, { fit: "contain" })
+  .resize(56, 56, { fit: "contain" })
   .png()
   .toBuffer();
 
@@ -22,137 +22,171 @@ const artwork = Buffer.from(`
   <svg width="1200" height="630" viewBox="0 0 1200 630"
        xmlns="http://www.w3.org/2000/svg">
     <defs>
-      <pattern id="grid" width="28" height="28" patternUnits="userSpaceOnUse">
-        <path d="M28 0H0V28" fill="none" stroke="#17211f" stroke-opacity="0.035"/>
-      </pattern>
-      <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%">
-        <feDropShadow dx="0" dy="18" stdDeviation="22" flood-color="#17211f" flood-opacity="0.18"/>
+      <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#f3f5f8"/>
+        <stop offset="48%" stop-color="#ffffff"/>
+        <stop offset="100%" stop-color="#e8eff7"/>
+      </linearGradient>
+      <radialGradient id="cobaltHalo" cx="0.82" cy="0.22" r="0.46">
+        <stop offset="0%" stop-color="#2452b2" stop-opacity="0.14"/>
+        <stop offset="100%" stop-color="#2452b2" stop-opacity="0"/>
+      </radialGradient>
+      <linearGradient id="accentRule" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0%" stop-color="#1d4696"/>
+        <stop offset="100%" stop-color="#78b7ec"/>
+      </linearGradient>
+      <filter id="shadow" x="-16%" y="-14%" width="136%" height="142%">
+        <feDropShadow dx="0" dy="22" stdDeviation="24" flood-color="#0b0e14" flood-opacity="0.22"/>
+        <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#0b0e14" flood-opacity="0.10"/>
       </filter>
+      <clipPath id="winClip">
+        <rect x="676" y="106" width="470" height="438" rx="14"/>
+      </clipPath>
     </defs>
 
-    <rect width="1200" height="630" fill="#f4f1e8"/>
-    <rect width="1200" height="630" fill="url(#grid)"/>
-    <circle cx="1095" cy="72" r="245" fill="#dcece3" fill-opacity="0.62"/>
+    <!-- Cool Swiss Mist & Gallery White Canvas -->
+    <rect width="1200" height="630" fill="url(#bg)"/>
+    <rect width="1200" height="630" fill="url(#cobaltHalo)"/>
+    <rect x="0" y="0" width="1200" height="5" fill="url(#accentRule)"/>
 
-    <text x="137" y="86" fill="#17211f"
-          font-family="Arial, Helvetica, sans-serif" font-size="42"
-          font-weight="600" letter-spacing="-1.7">chaft</text>
+    <!-- Brand Lockup -->
+    <text x="130" y="88" fill="#0e131d"
+          font-family="Helvetica Neue, Arial, sans-serif" font-size="40"
+          font-weight="700" letter-spacing="-2.0">chaft</text>
 
-    <circle cx="64" cy="166" r="6" fill="#d8563f"/>
-    <text x="84" y="173" fill="#077054"
-          font-family="Arial, Helvetica, sans-serif" font-size="17"
-          font-weight="700" letter-spacing="1.9">OPEN-SOURCE DESKTOP CHAT</text>
+    <!-- Kicker -->
+    <circle cx="64" cy="166" r="5" fill="#1d4696"/>
+    <text x="82" y="172" fill="#1d4696"
+          font-family="Menlo, Monaco, Courier New, monospace" font-size="14"
+          font-weight="700" letter-spacing="2.0">OPEN-SOURCE DESKTOP CHAT · MACOS</text>
 
-    <text x="58" y="255" fill="#17211f"
-          font-family="Arial, Helvetica, sans-serif" font-size="55"
-          font-weight="500" letter-spacing="-2.5">Team chat without a</text>
-    <text x="58" y="319" fill="#17211f"
-          font-family="Arial, Helvetica, sans-serif" font-size="55"
-          font-weight="500" letter-spacing="-2.5">required central server.</text>
+    <!-- Headline -->
+    <text x="58" y="254" fill="#0e131d"
+          font-family="Helvetica Neue, Arial, sans-serif" font-size="56"
+          font-weight="600" letter-spacing="-2.4">Team chat without a</text>
+    <text x="58" y="318" fill="#0e131d"
+          font-family="Helvetica Neue, Arial, sans-serif" font-size="56"
+          font-weight="600" letter-spacing="-2.4">central server.</text>
 
-    <text x="60" y="382" fill="#34403c"
-          font-family="Arial, Helvetica, sans-serif" font-size="22">
-      Workspace history stays on your team's devices.
+    <!-- Subcopy -->
+    <text x="60" y="382" fill="#4b5669"
+          font-family="Helvetica Neue, Arial, sans-serif" font-size="22">
+      Encrypted local history on every teammate's Mac.
     </text>
-    <text x="60" y="416" fill="#34403c"
-          font-family="Arial, Helvetica, sans-serif" font-size="22">
-      New activity syncs when authorized devices connect.
+    <text x="60" y="416" fill="#4b5669"
+          font-family="Helvetica Neue, Arial, sans-serif" font-size="22">
+      Direct sync between authorized devices.
     </text>
 
-    <rect x="58" y="476" width="460" height="48" rx="8" fill="#17211f"/>
-    <circle cx="82" cy="500" r="6" fill="#72dbba"/>
-    <text x="101" y="507" fill="#fffdf7"
-          font-family="Arial, Helvetica, sans-serif" font-size="15"
-          font-weight="700" letter-spacing="1.3">EARLY BUILD · WINDOWS · MACOS · LINUX</text>
-    <text x="59" y="570" fill="#077054"
-          font-family="Arial, Helvetica, sans-serif" font-size="17"
-          font-weight="700" letter-spacing="2.2">CHAFT.AI</text>
+    <!-- Status Pill -->
+    <rect x="58" y="474" width="474" height="46" rx="6" fill="#0b0e14"/>
+    <circle cx="82" cy="497" r="5" fill="#78b7ec"/>
+    <text x="100" y="503" fill="#ffffff"
+          font-family="Menlo, Monaco, Courier New, monospace" font-size="13"
+          font-weight="700" letter-spacing="1.4">APPLE NOTARIZED · E2E ENCRYPTED · AGPL-3.0</text>
+    <text x="59" y="568" fill="#1d4696"
+          font-family="Menlo, Monaco, Courier New, monospace" font-size="16"
+          font-weight="700" letter-spacing="2.4">CHAFT.AI</text>
 
+    <!-- Midnight Obsidian & Swiss Cobalt macOS Desktop Window -->
     <g filter="url(#shadow)">
-      <rect x="678" y="112" width="468" height="430" rx="16" fill="#111a18" stroke="#3a4b46"/>
-      <path d="M678 128a16 16 0 0 1 16-16h436a16 16 0 0 1 16 16v38H678z" fill="#1b2a25"/>
-      <circle cx="701" cy="139" r="5" fill="#e87660"/>
-      <circle cx="719" cy="139" r="5" fill="#e2b661"/>
-      <circle cx="737" cy="139" r="5" fill="#61b88e"/>
-      <text x="892" y="145" fill="#dce5e1" text-anchor="middle"
-            font-family="Arial, Helvetica, sans-serif" font-size="13">Fieldwork Studio</text>
-      <circle cx="1074" cy="139" r="5" fill="#72dbba"/>
-      <text x="1087" y="144" fill="#9fb0aa"
-            font-family="Arial, Helvetica, sans-serif" font-size="12">Up to date</text>
+      <rect x="676" y="106" width="470" height="438" rx="14" fill="#0b0e14"/>
+      <g clip-path="url(#winClip)">
+      <rect x="676" y="106" width="470" height="50" fill="#131822"/>
+      <line x1="676" y1="156" x2="1146" y2="156" stroke="#232d40"/>
+      <circle cx="700" cy="131" r="5" fill="#eb6b5e"/>
+      <circle cx="718" cy="131" r="5" fill="#e9bb4b"/>
+      <circle cx="736" cy="131" r="5" fill="#63b967"/>
+      <text x="896" y="136" fill="#b6c0d1" text-anchor="middle"
+            font-family="Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="500">northwind-lab — Chaft</text>
+      <circle cx="1064" cy="131" r="4.5" fill="#78b7ec"/>
+      <text x="1076" y="136" fill="#78b7ec"
+            font-family="Menlo, Monaco, Courier New, monospace" font-size="11">3 Macs</text>
 
-      <rect x="678" y="166" width="132" height="376" fill="#17231f"/>
-      <line x1="810" y1="166" x2="810" y2="542" stroke="#33443e"/>
-      <rect x="695" y="188" width="34" height="34" rx="8" fill="#d8563f"/>
-      <text x="712" y="211" fill="#fff" text-anchor="middle"
-            font-family="Arial, Helvetica, sans-serif" font-size="16">F</text>
-      <text x="741" y="201" fill="#f1f5f3"
-            font-family="Arial, Helvetica, sans-serif" font-size="13" font-weight="600">Fieldwork</text>
-      <text x="741" y="219" fill="#83948e"
-            font-family="Arial, Helvetica, sans-serif" font-size="11">3 teammates</text>
-      <rect x="694" y="241" width="101" height="34" rx="7" fill="#21302c" stroke="#34443f"/>
-      <text x="706" y="263" fill="#81928c"
-            font-family="Arial, Helvetica, sans-serif" font-size="11">⌕  Search</text>
-      <text x="695" y="304" fill="#82938d"
-            font-family="Arial, Helvetica, sans-serif" font-size="11">ROOMS</text>
-      <text x="697" y="334" fill="#aebdb8"
-            font-family="Arial, Helvetica, sans-serif" font-size="12">#  general</text>
-      <rect x="689" y="348" width="112" height="36" rx="7" fill="#294139"/>
-      <text x="697" y="371" fill="#fff"
-            font-family="Arial, Helvetica, sans-serif" font-size="12">#  launch</text>
-      <circle cx="782" cy="366" r="9" fill="#d8563f"/>
-      <text x="782" y="370" fill="#fff" text-anchor="middle"
-            font-family="Arial, Helvetica, sans-serif" font-size="10">2</text>
-      <text x="697" y="410" fill="#aebdb8"
-            font-family="Arial, Helvetica, sans-serif" font-size="12">#  design</text>
+      <!-- Sidebar -->
+      <rect x="676" y="156" width="136" height="388" fill="#0f141e"/>
+      <line x1="812" y1="156" x2="812" y2="544" stroke="#232d40"/>
 
-      <line x1="810" y1="222" x2="1146" y2="222" stroke="#33443e"/>
-      <text x="830" y="194" fill="#f1f5f3"
-            font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="600"># launch</text>
-      <text x="830" y="213" fill="#81928c"
-            font-family="Arial, Helvetica, sans-serif" font-size="11">Release planning and handoff</text>
+      <rect x="692" y="176" width="32" height="32" rx="7" fill="#1d4696"/>
+      <text x="708" y="198" fill="#ffffff" text-anchor="middle"
+            font-family="Helvetica Neue, Arial, sans-serif" font-size="15" font-weight="700">N</text>
+      <text x="734" y="190" fill="#ffffff"
+            font-family="Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="600">northwind</text>
+      <text x="734" y="206" fill="#8292ab"
+            font-family="Helvetica Neue, Arial, sans-serif" font-size="10">On-device</text>
 
-      <line x1="834" y1="251" x2="938" y2="251" stroke="#33443e"/>
-      <text x="972" y="255" fill="#71827c" text-anchor="middle"
-            font-family="Arial, Helvetica, sans-serif" font-size="10">TODAY</text>
-      <line x1="1008" y1="251" x2="1124" y2="251" stroke="#33443e"/>
+      <rect x="692" y="226" width="104" height="30" rx="6" fill="#151c29" stroke="#273248"/>
+      <text x="704" y="246" fill="#8292ab"
+            font-family="Menlo, Monaco, Courier New, monospace" font-size="11">⌘K Search</text>
 
-      <rect x="832" y="276" width="30" height="30" rx="8" fill="#9a624f"/>
-      <text x="847" y="296" fill="#fff" text-anchor="middle"
-            font-family="Arial, Helvetica, sans-serif" font-size="12">M</text>
-      <text x="876" y="286" fill="#fff"
-            font-family="Arial, Helvetica, sans-serif" font-size="12" font-weight="600">Maya</text>
-      <text x="914" y="286" fill="#7f918a"
-            font-family="Arial, Helvetica, sans-serif" font-size="10">10:42</text>
-      <text x="876" y="304" fill="#dce5e1"
-            font-family="Arial, Helvetica, sans-serif" font-size="11">Can we review the launch checklist?</text>
-      <rect x="876" y="316" width="125" height="26" rx="13" fill="#1b2d27" stroke="#416d5d"/>
-      <text x="891" y="333" fill="#7bd8b7"
-            font-family="Arial, Helvetica, sans-serif" font-size="10">↳ 2 replies · 10:47</text>
+      <text x="694" y="286" fill="#6f809b"
+            font-family="Menlo, Monaco, Courier New, monospace" font-size="10" letter-spacing="1.0">ROOMS</text>
+      <rect x="688" y="298" width="112" height="32" rx="6" fill="#2452b2"/>
+      <text x="698" y="319" fill="#ffffff"
+            font-family="Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="600"># product</text>
+      <text x="698" y="352" fill="#9fb0c9"
+            font-family="Helvetica Neue, Arial, sans-serif" font-size="12"># engineering</text>
+      <text x="698" y="382" fill="#9fb0c9"
+            font-family="Helvetica Neue, Arial, sans-serif" font-size="12"># releases</text>
 
-      <rect x="832" y="363" width="30" height="30" rx="8" fill="#526f7b"/>
-      <text x="847" y="383" fill="#fff" text-anchor="middle"
-            font-family="Arial, Helvetica, sans-serif" font-size="12">N</text>
-      <text x="876" y="373" fill="#fff"
-            font-family="Arial, Helvetica, sans-serif" font-size="12" font-weight="600">Nia</text>
-      <text x="905" y="373" fill="#7f918a"
-            font-family="Arial, Helvetica, sans-serif" font-size="10">10:45</text>
-      <text x="876" y="391" fill="#dce5e1"
-            font-family="Arial, Helvetica, sans-serif" font-size="11">I added the final copy and screenshots.</text>
-      <rect x="876" y="405" width="230" height="54" rx="8" fill="#1c2a26" stroke="#344b44"/>
-      <rect x="889" y="417" width="30" height="30" rx="7" fill="#294139"/>
-      <text x="904" y="437" fill="#76d4b2" text-anchor="middle"
-            font-family="Arial, Helvetica, sans-serif" font-size="12">↗</text>
-      <text x="932" y="426" fill="#eef4f1"
-            font-family="Arial, Helvetica, sans-serif" font-size="11" font-weight="600">launch-kit.zip</text>
-      <text x="932" y="444" fill="#8fa19a"
-            font-family="Arial, Helvetica, sans-serif" font-size="10">18 MB · encrypted before sync</text>
+      <!-- Active Thread Header -->
+      <line x1="812" y1="214" x2="1146" y2="214" stroke="#232d40"/>
+      <text x="832" y="186" fill="#ffffff"
+            font-family="Helvetica Neue, Arial, sans-serif" font-size="15" font-weight="600"># product</text>
+      <text x="832" y="204" fill="#8292ab"
+            font-family="Menlo, Monaco, Courier New, monospace" font-size="10">Local history verified</text>
 
-      <rect x="829" y="486" width="298" height="38" rx="8" fill="#1b2925" stroke="#3b4d47"/>
-      <text x="844" y="510" fill="#82938d"
-            font-family="Arial, Helvetica, sans-serif" font-size="11">Message #launch</text>
-      <rect x="1097" y="493" width="24" height="24" rx="6" fill="#087054"/>
-      <text x="1109" y="510" fill="#fff" text-anchor="middle"
-            font-family="Arial, Helvetica, sans-serif" font-size="13">↑</text>
+      <!-- Messages -->
+      <rect x="832" y="238" width="30" height="30" rx="15" fill="#1d4696"/>
+      <text x="847" y="258" fill="#ffffff" text-anchor="middle"
+            font-family="Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="600">M</text>
+      <text x="874" y="250" fill="#ffffff"
+            font-family="Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="600">Maya</text>
+      <text x="912" y="250" fill="#7787a1"
+            font-family="Menlo, Monaco, Courier New, monospace" font-size="10">10:42</text>
+      <text x="874" y="269" fill="#d7e0ee"
+            font-family="Helvetica Neue, Arial, sans-serif" font-size="11.5">Apple notarization cleared. Ready to ship?</text>
+
+      <rect x="832" y="302" width="30" height="30" rx="15" fill="#2c3e5e"/>
+      <text x="847" y="322" fill="#d4e7fb" text-anchor="middle"
+            font-family="Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="600">Y</text>
+      <text x="874" y="314" fill="#ffffff"
+            font-family="Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="600">You</text>
+      <text x="904" y="314" fill="#7787a1"
+            font-family="Menlo, Monaco, Courier New, monospace" font-size="10">10:43</text>
+      <text x="874" y="333" fill="#d7e0ee"
+            font-family="Helvetica Neue, Arial, sans-serif" font-size="11.5">Encrypted before sync and pushing directly.</text>
+
+      <!-- Encrypted Attachment Card -->
+      <rect x="874" y="348" width="256" height="56" rx="8" fill="#131a29" stroke="#2c3d5e"/>
+      <rect x="888" y="361" width="30" height="30" rx="6" fill="#1d4696"/>
+      <text x="903" y="381" fill="#ffffff" text-anchor="middle"
+            font-family="Menlo, Monaco, Courier New, monospace" font-size="10" font-weight="700">MD</text>
+      <text x="929" y="372" fill="#ffffff"
+            font-family="Helvetica Neue, Arial, sans-serif" font-size="11.5" font-weight="600">release-note.md</text>
+      <text x="929" y="389" fill="#8ea1be"
+            font-family="Menlo, Monaco, Courier New, monospace" font-size="9.5">18 KB · E2E encrypted · Verified</text>
+
+      <!-- Second reply -->
+      <rect x="832" y="424" width="30" height="30" rx="15" fill="#22304a"/>
+      <text x="847" y="444" fill="#9bc7f4" text-anchor="middle"
+            font-family="Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="600">D</text>
+      <text x="874" y="436" fill="#ffffff"
+            font-family="Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="600">Devon</text>
+      <text x="916" y="436" fill="#7787a1"
+            font-family="Menlo, Monaco, Courier New, monospace" font-size="10">10:43</text>
+      <text x="874" y="455" fill="#d7e0ee"
+            font-family="Helvetica Neue, Arial, sans-serif" font-size="11.5">Got it instantly — searchable offline too.</text>
+
+      <!-- Composer -->
+      <rect x="830" y="486" width="296" height="38" rx="8" fill="#131926" stroke="#27344d"/>
+      <text x="845" y="510" fill="#7d8ea8"
+            font-family="Helvetica Neue, Arial, sans-serif" font-size="11.5">Message #product…</text>
+      <rect x="1096" y="493" width="24" height="24" rx="5" fill="#2452b2"/>
+      <text x="1108" y="509" fill="#ffffff" text-anchor="middle"
+            font-family="Helvetica Neue, Arial, sans-serif" font-size="13" font-weight="700">↑</text>
+      </g>
+      <rect x="676" y="106" width="470" height="438" rx="14" fill="none" stroke="#243047" stroke-width="1.5"/>
     </g>
   </svg>
 `);
@@ -162,12 +196,12 @@ await sharp({
     width: 1200,
     height: 630,
     channels: 4,
-    background: "#f4f1e8",
+    background: "#f3f5f8",
   },
 })
   .composite([
     { input: artwork, left: 0, top: 0 },
-    { input: mark, left: 52, top: 38, blend: "over" },
+    { input: mark, left: 56, top: 44, blend: "over" },
   ])
   .png({ compressionLevel: 9 })
   .toFile(outputPath);

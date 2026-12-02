@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="mac_bg" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#192F5A"/>
+      <stop offset="25%" stop-color="#132447"/>
+      <stop offset="52%" stop-color="#0D1934"/>
+      <stop offset="78%" stop-color="#091124"/>
+      <stop offset="100%" stop-color="#060B17"/>
+    </linearGradient>
+    <radialGradient id="mac_glow" cx="0.5" cy="0.42" r="0.56">
+      <stop offset="0%" stop-color="#4086EE" stop-opacity="0.34"/>
+      <stop offset="45%" stop-color="#2252B0" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#060B17" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="mac_top_sheen" cx="0.5" cy="0.02" r="0.65">
+      <stop offset="0%" stop-color="#A6D5FC" stop-opacity="0.14"/>
+      <stop offset="55%" stop-color="#A6D5FC" stop-opacity="0.03"/>
+      <stop offset="100%" stop-color="#A6D5FC" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="mac_rim" x1="0.5" y1="0" x2="0.5" y2="1">
+      <stop offset="0%" stop-color="#B6DCFB" stop-opacity="0.54"/>
+      <stop offset="32%" stop-color="#6AA8EB" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#224C9E" stop-opacity="0.26"/>
+    </linearGradient>
+    <filter id="mac_tile_shadow" x="-15%" y="-12%" width="130%" height="134%">
+      <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#030712" flood-opacity="0.38"/>
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#030712" flood-opacity="0.24"/>
+    </filter>
+    <filter id="mac_blade_shadow" x="-18%" y="-18%" width="136%" height="140%">
+      <feDropShadow dx="0" dy="14" stdDeviation="16" flood-color="#020612" flood-opacity="0.52"/>
+    </filter>
+    <filter id="mac_core_shadow" x="-14%" y="-14%" width="128%" height="132%">
+      <feDropShadow dx="0" dy="7" stdDeviation="9" flood-color="#050D21" flood-opacity="0.34"/>
+    </filter>
+    <clipPath id="mac_clip">
+      <path d="M 158,0 H 354 C 425,0 461,0 486.5,25.5 C 512,51 512,87 512,158 V 354 C 512,425 512,461 486.5,486.5 C 461,512 425,512 354,512 H 158 C 87,512 51,512 25.5,486.5 C 0,461 0,425 0,354 V 158 C 0,87 0,51 25.5,25.5 C 51,0 87,0 158,0 Z"/>
+    </clipPath>
+    
+    <linearGradient id="mac_f1" x1="0.1" y1="0" x2="0.92" y2="0.95">
+      <stop offset="0%" stop-color="#8BD1FA"/>
+      <stop offset="46%" stop-color="#3F82E6"/>
+      <stop offset="100%" stop-color="#1E4AA6"/>
+    </linearGradient>
+    <linearGradient id="mac_f2" x1="0.05" y1="0.05" x2="0.95" y2="0.95">
+      <stop offset="0%" stop-color="#356FD9"/>
+      <stop offset="52%" stop-color="#1D4598"/>
+      <stop offset="100%" stop-color="#102963"/>
+    </linearGradient>
+    <linearGradient id="mac_f3" x1="0.1" y1="0" x2="0.92" y2="1">
+      <stop offset="0%" stop-color="#9BDBFC"/>
+      <stop offset="52%" stop-color="#4893EB"/>
+      <stop offset="100%" stop-color="#2255B8"/>
+    </linearGradient>
+    <linearGradient id="mac_f4" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#D7EBFD"/>
+      <stop offset="46%" stop-color="#6DA8EA"/>
+      <stop offset="100%" stop-color="#295ABC"/>
+    </linearGradient>
+    <linearGradient id="mac_core" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="70%" stop-color="#F6F9FD"/>
+      <stop offset="100%" stop-color="#E5EDF8"/>
+    </linearGradient>
+    <linearGradient id="mac_speech" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#142342"/>
+      <stop offset="100%" stop-color="#09101E"/>
+    </linearGradient>
+  
+  </defs>
+
+  <g transform="translate(100 100) scale(1.609375)">
+    <g filter="url(#mac_tile_shadow)">
+      <path d="M 158,0 H 354 C 425,0 461,0 486.5,25.5 C 512,51 512,87 512,158 V 354 C 512,425 512,461 486.5,486.5 C 461,512 425,512 354,512 H 158 C 87,512 51,512 25.5,486.5 C 0,461 0,425 0,354 V 158 C 0,87 0,51 25.5,25.5 C 51,0 87,0 158,0 Z" fill="url(#mac_bg)"/>
+    </g>
+
+    <g clip-path="url(#mac_clip)">
+      <rect width="512" height="512" fill="url(#mac_glow)"/>
+      <rect width="512" height="512" fill="url(#mac_top_sheen)"/>
+      
+    <g transform="translate(256 256) scale(0.95) translate(-256 -256)">
+      <g filter="url(#mac_blade_shadow)">
+        <!-- Seamless underlying join core so rounded corners of the white chamber sit over rich cobalt -->
+        <rect x="140" y="140" width="232" height="232" fill="#1D4696"/>
+        <path d="M 140,210 L 140,140 L 214,66 L 346,66 Q 372,66 372,92 L 372,210 Z" fill="url(#mac_f1)"/>
+        <path d="M 140,210 L 140,140 L 214,66 L 346,66 Q 372,66 372,92 L 372,210 Z" transform="rotate(90 256 256)" fill="url(#mac_f2)"/>
+        <path d="M 140,210 L 140,140 L 214,66 L 346,66 Q 372,66 372,92 L 372,210 Z" transform="rotate(180 256 256)" fill="url(#mac_f3)"/>
+        <path d="M 140,210 L 140,140 L 214,66 L 346,66 Q 372,66 372,92 L 372,210 Z" transform="rotate(270 256 256)" fill="url(#mac_f4)"/>
+        <!-- Subtle machined specular edge along upper-left 45-deg chamfers -->
+        <path d="M 152,130 L 215,67.5 L 344,67.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.34" stroke-width="2" stroke-linecap="round"/>
+        <path d="M 152,130 L 215,67.5 L 344,67.5" transform="rotate(270 256 256)" fill="none" stroke="#FFFFFF" stroke-opacity="0.40" stroke-width="2" stroke-linecap="round"/>
+      </g>
+      
+        <g filter="url(#mac_core_shadow)">
+          <rect x="140" y="140" width="232" height="232" rx="34" fill="url(#mac_core)"/>
+          <rect x="141.5" y="141.5" width="229" height="229" rx="32.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.9" stroke-width="2"/>
+          <path d="M 258,184 C 298,184 328,213 328,252 C 328,291 298,320 258,320 L 188,320 C 184,320 182,315 185,312 L 203,294 C 194,282 188,268 188,252 C 188,213 218,184 258,184 Z"  fill="url(#mac_speech)"/>
+        </g>
+    </g>
+  
+    </g>
+
+    <path d="M 158,0 H 354 C 425,0 461,0 486.5,25.5 C 512,51 512,87 512,158 V 354 C 512,425 512,461 486.5,486.5 C 461,512 425,512 354,512 H 158 C 87,512 51,512 25.5,486.5 C 0,461 0,425 0,354 V 158 C 0,87 0,51 25.5,25.5 C 51,0 87,0 158,0 Z" fill="none" stroke="url(#mac_rim)" stroke-width="4.2"/>
+  </g>
+</svg>
