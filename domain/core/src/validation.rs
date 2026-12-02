@@ -16,17 +16,35 @@ use chaft_types::{
     PEER_ENDPOINT_MAX_BYTES, PEER_ENDPOINT_TRANSPORT_MAX_BYTES, PERSON_ID_MAX_BYTES, PersonId,
     REACTION_TEXT_MAX_BYTES, REPLICA_RETENTION_HINT_MAX_BYTES, SEALED_MESSAGE_MARKDOWN_MAX_BYTES,
     SEALED_PAYLOAD_AAD_MAX_BYTES, SEALED_PAYLOAD_KEY_ID_MAX_BYTES, SEALED_PAYLOAD_NONCE_MAX_BYTES,
-    SealedPayload, SignedEvent, TrustSnapshot, WORKSPACE_ACCESS_POLICY_MAX_BYTES,
-    WORKSPACE_ID_MAX_BYTES, WORKSPACE_INVITE_APPROVAL_POLICY_MAX_BYTES,
-    WORKSPACE_INVITE_CAPABILITY_PUBLIC_KEY_MAX_BYTES, WORKSPACE_INVITE_EXPIRES_AT_MAX_BYTES,
-    WORKSPACE_INVITE_ID_MAX_BYTES, WORKSPACE_INVITE_LABEL_MAX_BYTES, WORKSPACE_INVITE_MAX_CLAIMS,
+    SIGNABLE_EVENT_SCHEMA_VERSION_V2, SealedPayload, SignedEvent, StrictIdValidationError,
+    TrustSnapshot, WORKSPACE_ACCESS_POLICY_MAX_BYTES, WORKSPACE_ID_MAX_BYTES,
+    WORKSPACE_INVITE_APPROVAL_POLICY_MAX_BYTES, WORKSPACE_INVITE_CAPABILITY_PUBLIC_KEY_MAX_BYTES,
+    WORKSPACE_INVITE_EXPIRES_AT_MAX_BYTES, WORKSPACE_INVITE_ID_MAX_BYTES,
+    WORKSPACE_INVITE_LABEL_MAX_BYTES, WORKSPACE_INVITE_MAX_CLAIMS,
     WORKSPACE_INVITE_SYNC_EXPECTATION_MAX_BYTES, WORKSPACE_JOIN_REQUEST_ID_MAX_BYTES,
     WORKSPACE_JOIN_REQUEST_NOTE_MAX_BYTES, WORKSPACE_NAME_MAX_BYTES, WorkspaceId, WorkspaceRole,
     effective_workspace_invite_max_claims, peer_endpoint_hint_is_supported,
     peer_endpoint_hint_transport_is_consistent, validate_avatar_id_str,
+    validate_strict_signed_event_ids,
 };
 
 use crate::AuthorizationError;
+
+pub(crate) fn is_fatal_batch_authorization_error(error: &AuthorizationError) -> bool {
+    matches!(
+        error,
+        AuthorizationError::EventPayloadTooLarge { .. }
+            | AuthorizationError::EventPayloadRequired { .. }
+            | AuthorizationError::EventItemCountTooLarge { .. }
+            | AuthorizationError::InvalidIdentifier { .. }
+            | AuthorizationError::InvalidAvatarId
+            | AuthorizationError::UnsupportedPeerEndpoint
+            | AuthorizationError::PeerEndpointTransportMismatch
+            | AuthorizationError::ReplicaCapabilityRequiresBackupPeer
+            | AuthorizationError::PersonDeviceLinkDenied { .. }
+            | AuthorizationError::SelfReplyNotAllowed { .. }
+    )
+}
 
 pub(crate) fn require_event_channel(event: &SignedEvent) -> Result<&ChannelId, AuthorizationError> {
     event
@@ -37,6 +55,39 @@ pub(crate) fn require_event_channel(event: &SignedEvent) -> Result<&ChannelId, A
 }
 
 pub(crate) fn validate_signed_event_ids(event: &SignedEvent) -> Result<(), AuthorizationError> {
+    if event.event.schema_version >= SIGNABLE_EVENT_SCHEMA_VERSION_V2 {
+        validate_strict_signed_event_ids(event).map_err(|err| match err {
+            StrictIdValidationError::Empty { field } => {
+                AuthorizationError::EventPayloadRequired { label: field }
+            }
+            StrictIdValidationError::TooLarge {
+                field,
+                actual_bytes,
+                max_bytes,
+            } => AuthorizationError::EventPayloadTooLarge {
+                label: field,
+                actual_bytes,
+                max_bytes,
+            },
+            StrictIdValidationError::InvalidCharacters { field } => {
+                AuthorizationError::InvalidIdentifier {
+                    field,
+                    reason: "contains whitespace, control chars, ':', or '/channel/'",
+                }
+            }
+        })?;
+        validate_event_payload_size(
+            "author public key",
+            &event.author_public_key,
+            EVENT_AUTHOR_PUBLIC_KEY_MAX_BYTES,
+        )?;
+        validate_event_payload_size(
+            "event signature",
+            &event.signature,
+            EVENT_SIGNATURE_MAX_BYTES,
+        )?;
+        return Ok(());
+    }
     validate_workspace_id_size("workspace ID", &event.event.workspace_id)?;
     if let Some(channel_id) = &event.event.channel_id {
         validate_channel_id_size("event channel ID", channel_id)?;
@@ -55,6 +106,9 @@ pub(crate) fn validate_signed_event_ids(event: &SignedEvent) -> Result<(), Autho
     )?;
     for parent_id in &event.event.parents {
         validate_event_id_size("parent event ID", parent_id)?;
+    }
+    if let Some(prev_event_id) = &event.event.author_prev_event_id {
+        validate_event_id_size("author previous event ID", prev_event_id)?;
     }
     validate_event_body_ids(&event.event.body)
 }
@@ -252,6 +306,43 @@ pub(crate) fn validate_trust_snapshot_ids(
     for link in &snapshot.person_device_links {
         validate_person_id_size("trust snapshot person ID", &link.person_id)?;
         validate_device_id_size("trust snapshot person device ID", &link.device_id)?;
+    }
+    for invite in &snapshot.invites {
+        validate_event_text_required("trust snapshot invite ID", &invite.invite_id)?;
+        validate_event_text_size(
+            "trust snapshot invite ID",
+            &invite.invite_id,
+            WORKSPACE_INVITE_ID_MAX_BYTES,
+        )?;
+        if let Some(invitee_device_id) = &invite.invitee_device_id {
+            validate_device_id_size("trust snapshot invitee device ID", invitee_device_id)?;
+        }
+        for device_id in &invite.claimed_device_ids {
+            validate_device_id_size("trust snapshot claimed device ID", device_id)?;
+        }
+        for request_id in &invite.claimed_request_ids {
+            validate_event_text_required("trust snapshot claimed request ID", request_id)?;
+            validate_event_text_size(
+                "trust snapshot claimed request ID",
+                request_id,
+                WORKSPACE_JOIN_REQUEST_ID_MAX_BYTES,
+            )?;
+        }
+    }
+    for join_request in &snapshot.join_requests {
+        validate_event_text_required("trust snapshot join request ID", &join_request.request_id)?;
+        validate_event_text_size(
+            "trust snapshot join request ID",
+            &join_request.request_id,
+            WORKSPACE_JOIN_REQUEST_ID_MAX_BYTES,
+        )?;
+        validate_device_id_size(
+            "trust snapshot requester device ID",
+            &join_request.requester_device_id,
+        )?;
+    }
+    for removed_device_id in &snapshot.removed_device_ids {
+        validate_device_id_size("trust snapshot removed device ID", removed_device_id)?;
     }
     Ok(())
 }

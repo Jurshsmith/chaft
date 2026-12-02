@@ -834,9 +834,9 @@ fn apply_batch_preserves_stable_order_across_dependency_waves() {
         report.applied_events,
         vec![
             parent.event_id,
+            child_before.event_id,
             child_after.event_id,
             independent.event_id,
-            child_before.event_id,
         ]
     );
 }
@@ -998,9 +998,25 @@ fn apply_batch_reports_large_all_ready_unauthorized_batch_without_progress() {
 
     assert!(report.applied_events.is_empty());
     assert_eq!(report.gaps.len(), EVENT_COUNT);
-    assert!(report.gaps.iter().zip(&events).all(
-        |(gap, event)| gap.event_id == event.event_id && gap.missing_parent_ids.is_empty()
-    ));
+    let mut expected_event_ids = events
+        .iter()
+        .map(|event| event.event_id.clone())
+        .collect::<Vec<_>>();
+    expected_event_ids.sort();
+    assert_eq!(
+        report
+            .gaps
+            .iter()
+            .map(|gap| gap.event_id.clone())
+            .collect::<Vec<_>>(),
+        expected_event_ids
+    );
+    assert!(
+        report
+            .gaps
+            .iter()
+            .all(|gap| gap.missing_parent_ids.is_empty())
+    );
     assert!(state.messages.is_empty());
 }
 
@@ -1023,7 +1039,9 @@ fn apply_batch_reports_large_unauthorized_batch_alongside_history_gap() {
         },
     );
     gapped.parents.push(missing_parent_id.clone());
-    let mut events = vec![signed(gapped)];
+    let gapped = signed(gapped);
+    let gapped_event_id = gapped.event_id.clone();
+    let mut events = vec![gapped];
     events.extend((0..EVENT_COUNT).map(|index| {
         signed(SignableEvent::new(
             workspace_id.clone(),
@@ -1042,17 +1060,24 @@ fn apply_batch_reports_large_unauthorized_batch_alongside_history_gap() {
 
     assert!(report.applied_events.is_empty());
     assert_eq!(report.gaps.len(), EVENT_COUNT + 1);
-    assert_eq!(report.gaps[0].missing_parent_ids, vec![missing_parent_id]);
+    let gapped_entry = report
+        .gaps
+        .iter()
+        .find(|gap| gap.event_id == gapped_event_id)
+        .expect("gapped event should be reported");
+    assert_eq!(gapped_entry.missing_parent_ids, vec![missing_parent_id]);
     assert!(
-        report.gaps[1..]
+        report
+            .gaps
             .iter()
+            .filter(|gap| gap.event_id != gapped_event_id)
             .all(|gap| gap.missing_parent_ids.is_empty())
     );
     assert!(state.messages.is_empty());
 }
 
 #[test]
-fn indexed_apply_batch_matches_legacy_order_for_all_small_history_permutations() {
+fn indexed_apply_batch_is_permutation_invariant_for_all_small_history_permutations() {
     let workspace_id = WorkspaceId::new();
     let channel_id = ChannelId::new();
     let owner = DeviceId("dev_owner".to_owned());
@@ -1121,6 +1146,11 @@ fn indexed_apply_batch_matches_legacy_order_for_all_small_history_permutations()
         },
     ));
     let events = [root, invite, channel, parent, reply, reaction];
+    let mut baseline_state = WorkspaceState::new(workspace_id.clone());
+    let baseline_report = baseline_state.apply_batch(&events).unwrap();
+    assert!(baseline_report.gaps.is_empty());
+    assert_eq!(baseline_report.applied_events.len(), events.len());
+
     let mut order = (0..events.len()).collect::<Vec<_>>();
 
     loop {
@@ -1128,26 +1158,24 @@ fn indexed_apply_batch_matches_legacy_order_for_all_small_history_permutations()
             .iter()
             .map(|event_index| events[*event_index].clone())
             .collect::<Vec<_>>();
-        let mut expected_state = WorkspaceState::new(workspace_id.clone());
         let mut actual_state = WorkspaceState::new(workspace_id.clone());
-        let expected = apply_batch_with_legacy_stable_scans(&mut expected_state, &batch);
-        let actual = actual_state.apply_batch(&batch);
+        let actual_report = actual_state.apply_batch(&batch).unwrap();
 
-        assert_eq!(actual, expected, "batch order {order:?}");
+        assert_eq!(actual_report, baseline_report, "batch order {order:?}");
         assert_eq!(
-            actual_state.applied_events, expected_state.applied_events,
+            actual_state.applied_events, baseline_state.applied_events,
             "batch order {order:?}"
         );
         assert_eq!(
-            actual_state.channels, expected_state.channels,
+            actual_state.channels, baseline_state.channels,
             "batch order {order:?}"
         );
         assert_eq!(
-            actual_state.messages, expected_state.messages,
+            actual_state.messages, baseline_state.messages,
             "batch order {order:?}"
         );
         assert_eq!(
-            actual_state.members, expected_state.members,
+            actual_state.members, baseline_state.members,
             "batch order {order:?}"
         );
 

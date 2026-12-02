@@ -1,252 +1,24 @@
-use std::{
-    cmp::Reverse,
-    collections::{BTreeMap, BinaryHeap, HashMap, HashSet},
-};
+use std::collections::{HashMap, HashSet};
 
 use chaft_types::{
-    AttachmentRef, ChannelId, DeviceId, DeviceKeyPackageId, EventBody, EventId, MessageId,
-    PersonId, ReplicaStorageClass, SealedPayload, SignedEvent, WorkspaceAccessPolicy, WorkspaceId,
-    WorkspaceInviteResolution, WorkspaceJoinRequestResolution, WorkspaceRole,
+    ChannelId, DeviceId, DeviceKeyPackageId, EventBody, EventId, MessageId, PersonId, SignedEvent,
+    WorkspaceAccessPolicy, WorkspaceId, WorkspaceInviteResolution, WorkspaceRole,
     effective_workspace_invite_max_claims,
 };
 
-use crate::{AuthorizationError, CoreError, access_index::*, validation::*};
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ChannelView {
-    pub channel_id: ChannelId,
-    pub name: String,
-    pub topic: String,
-    pub archived: bool,
-    pub is_private: bool,
-    pub member_device_ids: Vec<DeviceId>,
-    pub direct_message: bool,
-    pub direct_message_participant_device_ids: Vec<DeviceId>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MessageView {
-    pub message_id: MessageId,
-    pub channel_id: ChannelId,
-    pub author_event_id: EventId,
-    pub reply_to_message_id: Option<MessageId>,
-    pub markdown: String,
-    pub sealed_markdown: Option<SealedPayload>,
-    pub attachments: Vec<AttachmentRef>,
-    pub reactions: BTreeMap<String, u32>,
-    reaction_authors: HashMap<String, HashSet<DeviceId>>,
-    pub deleted: bool,
-}
-
-impl MessageView {
-    fn new(
-        message_id: MessageId,
-        channel_id: ChannelId,
-        author_event_id: EventId,
-        reply_to_message_id: Option<MessageId>,
-        markdown: String,
-        sealed_markdown: Option<SealedPayload>,
-        attachments: Vec<AttachmentRef>,
-    ) -> Self {
-        Self {
-            message_id,
-            channel_id,
-            author_event_id,
-            reply_to_message_id,
-            markdown,
-            sealed_markdown,
-            attachments,
-            reactions: BTreeMap::new(),
-            reaction_authors: HashMap::new(),
-            deleted: false,
-        }
-    }
-
-    fn add_reaction(&mut self, reaction: &str, author_device_id: &DeviceId) {
-        let authors = self
-            .reaction_authors
-            .entry(reaction.to_owned())
-            .or_default();
-        if authors.insert(author_device_id.clone()) {
-            Self::set_reaction_count(&mut self.reactions, reaction, authors.len());
-        }
-    }
-
-    fn remove_reaction(&mut self, reaction: &str, author_device_id: &DeviceId) {
-        let Some(authors) = self.reaction_authors.get_mut(reaction) else {
-            return;
-        };
-        if !authors.remove(author_device_id) {
-            return;
-        }
-        if authors.is_empty() {
-            self.reaction_authors.remove(reaction);
-            self.reactions.remove(reaction);
-        } else {
-            Self::set_reaction_count(&mut self.reactions, reaction, authors.len());
-        }
-    }
-
-    fn set_reaction_count(reactions: &mut BTreeMap<String, u32>, reaction: &str, count: usize) {
-        let count = u32::try_from(count).unwrap_or(u32::MAX);
-        reactions.insert(reaction.to_owned(), count);
-    }
-
-    pub fn reactions_for_device(&self, device_id: &DeviceId) -> Vec<String> {
-        self.reactions
-            .keys()
-            .filter(|reaction| {
-                self.reaction_authors
-                    .get(*reaction)
-                    .is_some_and(|authors| authors.contains(device_id))
-            })
-            .cloned()
-            .collect()
-    }
-
-    pub fn reaction_author_device_ids(&self, reaction: &str) -> Vec<DeviceId> {
-        let mut authors = self
-            .reaction_authors
-            .get(reaction)
-            .into_iter()
-            .flatten()
-            .cloned()
-            .collect::<Vec<_>>();
-        authors.sort_by(|left, right| left.0.cmp(&right.0));
-        authors
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DeviceProfileView {
-    pub device_id: DeviceId,
-    pub display_name: String,
-    pub avatar_id: String,
-    pub updated_event_id: EventId,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PersonProfileView {
-    pub person_id: PersonId,
-    pub display_name: String,
-    pub avatar_id: String,
-    pub updated_event_id: EventId,
-    pub updated_by_device_id: DeviceId,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PersonDeviceLinkView {
-    pub person_id: PersonId,
-    pub device_id: DeviceId,
-    pub linked_event_id: EventId,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DeviceKeyPackageView {
-    pub device_id: DeviceId,
-    pub key_package_id: DeviceKeyPackageId,
-    pub protocol: String,
-    pub key_package: Vec<u8>,
-    pub published_event_id: EventId,
-    pub physical_ms: i64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PeerEndpointView {
-    pub device_id: DeviceId,
-    pub endpoint_id: String,
-    pub endpoint: String,
-    pub transport: String,
-    pub is_backup_peer: bool,
-    pub expires_at_ms: Option<i64>,
-    pub replica_storage_class: Option<ReplicaStorageClass>,
-    pub replica_retention_hint: Option<String>,
-    pub published_event_id: EventId,
-    pub physical_ms: i64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkspaceMemberView {
-    pub device_id: DeviceId,
-    pub role: WorkspaceRole,
-    pub membership_event_id: EventId,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WorkspaceInviteStatus {
-    Invited,
-    Accepted,
-    Revoked,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkspaceInviteView {
-    pub invite_id: String,
-    pub invitee_device_id: DeviceId,
-    /// Compatibility projection of the event's historical `display_name` field. For legacy
-    /// targeted invites this is the intended recipient name; for capability invites it is the
-    /// inviter-defined label. Prefer the semantic fields below in new code.
-    pub display_name: String,
-    /// The intended recipient name carried by legacy, device-targeted invites.
-    pub invitee_display_name: Option<String>,
-    /// The inviter-defined label carried by claimable capability invites.
-    pub invite_label: String,
-    pub role: WorkspaceRole,
-    pub request_id: Option<String>,
-    pub expires_at: String,
-    pub approval_policy: String,
-    pub sync_expectation: String,
-    pub capability_public_key: String,
-    pub max_claims: u32,
-    pub claim_count: u32,
-    pub created_event_id: EventId,
-    pub created_by_device_id: DeviceId,
-    pub created_physical_ms: i64,
-    pub status: WorkspaceInviteStatus,
-    pub accepted_event_id: Option<EventId>,
-    pub accepted_physical_ms: Option<i64>,
-    pub resolved_event_id: Option<EventId>,
-    pub resolved_by_device_id: Option<DeviceId>,
-    pub resolved_physical_ms: Option<i64>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WorkspaceJoinRequestStatus {
-    Waiting,
-    Approved,
-    Declined,
-    Revoked,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkspaceJoinRequestView {
-    pub request_id: String,
-    pub requester_device_id: DeviceId,
-    pub display_name: String,
-    pub note: String,
-    pub source_type: String,
-    pub source_invite_id: String,
-    pub source_display_name: String,
-    pub source_approval_policy: String,
-    pub response_peer_endpoint: String,
-    pub requested_event_id: EventId,
-    pub requested_by_device_id: DeviceId,
-    pub requested_physical_ms: i64,
-    pub status: WorkspaceJoinRequestStatus,
-    pub resolved_event_id: Option<EventId>,
-    pub resolved_by_device_id: Option<DeviceId>,
-    pub resolved_physical_ms: Option<i64>,
-}
-
-pub(crate) fn join_request_status_for_resolution(
-    resolution: WorkspaceJoinRequestResolution,
-) -> WorkspaceJoinRequestStatus {
-    match resolution {
-        WorkspaceJoinRequestResolution::Approved => WorkspaceJoinRequestStatus::Approved,
-        WorkspaceJoinRequestResolution::Declined => WorkspaceJoinRequestStatus::Declined,
-        WorkspaceJoinRequestResolution::Revoked => WorkspaceJoinRequestStatus::Revoked,
-    }
-}
+use crate::{
+    CoreError,
+    access_index::WorkspaceAccessIndex,
+    bec::{analyze_channel_conflicts, bec_materialize, canonicalize_candidates},
+    state_views::{
+        ChannelView, DeviceKeyPackageView, DeviceProfileView, EquivocationEvidence,
+        MaterializationReport, MessageView, MissingHistoryGap, PeerEndpointView,
+        PersonDeviceLinkView, PersonProfileView, WorkspaceInviteStatus, WorkspaceInviteView,
+        WorkspaceJoinRequestStatus, WorkspaceJoinRequestView, WorkspaceMemberView,
+        join_request_status_for_resolution,
+    },
+    validation::validate_signed_event_ids,
+};
 
 #[derive(Debug, Clone)]
 pub struct WorkspaceState {
@@ -265,20 +37,13 @@ pub struct WorkspaceState {
     pub join_requests: HashMap<String, WorkspaceJoinRequestView>,
     pub read_markers: HashMap<DeviceId, HashMap<ChannelId, EventId>>,
     pub applied_events: Vec<EventId>,
+    pub equivocations: Vec<EquivocationEvidence>,
+    pub equivocating_authors: HashSet<DeviceId>,
     applied_event_ids: HashSet<EventId>,
+    author_seq_index: HashMap<(DeviceId, u64), EventId>,
+    author_prev_by_seq: HashMap<(DeviceId, u64), Option<EventId>>,
+    last_author_seq: HashMap<DeviceId, (u64, EventId)>,
     access_index: WorkspaceAccessIndex,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MissingHistoryGap {
-    pub event_id: EventId,
-    pub missing_parent_ids: Vec<EventId>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct MaterializationReport {
-    pub applied_events: Vec<EventId>,
-    pub gaps: Vec<MissingHistoryGap>,
 }
 
 impl WorkspaceState {
@@ -299,9 +64,28 @@ impl WorkspaceState {
             join_requests: HashMap::new(),
             read_markers: HashMap::new(),
             applied_events: Vec::new(),
+            equivocations: Vec::new(),
+            equivocating_authors: HashSet::new(),
             applied_event_ids: HashSet::new(),
+            author_seq_index: HashMap::new(),
+            author_prev_by_seq: HashMap::new(),
+            last_author_seq: HashMap::new(),
             access_index: WorkspaceAccessIndex::new(workspace_id),
         }
+    }
+
+    pub fn access_index(&self) -> &WorkspaceAccessIndex {
+        &self.access_index
+    }
+
+    pub fn is_author_equivocating(&self, device_id: &DeviceId) -> bool {
+        self.equivocating_authors.contains(device_id)
+    }
+
+    pub fn last_author_seq_for(&self, device_id: &DeviceId) -> Option<(u64, &EventId)> {
+        self.last_author_seq
+            .get(device_id)
+            .map(|(seq, event_id)| (*seq, event_id))
     }
 
     pub fn apply(&mut self, signed: &SignedEvent) -> Result<(), CoreError> {
@@ -331,182 +115,41 @@ impl WorkspaceState {
             }
         }
 
-        let mut report = MaterializationReport::default();
-        // A channel ID is an immutable identity, not a last-write-wins key. If a
-        // replica presents more than one distinct creation event for the same
-        // ID, materializing whichever row happened to arrive first would make
-        // private/public access depend on storage order. Fail closed by keeping
-        // every colliding definition (and therefore its descendants) pending.
-        let mut channel_creation_event_ids = HashMap::<ChannelId, EventId>::new();
-        let mut conflicting_channel_ids = HashSet::<ChannelId>::new();
-        for event in events {
-            let channel_id = match &event.event.body {
-                EventBody::ChannelCreated { channel_id, .. }
-                | EventBody::DirectMessageChannelCreated { channel_id, .. } => channel_id,
-                _ => continue,
-            };
-            if let Some(existing_event_id) = channel_creation_event_ids.get(channel_id) {
-                if existing_event_id != &event.event_id {
-                    conflicting_channel_ids.insert(channel_id.clone());
-                }
-            } else {
-                channel_creation_event_ids.insert(channel_id.clone(), event.event_id.clone());
-            }
-        }
-        let channel_definition_conflicts = events
-            .iter()
-            .map(|event| match &event.event.body {
-                EventBody::ChannelCreated { channel_id, .. }
-                | EventBody::DirectMessageChannelCreated { channel_id, .. } => {
-                    conflicting_channel_ids.contains(channel_id)
-                }
-                _ => false,
-            })
-            .collect::<Vec<_>>();
-        // Index causal dependencies once. The heap is ordered by stable-pass round and original
-        // input position, so ready events keep the legacy deterministic order without repeatedly
-        // scanning every pending event and every applied event ID. Authorization-dependent
-        // retries remain pass-based below because their readiness is semantic rather than causal.
-        let candidate_event_ids = events
-            .iter()
-            .map(|event| &event.event_id)
-            .collect::<HashSet<_>>();
-        let mut pending = vec![true; events.len()];
-        let mut missing_parent_counts = vec![0_usize; events.len()];
-        let mut earliest_ready_rounds = vec![0_usize; events.len()];
-        let mut waiting_by_parent = HashMap::<&EventId, Vec<usize>>::new();
-        let mut initially_ready_events = Vec::with_capacity(events.len());
-        let mut unique_parent_ids = HashSet::<&EventId>::new();
-
-        for (event_index, event) in events.iter().enumerate() {
-            unique_parent_ids.clear();
-            for parent_id in &event.event.parents {
-                if !unique_parent_ids.insert(parent_id)
-                    || self.applied_event_ids.contains(parent_id)
-                {
-                    continue;
-                }
-                missing_parent_counts[event_index] += 1;
-                if candidate_event_ids.contains(parent_id) {
-                    waiting_by_parent
-                        .entry(parent_id)
-                        .or_default()
-                        .push(event_index);
-                }
-            }
-            if missing_parent_counts[event_index] == 0 && !channel_definition_conflicts[event_index]
-            {
-                initially_ready_events.push(event_index);
-            }
+        let candidates = canonicalize_candidates(events);
+        let mut seq_ordered = candidates.clone();
+        seq_ordered.sort_by(|left, right| {
+            (
+                &left.event.author_device_id.0,
+                left.event.author_seq,
+                &left.event_id,
+            )
+                .cmp(&(
+                    &right.event.author_device_id.0,
+                    right.event.author_seq,
+                    &right.event_id,
+                ))
+        });
+        for event in seq_ordered {
+            self.record_author_sequence(event);
         }
 
-        // Initial and authorization-deferred events are already in stable input order, so scan
-        // them linearly. Only events newly unblocked by a parent need a heap for ordered merging.
-        // This keeps a no-progress pass O(N), even when unrelated events contain history gaps.
-        let mut stable_ready_events = initially_ready_events;
-        let mut dynamically_ready_events = BinaryHeap::<Reverse<usize>>::new();
-        let mut next_round_ready_events = BinaryHeap::<Reverse<usize>>::new();
-        let mut authorization_deferred = Vec::<usize>::new();
-        let mut current_round = 0_usize;
-        loop {
-            let mut progressed = false;
-            authorization_deferred.clear();
-            let mut stable_ready_index = 0_usize;
+        let conflict_analysis = analyze_channel_conflicts(&candidates);
+        let already_applied = self.applied_event_ids.clone();
+        let output = bec_materialize(
+            self,
+            &candidates,
+            &already_applied,
+            &conflict_analysis.is_conflicting_definition,
+            |state, device_id| state.access_index.role_for(device_id),
+            |state, event| state.apply_ready_event(event),
+        )?;
 
-            loop {
-                let stable_event_index = stable_ready_events.get(stable_ready_index).copied();
-                let dynamic_event_index = dynamically_ready_events
-                    .peek()
-                    .map(|Reverse(event_index)| *event_index);
-                let event_index = match (stable_event_index, dynamic_event_index) {
-                    (Some(stable), Some(dynamic)) if stable <= dynamic => {
-                        stable_ready_index += 1;
-                        stable
-                    }
-                    (Some(_), Some(_)) | (None, Some(_)) => {
-                        dynamically_ready_events
-                            .pop()
-                            .expect("peeked dynamic ready event")
-                            .0
-                    }
-                    (Some(stable), None) => {
-                        stable_ready_index += 1;
-                        stable
-                    }
-                    (None, None) => break,
-                };
-                if !pending[event_index] {
-                    continue;
-                }
-
-                let event = &events[event_index];
-                let event_id = &event.event_id;
-                if self.applied_event_ids.contains(event_id) {
-                    pending[event_index] = false;
-                    continue;
-                }
-                match self.apply_ready_event(event) {
-                    Ok(()) => {
-                        pending[event_index] = false;
-                        report.applied_events.push(event.event_id.clone());
-                        progressed = true;
-
-                        if let Some(waiting_events) = waiting_by_parent.remove(event_id) {
-                            for waiting_event_index in waiting_events {
-                                missing_parent_counts[waiting_event_index] -= 1;
-
-                                // Match the previous stable-pass ordering: a child later in
-                                // the input can run in this pass, while a child whose slot was
-                                // already visited waits for the next pass.
-                                let ready_round =
-                                    current_round + usize::from(event_index >= waiting_event_index);
-                                earliest_ready_rounds[waiting_event_index] =
-                                    earliest_ready_rounds[waiting_event_index].max(ready_round);
-
-                                if missing_parent_counts[waiting_event_index] == 0
-                                    && !channel_definition_conflicts[waiting_event_index]
-                                {
-                                    if earliest_ready_rounds[waiting_event_index] == current_round {
-                                        dynamically_ready_events.push(Reverse(waiting_event_index));
-                                    } else {
-                                        next_round_ready_events.push(Reverse(waiting_event_index));
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    Err(CoreError::Authorization(
-                        error @ (AuthorizationError::EventPayloadTooLarge { .. }
-                        | AuthorizationError::EventPayloadRequired { .. }
-                        | AuthorizationError::EventItemCountTooLarge { .. }
-                        | AuthorizationError::UnsupportedPeerEndpoint
-                        | AuthorizationError::PeerEndpointTransportMismatch
-                        | AuthorizationError::ReplicaCapabilityRequiresBackupPeer),
-                    )) => return Err(CoreError::Authorization(error)),
-                    Err(CoreError::Authorization(_)) => {
-                        authorization_deferred.push(event_index);
-                    }
-                    Err(error) => return Err(error),
-                }
-            }
-
-            if !progressed {
-                break;
-            }
-            stable_ready_events.clear();
-            std::mem::swap(&mut stable_ready_events, &mut authorization_deferred);
-            std::mem::swap(&mut dynamically_ready_events, &mut next_round_ready_events);
-            if stable_ready_events.is_empty() && dynamically_ready_events.is_empty() {
-                break;
-            }
-            current_round += 1;
-        }
-
-        for (event_index, event) in events.iter().enumerate() {
-            if !pending[event_index] {
+        let mut gaps = Vec::new();
+        for (cand_idx, event) in candidates.iter().enumerate() {
+            if !output.pending[cand_idx] {
                 continue;
             }
-            report.gaps.push(MissingHistoryGap {
+            gaps.push(MissingHistoryGap {
                 event_id: event.event_id.clone(),
                 missing_parent_ids: event
                     .event
@@ -517,8 +160,12 @@ impl WorkspaceState {
                     .collect(),
             });
         }
+        gaps.sort_by(|left, right| left.event_id.cmp(&right.event_id));
 
-        Ok(report)
+        Ok(MaterializationReport {
+            applied_events: output.applied_events,
+            gaps,
+        })
     }
 
     pub fn missing_parent_ids(&self, signed: &SignedEvent) -> Result<Vec<EventId>, CoreError> {
@@ -544,6 +191,98 @@ impl WorkspaceState {
             .channel_accessible_to(channel_id, device_id)
     }
 
+    fn push_equivocation(&mut self, evidence: EquivocationEvidence) {
+        self.equivocating_authors
+            .insert(evidence.author_device_id.clone());
+        if !self.equivocations.contains(&evidence) {
+            self.equivocations.push(evidence);
+            self.equivocations.sort_by(|left, right| {
+                (
+                    &left.author_device_id.0,
+                    left.author_seq,
+                    &left.first_event_id,
+                    &left.conflicting_event_id,
+                )
+                    .cmp(&(
+                        &right.author_device_id.0,
+                        right.author_seq,
+                        &right.first_event_id,
+                        &right.conflicting_event_id,
+                    ))
+            });
+        }
+    }
+
+    fn record_author_sequence(&mut self, event: &SignedEvent) {
+        let Some(author_seq) = event.event.author_seq else {
+            return;
+        };
+        let author = event.event.author_device_id.clone();
+        let key = (author.clone(), author_seq);
+        let mut is_new_entry = false;
+
+        if let Some(existing_event_id) = self.author_seq_index.get(&key).cloned() {
+            if existing_event_id != event.event_id {
+                self.push_equivocation(EquivocationEvidence {
+                    author_device_id: author.clone(),
+                    author_seq,
+                    first_event_id: existing_event_id,
+                    conflicting_event_id: event.event_id.clone(),
+                });
+            }
+        } else {
+            is_new_entry = true;
+            self.author_seq_index.insert(key, event.event_id.clone());
+            self.author_prev_by_seq.insert(
+                (author.clone(), author_seq),
+                event.event.author_prev_event_id.clone(),
+            );
+        }
+
+        if is_new_entry
+            && let Some(prev_seq) = author_seq.checked_sub(1)
+            && prev_seq > 0
+            && let Some(prev_event_id) = self
+                .author_seq_index
+                .get(&(author.clone(), prev_seq))
+                .cloned()
+            && event.event.author_prev_event_id.as_ref() != Some(&prev_event_id)
+        {
+            self.push_equivocation(EquivocationEvidence {
+                author_device_id: author.clone(),
+                author_seq,
+                first_event_id: prev_event_id,
+                conflicting_event_id: event.event_id.clone(),
+            });
+        }
+
+        if is_new_entry
+            && let Some(next_seq) = author_seq.checked_add(1)
+            && let Some(Some(expected_prev_id)) = self
+                .author_prev_by_seq
+                .get(&(author.clone(), next_seq))
+                .cloned()
+            && expected_prev_id != event.event_id
+        {
+            self.push_equivocation(EquivocationEvidence {
+                author_device_id: author.clone(),
+                author_seq: next_seq,
+                first_event_id: expected_prev_id,
+                conflicting_event_id: event.event_id.clone(),
+            });
+        }
+
+        match self.last_author_seq.get(&author) {
+            Some((last_seq, _)) if *last_seq > author_seq => {}
+            Some((last_seq, last_eid))
+                if *last_seq == author_seq && last_eid <= &event.event_id => {}
+            _ => {
+                self.last_author_seq
+                    .insert(author, (author_seq, event.event_id.clone()));
+            }
+        }
+    }
+
     fn approve_join_request_from_invite(
         &mut self,
         request_id: &str,
@@ -560,6 +299,8 @@ impl WorkspaceState {
             request.resolved_event_id = Some(resolved_event_id);
             request.resolved_by_device_id = Some(resolved_by_device_id);
             request.resolved_physical_ms = Some(resolved_physical_ms);
+            self.access_index
+                .mark_join_request_approved_from_state(request_id, invitee_device_id);
         }
     }
 
@@ -568,6 +309,7 @@ impl WorkspaceState {
             return Err(CoreError::WrongWorkspace);
         }
         self.access_index.authorize_and_apply(signed)?;
+        self.record_author_sequence(signed);
         self.mark_invites_accepted_by_event(signed);
 
         match &signed.event.body {
@@ -734,7 +476,9 @@ impl WorkspaceState {
                 invite_id,
                 resolution,
             } => {
-                if let Some(invite) = self.invites.get_mut(invite_id) {
+                if let Some(invite) = self.invites.get_mut(invite_id)
+                    && invite.status == WorkspaceInviteStatus::Invited
+                {
                     match resolution {
                         WorkspaceInviteResolution::Revoked => {
                             invite.status = WorkspaceInviteStatus::Revoked;
@@ -812,7 +556,9 @@ impl WorkspaceState {
                 request_id,
                 resolution,
             } => {
-                if let Some(request) = self.join_requests.get_mut(request_id) {
+                if let Some(request) = self.join_requests.get_mut(request_id)
+                    && request.status == WorkspaceJoinRequestStatus::Waiting
+                {
                     request.status = join_request_status_for_resolution(*resolution);
                     request.resolved_event_id = Some(signed.event_id.clone());
                     request.resolved_by_device_id = Some(signed.event.author_device_id.clone());
@@ -998,13 +744,13 @@ impl WorkspaceState {
                     },
                 );
             }
-            EventBody::OpenMlsWorkspaceGroupMemberAdded { .. } => {}
-            EventBody::OpenMlsWorkspaceGroupMemberRemoved { .. } => {}
-            EventBody::OpenMlsChannelGroupMemberAdded { .. } => {}
-            EventBody::OpenMlsChannelGroupMemberRemoved { .. } => {}
-            EventBody::OpenMlsWorkspaceGroupSelfUpdated { .. } => {}
-            EventBody::OpenMlsChannelGroupSelfUpdated { .. } => {}
-            EventBody::ContentKeyEpochPublished { .. } => {}
+            EventBody::OpenMlsWorkspaceGroupMemberAdded { .. }
+            | EventBody::OpenMlsWorkspaceGroupMemberRemoved { .. }
+            | EventBody::OpenMlsChannelGroupMemberAdded { .. }
+            | EventBody::OpenMlsChannelGroupMemberRemoved { .. }
+            | EventBody::OpenMlsWorkspaceGroupSelfUpdated { .. }
+            | EventBody::OpenMlsChannelGroupSelfUpdated { .. }
+            | EventBody::ContentKeyEpochPublished { .. } => {}
             EventBody::MessageCreated {
                 message_id,
                 markdown,

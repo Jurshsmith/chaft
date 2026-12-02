@@ -3,7 +3,9 @@ use thiserror::Error;
 
 mod access_index;
 mod authorize;
+mod bec;
 mod state;
+mod state_views;
 mod validation;
 
 pub use access_index::WorkspaceAccessIndex;
@@ -12,11 +14,12 @@ pub use authorize::{
     trust_snapshot_for_event_from_events, trust_snapshot_for_events_from_events,
     trust_snapshot_from_events,
 };
-pub use state::{
-    ChannelView, DeviceKeyPackageView, DeviceProfileView, MaterializationReport, MessageView,
-    MissingHistoryGap, PeerEndpointView, PersonDeviceLinkView, PersonProfileView,
-    WorkspaceInviteStatus, WorkspaceInviteView, WorkspaceJoinRequestStatus,
-    WorkspaceJoinRequestView, WorkspaceMemberView, WorkspaceState,
+pub use state::WorkspaceState;
+pub use state_views::{
+    ChannelView, DeviceKeyPackageView, DeviceProfileView, EquivocationEvidence,
+    MaterializationReport, MessageView, MissingHistoryGap, PeerEndpointView, PersonDeviceLinkView,
+    PersonProfileView, WorkspaceInviteStatus, WorkspaceInviteView, WorkspaceJoinRequestStatus,
+    WorkspaceJoinRequestView, WorkspaceMemberView,
 };
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -42,6 +45,8 @@ pub enum AuthorizationError {
     MissingWorkspaceRoot,
     #[error("workspace root already exists")]
     WorkspaceAlreadyCreated,
+    #[error("device {device_id:?} is already a workspace member")]
+    MemberAlreadyExists { device_id: DeviceId },
     #[error("event is missing a channel context")]
     MissingChannelContext,
     #[error("channel {channel_id:?} is not authorized by workspace history")]
@@ -73,6 +78,10 @@ pub enum AuthorizationError {
     },
     #[error("message {message_id:?} is not authorized by workspace history")]
     MessageNotFound { message_id: MessageId },
+    #[error("message {message_id:?} is already defined by workspace history")]
+    MessageAlreadyCreated { message_id: MessageId },
+    #[error("message {message_id:?} cannot reply to itself")]
+    SelfReplyNotAllowed { message_id: MessageId },
     #[error(
         "device {device_id:?} cannot modify message {message_id:?} authored by {author_device_id:?}"
     )]
@@ -92,12 +101,34 @@ pub enum AuthorizationError {
     ReadMarkerTargetNotFound { event_id: EventId },
     #[error("join request {request_id:?} is not authorized by workspace history")]
     JoinRequestNotFound { request_id: String },
+    #[error("join request {request_id:?} is already defined by workspace history")]
+    JoinRequestAlreadyCreated { request_id: String },
+    #[error("join request {request_id:?} has already been resolved")]
+    JoinRequestAlreadyResolved { request_id: String },
     #[error("invite {invite_id:?} is not authorized by workspace history")]
     InviteNotFound { invite_id: String },
+    #[error("invite {invite_id:?} is already defined by workspace history")]
+    InviteAlreadyCreated { invite_id: String },
     #[error("invite {invite_id:?} has been revoked")]
     InviteRevoked { invite_id: String },
+    #[error("invite {invite_id:?} has already been accepted")]
+    InviteAlreadyAccepted { invite_id: String },
     #[error("invite {invite_id:?} has no claims remaining")]
     InviteExhausted { invite_id: String },
+    #[error("invite {invite_id:?} is targeted at {expected_device_id:?}, not {actual_device_id:?}")]
+    InviteTargetMismatch {
+        invite_id: String,
+        expected_device_id: DeviceId,
+        actual_device_id: DeviceId,
+    },
+    #[error(
+        "invite {invite_id:?} was already claimed by device {invitee_device_id:?} or request {request_id:?}"
+    )]
+    InviteAlreadyClaimed {
+        invite_id: String,
+        invitee_device_id: DeviceId,
+        request_id: String,
+    },
     #[error("device {device_id:?} is not a workspace member")]
     NotAMember { device_id: DeviceId },
     #[error("device {device_id:?} cannot edit person profile {person_id:?}")]
@@ -145,6 +176,11 @@ pub enum AuthorizationError {
     },
     #[error("event {label} is required")]
     EventPayloadRequired { label: &'static str },
+    #[error("event {field} has invalid identifier characters ({reason})")]
+    InvalidIdentifier {
+        field: &'static str,
+        reason: &'static str,
+    },
     #[error("event avatar ID is invalid")]
     InvalidAvatarId,
     #[error("event peer endpoint uses an unsupported P2P route")]
