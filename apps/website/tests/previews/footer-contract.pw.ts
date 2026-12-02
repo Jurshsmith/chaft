@@ -17,6 +17,13 @@ test.describe("shared footer contract", () => {
     const wordmark = footer.getByRole("link", { name: "Chaft home" });
     await expect(wordmark).toHaveText(/chaft/);
     await expect(wordmark).toHaveAttribute("href", "/");
+    const footerMarkImg = wordmark.locator("img");
+    await expect(footerMarkImg).toBeVisible();
+    expect(
+      await footerMarkImg.evaluate(
+        (img) => img instanceof HTMLImageElement && img.complete && img.naturalWidth > 0,
+      ),
+    ).toBe(true);
     await expect(footer.locator(".site-footer__lead > p").first()).toHaveText(
       "Open-source desktop chat for small teams.",
     );
