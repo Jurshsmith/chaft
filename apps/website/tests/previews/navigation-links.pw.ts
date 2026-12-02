@@ -247,10 +247,29 @@ test.describe("desktop homepage anchor navigation", () => {
       await expectSectionDockedBelowHeader(page, "#how-it-works");
       await expect(howItWorksLink).toHaveAttribute("aria-current", "location");
 
-      // 5. Repeat-click deck reset: click Product (#product hash), scroll down into #ownership
-      //    while hash stays #product, then click Product again -> deck resets cleanly to #product
+      // 5. Repeat-click deck reset: click Product (#product hash), wait for smooth scroll
+      //    to settle, manually jump into #ownership while hash stays #product, then click Product again
       await productLink.click();
       await expectSectionDockedBelowHeader(page, "#product");
+      await expect
+        .poll(
+          () =>
+            page.evaluate(() => {
+              const stack = document.querySelector(".chapter-stack");
+              const header = document.querySelector("[data-site-header]");
+              if (!(stack instanceof HTMLElement) || !(header instanceof HTMLElement)) {
+                return false;
+              }
+              const targetY = Math.round(
+                stack.getBoundingClientRect().top +
+                  window.scrollY -
+                  header.getBoundingClientRect().height,
+              );
+              return Math.abs(window.scrollY - targetY) <= 4;
+            }),
+          { timeout: 5_000 },
+        )
+        .toBe(true);
       await page.evaluate(() => {
         const stack = document.querySelector(".chapter-stack");
         const header = document.querySelector("[data-site-header]");

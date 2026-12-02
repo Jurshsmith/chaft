@@ -63,7 +63,7 @@ test("presents the current trust boundary, limits, and private reporting path", 
   }
 
   await expect(visual).toBeVisible();
-  await expect(visual.locator("img")).toHaveCount(0);
+  await expect(visual.locator("img")).toHaveCount(3);
   await expect(visual).toContainText("Device A");
   await expect(visual).toContainText("Signed event");
   await expect(visual).toContainText("Device B");
@@ -71,6 +71,33 @@ test("presents the current trust boundary, limits, and private reporting path", 
   await expect(visual.locator("figcaption")).toContainText(
     "The peer or replica that carried it is never authoritative.",
   );
+
+  const encryptPanel = visual.locator('[data-security-panel="encrypt"]');
+  const relayPanel = visual.locator('[data-security-panel="relay"]');
+  const verifyPanel = visual.locator('[data-security-panel="verify"]');
+  await expect(encryptPanel).toHaveAttribute("data-active", "true");
+  await expect(encryptPanel.locator("img")).toBeVisible();
+  expect(
+    await encryptPanel
+      .locator("img")
+      .evaluate((img) => img instanceof HTMLImageElement && img.complete && img.naturalWidth > 0),
+  ).toBe(true);
+
+  await visual.getByRole("tab", { name: /Optional replica/i }).click();
+  await expect(visual.getByRole("tab", { name: /Optional replica/i })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(relayPanel).toHaveAttribute("data-active", "true");
+  await expect(relayPanel.locator("img")).toBeVisible();
+
+  await visual.getByRole("tab", { name: /Device B/i }).click();
+  await expect(visual.getByRole("tab", { name: /Device B/i })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(verifyPanel).toHaveAttribute("data-active", "true");
+  await expect(verifyPanel.locator("img")).toBeVisible();
 
   const properties = page.locator("[data-security-properties]");
   await expect(
