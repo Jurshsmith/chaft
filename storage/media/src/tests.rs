@@ -445,7 +445,7 @@ fn prunes_unreferenced_chunked_blobs_but_keeps_referenced_chunks() {
 }
 
 #[test]
-fn prunes_stale_temp_artifacts_without_touching_current_process_temps() {
+fn prunes_stale_temp_artifacts_by_age_without_touching_fresh_temps() {
     let tempdir = tempfile::tempdir().unwrap();
     let store = BlobStore::open(tempdir.path()).unwrap();
     let target_hash = blob_hash(b"temp artifact target");
@@ -456,17 +456,33 @@ fn prunes_stale_temp_artifacts_without_touching_current_process_temps() {
     } else {
         process::id() + 1
     };
-    let old_blob_temp = blob_path.with_file_name(format!(".{target_hash}.tmp.{old_pid}.0"));
-    let current_blob_temp =
+    let stale_other_pid_temp = blob_path.with_file_name(format!(".{target_hash}.tmp.{old_pid}.0"));
+    let fresh_other_pid_temp = blob_path.with_file_name(format!(".{target_hash}.tmp.{old_pid}.1"));
+    let fresh_current_pid_temp =
         blob_path.with_file_name(format!(".{target_hash}.tmp.{}.0", process::id()));
-    fs::write(&old_blob_temp, b"stale whole blob temp").unwrap();
-    fs::write(&current_blob_temp, b"active whole blob temp").unwrap();
+    fs::write(&stale_other_pid_temp, b"stale whole blob temp").unwrap();
+    fs::write(&fresh_other_pid_temp, b"active other process blob temp").unwrap();
+    fs::write(&fresh_current_pid_temp, b"active current process blob temp").unwrap();
+
+    let stale_time = SystemTime::now() - STALE_BLOB_TEMP_AGE - Duration::from_secs(60);
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&stale_other_pid_temp)
+        .unwrap()
+        .set_modified(stale_time)
+        .unwrap();
 
     let manifest_path = store.manifest_path(&target_hash).unwrap();
     fs::create_dir_all(manifest_path.parent().unwrap()).unwrap();
-    let old_manifest_temp =
+    let stale_manifest_temp =
         manifest_path.with_file_name(format!(".{target_hash}.json.tmp.{old_pid}.1"));
-    fs::write(&old_manifest_temp, b"stale manifest temp").unwrap();
+    fs::write(&stale_manifest_temp, b"stale manifest temp").unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&stale_manifest_temp)
+        .unwrap()
+        .set_modified(stale_time)
+        .unwrap();
 
     let report = store.prune_unreferenced(&BTreeSet::new()).unwrap();
 
@@ -483,9 +499,10 @@ fn prunes_stale_temp_artifacts_without_touching_current_process_temps() {
             .iter()
             .any(|path| { path.ends_with(&format!(".{target_hash}.json.tmp.{old_pid}.1")) })
     );
-    assert!(!old_blob_temp.exists());
-    assert!(!old_manifest_temp.exists());
-    assert!(current_blob_temp.exists());
+    assert!(!stale_other_pid_temp.exists());
+    assert!(!stale_manifest_temp.exists());
+    assert!(fresh_other_pid_temp.exists());
+    assert!(fresh_current_pid_temp.exists());
 }
 
 #[test]
@@ -707,4 +724,290 @@ fn rejects_missing_chunk_plan_when_descriptorless_availability_lists_chunks() {
         plan_missing_chunks(&local, &availability),
         Err(MediaError::InvalidDescriptor)
     ));
+}
+
+#[test]
+fn manifest_for_max_chunks_fits_under_manifest_max_bytes() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let store = BlobStore::open(tempdir.path()).unwrap();
+    let chunk_hash = blob_hash(b"max chunk entry");
+    let descriptor = BlobDescriptor {
+        hash: blob_hash(b"max chunk manifest"),
+        byte_len: BLOB_DESCRIPTOR_MAX_CHUNKS as u64 * 1024,
+        chunk_size: 1024,
+        chunk_hashes: vec![chunk_hash; BLOB_DESCRIPTOR_MAX_CHUNKS],
+    };
+
+    validate_blob_descriptor(&descriptor).unwrap();
+    let serialized = serde_json::to_vec(&descriptor).unwrap();
+    assert!(serialized.len() <= BLOB_MANIFEST_MAX_BYTES);
+    store.put_manifest(&descriptor).unwrap();
+    assert_eq!(
+        store.get_manifest(&descriptor.hash).unwrap(),
+        Some(descriptor)
+    );
+}
+
+#[test]
+fn rejects_descriptor_with_byte_len_exceeding_blob_file_max_bytes() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let store = BlobStore::open(tempdir.path()).unwrap();
+    let chunk_count = (BLOB_FILE_MAX_BYTES / BLOB_CHUNK_FILE_MAX_BYTES) + 1;
+    let descriptor = BlobDescriptor {
+        hash: blob_hash(b"oversized byte_len descriptor"),
+        byte_len: BLOB_FILE_MAX_BYTES as u64 + 1,
+        chunk_size: BLOB_CHUNK_FILE_MAX_BYTES,
+        chunk_hashes: vec![blob_hash(b"chunk"); chunk_count],
+    };
+
+    assert!(matches!(
+        validate_blob_descriptor(&descriptor),
+        Err(MediaError::InvalidDescriptor)
+    ));
+    assert!(matches!(
+        store.put_manifest(&descriptor),
+        Err(MediaError::InvalidDescriptor)
+    ));
+    assert!(matches!(
+        expected_chunk_count(BLOB_FILE_MAX_BYTES as u64 + 1, BLOB_CHUNK_FILE_MAX_BYTES),
+        Err(MediaError::InvalidDescriptor)
+    ));
+}
+
+#[test]
+fn validates_zero_byte_descriptor_hash_strictly() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let store = BlobStore::open(tempdir.path()).unwrap();
+    let bogus = BlobDescriptor {
+        hash: blob_hash(b"not empty"),
+        byte_len: 0,
+        chunk_size: 1024,
+        chunk_hashes: Vec::new(),
+    };
+    assert!(matches!(
+        validate_blob_descriptor(&bogus),
+        Err(MediaError::InvalidDescriptor)
+    ));
+    assert!(matches!(
+        store.put_manifest(&bogus),
+        Err(MediaError::InvalidDescriptor)
+    ));
+
+    let valid_empty = describe_blob(b"", 1024);
+    validate_blob_descriptor(&valid_empty).unwrap();
+    store.put_manifest(&valid_empty).unwrap();
+    assert!(store.has_complete_blob(&valid_empty.hash).unwrap());
+    assert_eq!(
+        store.get_bytes_chunked(&valid_empty.hash).unwrap(),
+        Some(Vec::new())
+    );
+}
+
+#[test]
+fn rejects_duplicate_chunk_hash_across_full_and_shorter_tail_chunk() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let store = BlobStore::open(tempdir.path()).unwrap();
+    let repeated_hash = blob_hash(b"abcd");
+    let descriptor = BlobDescriptor {
+        hash: blob_hash(b"abcda"),
+        byte_len: 5,
+        chunk_size: 4,
+        chunk_hashes: vec![repeated_hash.clone(), repeated_hash],
+    };
+
+    assert!(matches!(
+        validate_blob_descriptor(&descriptor),
+        Err(MediaError::InvalidDescriptor)
+    ));
+    assert!(matches!(
+        store.put_manifest(&descriptor),
+        Err(MediaError::InvalidDescriptor)
+    ));
+}
+
+#[test]
+fn self_heals_corrupt_blob_and_chunk_and_directory_on_put() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let store = BlobStore::open(tempdir.path()).unwrap();
+
+    let blob_bytes = b"valid whole blob payload";
+    let blob_digest = blob_hash(blob_bytes);
+    let blob_path = store.blob_path(&blob_digest).unwrap();
+    store.put_bytes_with_hash(&blob_digest, blob_bytes).unwrap();
+    assert!(store.has_complete_blob(&blob_digest).unwrap());
+
+    // Corrupt whole blob with identical byte length.
+    fs::write(&blob_path, b"corrupt whole blob payld").unwrap();
+    assert!(!store.has_complete_blob(&blob_digest).unwrap());
+    store.put_bytes_with_hash(&blob_digest, blob_bytes).unwrap();
+    assert_eq!(
+        store.get_bytes(&blob_digest).unwrap(),
+        Some(blob_bytes.to_vec())
+    );
+    assert!(store.has_complete_blob(&blob_digest).unwrap());
+
+    // Corrupt chunk with identical byte length.
+    let chunk_bytes = b"valid chunk";
+    let chunk_digest = blob_hash(chunk_bytes);
+    let chunk_path = store.chunk_path(&chunk_digest).unwrap();
+    store
+        .put_chunk_with_hash(&chunk_digest, chunk_bytes)
+        .unwrap();
+    fs::write(&chunk_path, b"wrong chunk").unwrap();
+    store
+        .put_chunk_with_hash(&chunk_digest, chunk_bytes)
+        .unwrap();
+    assert_eq!(
+        store.get_chunk(&chunk_digest).unwrap(),
+        Some(chunk_bytes.to_vec())
+    );
+
+    // Replace chunk path with a directory and verify put heals it.
+    fs::remove_file(&chunk_path).unwrap();
+    fs::create_dir_all(&chunk_path).unwrap();
+    store
+        .put_chunk_with_hash(&chunk_digest, chunk_bytes)
+        .unwrap();
+    assert_eq!(
+        store.get_chunk(&chunk_digest).unwrap(),
+        Some(chunk_bytes.to_vec())
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn rejects_symlinks_on_has_and_overwrites_them_safely_on_put() {
+    use std::os::unix::fs::symlink;
+
+    let tempdir = tempfile::tempdir().unwrap();
+    let store = BlobStore::open(tempdir.path()).unwrap();
+    let target = tempdir.path().join("outside-target");
+    fs::write(&target, b"do not overwrite").unwrap();
+
+    let blob_bytes = b"symlink replaced blob";
+    let blob_digest = blob_hash(blob_bytes);
+    let blob_path = store.blob_path(&blob_digest).unwrap();
+    fs::create_dir_all(blob_path.parent().unwrap()).unwrap();
+    symlink(&target, &blob_path).unwrap();
+    assert!(!store.has_blob(&blob_digest).unwrap());
+    assert!(!store.has_complete_blob(&blob_digest).unwrap());
+
+    store.put_bytes_with_hash(&blob_digest, blob_bytes).unwrap();
+    assert!(store.has_blob(&blob_digest).unwrap());
+    assert_eq!(fs::read(&target).unwrap(), b"do not overwrite");
+
+    let chunk_bytes = b"symlink replaced chunk";
+    let chunk_digest = blob_hash(chunk_bytes);
+    let chunk_path = store.chunk_path(&chunk_digest).unwrap();
+    fs::create_dir_all(chunk_path.parent().unwrap()).unwrap();
+    symlink(&target, &chunk_path).unwrap();
+    assert!(!store.has_chunk(&chunk_digest).unwrap());
+
+    store
+        .put_chunk_with_hash(&chunk_digest, chunk_bytes)
+        .unwrap();
+    assert!(store.has_chunk(&chunk_digest).unwrap());
+    assert_eq!(fs::read(&target).unwrap(), b"do not overwrite");
+}
+
+#[test]
+fn has_complete_blob_rejects_corrupt_or_forged_chunks() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let store = BlobStore::open(tempdir.path()).unwrap();
+    let descriptor = store.put_bytes_chunked(b"abcdef", 2).unwrap();
+    assert!(store.has_complete_blob(&descriptor.hash).unwrap());
+
+    // Corrupt chunk 1 with same length 2.
+    let chunk1_path = store.chunk_path(&descriptor.chunk_hashes[1]).unwrap();
+    fs::write(&chunk1_path, b"zz").unwrap();
+    assert!(!store.has_complete_blob(&descriptor.hash).unwrap());
+
+    // Forged manifest whose chunk hashes match stored chunks, but concatenation does not match descriptor.hash.
+    let forged = BlobDescriptor {
+        hash: blob_hash(b"different payload"),
+        byte_len: 4,
+        chunk_size: 2,
+        chunk_hashes: vec![blob_hash(b"ab"), blob_hash(b"ef")],
+    };
+    store.put_manifest(&forged).unwrap();
+    store
+        .put_chunk_with_hash(&forged.chunk_hashes[0], b"ab")
+        .unwrap();
+    store
+        .put_chunk_with_hash(&forged.chunk_hashes[1], b"ef")
+        .unwrap();
+    assert!(!store.has_complete_blob(&forged.hash).unwrap());
+}
+
+#[test]
+fn put_manifest_rejects_conflicting_valid_manifest_but_heals_corrupt_manifest() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let store = BlobStore::open(tempdir.path()).unwrap();
+    let payload = b"manifest conflict payload";
+    let first = describe_blob(payload, 4);
+    let conflicting = describe_blob(payload, 8);
+    assert_eq!(first.hash, conflicting.hash);
+    assert_ne!(first, conflicting);
+
+    store.put_manifest(&first).unwrap();
+    // Idempotent write succeeds.
+    store.put_manifest(&first).unwrap();
+    // Conflicting valid manifest is rejected without overwriting.
+    assert!(matches!(
+        store.put_manifest(&conflicting),
+        Err(MediaError::InvalidBlobManifest)
+    ));
+    assert_eq!(
+        store.get_manifest(&first.hash).unwrap(),
+        Some(first.clone())
+    );
+
+    // Corrupt manifest on disk allows self-healing replacement.
+    let manifest_path = store.manifest_path(&first.hash).unwrap();
+    fs::write(&manifest_path, b"{corrupt json").unwrap();
+    store.put_manifest(&conflicting).unwrap();
+    assert_eq!(
+        store.get_manifest(&conflicting.hash).unwrap(),
+        Some(conflicting)
+    );
+}
+
+#[test]
+fn plan_missing_chunks_treats_wrong_length_local_chunk_as_missing() {
+    let local_dir = tempfile::tempdir().unwrap();
+    let remote_dir = tempfile::tempdir().unwrap();
+    let local = BlobStore::open(local_dir.path()).unwrap();
+    let remote = BlobStore::open(remote_dir.path()).unwrap();
+    let descriptor = remote.put_bytes_chunked(b"abcdef", 2).unwrap();
+
+    // Put a 1-byte chunk at chunk_hashes[0]'s path in local store (wrong length for 2-byte chunk).
+    let local_chunk0_path = local.chunk_path(&descriptor.chunk_hashes[0]).unwrap();
+    fs::create_dir_all(local_chunk0_path.parent().unwrap()).unwrap();
+    fs::write(&local_chunk0_path, b"x").unwrap();
+
+    let remote_availability = remote.availability(&descriptor.hash).unwrap().unwrap();
+    let needed = plan_missing_chunks(&local, &remote_availability).unwrap();
+    assert_eq!(needed, descriptor.chunk_hashes);
+}
+
+#[test]
+fn prune_unreferenced_tolerates_corrupt_referenced_manifest_and_preserves_roots() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let store = BlobStore::open(tempdir.path()).unwrap();
+    let kept = store.put_bytes(b"kept blob").unwrap();
+    let orphan = store.put_bytes_chunked(b"orphan chunked", 4).unwrap();
+
+    let corrupt_ref_hash = blob_hash(b"corrupt referenced");
+    let corrupt_manifest_path = store.manifest_path(&corrupt_ref_hash).unwrap();
+    fs::create_dir_all(corrupt_manifest_path.parent().unwrap()).unwrap();
+    fs::write(&corrupt_manifest_path, b"not valid json").unwrap();
+
+    let referenced = BTreeSet::from([kept.hash.clone(), corrupt_ref_hash.clone()]);
+    let report = store.prune_unreferenced(&referenced).unwrap();
+
+    assert_eq!(report.removed_manifest_hashes, vec![orphan.hash]);
+    assert!(store.has_blob(&kept.hash).unwrap());
+    assert!(corrupt_manifest_path.exists());
+    assert!(tempdir.path().join("chunks").is_dir());
+    assert!(tempdir.path().join("manifests").is_dir());
 }
