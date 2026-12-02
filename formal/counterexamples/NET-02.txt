@@ -1,0 +1,65 @@
+# Bug ID: NET-02 (Revoked-member stale SignedTrustSnapshot authorization bypass)
+# Spec: formal/tla/p0/TrustSnapshotAndSync.tla (MODE = "RED", INVARIANT: TypeOK, InvNET02)
+# Command: ./tools/formal/run-tlc.sh -cleanup -workers auto -config formal/tla/p0/TrustSnapshotAndSync_Red.cfg formal/tla/p0/TrustSnapshotAndSync.tla
+
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 63 and seed 4959184188590120245 with 10 workers on 10 cores with 3641MB heap and 64MB offheap memory [pid: 47370] (Mac OS X 26.5.1 aarch64, Amazon.com Inc. 21.0.13.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /Users/abolajioladele/Documents/dev/aj/chaft/chaft-production-platform/formal/tla/p0/TrustSnapshotAndSync.tla
+Parsing file /private/var/folders/wg/k5n3wsjx1t1f70hc8x4gs59c0000gn/T/Integers.tla
+Parsing file /private/var/folders/wg/k5n3wsjx1t1f70hc8x4gs59c0000gn/T/Sequences.tla
+Parsing file /private/var/folders/wg/k5n3wsjx1t1f70hc8x4gs59c0000gn/T/FiniteSets.tla
+Parsing file /private/var/folders/wg/k5n3wsjx1t1f70hc8x4gs59c0000gn/T/Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module Integers
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TrustSnapshotAndSync
+Starting... (2026-12-02 22:30:38)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-02 22:30:39.
+Error: Invariant InvNET02 is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ observedRowIds = <<>>
+/\ serverEvents = {"e_root", "e_invite_m"}
+/\ alwaysServable = {1, 3, 4, 5}
+/\ pageDone = FALSE
+/\ pageCursor = 0
+/\ rowServable = <<TRUE, FALSE, TRUE, TRUE, TRUE>>
+/\ peerServable = [ PeerA |-> {"e_sync_root"},
+  PeerB |-> {"e_sync_root", "e_unauth_bad"},
+  PeerC |-> {"e_sync_root"} ]
+/\ forgedSnapshotMinted = FALSE
+/\ pageOffset = 0
+
+State 2: <OwnerRevokesMemberM line 149, col 5 to line 152, col 83 of module TrustSnapshotAndSync>
+/\ observedRowIds = <<>>
+/\ serverEvents = {"e_root", "e_invite_m", "e_remove_m"}
+/\ alwaysServable = {1, 3, 4, 5}
+/\ pageDone = FALSE
+/\ pageCursor = 0
+/\ rowServable = <<TRUE, FALSE, TRUE, TRUE, TRUE>>
+/\ peerServable = [ PeerA |-> {"e_sync_root"},
+  PeerB |-> {"e_sync_root", "e_unauth_bad"},
+  PeerC |-> {"e_sync_root"} ]
+/\ forgedSnapshotMinted = FALSE
+/\ pageOffset = 0
+
+State 3: <RevokedMemberPublishesWithSnapshot line 169, col 5 to line 175, col 83 of module TrustSnapshotAndSync>
+/\ observedRowIds = <<>>
+/\ serverEvents = {"e_root", "e_invite_m", "e_remove_m", "e_rev_pub"}
+/\ alwaysServable = {1, 3, 4, 5}
+/\ pageDone = FALSE
+/\ pageCursor = 0
+/\ rowServable = <<TRUE, FALSE, TRUE, TRUE, TRUE>>
+/\ peerServable = [ PeerA |-> {"e_sync_root"},
+  PeerB |-> {"e_sync_root", "e_unauth_bad"},
+  PeerC |-> {"e_sync_root"} ]
+/\ forgedSnapshotMinted = FALSE
+/\ pageOffset = 0
+
+88 states generated, 63 distinct states found, 39 states left on queue.
+The depth of the complete state graph search is 6.
+The average outdegree of the complete state graph is 5 (minimum is 3, the maximum 6 and the 95th percentile is 6).
+Finished in 00s at (2026-12-02 22:30:39)
+TLC_EXIT_CODE=12

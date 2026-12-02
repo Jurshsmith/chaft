@@ -1,0 +1,23 @@
+$ cd formal/lean && PATH="$HOME/.elan/bin:$PATH" lake build ChaftFormal.MlsRetentionAlgebra ChaftFormal.RedCounterexamplesWireMediaCrypto
+Build completed successfully.
+
+$ cd formal/lean && PATH="$HOME/.elan/bin:$PATH" lake env lean --stdin (SEC-04 witness & axiom check)
+'ChaftFormal.RedCounterexamplesWireMediaCrypto.sec04_v1_json_8192_keys_exceeds_4MiB' does not depend on any axioms
+'ChaftFormal.RedCounterexamplesWireMediaCrypto.sec04_eviction_cliff_drops_1024_keys' does not depend on any axioms
+'ChaftFormal.RedCounterexamplesWireMediaCrypto.sec04_700_to_950_epochs_storage_triggers_eviction' does not depend on any axioms
+(4277312, 4194304)
+Except.ok ({ retainedKeys := 7168, keyEntryBytes := 400, storageEntriesBytes := 1000000 }, 1024)
+
+Summary (SEC-04 Red Falsifications in ChaftFormal.RedCounterexamplesWireMediaCrypto):
+- Constants (`security/mls/src/lib.rs:125`, `domain/types/src/lib.rs:67`):
+  - `MAX_RETAINED_MLS_CONTENT_KEYS = 8192`
+  - `OPENMLS_PRIVATE_GROUP_STATE_MAX_BYTES = 4 * 1024 * 1024 = 4194304`
+- Witness `sec04GroupMetricsWitness`:
+  - `retainedKeys = 8192`, `keyEntryBytes = 400` (v1 serde_json array encoding of `PersistedMlsContentKey`),
+    `storageEntriesBytes = 1000000` (OpenMLS `storage_entries` around ~700-950 epochs).
+  - `serializedJsonBytes = 512 + 8192 * 400 + 1000000 = 4277312 > 4194304`.
+  - `persist_workspace_group_state` (`security/mls/src/lib.rs:1115-1122`) hits the 12.5% eviction cliff,
+    draining `8192 / 8 = 1024` historical content keys and leaving only `7168` retained keys
+    (and likewise at `storageEntriesBytes = 920000`, `4197312 > 4194304` drops `1024` keys).
+- Theorems: `sec04_v1_json_8192_keys_exceeds_4MiB`, `sec04_eviction_cliff_drops_1024_keys`,
+  `sec04_700_to_950_epochs_storage_triggers_eviction`.

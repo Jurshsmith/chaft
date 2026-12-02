@@ -16,3 +16,8 @@ design/
 secrets/
 context/
 scratch/
+formal/lean/.lake/
+formal/tla/**/states/
+fuzz/target/
+fuzz/artifacts/
+fuzz/corpus/

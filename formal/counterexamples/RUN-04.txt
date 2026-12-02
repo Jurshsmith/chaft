@@ -1,0 +1,104 @@
+$ ./tools/formal/run-tlc.sh -cleanup -workers auto -config formal/tla/p1/InviteAndCompromise_Red.cfg formal/tla/p1/InviteAndCompromise.tla
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 113 and seed 1286824214215912907 with 10 workers on 10 cores with 3641MB heap and 64MB offheap memory [pid: 48767] (Mac OS X 26.5.1 aarch64, Amazon.com Inc. 21.0.13.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /Users/abolajioladele/Documents/dev/aj/chaft/chaft-production-platform/formal/tla/p1/InviteAndCompromise.tla
+Parsing file /private/var/folders/wg/k5n3wsjx1t1f70hc8x4gs59c0000gn/T/Naturals.tla
+Parsing file /private/var/folders/wg/k5n3wsjx1t1f70hc8x4gs59c0000gn/T/Sequences.tla
+Parsing file /private/var/folders/wg/k5n3wsjx1t1f70hc8x4gs59c0000gn/T/FiniteSets.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module InviteAndCompromise
+Starting... (2026-12-02 22:33:10)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-02 22:33:10.
+Error: Invariant NoOpenMlsFork is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ inviteResponseImportedCount = 0
+/\ workerState = [ w1 |-> [phase |-> "Idle", snapshotEpoch |-> 0, targetSignals |-> {}],
+  w2 |-> [phase |-> "Idle", snapshotEpoch |-> 0, targetSignals |-> {}] ]
+/\ mlsForked = FALSE
+/\ rotationCount = [sig1 |-> 0, sig2 |-> 0, sig3 |-> 0]
+/\ storeSignals = {"sig1"}
+/\ mlsEpoch = 0
+/\ acceptedLowOrderKey = FALSE
+/\ ledger = <<>>
+/\ totalRotations = 0
+
+State 2: <CompromiseSignalArrives line 100, col 5 to line 103, col 85 of module InviteAndCompromise>
+/\ inviteResponseImportedCount = 0
+/\ workerState = [ w1 |-> [phase |-> "Idle", snapshotEpoch |-> 0, targetSignals |-> {}],
+  w2 |-> [phase |-> "Idle", snapshotEpoch |-> 0, targetSignals |-> {}] ]
+/\ mlsForked = FALSE
+/\ rotationCount = [sig1 |-> 0, sig2 |-> 0, sig3 |-> 0]
+/\ storeSignals = {"sig1", "sig3"}
+/\ mlsEpoch = 0
+/\ acceptedLowOrderKey = FALSE
+/\ ledger = <<>>
+/\ totalRotations = 0
+
+State 3: <WorkerDetectSignals line 110, col 5 to line 124, col 88 of module InviteAndCompromise>
+/\ inviteResponseImportedCount = 0
+/\ workerState = [ w1 |->
+      [ phase |-> "ReadSignals",
+        snapshotEpoch |-> 0,
+        targetSignals |-> {"sig1", "sig3"} ],
+  w2 |-> [phase |-> "Idle", snapshotEpoch |-> 0, targetSignals |-> {}] ]
+/\ mlsForked = FALSE
+/\ rotationCount = [sig1 |-> 0, sig2 |-> 0, sig3 |-> 0]
+/\ storeSignals = {"sig1", "sig3"}
+/\ mlsEpoch = 0
+/\ acceptedLowOrderKey = FALSE
+/\ ledger = <<>>
+/\ totalRotations = 0
+
+State 4: <WorkerDetectSignals line 110, col 5 to line 124, col 88 of module InviteAndCompromise>
+/\ inviteResponseImportedCount = 0
+/\ workerState = [ w1 |->
+      [ phase |-> "ReadSignals",
+        snapshotEpoch |-> 0,
+        targetSignals |-> {"sig1", "sig3"} ],
+  w2 |->
+      [ phase |-> "ReadSignals",
+        snapshotEpoch |-> 0,
+        targetSignals |-> {"sig1", "sig3"} ] ]
+/\ mlsForked = FALSE
+/\ rotationCount = [sig1 |-> 0, sig2 |-> 0, sig3 |-> 0]
+/\ storeSignals = {"sig1", "sig3"}
+/\ mlsEpoch = 0
+/\ acceptedLowOrderKey = FALSE
+/\ ledger = <<>>
+/\ totalRotations = 0
+
+State 5: <WorkerRotateAndRecord line 130, col 5 to line 149, col 86 of module InviteAndCompromise>
+/\ inviteResponseImportedCount = 0
+/\ workerState = [ w1 |-> [phase |-> "Idle", snapshotEpoch |-> 0, targetSignals |-> {}],
+  w2 |->
+      [ phase |-> "ReadSignals",
+        snapshotEpoch |-> 0,
+        targetSignals |-> {"sig1", "sig3"} ] ]
+/\ mlsForked = FALSE
+/\ rotationCount = [sig1 |-> 1, sig2 |-> 0, sig3 |-> 1]
+/\ storeSignals = {"sig1", "sig3"}
+/\ mlsEpoch = 1
+/\ acceptedLowOrderKey = FALSE
+/\ ledger = <<{"sig1", "sig3"}>>
+/\ totalRotations = 1
+
+State 6: <WorkerRotateAndRecord line 130, col 5 to line 149, col 86 of module InviteAndCompromise>
+/\ inviteResponseImportedCount = 0
+/\ workerState = [ w1 |-> [phase |-> "Idle", snapshotEpoch |-> 0, targetSignals |-> {}],
+  w2 |-> [phase |-> "Idle", snapshotEpoch |-> 0, targetSignals |-> {}] ]
+/\ mlsForked = TRUE
+/\ rotationCount = [sig1 |-> 2, sig2 |-> 0, sig3 |-> 2]
+/\ storeSignals = {"sig1", "sig3"}
+/\ mlsEpoch = 2
+/\ acceptedLowOrderKey = FALSE
+/\ ledger = <<{"sig1", "sig3"}, {"sig1", "sig3"}>>
+/\ totalRotations = 2
+
+596 states generated, 255 distinct states found, 143 states left on queue.
+The depth of the complete state graph search is 6.
+The average outdegree of the complete state graph is 2 (minimum is 0, the maximum 6 and the 95th percentile is 5).
+Finished in 00s at (2026-12-02 22:33:10)

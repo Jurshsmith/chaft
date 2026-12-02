@@ -1,0 +1,73 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 77 and seed -6851351942289157996 with 10 workers on 10 cores with 3641MB heap and 64MB offheap memory [pid: 49678] (Mac OS X 26.5.1 aarch64, Amazon.com Inc. 21.0.13.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /Users/abolajioladele/Documents/dev/aj/chaft/chaft-production-platform/formal/tla/p0/OpenMlsLifecycleAndRevocation.tla
+Parsing file /private/var/folders/wg/k5n3wsjx1t1f70hc8x4gs59c0000gn/T/Naturals.tla
+Parsing file /private/var/folders/wg/k5n3wsjx1t1f70hc8x4gs59c0000gn/T/FiniteSets.tla
+Parsing file /private/var/folders/wg/k5n3wsjx1t1f70hc8x4gs59c0000gn/T/Sequences.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module OpenMlsLifecycleAndRevocation
+Starting... (2026-12-02 22:34:29)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-02 22:34:29.
+Error: Invariant Inv_SEC01_NoUnauthorizedCommitApplied is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ removedDevices = {}
+/\ compromised = {}
+/\ rbacRole = [alice |-> "Owner", bob |-> "Admin", eve |-> "None"]
+/\ pcsBlocked = FALSE
+/\ channelMembers = [c1 |-> {"alice", "bob"}, c2 |-> {"alice"}]
+/\ wsForked = FALSE
+/\ mlsLeaves = [alice |-> 1, bob |-> 0, eve |-> 0]
+/\ channelForked = [c1 |-> FALSE, c2 |-> FALSE]
+/\ mlsEpoch = 1
+/\ unauthorizedCommitApplied = FALSE
+/\ revocationBlocked = FALSE
+/\ inFlightCommit = [ active |-> FALSE,
+  outerAuthor |-> "alice",
+  innerSender |-> "alice",
+  kind |-> "None",
+  target |-> "alice" ]
+
+State 2: <PublishMismatchedCommit line 155, col 5 to line 170, col 9 of module OpenMlsLifecycleAndRevocation>
+/\ removedDevices = {}
+/\ compromised = {}
+/\ rbacRole = [alice |-> "Owner", bob |-> "Admin", eve |-> "None"]
+/\ pcsBlocked = FALSE
+/\ channelMembers = [c1 |-> {"alice", "bob"}, c2 |-> {"alice"}]
+/\ wsForked = FALSE
+/\ mlsLeaves = [alice |-> 1, bob |-> 0, eve |-> 0]
+/\ channelForked = [c1 |-> FALSE, c2 |-> FALSE]
+/\ mlsEpoch = 1
+/\ unauthorizedCommitApplied = FALSE
+/\ revocationBlocked = FALSE
+/\ inFlightCommit = [ active |-> TRUE,
+  outerAuthor |-> "alice",
+  innerSender |-> "bob",
+  kind |-> "Add",
+  target |-> "eve" ]
+
+State 3: <ApplyGroupCommit line 173, col 5 to line 203, col 17 of module OpenMlsLifecycleAndRevocation>
+/\ removedDevices = {}
+/\ compromised = {}
+/\ rbacRole = [alice |-> "Owner", bob |-> "Admin", eve |-> "None"]
+/\ pcsBlocked = FALSE
+/\ channelMembers = [c1 |-> {"alice", "bob"}, c2 |-> {"alice"}]
+/\ wsForked = FALSE
+/\ mlsLeaves = [alice |-> 1, bob |-> 0, eve |-> 1]
+/\ channelForked = [c1 |-> FALSE, c2 |-> FALSE]
+/\ mlsEpoch = 2
+/\ unauthorizedCommitApplied = TRUE
+/\ revocationBlocked = FALSE
+/\ inFlightCommit = [ active |-> FALSE,
+  outerAuthor |-> "alice",
+  innerSender |-> "alice",
+  kind |-> "None",
+  target |-> "alice" ]
+
+197 states generated, 118 distinct states found, 83 states left on queue.
+The depth of the complete state graph search is 6.
+The average outdegree of the complete state graph is 6 (minimum is 2, the maximum 11 and the 95th percentile is 11).
+Finished in 00s at (2026-12-02 22:34:29)

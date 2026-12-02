@@ -1,0 +1,34 @@
+$ ./tools/formal/run-tlc.sh -cleanup -workers auto -config formal/tla/p1/BlobLifecycleAndGC_Red.cfg formal/tla/p1/BlobLifecycleAndGC.tla
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 22 and seed -5610261770221494881 with 10 workers on 10 cores with 3641MB heap and 64MB offheap memory [pid: 48789] (Mac OS X 26.5.1 aarch64, Amazon.com Inc. 21.0.13.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /Users/abolajioladele/Documents/dev/aj/chaft/chaft-production-platform/formal/tla/p1/BlobLifecycleAndGC.tla
+Parsing file /private/var/folders/wg/k5n3wsjx1t1f70hc8x4gs59c0000gn/T/FiniteSets.tla
+Parsing file /private/var/folders/wg/k5n3wsjx1t1f70hc8x4gs59c0000gn/T/Naturals.tla
+Parsing file /private/var/folders/wg/k5n3wsjx1t1f70hc8x4gs59c0000gn/T/Sequences.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module BlobLifecycleAndGC
+Starting... (2026-12-02 22:33:12)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-02 22:33:12.
+Error: Invariant NoLiveBlobOrActiveTempDeleted is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ storedBlobs = {"b_committed", "b_gap"}
+/\ tempFiles = {}
+/\ writerPhase = "Idle"
+/\ persistedEvents = { [blob |-> "b_committed", id |-> "e_root", materialized |-> TRUE],
+  [blob |-> "b_gap", id |-> "e_gap", materialized |-> FALSE] }
+
+State 2: <GcPruneUnreferenced line 104, col 5 to line 125, col 53 of module BlobLifecycleAndGC>
+/\ storedBlobs = {"b_committed"}
+/\ tempFiles = {}
+/\ writerPhase = "Idle"
+/\ persistedEvents = { [blob |-> "b_committed", id |-> "e_root", materialized |-> TRUE],
+  [blob |-> "b_gap", id |-> "e_gap", materialized |-> FALSE] }
+
+20 states generated, 14 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 5.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 1 and the 95th percentile is 1).
+Finished in 00s at (2026-12-02 22:33:12)

@@ -1,0 +1,37 @@
+$ cd formal/lean && PATH="$HOME/.elan/bin:$PATH" lake build ChaftFormal.MediaChunkAlgebra ChaftFormal.RedCounterexamplesWireMediaCrypto
+Build completed successfully.
+
+$ cd formal/lean && PATH="$HOME/.elan/bin:$PATH" lake env lean --stdin (STO-03 witness & axiom check)
+'ChaftFormal.RedCounterexamplesWireMediaCrypto.sto03_manifest_max_chunks_exceeds_max_bytes' does not depend on any axioms
+'ChaftFormal.RedCounterexamplesWireMediaCrypto.sto03_max_chunks_descriptor_valid_yet_overflows_manifest' depends on axioms: [propext,
+ Quot.sound]
+'ChaftFormal.RedCounterexamplesWireMediaCrypto.sto03_max_chunks_times_max_chunk_exceeds_file_max' does not depend on any axioms
+'ChaftFormal.RedCounterexamplesWireMediaCrypto.sto03_unchecked_byte_len_accepted_by_current_validator' depends on axioms: [propext,
+ Quot.sound]
+'ChaftFormal.RedCounterexamplesWireMediaCrypto.sto03_duplicate_chunk_breaks_availability_validation' does not depend on any axioms
+(1097728, 1048576)
+(274877906944, 134218752)
+(["0000000000000000000000000000000000000000000000000000000000000000"],
+ ["0000000000000000000000000000000000000000000000000000000000000000"],
+ false)
+
+Summary (STO-03 Red Falsifications in ChaftFormal.RedCounterexamplesWireMediaCrypto):
+1. Manifest Overflow (`storage/media/src/lib.rs:50,52`):
+   - `BLOB_DESCRIPTOR_MAX_CHUNKS * 67 = 16384 * 67 = 1097728 > 1048576 = BLOB_MANIFEST_MAX_BYTES`.
+   - `sto03MaxChunksDescriptor` (16,384 valid 64-char hex hashes) passes `validate_descriptor` yet
+     its minimum JSON manifest exceeds `BLOB_MANIFEST_MAX_BYTES` (`1 MiB`), so `get_manifest` rejects it.
+   - Theorems: `sto03_manifest_max_chunks_exceeds_max_bytes`,
+     `sto03_max_chunks_descriptor_valid_yet_overflows_manifest`.
+2. Unchecked `byte_len` (`storage/media/src/lib.rs:49,51-52,680-690`):
+   - `BLOB_DESCRIPTOR_MAX_CHUNKS * BLOB_CHUNK_FILE_MAX_BYTES = 16384 * 16777216 = 274877906944` (256 GiB)
+     > `BLOB_FILE_MAX_BYTES = 134218752` (128 MiB + 1 KiB).
+   - `sto03OversizedByteLenDescriptor` (`byteLen = 274,877,906,944`) passes `CurrentModel.validateDescriptor`.
+   - Theorems: `sto03_max_chunks_times_max_chunk_exceeds_file_max`,
+     `sto03_unchecked_byte_len_accepted_by_current_validator`.
+3. Duplicate Chunk Hash Across Full + Uneven Tail Chunk (`storage/media/src/lib.rs:343-358,590-637`):
+   - `sto03DuplicateChunkDescriptor`: `byteLen = 5`, `chunkSize = 4`, `chunkHashes = [zeroHash64, zeroHash64]`.
+   - With disk chunk `zeroHash64` of length 4, `BlobStore::availability` produces
+     `availableChunkHashes = [zeroHash64]` and `missingChunkHashes = [zeroHash64]`.
+   - `validate_blob_availability` rejects this with `false` because `missing_count > 0` for a hash
+     present in `available_chunk_hashes`.
+   - Theorem: `sto03_duplicate_chunk_breaks_availability_validation`.

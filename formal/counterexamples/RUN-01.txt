@@ -1,0 +1,438 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 30 and seed 6535129350911568898 with 10 workers on 10 cores with 3641MB heap and 64MB offheap memory [pid: 48111] (Mac OS X 26.5.1 aarch64, Amazon.com Inc. 21.0.13.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /Users/abolajioladele/Documents/dev/aj/chaft/chaft-production-platform/formal/tla/p0/PendingCommitCrash.tla
+Parsing file /private/var/folders/wg/k5n3wsjx1t1f70hc8x4gs59c0000gn/T/Naturals.tla
+Parsing file /private/var/folders/wg/k5n3wsjx1t1f70hc8x4gs59c0000gn/T/Sequences.tla
+Parsing file /private/var/folders/wg/k5n3wsjx1t1f70hc8x4gs59c0000gn/T/FiniteSets.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module PendingCommitCrash
+Starting... (2026-12-02 22:32:05)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-02 22:32:05.
+Error: Invariant Inv_RUN01a_NoPreLockClobber is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ markersCache = << [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ markersDurable = << [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ reconciling = FALSE
+/\ readEpoch = [w1 |-> 0, w2 |-> 0]
+/\ assignedOp = [w1 |-> 0, w2 |-> 0]
+/\ sqliteDurableLen = 0
+/\ sqliteWal = <<>>
+/\ keyDurable = [epoch |-> 0, lastOp |-> 0]
+/\ nextOpId = 1
+/\ pc = [w1 |-> "idle", w2 |-> "idle"]
+/\ lockHolder = "none"
+/\ keyCache = [epoch |-> 0, lastOp |-> 0]
+
+State 2: <ReadKeyPreLock line 68, col 5 to line 77, col 9 of module PendingCommitCrash>
+/\ markersCache = << [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ markersDurable = << [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ reconciling = FALSE
+/\ readEpoch = [w1 |-> 0, w2 |-> 0]
+/\ assignedOp = [w1 |-> 0, w2 |-> 0]
+/\ sqliteDurableLen = 0
+/\ sqliteWal = <<>>
+/\ keyDurable = [epoch |-> 0, lastOp |-> 0]
+/\ nextOpId = 1
+/\ pc = [w1 |-> "idle", w2 |-> "read_prelock"]
+/\ lockHolder = "none"
+/\ keyCache = [epoch |-> 0, lastOp |-> 0]
+
+State 3: <ReadKeyPreLock line 68, col 5 to line 77, col 9 of module PendingCommitCrash>
+/\ markersCache = << [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ markersDurable = << [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ reconciling = FALSE
+/\ readEpoch = [w1 |-> 0, w2 |-> 0]
+/\ assignedOp = [w1 |-> 0, w2 |-> 0]
+/\ sqliteDurableLen = 0
+/\ sqliteWal = <<>>
+/\ keyDurable = [epoch |-> 0, lastOp |-> 0]
+/\ nextOpId = 1
+/\ pc = [w1 |-> "read_prelock", w2 |-> "read_prelock"]
+/\ lockHolder = "none"
+/\ keyCache = [epoch |-> 0, lastOp |-> 0]
+
+State 4: <BeginAfterPreLockRead line 81, col 5 to line 99, col 12 of module PendingCommitCrash>
+/\ markersCache = << [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ markersDurable = << [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ reconciling = FALSE
+/\ readEpoch = [w1 |-> 0, w2 |-> 0]
+/\ assignedOp = [w1 |-> 1, w2 |-> 0]
+/\ sqliteDurableLen = 0
+/\ sqliteWal = <<>>
+/\ keyDurable = [epoch |-> 0, lastOp |-> 0]
+/\ nextOpId = 2
+/\ pc = [w1 |-> "marker_written", w2 |-> "read_prelock"]
+/\ lockHolder = "w1"
+/\ keyCache = [epoch |-> 0, lastOp |-> 0]
+
+State 5: <WriteKeyFile line 129, col 5 to line 141, col 12 of module PendingCommitCrash>
+/\ markersCache = << [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ markersDurable = << [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ reconciling = FALSE
+/\ readEpoch = [w1 |-> 0, w2 |-> 0]
+/\ assignedOp = [w1 |-> 1, w2 |-> 0]
+/\ sqliteDurableLen = 0
+/\ sqliteWal = <<>>
+/\ keyDurable = [epoch |-> 1, lastOp |-> 1]
+/\ nextOpId = 2
+/\ pc = [w1 |-> "key_written", w2 |-> "read_prelock"]
+/\ lockHolder = "w1"
+/\ keyCache = [epoch |-> 1, lastOp |-> 1]
+
+State 6: <AppendEventSuccess line 149, col 5 to line 161, col 12 of module PendingCommitCrash>
+/\ markersCache = << [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ markersDurable = << [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ reconciling = FALSE
+/\ readEpoch = [w1 |-> 0, w2 |-> 0]
+/\ assignedOp = [w1 |-> 1, w2 |-> 0]
+/\ sqliteDurableLen = 0
+/\ sqliteWal = <<[ev |-> 1, epoch |-> 1]>>
+/\ keyDurable = [epoch |-> 1, lastOp |-> 1]
+/\ nextOpId = 2
+/\ pc = [w1 |-> "appended", w2 |-> "read_prelock"]
+/\ lockHolder = "w1"
+/\ keyCache = [epoch |-> 1, lastOp |-> 1]
+
+State 7: <CommitGuard line 180, col 5 to line 196, col 12 of module PendingCommitCrash>
+/\ markersCache = << [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ markersDurable = << [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ reconciling = FALSE
+/\ readEpoch = [w1 |-> 0, w2 |-> 0]
+/\ assignedOp = [w1 |-> 0, w2 |-> 0]
+/\ sqliteDurableLen = 0
+/\ sqliteWal = <<[ev |-> 1, epoch |-> 1]>>
+/\ keyDurable = [epoch |-> 1, lastOp |-> 1]
+/\ nextOpId = 2
+/\ pc = [w1 |-> "idle", w2 |-> "read_prelock"]
+/\ lockHolder = "none"
+/\ keyCache = [epoch |-> 1, lastOp |-> 1]
+
+State 8: <BeginAfterPreLockRead line 81, col 5 to line 99, col 12 of module PendingCommitCrash>
+/\ markersCache = << [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> TRUE, prevEpoch |-> 1, prevOp |-> 1] >>
+/\ markersDurable = << [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> TRUE, prevEpoch |-> 1, prevOp |-> 1] >>
+/\ reconciling = FALSE
+/\ readEpoch = [w1 |-> 0, w2 |-> 0]
+/\ assignedOp = [w1 |-> 0, w2 |-> 2]
+/\ sqliteDurableLen = 0
+/\ sqliteWal = <<[ev |-> 1, epoch |-> 1]>>
+/\ keyDurable = [epoch |-> 1, lastOp |-> 1]
+/\ nextOpId = 3
+/\ pc = [w1 |-> "idle", w2 |-> "marker_written"]
+/\ lockHolder = "w2"
+/\ keyCache = [epoch |-> 1, lastOp |-> 1]
+
+State 9: <WriteKeyFile line 129, col 5 to line 141, col 12 of module PendingCommitCrash>
+/\ markersCache = << [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> TRUE, prevEpoch |-> 1, prevOp |-> 1] >>
+/\ markersDurable = << [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> TRUE, prevEpoch |-> 1, prevOp |-> 1] >>
+/\ reconciling = FALSE
+/\ readEpoch = [w1 |-> 0, w2 |-> 0]
+/\ assignedOp = [w1 |-> 0, w2 |-> 2]
+/\ sqliteDurableLen = 0
+/\ sqliteWal = <<[ev |-> 1, epoch |-> 1]>>
+/\ keyDurable = [epoch |-> 1, lastOp |-> 2]
+/\ nextOpId = 3
+/\ pc = [w1 |-> "idle", w2 |-> "key_written"]
+/\ lockHolder = "w2"
+/\ keyCache = [epoch |-> 1, lastOp |-> 2]
+
+State 10: <AppendEventSuccess line 149, col 5 to line 161, col 12 of module PendingCommitCrash>
+/\ markersCache = << [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> TRUE, prevEpoch |-> 1, prevOp |-> 1] >>
+/\ markersDurable = << [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> TRUE, prevEpoch |-> 1, prevOp |-> 1] >>
+/\ reconciling = FALSE
+/\ readEpoch = [w1 |-> 0, w2 |-> 0]
+/\ assignedOp = [w1 |-> 0, w2 |-> 2]
+/\ sqliteDurableLen = 0
+/\ sqliteWal = <<[ev |-> 1, epoch |-> 1], [ev |-> 2, epoch |-> 1]>>
+/\ keyDurable = [epoch |-> 1, lastOp |-> 2]
+/\ nextOpId = 3
+/\ pc = [w1 |-> "idle", w2 |-> "appended"]
+/\ lockHolder = "w2"
+/\ keyCache = [epoch |-> 1, lastOp |-> 2]
+
+620 states generated, 294 distinct states found, 102 states left on queue.
+The depth of the complete state graph search is 12.
+The average outdegree of the complete state graph is 2 (minimum is 0, the maximum 5 and the 95th percentile is 4).
+Finished in 00s at (2026-12-02 22:32:05)
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 103 and seed -2561344701621800139 with 10 workers on 10 cores with 3641MB heap and 64MB offheap memory [pid: 48118] (Mac OS X 26.5.1 aarch64, Amazon.com Inc. 21.0.13.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file /Users/abolajioladele/Documents/dev/aj/chaft/chaft-production-platform/formal/tla/p0/PendingCommitCrash.tla
+Parsing file /private/var/folders/wg/k5n3wsjx1t1f70hc8x4gs59c0000gn/T/Naturals.tla
+Parsing file /private/var/folders/wg/k5n3wsjx1t1f70hc8x4gs59c0000gn/T/Sequences.tla
+Parsing file /private/var/folders/wg/k5n3wsjx1t1f70hc8x4gs59c0000gn/T/FiniteSets.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module PendingCommitCrash
+Starting... (2026-12-02 22:32:06)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-02 22:32:06.
+Error: Invariant Inv_RUN01b_NoZombieRollback is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ markersCache = << [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ markersDurable = << [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ reconciling = FALSE
+/\ readEpoch = [w1 |-> 0, w2 |-> 0]
+/\ assignedOp = [w1 |-> 0, w2 |-> 0]
+/\ sqliteDurableLen = 0
+/\ sqliteWal = <<>>
+/\ keyDurable = [epoch |-> 0, lastOp |-> 0]
+/\ nextOpId = 1
+/\ pc = [w1 |-> "idle", w2 |-> "idle"]
+/\ lockHolder = "none"
+/\ keyCache = [epoch |-> 0, lastOp |-> 0]
+
+State 2: <ReadKeyPreLock line 68, col 5 to line 77, col 9 of module PendingCommitCrash>
+/\ markersCache = << [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ markersDurable = << [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ reconciling = FALSE
+/\ readEpoch = [w1 |-> 0, w2 |-> 0]
+/\ assignedOp = [w1 |-> 0, w2 |-> 0]
+/\ sqliteDurableLen = 0
+/\ sqliteWal = <<>>
+/\ keyDurable = [epoch |-> 0, lastOp |-> 0]
+/\ nextOpId = 1
+/\ pc = [w1 |-> "read_prelock", w2 |-> "idle"]
+/\ lockHolder = "none"
+/\ keyCache = [epoch |-> 0, lastOp |-> 0]
+
+State 3: <BeginAfterPreLockRead line 81, col 5 to line 99, col 12 of module PendingCommitCrash>
+/\ markersCache = << [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ markersDurable = << [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ reconciling = FALSE
+/\ readEpoch = [w1 |-> 0, w2 |-> 0]
+/\ assignedOp = [w1 |-> 1, w2 |-> 0]
+/\ sqliteDurableLen = 0
+/\ sqliteWal = <<>>
+/\ keyDurable = [epoch |-> 0, lastOp |-> 0]
+/\ nextOpId = 2
+/\ pc = [w1 |-> "marker_written", w2 |-> "idle"]
+/\ lockHolder = "w1"
+/\ keyCache = [epoch |-> 0, lastOp |-> 0]
+
+State 4: <WriteKeyFile line 129, col 5 to line 141, col 12 of module PendingCommitCrash>
+/\ markersCache = << [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ markersDurable = << [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ reconciling = FALSE
+/\ readEpoch = [w1 |-> 0, w2 |-> 0]
+/\ assignedOp = [w1 |-> 1, w2 |-> 0]
+/\ sqliteDurableLen = 0
+/\ sqliteWal = <<>>
+/\ keyDurable = [epoch |-> 1, lastOp |-> 1]
+/\ nextOpId = 2
+/\ pc = [w1 |-> "key_written", w2 |-> "idle"]
+/\ lockHolder = "w1"
+/\ keyCache = [epoch |-> 1, lastOp |-> 1]
+
+State 5: <AppendEventFail line 164, col 5 to line 172, col 9 of module PendingCommitCrash>
+/\ markersCache = << [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ markersDurable = << [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ reconciling = FALSE
+/\ readEpoch = [w1 |-> 0, w2 |-> 0]
+/\ assignedOp = [w1 |-> 1, w2 |-> 0]
+/\ sqliteDurableLen = 0
+/\ sqliteWal = <<>>
+/\ keyDurable = [epoch |-> 1, lastOp |-> 1]
+/\ nextOpId = 2
+/\ pc = [w1 |-> "failed_append", w2 |-> "idle"]
+/\ lockHolder = "w1"
+/\ keyCache = [epoch |-> 1, lastOp |-> 1]
+
+State 6: <RollbackGuard line 199, col 5 to line 219, col 12 of module PendingCommitCrash>
+/\ markersCache = << [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ markersDurable = << [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ reconciling = FALSE
+/\ readEpoch = [w1 |-> 0, w2 |-> 0]
+/\ assignedOp = [w1 |-> 0, w2 |-> 0]
+/\ sqliteDurableLen = 0
+/\ sqliteWal = <<>>
+/\ keyDurable = [epoch |-> 0, lastOp |-> 0]
+/\ nextOpId = 2
+/\ pc = [w1 |-> "idle", w2 |-> "idle"]
+/\ lockHolder = "none"
+/\ keyCache = [epoch |-> 0, lastOp |-> 0]
+
+State 7: <ReadKeyPreLock line 68, col 5 to line 77, col 9 of module PendingCommitCrash>
+/\ markersCache = << [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ markersDurable = << [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ reconciling = FALSE
+/\ readEpoch = [w1 |-> 0, w2 |-> 0]
+/\ assignedOp = [w1 |-> 0, w2 |-> 0]
+/\ sqliteDurableLen = 0
+/\ sqliteWal = <<>>
+/\ keyDurable = [epoch |-> 0, lastOp |-> 0]
+/\ nextOpId = 2
+/\ pc = [w1 |-> "read_prelock", w2 |-> "idle"]
+/\ lockHolder = "none"
+/\ keyCache = [epoch |-> 0, lastOp |-> 0]
+
+State 8: <BeginAfterPreLockRead line 81, col 5 to line 99, col 12 of module PendingCommitCrash>
+/\ markersCache = << [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ markersDurable = << [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ reconciling = FALSE
+/\ readEpoch = [w1 |-> 0, w2 |-> 0]
+/\ assignedOp = [w1 |-> 2, w2 |-> 0]
+/\ sqliteDurableLen = 0
+/\ sqliteWal = <<>>
+/\ keyDurable = [epoch |-> 0, lastOp |-> 0]
+/\ nextOpId = 3
+/\ pc = [w1 |-> "marker_written", w2 |-> "idle"]
+/\ lockHolder = "w1"
+/\ keyCache = [epoch |-> 0, lastOp |-> 0]
+
+State 9: <WriteKeyFile line 129, col 5 to line 141, col 12 of module PendingCommitCrash>
+/\ markersCache = << [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ markersDurable = << [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ reconciling = FALSE
+/\ readEpoch = [w1 |-> 0, w2 |-> 0]
+/\ assignedOp = [w1 |-> 2, w2 |-> 0]
+/\ sqliteDurableLen = 0
+/\ sqliteWal = <<>>
+/\ keyDurable = [epoch |-> 1, lastOp |-> 2]
+/\ nextOpId = 3
+/\ pc = [w1 |-> "key_written", w2 |-> "idle"]
+/\ lockHolder = "w1"
+/\ keyCache = [epoch |-> 1, lastOp |-> 2]
+
+State 10: <AppendEventSuccess line 149, col 5 to line 161, col 12 of module PendingCommitCrash>
+/\ markersCache = << [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ markersDurable = << [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ reconciling = FALSE
+/\ readEpoch = [w1 |-> 0, w2 |-> 0]
+/\ assignedOp = [w1 |-> 2, w2 |-> 0]
+/\ sqliteDurableLen = 0
+/\ sqliteWal = <<[ev |-> 2, epoch |-> 1]>>
+/\ keyDurable = [epoch |-> 1, lastOp |-> 2]
+/\ nextOpId = 3
+/\ pc = [w1 |-> "appended", w2 |-> "idle"]
+/\ lockHolder = "w1"
+/\ keyCache = [epoch |-> 1, lastOp |-> 2]
+
+State 11: <SqliteFlushWal line 234, col 5 to line 240, col 9 of module PendingCommitCrash>
+/\ markersCache = << [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ markersDurable = << [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ reconciling = FALSE
+/\ readEpoch = [w1 |-> 0, w2 |-> 0]
+/\ assignedOp = [w1 |-> 2, w2 |-> 0]
+/\ sqliteDurableLen = 1
+/\ sqliteWal = <<[ev |-> 2, epoch |-> 1]>>
+/\ keyDurable = [epoch |-> 1, lastOp |-> 2]
+/\ nextOpId = 3
+/\ pc = [w1 |-> "appended", w2 |-> "idle"]
+/\ lockHolder = "w1"
+/\ keyCache = [epoch |-> 1, lastOp |-> 2]
+
+State 12: <Crash line 246, col 5 to line 255, col 75 of module PendingCommitCrash>
+/\ markersCache = << [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ markersDurable = << [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ reconciling = TRUE
+/\ readEpoch = [w1 |-> 0, w2 |-> 0]
+/\ assignedOp = [w1 |-> 0, w2 |-> 0]
+/\ sqliteDurableLen = 1
+/\ sqliteWal = <<[ev |-> 2, epoch |-> 1]>>
+/\ keyDurable = [epoch |-> 1, lastOp |-> 2]
+/\ nextOpId = 3
+/\ pc = [w1 |-> "idle", w2 |-> "idle"]
+/\ lockHolder = "none"
+/\ keyCache = [epoch |-> 1, lastOp |-> 2]
+
+State 13: <ReconcileMarker line 258, col 5 to line 274, col 12 of module PendingCommitCrash>
+/\ markersCache = << [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ markersDurable = << [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ reconciling = TRUE
+/\ readEpoch = [w1 |-> 0, w2 |-> 0]
+/\ assignedOp = [w1 |-> 0, w2 |-> 0]
+/\ sqliteDurableLen = 1
+/\ sqliteWal = <<[ev |-> 2, epoch |-> 1]>>
+/\ keyDurable = [epoch |-> 0, lastOp |-> 0]
+/\ nextOpId = 3
+/\ pc = [w1 |-> "idle", w2 |-> "idle"]
+/\ lockHolder = "none"
+/\ keyCache = [epoch |-> 0, lastOp |-> 0]
+
+State 14: <ReconcileMarker line 258, col 5 to line 274, col 12 of module PendingCommitCrash>
+/\ markersCache = << [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ markersDurable = << [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ reconciling = TRUE
+/\ readEpoch = [w1 |-> 0, w2 |-> 0]
+/\ assignedOp = [w1 |-> 0, w2 |-> 0]
+/\ sqliteDurableLen = 1
+/\ sqliteWal = <<[ev |-> 2, epoch |-> 1]>>
+/\ keyDurable = [epoch |-> 0, lastOp |-> 0]
+/\ nextOpId = 3
+/\ pc = [w1 |-> "idle", w2 |-> "idle"]
+/\ lockHolder = "none"
+/\ keyCache = [epoch |-> 0, lastOp |-> 0]
+
+State 15: <FinishReconcile line 277, col 5 to line 284, col 9 of module PendingCommitCrash>
+/\ markersCache = << [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> FALSE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ markersDurable = << [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0],
+   [present |-> TRUE, prevEpoch |-> 0, prevOp |-> 0] >>
+/\ reconciling = FALSE
+/\ readEpoch = [w1 |-> 0, w2 |-> 0]
+/\ assignedOp = [w1 |-> 0, w2 |-> 0]
+/\ sqliteDurableLen = 1
+/\ sqliteWal = <<[ev |-> 2, epoch |-> 1]>>
+/\ keyDurable = [epoch |-> 0, lastOp |-> 0]
+/\ nextOpId = 3
+/\ pc = [w1 |-> "idle", w2 |-> "idle"]
+/\ lockHolder = "none"
+/\ keyCache = [epoch |-> 0, lastOp |-> 0]
+
+3148 states generated, 1050 distinct states found, 57 states left on queue.
+The depth of the complete state graph search is 17.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 6 and the 95th percentile is 3).
+Finished in 00s at (2026-12-02 22:32:06)

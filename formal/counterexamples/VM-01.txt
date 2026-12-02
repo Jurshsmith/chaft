@@ -1,0 +1,49 @@
+# Bug ID: VM-01 (channel_access_history_by_channel iterates events_by_id instead of report.applied_events)
+# Lean Spec: formal/lean/ChaftFormal/ViewModelProjection.lean (CurrentModel)
+# Falsification Proofs: formal/lean/ChaftFormal/RedCounterexamplesDomainVM.lean
+# Theorem:
+#   - ChaftFormal.RedCounterexamplesDomainVM.vm01_access_history_leaks_unapplied_and_forged_events
+# Build Command:
+#   cd formal/lean && PATH="$HOME/.elan/bin:$PATH" lake build ChaftFormal.DomainCoreAuth ChaftFormal.ViewModelProjection ChaftFormal.RedCounterexamplesDomainVM
+
+--- Witness: Unapplied gap and forged/invalid events leak into ChannelSnapshot.accessHistory ---
+Applied events `vm01AppliedOnly`:
+  [ dom01Root ("evt_root",    author="alice", parents=[],           WorkspaceCreated "Chaft"),
+    vm01PrivCh("evt_priv_ch", author="alice", parents=["evt_root"], ChannelCreated "ch_priv" "secret" true) ]
+
+Full `events` slice passed to `workspaceSnapshotFromStateReport` (`vm01AllEvents`):
+  + vm01GapGrant    ("evt_gap_grant",    author="alice",   parents=["evt_missing_parent"], channelId=some "ch_priv", ChannelMemberAdded "ch_priv" "mallory")
+  + vm01ForgedGrant ("evt_forged_grant", author="mallory", parents=["evt_priv_ch"],        channelId=some "ch_priv", ChannelMemberAdded "ch_priv" "evil")
+
+Observed Lean Kernel Witness Evaluation:
+  (report.appliedEvents, snap.channels):
+    Except.ok (["evt_root", "evt_priv_ch"],
+     [{ channelId := "ch_priv",
+        name := "secret",
+        isPrivate := true,
+        memberDeviceIds := ["alice"],
+        accessHistory := [{ eventId := "evt_forged_grant",
+                            kind := "added",
+                            actorDeviceId := "mallory",
+                            targetDeviceId := some "evil",
+                            physicalMs := 130,
+                            title := "Room membership added",
+                            detail := "Allowed to join." },
+                          { eventId := "evt_gap_grant",
+                            kind := "added",
+                            actorDeviceId := "alice",
+                            targetDeviceId := some "mallory",
+                            physicalMs := 120,
+                            title := "Room membership added",
+                            detail := "Allowed to join." },
+                          { eventId := "evt_priv_ch",
+                            kind := "created",
+                            actorDeviceId := "alice",
+                            targetDeviceId := some "alice",
+                            physicalMs := 110,
+                            title := "Private room created",
+                            detail := "Initial access started with the creator." }] }])
+
+--- Lean 4 Verification Output ---
+'ChaftFormal.RedCounterexamplesDomainVM.vm01_access_history_leaks_unapplied_and_forged_events' does not depend on any axioms
+Build completed successfully.

@@ -1,0 +1,36 @@
+# Bug ID: VM-02 (Timeline pagination across MissingHistoryGap breaks day_boundary + leading gap day_boundary=true)
+# Lean Spec: formal/lean/ChaftFormal/ViewModelProjection.lean (CurrentModel)
+# Falsification Proofs: formal/lean/ChaftFormal/RedCounterexamplesDomainVM.lean
+# Theorems:
+#   - ChaftFormal.RedCounterexamplesDomainVM.vm02_partA_window_across_gap_breaks_day_boundary
+#   - ChaftFormal.RedCounterexamplesDomainVM.vm02_partB_leading_gap_gets_day_boundary_with_none_timestamp
+# Build Command:
+#   cd formal/lean && PATH="$HOME/.elan/bin:$PATH" lake build ChaftFormal.DomainCoreAuth ChaftFormal.ViewModelProjection ChaftFormal.RedCounterexamplesDomainVM
+
+--- Part A: Pagination across a MissingHistoryGap breaks renderWindow == slice(renderFull) ---
+Timeline rows (all timestamps on UTC day 0, msPerUtcDay = 86400000):
+  [0] evt_m1            (Message,           physicalMs = some 1000)
+  [1] evt_m2            (Message,           physicalMs = some 2000)
+  [2] evt_gap           (MissingHistoryGap, physicalMs = none)
+  [3] evt_inv_after_gap (InvalidSignature,  physicalMs = some 3000)
+
+Window options: { timelineChannelId := none, timelineStart := some 3, timelineLimit := some 1 }
+(rowBeforeWindow = evt_gap with physicalMs = none)
+
+Observed Lean Kernel Witness Evaluation:
+  (full.map (eventId, kind, physicalMs, dayBoundary), win.map (eventId, kind, physicalMs, dayBoundary)):
+    Except.ok ([("evt_m1", ChaftFormal.ViewModelProjection.TimelineItemKind.Message, some 1000, true),
+      ("evt_m2", ChaftFormal.ViewModelProjection.TimelineItemKind.Message, some 2000, false),
+      ("evt_gap", ChaftFormal.ViewModelProjection.TimelineItemKind.MissingHistoryGap, none, false),
+      ("evt_inv_after_gap", ChaftFormal.ViewModelProjection.TimelineItemKind.InvalidSignature, some 3000, false)],
+     [("evt_inv_after_gap", ChaftFormal.ViewModelProjection.TimelineItemKind.InvalidSignature, some 3000, true)])
+
+--- Part B: Leading MissingHistoryGap receives dayBoundary = true with physicalMs = none ---
+Observed Lean Kernel Witness Evaluation:
+  full.map (eventId, kind, physicalMs, dayBoundary):
+    Except.ok [("evt_gap", ChaftFormal.ViewModelProjection.TimelineItemKind.MissingHistoryGap, none, true)]
+
+--- Lean 4 Verification Output ---
+'ChaftFormal.RedCounterexamplesDomainVM.vm02_partA_window_across_gap_breaks_day_boundary' does not depend on any axioms
+'ChaftFormal.RedCounterexamplesDomainVM.vm02_partB_leading_gap_gets_day_boundary_with_none_timestamp' does not depend on any axioms
+Build completed successfully.

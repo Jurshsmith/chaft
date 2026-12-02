@@ -1,0 +1,49 @@
+# Bug ID: DOM-03 (Missing uniqueness check on message_id and invite_id)
+# Lean Spec: formal/lean/ChaftFormal/DomainCoreAuth.lean (CurrentModel)
+# Falsification Proofs: formal/lean/ChaftFormal/RedCounterexamplesDomainVM.lean
+# Theorems:
+#   - ChaftFormal.RedCounterexamplesDomainVM.dom03_partA_message_id_hijack_and_delete
+#   - ChaftFormal.RedCounterexamplesDomainVM.dom03_partB_invite_id_reemit_resets_revoked_and_claim_count
+# Build Command:
+#   cd formal/lean && PATH="$HOME/.elan/bin:$PATH" lake build ChaftFormal.DomainCoreAuth ChaftFormal.ViewModelProjection ChaftFormal.RedCounterexamplesDomainVM
+
+--- Part A: Member B overwrites Member A's message_id authorship and deletes it ---
+Events `dom03MsgEvents`:
+  [ dom01Root         ("evt_root",       author="alice", parents=[],                WorkspaceCreated "Chaft"),
+    dom01ChPub        ("evt_ch_pub",     author="alice", parents=["evt_root"],      ChannelCreated "ch_pub" "general" false),
+    dom01InviteBob    ("evt_invite_bob", author="alice", parents=["evt_root"],      MemberInvited "bob" Member),
+    dom03AliceMsg     ("evt_alice_msg",  author="alice", parents=["evt_ch_pub"],    channelId=some "ch_pub", MessageCreated "msg1" "alice original"),
+    dom03BobHijackMsg ("evt_bob_hijack", author="bob",   parents=["evt_alice_msg"], channelId=some "ch_pub", MessageCreated "msg1" "bob hijacked"),
+    dom03BobDeleteMsg ("evt_bob_delete", author="bob",   parents=["evt_bob_hijack"],channelId=some "ch_pub", MessageDeleted "msg1") ]
+
+Observed Lean Kernel Witness Evaluation:
+  applyBatch(ws1, dom03MsgEvents) -> (st.messages["msg1"], st.accessIndex.messages["msg1"], report.gaps):
+    Except.ok (some { messageId := "msg1",
+       channelId := "ch_pub",
+       authorEventId := "evt_bob_hijack",
+       replyToMessageId := none,
+       markdown := "bob hijacked",
+       deleted := true },
+     some { channelId := "ch_pub", authorDeviceId := some "bob" },
+     [])
+  authorizeEventWithHistory([dom01Root, dom01ChPub, dom01InviteBob, dom03AliceMsg, dom03BobHijackMsg], dom03AliceEditMsg):
+    Except.error (ChaftFormal.DomainCoreAuth.AuthorizationError.MessageMutationDenied "msg1" "alice" "bob")
+
+--- Part B: Re-emitting invite_id resets revoked = false and claim_count = 0 ---
+Events `dom03InviteEvents`:
+  [ dom01Root       ("evt_root",         author="alice", parents=[],                 WorkspaceCreated "Chaft"),
+    dom03CreateInv  ("evt_inv_create",   author="alice", parents=["evt_root"],       WorkspaceInviteCapabilityCreated "inv1" Member 1),
+    dom03ClaimInv1  ("evt_inv_claim1",   author="alice", parents=["evt_inv_create"], WorkspaceInviteClaimed "inv1" "bob" "req1"),
+    dom03RevokeInv  ("evt_inv_revoke",   author="alice", parents=["evt_inv_claim1"], WorkspaceInviteResolved "inv1" Revoked),
+    dom03RecreateInv("evt_inv_recreate", author="alice", parents=["evt_inv_revoke"], WorkspaceInviteCapabilityCreated "inv1" Member 1) ]
+
+Observed Lean Kernel Witness Evaluation:
+  applyBatch(ws1, dom03InviteEvents) -> (st.accessIndex.invites["inv1"], report.gaps):
+    Except.ok (some { maxClaims := 1, claimCount := 0, revoked := false, inviteeDeviceId := none }, [])
+  authorizeEventWithHistory(dom03InviteEvents, dom03ClaimInv2):
+    Except.ok ()
+
+--- Lean 4 Verification Output ---
+'ChaftFormal.RedCounterexamplesDomainVM.dom03_partA_message_id_hijack_and_delete' does not depend on any axioms
+'ChaftFormal.RedCounterexamplesDomainVM.dom03_partB_invite_id_reemit_resets_revoked_and_claim_count' does not depend on any axioms
+Build completed successfully.
