@@ -1,20 +1,7 @@
 ---
-import { sitePath } from "../../lib/site-path";
+import { Image } from "astro:assets";
 
-const avatarSprite = sitePath("/assets/community-avatars.svg");
-
-const contributors = [
-  { assetId: "community-avatar-01", tint: "var(--stone)" },
-  { assetId: "community-avatar-02", tint: "var(--jade)" },
-  { assetId: "community-avatar-05", tint: "var(--ice)" },
-  { assetId: "community-avatar-06", tint: "var(--sand)" },
-  { assetId: "community-avatar-07", tint: "var(--stone)" },
-  { assetId: "community-avatar-03", tint: "var(--ice)" },
-  { assetId: "community-avatar-04", tint: "var(--sand)" },
-  { assetId: "community-avatar-10", tint: "var(--stone)" },
-  { assetId: "community-avatar-09", tint: "var(--jade)" },
-  { assetId: "community-avatar-08", tint: "var(--stone)" },
-] as const;
+import communityCraftArt from "../../assets/editorial/community-craft.jpg";
 ---
 
 <section
@@ -23,65 +10,48 @@ const contributors = [
   aria-labelledby="community-story-title"
   data-community-story
 >
-  <div class="community-story__grid">
-    <div class="community-story__visual" aria-hidden="true">
-      <div class="community-story__avatars">
-        {contributors.map((contributor, index) => (
-          <span
-            class="community-avatar"
-            data-community-avatar
-            data-profile={index + 1}
-            style={`--avatar-tint: ${contributor.tint};`}
-          >
-            <svg
-              class="community-avatar__art"
-              viewBox="0 0 1 1"
-              preserveAspectRatio="xMidYMid meet"
-              focusable="false"
-              aria-hidden="true"
-            >
-              <use
-                href={avatarSprite + "#" + contributor.assetId}
-                x="0"
-                y="0"
-                width="1"
-                height="1"
-              />
-            </svg>
-          </span>
-        ))}
+  <div class="shell community-story__grid">
+    <figure class="community-story__plate" data-reveal="scale">
+      <div class="community-story__frame">
+        <Image
+          src={communityCraftArt}
+          alt="Overhead studio composition of layered vellum and cotton paper swatches in alabaster, sage, terracotta, and periwinkle beneath a steel straightedge"
+          widths={[640, 960, 1280]}
+          sizes="(max-width: 960px) 100vw, 46vw"
+          format="webp"
+          quality={85}
+          loading="lazy"
+        />
       </div>
-      <p class="community-story__caption">
-        INDEPENDENT CONTRIBUTORS · PUBLIC SOURCE · AGPL-3.0-OR-LATER
-      </p>
-    </div>
+      <figcaption>Public Rust core &amp; native desktop client · AGPL-3.0-or-later</figcaption>
+    </figure>
 
-    <div class="community-story__body">
+    <div class="community-story__body" data-reveal>
       <p class="eyebrow">Open source</p>
       <h2 id="community-story-title">
         Built in the open. Strengthened by every contribution.
       </h2>
       <p class="community-story__copy">
-        Inspect the Rust sync core and native desktop client, file bug reports,
-        or help expand platform support to Windows and Linux.
+        Inspect every line of the local sync engine and desktop client, file
+        issues, or help bring native Windows and Linux packages alongside macOS.
       </p>
 
       <div class="community-links">
         <a href="https://github.com/Jurshsmith/chaft" target="_blank" rel="noreferrer">
           <span>Explore source on GitHub</span>
-          <span aria-hidden="true">↗</span>
+          <span class="link-arrow" aria-hidden="true">↗</span>
         </a>
         <a href="https://github.com/Jurshsmith/chaft/blob/main/CONTRIBUTING.md" target="_blank" rel="noreferrer">
           <span>Read contributing guide</span>
-          <span aria-hidden="true">↗</span>
+          <span class="link-arrow" aria-hidden="true">↗</span>
         </a>
         <a href="https://github.com/Jurshsmith/chaft/issues" target="_blank" rel="noreferrer">
           <span>Open a public issue</span>
-          <span aria-hidden="true">↗</span>
+          <span class="link-arrow" aria-hidden="true">↗</span>
         </a>
         <a href="https://github.com/Jurshsmith/chaft/blob/main/SECURITY.md" target="_blank" rel="noreferrer">
           <span>Private vulnerability reporting</span>
-          <span aria-hidden="true">↗</span>
+          <span class="link-arrow" aria-hidden="true">↗</span>
         </a>
       </div>
     </div>
@@ -92,74 +62,67 @@ const contributors = [
   .community-story {
     position: relative;
     z-index: 4;
-    border-top: 1px solid var(--ink);
+    padding-block: clamp(4.5rem, 8vw, 7.5rem);
     background: var(--paper);
     color: var(--ink);
   }
 
   .community-story__grid {
     display: grid;
-    grid-template-columns: minmax(0, 0.42fr) minmax(0, 0.58fr);
+    grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+    gap: clamp(2.5rem, 6vw, 6rem);
+    align-items: center;
   }
 
-  .community-story__visual {
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-    gap: 2rem;
-    padding: clamp(2.75rem, 5vw, 4.5rem) clamp(1.5rem, 3.5vw, 3rem) clamp(2.75rem, 5vw, 4.5rem) var(--page-gutter);
-    border-right: 1px solid var(--ink);
-    background: var(--stone);
-  }
-
-  .community-story__avatars {
-    display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    border-top: 1px solid var(--ink);
-    border-left: 1px solid var(--ink);
-  }
-
-  .community-avatar {
-    display: grid;
-    aspect-ratio: 1;
-    place-items: end center;
-    overflow: hidden;
-    border-right: 1px solid var(--ink);
-    border-bottom: 1px solid var(--ink);
-    background: var(--avatar-tint, var(--paper));
-  }
-
-  .community-avatar__art {
-    width: 90%;
-    height: 90%;
-    transform: translateY(4%);
-  }
-
-  .community-story__caption {
+  .community-story__plate {
     margin: 0;
+    display: grid;
+    gap: 0.85rem;
+  }
+
+  .community-story__frame {
+    overflow: hidden;
+    border-radius: 6px;
+    background: var(--alabaster);
+    box-shadow: var(--shadow-lift);
+  }
+
+  .community-story__frame :global(img) {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 10;
+    object-fit: cover;
+    transition: transform 800ms var(--ease-out-expo);
+  }
+
+  .community-story__plate:hover .community-story__frame :global(img) {
+    transform: scale(1.03);
+  }
+
+  .community-story__plate figcaption {
     color: var(--text-muted);
     font-family: var(--font-mono);
-    font-size: 0.68rem;
-    letter-spacing: 0.08em;
+    font-size: 0.7rem;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
   }
 
   .community-story__body {
     display: grid;
+    gap: 1.2rem;
     align-content: center;
-    gap: 1.25rem;
-    padding: clamp(2.75rem, 5vw, 4.5rem) var(--page-gutter) clamp(2.75rem, 5vw, 4.5rem) clamp(1.5rem, 3.5vw, 3.5rem);
   }
 
   .community-story__body h2 {
-    max-width: 19ch;
+    max-width: 17ch;
     margin: 0;
-    font-size: clamp(2rem, 3.8vw, 3.35rem);
-    letter-spacing: -0.04em;
+    font-size: clamp(2.1rem, 4vw, 3.45rem);
+    letter-spacing: -0.042em;
     line-height: 1.04;
   }
 
   .community-story__copy {
-    max-width: 48ch;
+    max-width: 46ch;
     margin: 0;
     color: var(--text-muted);
     font-size: 1.02rem;
@@ -168,52 +131,49 @@ const contributors = [
 
   .community-links {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    margin-top: 0.75rem;
-    border-top: 1px solid var(--ink);
-    border-left: 1px solid var(--ink);
+    margin-top: 0.5rem;
+    border-top: 1px solid var(--hairline);
   }
 
   .community-links a {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 0.75rem;
-    min-height: 3.25rem;
-    padding: 0.85rem 1rem;
-    border-right: 1px solid var(--ink);
-    border-bottom: 1px solid var(--ink);
-    background: var(--paper);
+    gap: 1rem;
+    min-height: 3.35rem;
+    padding-block: 0.8rem;
+    border-bottom: 1px solid var(--hairline);
     color: var(--ink);
-    font-size: 0.9rem;
+    font-size: 0.95rem;
     font-weight: 500;
     text-decoration: none;
-    transition: background-color var(--motion-quick);
+    transition:
+      color var(--motion-quick),
+      padding-left var(--motion-quick);
+  }
+
+  .community-links .link-arrow {
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    transition:
+      transform var(--motion-quick),
+      color var(--motion-quick);
   }
 
   .community-links a:hover {
-    background: var(--jade);
+    color: var(--terracotta-deep);
+    padding-left: 0.35rem;
+  }
+
+  .community-links a:hover .link-arrow {
+    color: var(--terracotta-deep);
+    transform: translate(2px, -2px);
   }
 
   @media (max-width: 960px) {
     .community-story__grid {
       grid-template-columns: 1fr;
-    }
-
-    .community-story__visual {
-      padding: 2.25rem var(--page-gutter);
-      border-right: 0;
-      border-bottom: 1px solid var(--ink);
-    }
-
-    .community-story__body {
-      padding: 2.25rem var(--page-gutter) 2.75rem;
-    }
-  }
-
-  @media (max-width: 560px) {
-    .community-links {
-      grid-template-columns: 1fr;
+      gap: 2.5rem;
     }
   }
 </style>

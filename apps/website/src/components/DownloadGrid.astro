@@ -30,7 +30,7 @@ const upcomingPlatforms = platforms.filter(
       data-availability={platform.availability}
       aria-label={`${platform.label} downloads`}
     >
-      <div class="macos-band__bar">
+      <div class="macos-band__head">
         <div class="macos-band__title">
           <h2>{platform.label}</h2>
           <span class="macos-band__verified">Apple Developer ID signed &amp; notarized</span>
@@ -76,7 +76,7 @@ const upcomingPlatforms = platforms.filter(
                 <div class="download-option__summary">
                   <div class="download-option__head">
                     <span class="download-option__chip">
-                      {isArm64 ? "APPLE SILICON · M1–M4" : "INTEL MAC · X86_64"}
+                      {isArm64 ? "Apple Silicon · M1–M4" : "Intel Mac · x86_64"}
                     </span>
                     <span class="download-option__size">
                       {formatLabel} · {formatBytes(asset.sizeBytes)}
@@ -90,7 +90,7 @@ const upcomingPlatforms = platforms.filter(
                   <p class="download-option__note">
                     {isArm64
                       ? "Best for Macs with Apple M1, M2, M3, or M4 chips."
-                      : "For older Intel-based Macs running macOS."}
+                      : "For Intel-based Macs running macOS."}
                     {!isFromCurrentRelease && ` (v${releaseVersion} · release archive)`}
                   </p>
 
@@ -98,13 +98,13 @@ const upcomingPlatforms = platforms.filter(
                     <a
                       class:list={[
                         "download-action",
-                        index === 0 ? "download-action--jade" : "download-action--ink",
+                        index === 0 ? "download-action--primary" : "download-action--secondary",
                       ]}
                       href={asset.url}
                       aria-label={accessibleName}
                     >
                       <span>Download {formatLabel}</span>
-                      <span aria-hidden="true">↓</span>
+                      <span class="dl-arrow" aria-hidden="true">↓</span>
                     </a>
                   ) : (
                     <span class="download-action download-action--pending">
@@ -203,10 +203,7 @@ const upcomingPlatforms = platforms.filter(
           data-availability={platform.availability}
         >
           <div class="upcoming-cell__head">
-            <div>
-              <span class="platform-code" aria-hidden="true">{platform.code}</span>
-              <h3>{platform.label}</h3>
-            </div>
+            <h3>{platform.label}</h3>
             <span class="coming-soon-badge" data-coming-soon-badge>
               Coming soon
             </span>
@@ -219,12 +216,9 @@ const upcomingPlatforms = platforms.filter(
         </article>
       ))}
 
-      <article class="upcoming-cell upcoming-cell--source">
+      <article class="upcoming-cell">
         <div class="upcoming-cell__head">
-          <div>
-            <span class="platform-code" aria-hidden="true">src</span>
-            <h3>Build from source</h3>
-          </div>
+          <h3>Build from source</h3>
           <span class="source-badge">AGPL-3.0</span>
         </div>
         <div class="upcoming-cell__links">
@@ -305,90 +299,93 @@ const upcomingPlatforms = platforms.filter(
 <style>
   .download-surface {
     display: grid;
-    gap: 0;
+    gap: clamp(2.5rem, 4.5vw, 3.75rem);
   }
 
   .macos-band {
-    border: 1px solid var(--ink);
-    background: var(--paper);
+    display: grid;
+    gap: 1.5rem;
   }
 
-  .macos-band__bar {
+  .macos-band__head {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 0.85rem 1.5rem;
-    padding: 1rem 1.5rem;
-    border-bottom: 1px solid var(--ink);
-    background: var(--stone);
+    gap: 0.75rem 1.5rem;
+    padding-bottom: 1rem;
+    border-bottom: 1px solid var(--hairline);
   }
 
   .macos-band__title {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
-    gap: 0.45rem 0.9rem;
-  }
-
-  .platform-code {
-    color: var(--text-muted);
-    font-family: var(--font-mono);
-    font-size: 0.72rem;
-    font-weight: 500;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
+    gap: 0.5rem 1.1rem;
   }
 
   .macos-band__title h2 {
     margin: 0;
-    font-size: clamp(1.35rem, 2.2vw, 1.75rem);
+    font-size: clamp(1.35rem, 2.2vw, 1.7rem);
     letter-spacing: -0.03em;
   }
 
   .macos-band__verified {
     color: var(--accent);
     font-family: var(--font-mono);
-    font-size: 0.72rem;
+    font-size: 0.74rem;
     font-weight: 500;
-    letter-spacing: 0.04em;
   }
 
   .recommended {
-    padding: 0.3rem 0.65rem;
-    border: 1px solid var(--ink);
-    background: var(--jade);
+    padding: 0.34rem 0.72rem;
+    border: 1px solid rgb(184 74 39 / 28%);
+    border-radius: 999px;
+    background: var(--terracotta-soft);
     color: var(--ink);
     font-family: var(--font-mono);
     font-size: 0.68rem;
     font-weight: 500;
-    letter-spacing: 0.06em;
+    letter-spacing: 0.05em;
     text-transform: uppercase;
   }
 
   .macos-options {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: clamp(1.25rem, 2.5vw, 1.75rem);
+    align-items: start;
   }
 
   .download-option {
-    display: grid;
-    grid-template-rows: auto auto;
-    align-content: start;
+    overflow: hidden;
     min-width: 0;
-    background: var(--stone);
+    border: 1px solid var(--hairline);
+    border-radius: 8px;
+    background: var(--alabaster);
+    transition:
+      border-color var(--motion-quick),
+      box-shadow var(--motion-quick),
+      transform var(--motion-quick);
   }
 
-  .download-option + .download-option {
-    border-left: 1px solid var(--ink);
+  .download-option:hover {
+    border-color: var(--hairline-strong);
+    box-shadow: var(--shadow-lift);
+    transform: translateY(-2px);
+  }
+
+  .download-option--primary {
+    border-color: rgb(17 17 19 / 16%);
+    background: var(--paper);
+    box-shadow: var(--shadow-lift);
   }
 
   .download-option__summary {
     display: grid;
     align-content: start;
-    gap: 0.9rem;
-    padding: clamp(1.5rem, 3vw, 2.25rem);
-    background: var(--paper);
+    gap: 0.85rem;
+    padding: clamp(1.6rem, 3vw, 2.25rem);
   }
 
   .download-option__head {
@@ -400,11 +397,12 @@ const upcomingPlatforms = platforms.filter(
   }
 
   .download-option__chip {
-    color: var(--ink);
+    color: var(--terracotta-deep);
     font-family: var(--font-mono);
     font-size: 0.7rem;
-    font-weight: 600;
+    font-weight: 500;
     letter-spacing: 0.08em;
+    text-transform: uppercase;
   }
 
   .download-option__size {
@@ -415,7 +413,7 @@ const upcomingPlatforms = platforms.filter(
 
   .download-option__summary h3 {
     margin: 0;
-    font-size: clamp(1.45rem, 2.4vw, 1.95rem);
+    font-size: clamp(1.5rem, 2.5vw, 2rem);
     letter-spacing: -0.035em;
     line-height: 1.08;
   }
@@ -433,52 +431,66 @@ const upcomingPlatforms = platforms.filter(
 
   .download-action {
     display: inline-flex;
-    min-height: 3.25rem;
+    min-height: 3.3rem;
     width: 100%;
     align-items: center;
     justify-content: space-between;
     gap: 0.75rem;
     margin-top: 0.5rem;
-    padding: 0.9rem 1.25rem;
+    padding: 0.9rem 1.3rem;
     border: 1px solid var(--ink);
-    font-size: 0.95rem;
-    font-weight: 600;
+    border-radius: 4px;
+    font-size: 0.94rem;
+    font-weight: 500;
     letter-spacing: -0.01em;
     line-height: 1;
     text-decoration: none;
     transition:
       background-color var(--motion-quick),
+      border-color var(--motion-quick),
       color var(--motion-quick);
   }
 
-  .download-action--jade {
-    background: var(--jade);
-    color: var(--ink);
-  }
-
-  .download-action--jade:hover {
+  .download-action--primary {
     background: var(--ink);
     color: var(--paper);
   }
 
-  .download-action--ink {
+  .download-action--primary:hover {
+    border-color: var(--terracotta);
+    background: var(--terracotta);
+    color: var(--ink);
+  }
+
+  .download-action--secondary {
+    border-color: var(--hairline-strong);
+    background: var(--paper);
+    color: var(--ink);
+  }
+
+  .download-action--secondary:hover {
+    border-color: var(--ink);
     background: var(--ink);
     color: var(--paper);
   }
 
-  .download-action--ink:hover {
-    background: var(--jade);
-    color: var(--ink);
+  .download-action .dl-arrow {
+    transition: transform var(--motion-quick);
+  }
+
+  .download-action:hover .dl-arrow {
+    transform: translateY(2px);
   }
 
   .download-action--pending {
+    border-color: var(--hairline);
     background: var(--stone);
     color: var(--text-muted);
   }
 
   .download-option__integrity {
-    border-top: 1px solid var(--border-subtle);
-    background: var(--stone);
+    border-top: 1px solid var(--hairline);
+    background: rgb(17 17 19 / 2.5%);
   }
 
   .sha-row {
@@ -487,7 +499,7 @@ const upcomingPlatforms = platforms.filter(
     align-items: center;
     justify-content: space-between;
     gap: 0.65rem 1rem;
-    padding: 0.85rem clamp(1.5rem, 3vw, 2.25rem);
+    padding: 0.85rem clamp(1.6rem, 3vw, 2.25rem);
   }
 
   .sha-row__value {
@@ -513,34 +525,39 @@ const upcomingPlatforms = platforms.filter(
   }
 
   .copy-btn {
-    min-height: 2.2rem;
-    padding: 0.38rem 0.75rem;
-    border: 1px solid var(--ink);
+    flex-shrink: 0;
+    min-height: 2.15rem;
+    padding: 0.35rem 0.75rem;
+    border: 1px solid var(--hairline-strong);
+    border-radius: 3px;
     background: var(--paper);
     color: var(--ink);
     cursor: pointer;
     font-family: var(--font-mono);
     font-size: 0.7rem;
     font-weight: 500;
+    white-space: nowrap;
     transition:
       background-color var(--motion-quick),
+      border-color var(--motion-quick),
       color var(--motion-quick);
   }
 
   .copy-btn:hover,
   .copy-btn[data-copied="true"] {
+    border-color: var(--ink);
     background: var(--ink);
     color: var(--paper);
   }
 
   .package-evidence {
-    border-top: 1px solid var(--border-subtle);
+    border-top: 1px solid var(--hairline);
   }
 
   .package-evidence summary {
     min-height: 2.75rem;
-    padding: 0.75rem clamp(1.5rem, 3vw, 2.25rem);
-    color: var(--text-soft);
+    padding: 0.75rem clamp(1.6rem, 3vw, 2.25rem);
+    color: var(--text-muted);
     cursor: pointer;
     font-family: var(--font-mono);
     font-size: 0.74rem;
@@ -555,7 +572,7 @@ const upcomingPlatforms = platforms.filter(
     display: grid;
     gap: 0.7rem;
     margin: 0;
-    padding: 0 clamp(1.5rem, 3vw, 2.25rem) 1rem;
+    padding: 0 clamp(1.6rem, 3vw, 2.25rem) 1rem;
   }
 
   .package-evidence dl div {
@@ -584,8 +601,8 @@ const upcomingPlatforms = platforms.filter(
     display: flex;
     flex-wrap: wrap;
     gap: 0.55rem 1.2rem;
-    padding: 0.85rem clamp(1.5rem, 3vw, 2.25rem);
-    border-top: 1px solid var(--border-subtle);
+    padding: 0.85rem clamp(1.6rem, 3vw, 2.25rem);
+    border-top: 1px solid var(--hairline);
     font-size: 0.8rem;
   }
 
@@ -597,10 +614,10 @@ const upcomingPlatforms = platforms.filter(
   .macos-install-steps {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    margin: 0;
-    padding: 0;
-    border-top: 1px solid var(--ink);
-    background: var(--paper);
+    gap: 1.5rem 2.25rem;
+    margin: 0.75rem 0 0;
+    padding: 1.5rem 0 0;
+    border-top: 1px solid var(--hairline);
     list-style: none;
   }
 
@@ -608,72 +625,62 @@ const upcomingPlatforms = platforms.filter(
     display: flex;
     align-items: baseline;
     gap: 0.75rem;
-    padding: 1rem 1.5rem;
-  }
-
-  .macos-install-steps li + li {
-    border-left: 1px solid var(--border-subtle);
   }
 
   .macos-install-steps span {
-    color: var(--ink);
+    color: var(--terracotta-deep);
     font-family: var(--font-mono);
-    font-size: 0.72rem;
+    font-size: 0.74rem;
     font-weight: 600;
   }
 
   .macos-install-steps p {
     margin: 0;
     color: var(--text-soft);
-    font-size: 0.86rem;
-    line-height: 1.45;
+    font-size: 0.9rem;
+    line-height: 1.5;
   }
 
   .macos-install-steps code {
     font-family: var(--font-mono);
-    font-size: 0.8em;
+    font-size: 0.82em;
   }
 
   .upcoming-strip {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    border: 1px solid var(--ink);
-    border-top: 0;
-    background: var(--stone);
+    gap: 1.5rem 2.25rem;
+    padding-top: 2rem;
+    border-top: 1px solid var(--hairline);
   }
 
   .upcoming-cell {
     display: grid;
-    gap: 0.65rem;
-    padding: 1.25rem 1.5rem;
+    gap: 0.55rem;
     align-content: start;
-  }
-
-  .upcoming-cell + .upcoming-cell {
-    border-left: 1px solid var(--ink);
   }
 
   .upcoming-cell__head {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
     gap: 0.75rem;
   }
 
   .upcoming-cell h3 {
-    margin: 0.2rem 0 0;
-    font-size: 1.1rem;
+    margin: 0;
+    font-size: 1.05rem;
     letter-spacing: -0.02em;
   }
 
   .coming-soon-badge,
   .source-badge {
-    padding: 0.25rem 0.5rem;
-    border: 1px solid var(--border-subtle);
-    background: var(--paper);
+    padding: 0.22rem 0.55rem;
+    border-radius: 999px;
+    background: var(--stone);
     color: var(--text-soft);
     font-family: var(--font-mono);
-    font-size: 0.66rem;
+    font-size: 0.65rem;
     font-weight: 500;
     letter-spacing: 0.05em;
     text-transform: uppercase;
@@ -683,15 +690,15 @@ const upcomingPlatforms = platforms.filter(
   .upcoming-cell__note {
     margin: 0;
     color: var(--text-muted);
-    font-size: 0.86rem;
-    line-height: 1.45;
+    font-size: 0.88rem;
+    line-height: 1.5;
   }
 
   .upcoming-cell__links {
     display: flex;
     flex-wrap: wrap;
     gap: 0.5rem 1.25rem;
-    font-size: 0.86rem;
+    font-size: 0.88rem;
   }
 
   .upcoming-cell__links a {
@@ -701,7 +708,7 @@ const upcomingPlatforms = platforms.filter(
   }
 
   .upcoming-cell__links a:hover {
-    text-decoration: underline;
+    color: var(--terracotta-deep);
   }
 
   @media (max-width: 900px) {
@@ -709,17 +716,6 @@ const upcomingPlatforms = platforms.filter(
     .macos-install-steps,
     .upcoming-strip {
       grid-template-columns: 1fr;
-    }
-
-    .download-option + .download-option,
-    .macos-install-steps li + li,
-    .upcoming-cell + .upcoming-cell {
-      border-left: 0;
-      border-top: 1px solid var(--ink);
-    }
-
-    .macos-install-steps li + li {
-      border-top-color: var(--border-subtle);
     }
   }
 </style>

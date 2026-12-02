@@ -23,9 +23,10 @@ const publishedDate = currentRelease.publishedAt
   aria-labelledby="direct-download-title"
   data-direct-download
 >
-  <div class="direct-download__grid">
-    <div class="direct-download__lead">
-      <p class="direct-download__kicker">DOWNLOAD CHAFT · MACOS</p>
+  <div class="direct-download__ambient" aria-hidden="true"></div>
+  <div class="shell direct-download__grid">
+    <div class="direct-download__lead" data-reveal>
+      <p class="direct-download__kicker">Download Chaft · macOS</p>
       <h2 id="direct-download-title">Ready for your Mac.</h2>
       <p class="direct-download__copy">
         Native desktop packages for Apple Silicon and Intel Macs. Signed with an
@@ -37,7 +38,7 @@ const publishedDate = currentRelease.publishedAt
       </p>
     </div>
 
-    <div class="direct-download__panel">
+    <div class="direct-download__panel" data-reveal style="--reveal-delay: 80ms;">
       <div class="direct-download__cards">
         {macosOptions.map(({ asset, variantLabel, accessibleName }, index) => (
           <a
@@ -48,10 +49,11 @@ const publishedDate = currentRelease.publishedAt
             href={asset.url}
             aria-label={accessibleName}
             data-home-download={asset.id}
+            data-spotlight-card
           >
             <span class="dl-tile__top">
               <span class="dl-tile__arch">
-                {asset.arch === "arm64" ? "APPLE SILICON · M1–M4" : "INTEL MAC · X86_64"}
+                {asset.arch === "arm64" ? "Apple Silicon · M1–M4" : "Intel Mac · x86_64"}
               </span>
               <span class="dl-tile__arrow" aria-hidden="true">↓</span>
             </span>
@@ -95,32 +97,57 @@ const publishedDate = currentRelease.publishedAt
   </div>
 </section>
 
+<script is:inline>
+  (() => {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    document.querySelectorAll("[data-spotlight-card]").forEach((card) => {
+      if (!(card instanceof HTMLElement)) return;
+      card.addEventListener("pointermove", (event) => {
+        if (event.pointerType !== "mouse") return;
+        const rect = card.getBoundingClientRect();
+        card.style.setProperty("--mx", `${event.clientX - rect.left}px`);
+        card.style.setProperty("--my", `${event.clientY - rect.top}px`);
+      });
+    });
+  })();
+</script>
+
 <style>
   .direct-download {
     position: relative;
     z-index: 4;
-    border-top: 1px solid var(--border-on-dark);
-    border-bottom: 1px solid var(--border-on-dark);
-    background: var(--ink);
+    overflow: hidden;
+    padding-block: clamp(4.5rem, 8.5vw, 7.5rem);
+    background: var(--obsidian);
     color: var(--paper);
   }
 
+  .direct-download__ambient {
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(circle at 18% 20%, rgb(230 118 78 / 12%), transparent 42%),
+      radial-gradient(circle at 82% 80%, rgb(223 220 240 / 8%), transparent 46%);
+    pointer-events: none;
+  }
+
   .direct-download__grid {
+    position: relative;
     display: grid;
-    grid-template-columns: minmax(0, 0.42fr) minmax(0, 0.58fr);
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+    gap: clamp(2.5rem, 6vw, 6rem);
+    align-items: center;
   }
 
   .direct-download__lead {
     display: grid;
-    align-content: space-between;
-    gap: 1.5rem;
-    padding: clamp(3rem, 6vw, 5.25rem) clamp(1.5rem, 3.5vw, 3rem) clamp(3rem, 6vw, 5.25rem) var(--page-gutter);
-    border-right: 1px solid var(--border-on-dark);
+    gap: 1.35rem;
+    align-content: start;
   }
 
   .direct-download__kicker {
     margin: 0;
-    color: var(--jade);
+    color: var(--terracotta);
     font-family: var(--font-mono);
     font-size: 0.74rem;
     font-weight: 500;
@@ -132,24 +159,24 @@ const publishedDate = currentRelease.publishedAt
     max-width: 11ch;
     margin: 0;
     color: var(--paper);
-    font-size: clamp(2.5rem, 5vw, 4.4rem);
-    letter-spacing: -0.045em;
-    line-height: 0.98;
+    font-size: clamp(2.65rem, 5.2vw, 4.75rem);
+    letter-spacing: -0.048em;
+    line-height: 0.96;
   }
 
   .direct-download__copy {
-    max-width: 38ch;
+    max-width: 39ch;
     margin: 0;
-    color: #c2c2bc;
-    font-size: 1rem;
-    line-height: 1.6;
+    color: #c2c3ca;
+    font-size: 1.02rem;
+    line-height: 1.62;
   }
 
   .direct-download__meta {
-    margin: 0;
+    margin: 0.25rem 0 0;
     padding-top: 1.25rem;
-    border-top: 1px solid var(--border-on-dark);
-    color: #9c9c95;
+    border-top: 1px solid var(--hairline-dark);
+    color: #9a9ba3;
     font-family: var(--font-mono);
     font-size: 0.72rem;
     letter-spacing: 0.06em;
@@ -162,32 +189,56 @@ const publishedDate = currentRelease.publishedAt
 
   .direct-download__panel {
     display: grid;
-    align-content: center;
-    gap: 1.5rem;
-    padding: clamp(3rem, 6vw, 5.25rem) var(--page-gutter) clamp(3rem, 6vw, 5.25rem) clamp(1.5rem, 3.5vw, 3.5rem);
+    gap: 1.65rem;
   }
 
   .direct-download__cards {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 1rem;
+    gap: 1.1rem;
   }
 
   .dl-tile {
+    position: relative;
+    overflow: hidden;
     display: grid;
-    gap: 1.35rem;
-    padding: 1.5rem;
+    grid-template-rows: auto 1fr auto;
+    gap: 1.5rem;
+    padding: 1.65rem;
     border: 1px solid transparent;
+    border-radius: 6px;
     text-decoration: none;
     transition:
       background-color var(--motion-quick),
       border-color var(--motion-quick),
-      color var(--motion-quick);
+      transform var(--motion-quick);
+  }
+
+  .dl-tile::before {
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(
+      260px circle at var(--mx, 50%) var(--my, 50%),
+      rgb(255 255 255 / 14%),
+      transparent 70%
+    );
+    opacity: 0;
+    transition: opacity 280ms ease;
+    content: "";
+    pointer-events: none;
+  }
+
+  .dl-tile:hover {
+    transform: translateY(-2px);
+  }
+
+  .dl-tile:hover::before {
+    opacity: 1;
   }
 
   .dl-tile--primary {
-    border-color: var(--jade);
-    background: var(--jade);
+    border-color: var(--terracotta);
+    background: var(--terracotta);
     color: var(--ink);
   }
 
@@ -198,14 +249,14 @@ const publishedDate = currentRelease.publishedAt
   }
 
   .dl-tile--secondary {
-    border-color: var(--border-on-dark-strong);
-    background: #141413;
+    border-color: var(--hairline-dark-strong);
+    background: var(--obsidian-elevated);
     color: var(--paper);
   }
 
   .dl-tile--secondary:hover {
-    border-color: var(--jade);
-    background: #1c1c1a;
+    border-color: var(--terracotta);
+    background: #1d1f25;
   }
 
   .dl-tile__top {
@@ -224,7 +275,7 @@ const publishedDate = currentRelease.publishedAt
   }
 
   .dl-tile--secondary .dl-tile__arch {
-    color: var(--jade);
+    color: var(--terracotta);
   }
 
   .dl-tile__arrow {
@@ -233,12 +284,18 @@ const publishedDate = currentRelease.publishedAt
     height: 2rem;
     place-items: center;
     border: 1px solid currentColor;
+    border-radius: 50%;
     font-family: var(--font-mono);
-    font-size: 0.95rem;
+    font-size: 0.92rem;
+    transition: transform var(--motion-quick);
+  }
+
+  .dl-tile:hover .dl-tile__arrow {
+    transform: translateY(2px);
   }
 
   .dl-tile__title {
-    font-size: clamp(1.18rem, 1.8vw, 1.45rem);
+    font-size: clamp(1.18rem, 1.8vw, 1.42rem);
     font-weight: 600;
     letter-spacing: -0.03em;
     line-height: 1.15;
@@ -253,33 +310,30 @@ const publishedDate = currentRelease.publishedAt
   .install-strip {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1rem;
     margin: 0;
-    padding: 0;
-    border: 1px solid var(--border-on-dark);
+    padding: 1.15rem 0;
+    border-top: 1px solid var(--hairline-dark);
+    border-bottom: 1px solid var(--hairline-dark);
     list-style: none;
   }
 
   .install-strip li {
     display: flex;
     align-items: baseline;
-    gap: 0.65rem;
-    padding: 0.9rem 1rem;
-  }
-
-  .install-strip li + li {
-    border-left: 1px solid var(--border-on-dark);
+    gap: 0.6rem;
   }
 
   .install-strip span {
-    color: var(--jade);
+    color: var(--terracotta);
     font-family: var(--font-mono);
     font-size: 0.72rem;
     font-weight: 500;
   }
 
   .install-strip strong {
-    color: #e6e6e2;
-    font-size: 0.84rem;
+    color: #e6e6ea;
+    font-size: 0.86rem;
     font-weight: 500;
   }
 
@@ -289,9 +343,8 @@ const publishedDate = currentRelease.publishedAt
     align-items: center;
     justify-content: space-between;
     gap: 0.75rem 1.5rem;
-    padding-top: 0.25rem;
-    color: #9c9c95;
-    font-size: 0.84rem;
+    color: #9a9ba3;
+    font-size: 0.86rem;
   }
 
   .direct-download__links > div {
@@ -307,22 +360,12 @@ const publishedDate = currentRelease.publishedAt
   }
 
   .direct-download__links a:hover {
-    color: var(--jade);
+    color: var(--terracotta);
   }
 
   @media (max-width: 960px) {
     .direct-download__grid {
       grid-template-columns: 1fr;
-    }
-
-    .direct-download__lead {
-      padding: 2.75rem var(--page-gutter) 2rem;
-      border-right: 0;
-      border-bottom: 1px solid var(--border-on-dark);
-    }
-
-    .direct-download__panel {
-      padding: 2rem var(--page-gutter) 2.75rem;
     }
   }
 
@@ -330,11 +373,6 @@ const publishedDate = currentRelease.publishedAt
     .direct-download__cards,
     .install-strip {
       grid-template-columns: 1fr;
-    }
-
-    .install-strip li + li {
-      border-left: 0;
-      border-top: 1px solid var(--border-on-dark);
     }
   }
 </style>
