@@ -2,6 +2,8 @@
 import { Image } from "astro:assets";
 
 import mark from "../../../desktop-qt/resources/branding/chaft-mark.png";
+import { currentRelease, formatBytes } from "../data/releases";
+import { buildPublicDownloadPlatforms } from "../lib/download-options";
 import { sitePath } from "../lib/site-path";
 
 interface HeaderLink {
@@ -18,10 +20,14 @@ const links: HeaderLink[] = [
   { href: sitePath("/#how-it-works"), label: "How it works" },
   { href: sitePath("/security/"), label: "Security" },
   { href: sitePath("/docs/"), label: "Documentation", matchPrefix: true },
+  { href: "https://github.com/Jurshsmith/chaft", label: "GitHub", external: true },
 ];
 
 const downloadHref = sitePath("/download/");
-const downloadLabel = "Download";
+const macosPlatform = buildPublicDownloadPlatforms(currentRelease).find(
+  (platform) => platform.id === "macos",
+);
+const macosOptions = macosPlatform?.options.filter((option) => option.asset.available) ?? [];
 
 function isCurrentLink(link: HeaderLink): boolean {
   if (link.external) return false;
@@ -29,29 +35,67 @@ function isCurrentLink(link: HeaderLink): boolean {
   return currentPath === link.href;
 }
 
-
 function isFragmentLink(link: HeaderLink): boolean {
   return link.href.includes("#");
 }
 ---
 
-<header class="site-header">
-  <div class="shell site-header__inner">
-    <a class="brand" href={sitePath("/")} aria-label="Chaft home">
-      <span class="brand-mark" aria-hidden="true">
-        <Image
-          src={mark}
-          alt=""
-          width={40}
-          height={40}
-          format="webp"
-          quality={90}
-          loading="eager"
-        />
-      </span>
-      <span class="brand-name">chaft</span>
-      {isDocs && <span class="brand-context">/ docs</span>}
-    </a>
+<header class="site-header" data-site-header>
+  <div class="site-header__bar">
+    <div class="site-header__left">
+      <a class="brand" href={sitePath("/")} aria-label="Chaft home">
+        <span class="brand-mark" aria-hidden="true">
+          <Image
+            src={mark}
+            alt=""
+            width={28}
+            height={28}
+            format="webp"
+            quality={90}
+            loading="eager"
+          />
+        </span>
+        <span class="brand-name">chaft</span>
+        {isDocs && <span class="brand-context">/ docs</span>}
+      </a>
+
+      <details class="header-drawer" data-header-drawer>
+        <summary class="header-drawer__trigger">
+          <span>Download</span>
+          <span class="header-drawer__plus" aria-hidden="true">+</span>
+        </summary>
+
+        <div class="header-drawer__panel" role="region" aria-label="Quick macOS downloads">
+          <div class="header-drawer__meta">
+            <span>MACOS · v{currentRelease.version}</span>
+            <span>APPLE NOTARIZED</span>
+          </div>
+
+          <div class="header-drawer__downloads">
+            {macosOptions.map(({ asset, variantLabel, accessibleName }) => (
+              <a
+                class="header-drawer__item"
+                href={asset.url}
+                aria-label={accessibleName}
+              >
+                <span>
+                  <strong>{variantLabel}</strong>
+                  <small>DMG · {formatBytes(asset.sizeBytes)}</small>
+                </span>
+                <span class="header-drawer__arrow" aria-hidden="true">↓</span>
+              </a>
+            ))}
+          </div>
+
+          <div class="header-drawer__foot">
+            <a href={downloadHref} class="header-drawer__all">
+              All download options &amp; checksums <span aria-hidden="true">→</span>
+            </a>
+            <p>Windows &amp; Linux builds coming soon</p>
+          </div>
+        </div>
+      </details>
+    </div>
 
     <nav class="desktop-nav" aria-label="Primary navigation">
       <ul>
@@ -64,7 +108,8 @@ function isFragmentLink(link: HeaderLink): boolean {
               target={link.external ? "_blank" : undefined}
               rel={link.external ? "noreferrer" : undefined}
             >
-              {link.label}
+              <span>{link.label}</span>
+              {link.external && <span class="nav-ext" aria-hidden="true">↗</span>}
               {link.external && <span class="sr-only"> (opens in a new tab)</span>}
             </a>
           </li>
@@ -72,193 +117,432 @@ function isFragmentLink(link: HeaderLink): boolean {
       </ul>
     </nav>
 
-    <a class="header-download" href={downloadHref} aria-current={currentPath === downloadHref ? "page" : undefined}>
-      {downloadLabel}
-    </a>
+    <div class="mobile-controls">
+      <a
+        class="mobile-download"
+        href={downloadHref}
+        aria-current={currentPath === downloadHref ? "page" : undefined}
+      >
+        Download
+      </a>
 
-    <details class="mobile-nav">
-      <summary>Menu</summary>
-      <nav aria-label="Mobile navigation">
-        {links.map((link) => (
+      <details class="mobile-nav" data-mobile-nav>
+        <summary>
+          <span>Menu</span>
+          <span class="mobile-nav__plus" aria-hidden="true">+</span>
+        </summary>
+        <nav aria-label="Mobile navigation">
+          {links.map((link) => (
+            <a
+              href={link.href}
+              data-header-fragment={isFragmentLink(link) ? link.href.split("#")[1] : undefined}
+              aria-current={isCurrentLink(link) ? "page" : undefined}
+              target={link.external ? "_blank" : undefined}
+              rel={link.external ? "noreferrer" : undefined}
+            >
+              <span>{link.label}</span>
+              {link.external && <span aria-hidden="true">↗</span>}
+              {link.external && <span class="sr-only"> (opens in a new tab)</span>}
+            </a>
+          ))}
           <a
-            href={link.href}
-            data-header-fragment={isFragmentLink(link) ? link.href.split("#")[1] : undefined}
-            aria-current={isCurrentLink(link) ? "page" : undefined}
-            target={link.external ? "_blank" : undefined}
-            rel={link.external ? "noreferrer" : undefined}
+            class="mobile-nav__download"
+            href={downloadHref}
+            aria-current={currentPath === downloadHref ? "page" : undefined}
           >
-            {link.label}
-            {link.external && <span class="sr-only"> (opens in a new tab)</span>}
+            <span>Download for macOS</span>
+            <span aria-hidden="true">↓</span>
           </a>
-        ))}
-        <a href={downloadHref} aria-current={currentPath === downloadHref ? "page" : undefined}>
-          {downloadLabel}
-        </a>
-      </nav>
-    </details>
+        </nav>
+      </details>
+    </div>
   </div>
 </header>
 
 <script is:inline>
-  const updateFragmentState = () => {
-    const activeFragment = window.location.pathname === "/"
-      ? window.location.hash.slice(1)
-      : "";
+  (() => {
+    const updateFragmentState = () => {
+      const activeFragment = window.location.pathname === "/"
+        ? window.location.hash.slice(1)
+        : "";
 
-    document.querySelectorAll("[data-header-fragment]").forEach((link) => {
-      if (!(link instanceof HTMLAnchorElement)) return;
-      if (link.dataset.headerFragment === activeFragment) {
-        link.setAttribute("aria-current", "location");
-      } else if (link.getAttribute("aria-current") === "location") {
-        link.removeAttribute("aria-current");
-      }
+      document.querySelectorAll("[data-header-fragment]").forEach((link) => {
+        if (!(link instanceof HTMLAnchorElement)) return;
+        if (link.dataset.headerFragment === activeFragment) {
+          link.setAttribute("aria-current", "location");
+        } else if (link.getAttribute("aria-current") === "location") {
+          link.removeAttribute("aria-current");
+        }
+      });
+    };
+
+    window.addEventListener("hashchange", updateFragmentState);
+    updateFragmentState();
+
+    const drawers = Array.from(
+      document.querySelectorAll("[data-header-drawer], [data-mobile-nav]"),
+    ).filter((el) => el instanceof HTMLDetailsElement);
+
+    drawers.forEach((drawer) => {
+      drawer.addEventListener("click", (event) => {
+        if (event.target instanceof Element && event.target.closest("a")) {
+          drawer.removeAttribute("open");
+        }
+      });
     });
-  };
 
-  window.addEventListener("hashchange", updateFragmentState);
-  updateFragmentState();
-
-  document.querySelectorAll(".mobile-nav").forEach((menu) => {
-    menu.addEventListener("click", (event) => {
-      if (event.target instanceof Element && event.target.closest("a")) {
-        menu.removeAttribute("open");
-      }
+    document.addEventListener("click", (event) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      drawers.forEach((drawer) => {
+        if (drawer.open && !drawer.contains(target)) {
+          drawer.removeAttribute("open");
+        }
+      });
     });
-  });
+
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") return;
+      drawers.forEach((drawer) => {
+        if (!drawer.open) return;
+        drawer.removeAttribute("open");
+        const summary = drawer.querySelector("summary");
+        if (summary instanceof HTMLElement) summary.focus();
+      });
+    });
+  })();
 </script>
 
 <style>
   .site-header {
     position: sticky;
     top: 0;
-    z-index: 20;
-    padding-block: 0.7rem;
-    background: color-mix(in srgb, var(--surface-base) 96%, transparent);
-    backdrop-filter: blur(12px);
+    z-index: 40;
+    border-bottom: 1px solid var(--ink);
+    background: var(--paper);
   }
 
-  .site-header__inner {
-    display: grid;
-    grid-template-columns: auto 1fr auto;
-    min-height: 3.8rem;
-    align-items: center;
-    gap: 2rem;
-    padding: 0.38rem 0.45rem 0.38rem 0.7rem;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-md);
-    background: var(--surface-raised);
+  .site-header__bar {
+    display: flex;
+    min-height: var(--header-height);
+    align-items: stretch;
+    justify-content: space-between;
+  }
+
+  .site-header__left {
+    display: flex;
+    align-items: stretch;
+    min-width: 0;
   }
 
   .brand {
     display: inline-flex;
     align-items: center;
     gap: 0.55rem;
-    color: var(--text-strong);
-    font-size: 1.28rem;
-    font-weight: 500;
-    letter-spacing: -0.04em;
+    padding-inline: clamp(1rem, 2.2vw, 1.6rem);
+    border-right: 1px solid var(--ink);
+    background: var(--ink);
+    color: var(--paper);
+    font-size: 1.15rem;
+    font-weight: 600;
+    letter-spacing: -0.045em;
+    line-height: 1;
     text-decoration: none;
+    transition: background-color var(--motion-quick);
+  }
+
+  .brand:hover {
+    background: #1c1c1a;
+  }
+
+  .brand:focus-visible {
+    outline-color: var(--jade);
+    outline-offset: -3px;
   }
 
   .brand-mark {
-    display: block;
-    width: 32px;
-    height: 32px;
-    flex: 0 0 32px;
+    display: grid;
+    width: 24px;
+    height: 24px;
+    flex: 0 0 24px;
+    place-items: center;
   }
 
-  .brand-mark img {
-    width: 32px;
-    height: 32px;
+  .brand-mark :global(img) {
+    width: 24px;
+    height: 24px;
     object-fit: contain;
   }
 
   .brand-context {
     padding-left: 0.55rem;
-    border-left: 1px solid var(--border-subtle);
-    color: var(--text-faint);
+    border-left: 1px solid rgb(255 255 255 / 22%);
+    color: #b8b8b2;
     font-family: var(--font-mono);
-    font-size: 0.7rem;
+    font-size: 0.68rem;
     font-weight: 400;
-    letter-spacing: 0;
+    letter-spacing: 0.02em;
+  }
+
+  .header-drawer {
+    position: relative;
+    display: flex;
+    align-items: stretch;
+  }
+
+  .header-drawer__trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.85rem;
+    min-height: var(--header-height);
+    padding-inline: 1.3rem;
+    border-right: 1px solid var(--ink);
+    background: var(--jade);
+    color: var(--ink);
+    cursor: pointer;
+    font-size: 0.88rem;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    list-style: none;
+    user-select: none;
+    transition: background-color var(--motion-quick);
+  }
+
+  .header-drawer__trigger::-webkit-details-marker {
+    display: none;
+  }
+
+  .header-drawer__trigger:hover,
+  .header-drawer[open] .header-drawer__trigger {
+    background: var(--jade-hover);
+  }
+
+  .header-drawer__trigger:focus-visible {
+    outline: 2px solid var(--ink);
+    outline-offset: -4px;
+  }
+
+  .header-drawer__plus {
+    display: inline-block;
+    font-family: var(--font-mono);
+    font-size: 1rem;
+    line-height: 1;
+    transition: transform var(--motion-quick);
+  }
+
+  .header-drawer[open] .header-drawer__plus {
+    transform: rotate(45deg);
+  }
+
+  .header-drawer__panel {
+    position: absolute;
+    top: calc(100% + 1px);
+    left: -1px;
+    z-index: 50;
+    width: min(23.5rem, calc(100vw - 1rem));
+    border: 1px solid var(--ink);
+    border-top: 0;
+    background: var(--jade);
+    color: var(--ink);
+  }
+
+  .header-drawer__meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.75rem 1.25rem;
+    border-bottom: 1px solid var(--ink);
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .header-drawer__downloads {
+    display: grid;
+  }
+
+  .header-drawer__item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 1rem 1.25rem;
+    border-bottom: 1px solid var(--ink);
+    color: var(--ink);
+    text-decoration: none;
+    transition: background-color var(--motion-quick), color var(--motion-quick);
+  }
+
+  .header-drawer__item > span:first-child {
+    display: grid;
+    gap: 0.15rem;
+  }
+
+  .header-drawer__item strong {
+    font-size: 0.96rem;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+
+  .header-drawer__item small {
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    color: #163026;
+  }
+
+  .header-drawer__arrow {
+    display: grid;
+    width: 2rem;
+    height: 2rem;
+    place-items: center;
+    border: 1px solid var(--ink);
+    font-family: var(--font-mono);
+    font-size: 0.88rem;
+  }
+
+  .header-drawer__item:hover {
+    background: var(--ink);
+    color: var(--paper);
+  }
+
+  .header-drawer__item:hover small {
+    color: #b8b8b2;
+  }
+
+  .header-drawer__item:hover .header-drawer__arrow {
+    border-color: var(--jade);
+    background: var(--jade);
+    color: var(--ink);
+  }
+
+  .header-drawer__foot {
+    display: grid;
+    gap: 0.35rem;
+    padding: 0.9rem 1.25rem 1.05rem;
+    background: var(--paper);
+  }
+
+  .header-drawer__all {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    color: var(--ink);
+    font-size: 0.86rem;
+    font-weight: 500;
+    text-decoration: none;
+  }
+
+  .header-drawer__all:hover {
+    text-decoration: underline;
+  }
+
+  .header-drawer__foot p {
+    margin: 0;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
   }
 
   .desktop-nav {
-    justify-self: center;
+    display: flex;
+    align-items: stretch;
   }
 
-  ul {
+  .desktop-nav ul {
     display: flex;
-    gap: clamp(1rem, 2.5vw, 2rem);
+    align-items: stretch;
     margin: 0;
     padding: 0;
     list-style: none;
   }
 
+  .desktop-nav li {
+    display: flex;
+    align-items: stretch;
+  }
+
   .desktop-nav a {
     position: relative;
     display: inline-flex;
-    min-height: 2.75rem;
     align-items: center;
-    color: var(--text-muted);
-    font-size: 0.9rem;
+    gap: 0.3rem;
+    padding-inline: clamp(0.85rem, 1.5vw, 1.35rem);
+    border-left: 1px solid var(--border-subtle);
+    color: var(--text-soft);
+    font-size: 0.86rem;
+    font-weight: 500;
+    letter-spacing: -0.01em;
     text-decoration: none;
-    transition: color var(--motion-quick);
+    transition:
+      background-color var(--motion-quick),
+      color var(--motion-quick);
   }
 
-  .desktop-nav a:hover,
+  .desktop-nav a:hover {
+    background: var(--stone);
+    color: var(--ink);
+  }
+
   .desktop-nav a[aria-current] {
-    color: var(--text-strong);
+    color: var(--ink);
+    background: var(--stone);
   }
 
   .desktop-nav a[aria-current]::after {
     position: absolute;
     right: 0;
-    bottom: 0.2rem;
+    bottom: 0;
     left: 0;
-    height: 2px;
-    background: var(--brand-coral);
+    height: 3px;
+    background: var(--ink);
     content: "";
   }
 
-  .header-download {
-    display: inline-flex;
-    min-height: 2.75rem;
-    align-items: center;
-    padding: 0.56rem 0.75rem;
-    border: 1px solid var(--accent);
-    border-radius: var(--radius-sm);
-    background: var(--accent);
-    color: var(--on-accent);
-    font-size: 0.88rem;
-    font-weight: 500;
-    line-height: 1;
-    text-decoration: none;
-    transition:
-      border-color var(--motion-quick),
-      background-color var(--motion-quick);
+  .nav-ext {
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    color: var(--text-muted);
   }
 
-  .header-download:hover {
-    border-color: var(--text-strong);
-    background: var(--text-strong);
+  .mobile-controls {
+    display: none;
+    align-items: stretch;
+  }
+
+  .mobile-download {
+    display: inline-flex;
+    align-items: center;
+    padding-inline: 0.9rem;
+    border-left: 1px solid var(--ink);
+    background: var(--jade);
+    color: var(--ink);
+    font-size: 0.82rem;
+    font-weight: 500;
+    text-decoration: none;
   }
 
   .mobile-nav {
     position: relative;
-    display: none;
+    display: flex;
+    align-items: stretch;
   }
 
   .mobile-nav summary {
     display: inline-flex;
-    min-height: 2.75rem;
     align-items: center;
-    padding: 0.5rem 0.65rem;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-sm);
-    color: var(--text-soft);
+    gap: 0.45rem;
+    min-height: var(--header-height);
+    padding-inline: 0.9rem;
+    border-left: 1px solid var(--ink);
+    background: var(--paper);
+    color: var(--ink);
     cursor: pointer;
-    font-size: 0.78rem;
+    font-size: 0.82rem;
     font-weight: 500;
     list-style: none;
   }
@@ -268,77 +552,83 @@ function isFragmentLink(link: HeaderLink): boolean {
   }
 
   .mobile-nav[open] summary {
-    border-color: var(--accent);
-    color: var(--text-strong);
+    background: var(--ink);
+    color: var(--paper);
+  }
+
+  .mobile-nav__plus {
+    font-family: var(--font-mono);
+    font-size: 0.92rem;
+    line-height: 1;
+    transition: transform var(--motion-quick);
+  }
+
+  .mobile-nav[open] .mobile-nav__plus {
+    transform: rotate(45deg);
   }
 
   .mobile-nav nav {
-    position: absolute;
-    top: calc(100% + 0.65rem);
+    position: fixed;
+    top: calc(var(--header-height) + 1px);
     right: 0;
+    left: 0;
+    z-index: 60;
     display: grid;
-    min-width: 12rem;
-    overflow: hidden;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-md);
-    background: var(--surface-raised);
-    box-shadow: var(--shadow-lift);
+    border-bottom: 1px solid var(--ink);
+    background: var(--paper);
   }
 
   .mobile-nav nav a {
-    min-height: 2.9rem;
-    padding: 0.75rem 0.9rem;
-    color: var(--text-soft);
-    font-size: 0.88rem;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 3.1rem;
+    padding: 0.85rem var(--page-gutter);
+    border-bottom: 1px solid var(--border-subtle);
+    color: var(--ink);
+    font-size: 0.95rem;
+    font-weight: 500;
     text-decoration: none;
   }
 
-  .mobile-nav nav a + a {
-    border-top: 1px solid var(--border-subtle);
+  .mobile-nav nav a:last-child {
+    border-bottom: 0;
   }
 
-  .mobile-nav nav a:hover,
-  .mobile-nav nav a[aria-current] {
-    background: var(--secure-surface);
-    color: var(--text-strong);
+  .mobile-nav nav a[aria-current],
+  .mobile-nav nav a:hover {
+    background: var(--stone);
   }
 
-  .sr-only {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
+  .mobile-nav nav a.mobile-nav__download {
+    background: var(--jade);
+    color: var(--ink);
+    font-weight: 600;
   }
 
-  @media (max-width: 760px) {
-    .site-header__inner {
-      grid-template-columns: 1fr auto;
-      gap: 0.5rem;
-    }
-
+  @media (max-width: 860px) {
+    .header-drawer,
     .desktop-nav {
       display: none;
     }
 
-    .header-download {
-      display: none;
-    }
-
-    .mobile-nav {
-      display: block;
+    .mobile-controls {
+      display: flex;
     }
   }
 
   @media (max-width: 360px) {
-    .brand-name {
-      display: none;
+    .brand {
+      padding-inline: 0.75rem;
     }
 
     .brand-context {
-      padding-left: 0;
-      border-left: 0;
+      display: none;
+    }
+
+    .mobile-download,
+    .mobile-nav summary {
+      padding-inline: 0.65rem;
     }
   }
 </style>

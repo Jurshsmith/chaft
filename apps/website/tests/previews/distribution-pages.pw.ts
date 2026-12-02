@@ -7,6 +7,7 @@ interface ReleaseManifest {
   assets: Array<{
     arch: string;
     available: boolean;
+    filename: string | null;
     id: string;
     os: "windows" | "macos" | "linux";
     url: string;
@@ -30,10 +31,9 @@ const expectedCurrentPlatformCount = new Set(release.assets.map((asset) => asset
 const expectedCurrentMacosArtifactCount = release.assets.filter(
   (asset) => asset.os === "macos",
 ).length;
-const safetyWarning =
-  "Do not use Chaft canary builds for sensitive or production communication.";
+const releaseNotePattern = /Independent security audit is not yet complete\./;
 
-test("groups the detailed download page into three operating-system choices", async ({
+test("presents warning-free above-the-fold macOS downloads and compact upcoming platforms", async ({
   page,
 }) => {
   await page.addInitScript(() => {
@@ -59,9 +59,10 @@ test("groups the detailed download page into three operating-system choices", as
   expect(response?.ok()).toBe(true);
 
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Download Chaft.");
-  const warning = page.locator("[data-release-warning]");
-  await expect(warning).toHaveCount(1);
-  await expect(warning).toContainText(safetyWarning);
+  await expect(page.locator("[data-release-warning]")).toHaveCount(0);
+  await expect(page.locator("main")).not.toContainText(
+    "Do not use Chaft canary builds for sensitive or production communication.",
+  );
 
   const grid = page.locator("[data-download-grid]");
   const cards = grid.locator("[data-download-card]");
@@ -94,7 +95,20 @@ test("groups the detailed download page into three operating-system choices", as
     await expect(option).toHaveCount(1);
     await expect(option.locator(`a[href="${asset.url}"]`)).toBeVisible();
     await expect(option.locator(".download-option__summary strong")).toContainText(asset.arch);
+    await expect(option.getByRole("button", { name: /Copy SHA-256/i })).toBeVisible();
     await expect(option.getByText("Verify this package", { exact: true })).toBeVisible();
+    if (asset.filename) {
+      await expect(page.locator(".verify-commands")).toContainText(
+        `shasum -a 256 ${asset.filename}`,
+      );
+    }
+  }
+
+  const viewport = page.viewportSize();
+  if (viewport && viewport.width >= 1200) {
+    const firstActionBox = await macos.locator("a.download-action").first().boundingBox();
+    expect(firstActionBox).not.toBeNull();
+    expect((firstActionBox?.y ?? Number.POSITIVE_INFINITY)).toBeLessThan(viewport.height);
   }
 });
 
@@ -107,7 +121,7 @@ test("presents a current-first release history and preserves JSON records", asyn
 
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Releases");
   await expect(page.locator("[data-release-warning]")).toHaveCount(1);
-  await expect(page.locator("[data-release-warning]")).toContainText(safetyWarning);
+  await expect(page.locator("[data-release-warning]")).toContainText(releaseNotePattern);
   const rows = page.locator("[data-release-row]");
   await expect(rows).toHaveCount(expectedReleaseRowCount);
   await expect(rows.first()).toHaveAttribute("data-current", "true");
@@ -136,7 +150,7 @@ test("keeps release detail scannable by system and expands evidence on demand", 
   );
   await expect(page.locator(".release-summary > div")).toHaveCount(5);
   await expect(page.locator("[data-release-warning]")).toHaveCount(1);
-  await expect(page.locator("[data-release-warning]")).toContainText(safetyWarning);
+  await expect(page.locator("[data-release-warning]")).toContainText(releaseNotePattern);
 
   await expect(page.locator("[data-release-platform]")).toHaveCount(
     expectedCurrentPlatformCount,

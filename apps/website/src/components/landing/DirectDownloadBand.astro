@@ -1,0 +1,340 @@
+---
+import { currentRelease, formatBytes } from "../../data/releases";
+import { buildPublicDownloadPlatforms } from "../../lib/download-options";
+import { sitePath } from "../../lib/site-path";
+
+const macosPlatform = buildPublicDownloadPlatforms(currentRelease).find(
+  (platform) => platform.id === "macos",
+);
+const macosOptions = macosPlatform?.options.filter((option) => option.asset.available) ?? [];
+const publishedDate = currentRelease.publishedAt
+  ? new Intl.DateTimeFormat("en", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      timeZone: "UTC",
+    }).format(new Date(currentRelease.publishedAt))
+  : "Not published";
+---
+
+<section
+  class="direct-download section--deep"
+  id="download"
+  aria-labelledby="direct-download-title"
+  data-direct-download
+>
+  <div class="direct-download__grid">
+    <div class="direct-download__lead">
+      <p class="direct-download__kicker">DOWNLOAD CHAFT · MACOS</p>
+      <h2 id="direct-download-title">Ready for your Mac.</h2>
+      <p class="direct-download__copy">
+        Native desktop packages for Apple Silicon and Intel Macs. Signed with an
+        Apple Developer ID certificate and notarized by Apple—open, drag to
+        Applications, and start chatting locally.
+      </p>
+      <p class="direct-download__meta">
+        v{currentRelease.version} · Published {publishedDate} · <span class="nowrap">AGPL-3.0-or-later</span>
+      </p>
+    </div>
+
+    <div class="direct-download__panel">
+      <div class="direct-download__cards">
+        {macosOptions.map(({ asset, variantLabel, accessibleName }, index) => (
+          <a
+            class:list={[
+              "dl-tile",
+              index === 0 ? "dl-tile--primary" : "dl-tile--secondary",
+            ]}
+            href={asset.url}
+            aria-label={accessibleName}
+            data-home-download={asset.id}
+          >
+            <span class="dl-tile__top">
+              <span class="dl-tile__arch">
+                {asset.arch === "arm64" ? "APPLE SILICON · M1–M4" : "INTEL MAC · X86_64"}
+              </span>
+              <span class="dl-tile__arrow" aria-hidden="true">↓</span>
+            </span>
+            <strong class="dl-tile__title">
+              {asset.arch === "arm64" ? "Download for Apple Silicon" : "Download for Intel Mac"}
+            </strong>
+            <span class="dl-tile__meta">
+              {variantLabel} · DMG · {formatBytes(asset.sizeBytes)}
+            </span>
+          </a>
+        ))}
+      </div>
+
+      <ol class="install-strip" aria-label="macOS installation steps">
+        <li>
+          <span>01</span>
+          <strong>Open the DMG</strong>
+        </li>
+        <li>
+          <span>02</span>
+          <strong>Drag to Applications</strong>
+        </li>
+        <li>
+          <span>03</span>
+          <strong>Launch notarized app</strong>
+        </li>
+      </ol>
+
+      <div class="direct-download__links">
+        <span>Windows &amp; Linux builds coming soon</span>
+        <div>
+          <a href={sitePath("/download/")}>
+            Checksums &amp; verification <span aria-hidden="true">→</span>
+          </a>
+          <a href={sitePath("/docs/getting-started/build-desktop/")}>
+            Build from source <span aria-hidden="true">→</span>
+          </a>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  .direct-download {
+    position: relative;
+    z-index: 4;
+    border-top: 1px solid var(--border-on-dark);
+    border-bottom: 1px solid var(--border-on-dark);
+    background: var(--ink);
+    color: var(--paper);
+  }
+
+  .direct-download__grid {
+    display: grid;
+    grid-template-columns: minmax(0, 0.42fr) minmax(0, 0.58fr);
+  }
+
+  .direct-download__lead {
+    display: grid;
+    align-content: space-between;
+    gap: 1.5rem;
+    padding: clamp(3rem, 6vw, 5.25rem) clamp(1.5rem, 3.5vw, 3rem) clamp(3rem, 6vw, 5.25rem) var(--page-gutter);
+    border-right: 1px solid var(--border-on-dark);
+  }
+
+  .direct-download__kicker {
+    margin: 0;
+    color: var(--jade);
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    font-weight: 500;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+  }
+
+  .direct-download__lead h2 {
+    max-width: 11ch;
+    margin: 0;
+    color: var(--paper);
+    font-size: clamp(2.5rem, 5vw, 4.4rem);
+    letter-spacing: -0.045em;
+    line-height: 0.98;
+  }
+
+  .direct-download__copy {
+    max-width: 38ch;
+    margin: 0;
+    color: #c2c2bc;
+    font-size: 1rem;
+    line-height: 1.6;
+  }
+
+  .direct-download__meta {
+    margin: 0;
+    padding-top: 1.25rem;
+    border-top: 1px solid var(--border-on-dark);
+    color: #9c9c95;
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  .nowrap {
+    white-space: nowrap;
+  }
+
+  .direct-download__panel {
+    display: grid;
+    align-content: center;
+    gap: 1.5rem;
+    padding: clamp(3rem, 6vw, 5.25rem) var(--page-gutter) clamp(3rem, 6vw, 5.25rem) clamp(1.5rem, 3.5vw, 3.5rem);
+  }
+
+  .direct-download__cards {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
+  }
+
+  .dl-tile {
+    display: grid;
+    gap: 1.35rem;
+    padding: 1.5rem;
+    border: 1px solid transparent;
+    text-decoration: none;
+    transition:
+      background-color var(--motion-quick),
+      border-color var(--motion-quick),
+      color var(--motion-quick);
+  }
+
+  .dl-tile--primary {
+    border-color: var(--jade);
+    background: var(--jade);
+    color: var(--ink);
+  }
+
+  .dl-tile--primary:hover {
+    border-color: var(--paper);
+    background: var(--paper);
+    color: var(--ink);
+  }
+
+  .dl-tile--secondary {
+    border-color: var(--border-on-dark-strong);
+    background: #141413;
+    color: var(--paper);
+  }
+
+  .dl-tile--secondary:hover {
+    border-color: var(--jade);
+    background: #1c1c1a;
+  }
+
+  .dl-tile__top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+
+  .dl-tile__arch {
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .dl-tile--secondary .dl-tile__arch {
+    color: var(--jade);
+  }
+
+  .dl-tile__arrow {
+    display: grid;
+    width: 2rem;
+    height: 2rem;
+    place-items: center;
+    border: 1px solid currentColor;
+    font-family: var(--font-mono);
+    font-size: 0.95rem;
+  }
+
+  .dl-tile__title {
+    font-size: clamp(1.18rem, 1.8vw, 1.45rem);
+    font-weight: 600;
+    letter-spacing: -0.03em;
+    line-height: 1.15;
+  }
+
+  .dl-tile__meta {
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    opacity: 0.85;
+  }
+
+  .install-strip {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin: 0;
+    padding: 0;
+    border: 1px solid var(--border-on-dark);
+    list-style: none;
+  }
+
+  .install-strip li {
+    display: flex;
+    align-items: baseline;
+    gap: 0.65rem;
+    padding: 0.9rem 1rem;
+  }
+
+  .install-strip li + li {
+    border-left: 1px solid var(--border-on-dark);
+  }
+
+  .install-strip span {
+    color: var(--jade);
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    font-weight: 500;
+  }
+
+  .install-strip strong {
+    color: #e6e6e2;
+    font-size: 0.84rem;
+    font-weight: 500;
+  }
+
+  .direct-download__links {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1.5rem;
+    padding-top: 0.25rem;
+    color: #9c9c95;
+    font-size: 0.84rem;
+  }
+
+  .direct-download__links > div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem 1.5rem;
+  }
+
+  .direct-download__links a {
+    color: var(--paper);
+    font-weight: 500;
+    text-decoration: none;
+  }
+
+  .direct-download__links a:hover {
+    color: var(--jade);
+  }
+
+  @media (max-width: 960px) {
+    .direct-download__grid {
+      grid-template-columns: 1fr;
+    }
+
+    .direct-download__lead {
+      padding: 2.75rem var(--page-gutter) 2rem;
+      border-right: 0;
+      border-bottom: 1px solid var(--border-on-dark);
+    }
+
+    .direct-download__panel {
+      padding: 2rem var(--page-gutter) 2.75rem;
+    }
+  }
+
+  @media (max-width: 680px) {
+    .direct-download__cards,
+    .install-strip {
+      grid-template-columns: 1fr;
+    }
+
+    .install-strip li + li {
+      border-left: 0;
+      border-top: 1px solid var(--border-on-dark);
+    }
+  }
+</style>

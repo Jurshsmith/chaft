@@ -1,19 +1,16 @@
 ---
 import DownloadGrid from "../components/DownloadGrid.astro";
-import ReleaseSafetyNotice from "../components/ReleaseSafetyNotice.astro";
 import { currentRelease } from "../data/releases";
 import BaseLayout from "../layouts/BaseLayout.astro";
 import { sitePath } from "../lib/site-path";
 
 const description =
-  "Download Chaft for macOS (Apple Silicon and Intel), with checksums and release evidence. Windows and Linux builds are coming soon.";
-const macosAssets = currentRelease.assets.filter(
-  (asset) => asset.os === "macos" && asset.available,
-);
-const hasPublishedDownloads = macosAssets.length > 0;
-const macosNotarized =
-  hasPublishedDownloads &&
-  macosAssets.every((asset) => asset.signingStatus === "notarized");
+  "Download Chaft for macOS (Apple Silicon and Intel), with Apple Developer ID signing, notarization, and SHA-256 checksums. Windows and Linux builds are coming soon.";
+
+const macosAssets = currentRelease.assets
+  .filter((asset) => asset.os === "macos" && asset.available)
+  .sort((a, b) => (a.arch === "arm64" ? -1 : b.arch === "arm64" ? 1 : 0));
+
 const publishedDate = currentRelease.publishedAt
   ? new Intl.DateTimeFormat("en", {
       day: "numeric",
@@ -25,63 +22,34 @@ const publishedDate = currentRelease.publishedAt
 ---
 
 <BaseLayout title="Download" description={description}>
-  <section class="download-hero" aria-labelledby="download-title">
-    <div class="shell download-hero__layout">
+  <section class="download-top" aria-labelledby="download-title">
+    <div class="shell download-top__header">
       <div>
-        <p class="eyebrow">macOS release</p>
+        <p class="eyebrow">macOS release · v{currentRelease.version}</p>
         <h1 id="download-title">Download Chaft.</h1>
         <p class="lede">
-          Chaft is available now for macOS (Apple Silicon and Intel).
-          Architecture, checksum, and build evidence stay attached to every
-          download. Windows and Linux builds are coming soon.
+          Available now for Apple Silicon and Intel Macs. Published {publishedDate} —
+          signed with an Apple Developer ID certificate and notarized by Apple.
         </p>
       </div>
 
-      <aside class="current-release" aria-label="Current release">
-        <span class="status">
-          {macosNotarized
-            ? "macOS signed & notarized"
-            : hasPublishedDownloads
-              ? "Available for macOS"
-              : "Packages pending"}
-        </span>
-        <div>
-          <span>Current release</span>
-          <strong>v{currentRelease.version}</strong>
-        </div>
-        <dl>
-          <div><dt>Published</dt><dd>{publishedDate}</dd></div>
-          <div><dt>Supported now</dt><dd>macOS (Apple Silicon &amp; Intel)</dd></div>
-          <div><dt>Coming soon</dt><dd>Windows &amp; Linux</dd></div>
-        </dl>
+      <nav class="download-top__links" aria-label="Release documentation links">
         <a href={sitePath(`/releases/${currentRelease.version}/`)}>
-          View release details <span aria-hidden="true">→</span>
+          <span>Release details</span>
+          <span aria-hidden="true">→</span>
         </a>
-      </aside>
+        <a href={sitePath("/code-signing/")}>
+          <span>Code signing policy</span>
+          <span aria-hidden="true">→</span>
+        </a>
+        <a href={sitePath("/releases/")}>
+          <span>Release history</span>
+          <span aria-hidden="true">→</span>
+        </a>
+      </nav>
     </div>
-  </section>
 
-  <section class="download-platforms" id="platforms" aria-labelledby="platforms-title">
-    <div class="shell">
-      <div class="platforms-heading">
-        <div>
-          <p class="eyebrow">Available now for macOS</p>
-          <h2 id="platforms-title">Choose your Mac build.</h2>
-        </div>
-        <p>
-          Chaft currently supports macOS users (Apple Silicon and Intel).
-          Windows and Linux builds are coming soon.
-        </p>
-      </div>
-
-      <ReleaseSafetyNotice />
-      <p>
-        {macosNotarized
-          ? "macOS packages are signed with an Apple Developer ID certificate and notarized with Apple Notary Service. Windows and Linux support are coming soon."
-          : "macOS (Apple Silicon and Intel) is the supported desktop platform while Windows and Linux support are being prepared."}
-        {" "}Read our <a href={sitePath("/code-signing/")}>Code signing policy</a> or
-        inspect earlier builds in <a href={sitePath("/releases/")}>release history</a>.
-      </p>
+    <div class="shell download-top__grid" id="platforms">
       <DownloadGrid />
     </div>
   </section>
@@ -89,200 +57,188 @@ const publishedDate = currentRelease.publishedAt
   <section class="verify-section section--deep" aria-labelledby="verify-title">
     <div class="shell verify-layout">
       <div>
-        <p class="eyebrow">Integrity check</p>
-        <h2 id="verify-title">Verify the file before opening it.</h2>
+        <p class="eyebrow">Integrity verification</p>
+        <h2 id="verify-title">Verify in one command.</h2>
         <p>
-          Compare the SHA-256 digest of your download with the value on its
-          package card. Release details include the full evidence set.
+          Compare the SHA-256 digest of your downloaded DMG against the value on
+          its package card above, or inspect the complete SBOM and notarization
+          receipt in release details.
         </p>
         <div class="button-row">
           <a class="button" href={sitePath(`/releases/${currentRelease.version}/`)}>
-            Review release evidence
+            Review release evidence <span aria-hidden="true">→</span>
           </a>
-          <a class="button button--secondary" href={sitePath("/releases/")}>
-            Release history
+          <a class="button button--secondary" href={sitePath("/security/")}>
+            Security overview
           </a>
         </div>
       </div>
 
-      <details class="checksum-help">
-        <summary>Checksum commands</summary>
-        <div>
-          <span>macOS</span>
-          <code>shasum -a 256 &lt;package-file&gt;</code>
-        </div>
-        <div>
-          <span>Linux (coming soon)</span>
-          <code>sha256sum &lt;package-file&gt;</code>
-        </div>
-        <div>
-          <span>Windows PowerShell (coming soon)</span>
-          <code>Get-FileHash &lt;package-file&gt; -Algorithm SHA256</code>
-        </div>
-      </details>
+      <div class="verify-commands">
+        {macosAssets.map((asset) => {
+          const filename = asset.filename ?? `Chaft-${currentRelease.version}-macOS-${asset.arch}.dmg`;
+          const command = `shasum -a 256 ${filename}`;
+          const archLabel = asset.arch === "arm64" ? "APPLE SILICON (ARM64)" : "INTEL (X86_64)";
+          return (
+            <div class="verify-cmd">
+              <div class="verify-cmd__head">
+                <span>MACOS · {archLabel}</span>
+                <button
+                  type="button"
+                  class="verify-cmd__copy"
+                  data-copy-text={command}
+                  aria-label={`Copy shasum command for ${archLabel}`}
+                >
+                  Copy command
+                </button>
+              </div>
+              <code>{command}</code>
+            </div>
+          );
+        })}
+      </div>
     </div>
   </section>
 </BaseLayout>
 
 <style>
-  .download-hero {
-    padding-block: clamp(3.5rem, 7vw, 6rem);
-    border-bottom: 1px solid var(--border-subtle);
+  .download-top {
+    padding-block: clamp(2.25rem, 4.5vw, 3.75rem) clamp(3.5rem, 6vw, 5.5rem);
+    background: var(--paper);
   }
 
-  .download-hero__layout {
+  .download-top__header {
     display: grid;
-    grid-template-columns: minmax(0, 1.2fr) minmax(17rem, 0.55fr);
-    gap: clamp(2.5rem, 8vw, 7rem);
+    grid-template-columns: minmax(0, 1.35fr) minmax(16rem, 0.55fr);
+    gap: 2rem clamp(2rem, 5vw, 4.5rem);
     align-items: end;
+    margin-bottom: clamp(2rem, 3.5vw, 2.75rem);
   }
 
-  .download-hero h1 {
-    margin-bottom: 1rem;
-    font-size: clamp(3rem, 7vw, 5.6rem);
+  .download-top__header h1 {
+    margin-bottom: 0.75rem;
+    font-size: clamp(2.65rem, 5.5vw, 4.75rem);
+    letter-spacing: -0.045em;
+    line-height: 0.98;
   }
 
-  .current-release {
-    display: grid;
-    gap: 1.15rem;
-    padding: 1.25rem;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-md);
-    background: var(--surface-raised);
-  }
-
-  .current-release > div {
-    display: grid;
-    gap: 0.1rem;
-  }
-
-  .current-release > div span,
-  .current-release dt {
-    color: var(--text-faint);
-    font-family: var(--font-mono);
-    font-size: 0.69rem;
-    text-transform: uppercase;
-  }
-
-  .current-release > div strong {
-    color: var(--text-strong);
-    font-size: 1.35rem;
-    font-weight: 500;
-  }
-
-  .current-release dl {
-    display: grid;
-    gap: 0.65rem;
+  .download-top__header .lede {
+    max-width: 46ch;
     margin: 0;
+    color: var(--text-muted);
+    font-size: clamp(0.98rem, 1.4vw, 1.1rem);
   }
 
-  .current-release dl div {
+  .download-top__links {
+    display: grid;
+    border-top: 1px solid var(--ink);
+  }
+
+  .download-top__links a {
     display: flex;
+    align-items: center;
     justify-content: space-between;
     gap: 1rem;
-    padding-top: 0.65rem;
-    border-top: 1px solid var(--border-subtle);
-  }
-
-  .current-release dd {
-    margin: 0;
-    color: var(--text-soft);
-    font-size: 0.76rem;
-    text-align: right;
-  }
-
-  .current-release > a {
-    color: var(--accent);
-    font-size: 0.86rem;
+    min-height: 2.75rem;
+    padding-block: 0.5rem;
+    border-bottom: 1px solid var(--border-subtle);
+    color: var(--ink);
+    font-size: 0.88rem;
     font-weight: 500;
     text-decoration: none;
+    transition: color var(--motion-quick);
   }
 
-  .download-platforms {
-    padding-block: clamp(3.5rem, 8vw, 6.5rem);
-  }
-
-  .platforms-heading {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(18rem, 0.55fr);
-    gap: 2rem;
-    align-items: end;
-    margin-bottom: 1.5rem;
-  }
-
-  .platforms-heading h2 {
-    margin: 0;
-    font-size: clamp(2.3rem, 5vw, 3.6rem);
-  }
-
-  .platforms-heading > p {
-    max-width: 31rem;
-    margin: 0;
-  }
-
-  :global(.release-safety) {
-    margin-bottom: 1rem;
+  .download-top__links a:hover {
+    color: var(--accent);
   }
 
   .verify-section {
-    padding-block: clamp(3.5rem, 8vw, 6rem);
+    padding-block: clamp(3.5rem, 6.5vw, 5.5rem);
+    border-top: 1px solid var(--border-on-dark);
   }
 
   .verify-layout {
     display: grid;
-    grid-template-columns: minmax(0, 0.9fr) minmax(20rem, 0.75fr);
-    gap: clamp(2.5rem, 8vw, 7rem);
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+    gap: clamp(2.25rem, 6vw, 5.5rem);
     align-items: start;
   }
 
   .verify-layout h2 {
-    font-size: clamp(2.2rem, 5vw, 3.5rem);
+    margin-bottom: 1rem;
+    font-size: clamp(2rem, 4vw, 3.25rem);
   }
 
-  .checksum-help {
-    overflow: hidden;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-md);
-    background: var(--surface-raised);
+  .verify-layout > div:first-child > p:not(.eyebrow) {
+    max-width: 44ch;
+    margin-bottom: 1.75rem;
   }
 
-  .checksum-help summary {
-    padding: 1rem 1.15rem;
-    color: var(--text-strong);
-    cursor: pointer;
-    font-weight: 500;
-  }
-
-  .checksum-help > div {
+  .verify-commands {
     display: grid;
-    min-width: 0;
-    gap: 0.3rem;
-    padding: 0.85rem 1.15rem;
-    border-top: 1px solid var(--border-subtle);
+    gap: 1rem;
   }
 
-  .checksum-help span {
-    color: var(--text-faint);
+  .verify-cmd {
+    border: 1px solid var(--border-on-dark-strong);
+    background: #141413;
+  }
+
+  .verify-cmd__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.65rem 1rem;
+    border-bottom: 1px solid var(--border-on-dark);
+  }
+
+  .verify-cmd__head span {
+    color: var(--jade);
     font-family: var(--font-mono);
     font-size: 0.68rem;
+    font-weight: 500;
+    letter-spacing: 0.08em;
   }
 
-  .checksum-help code {
-    color: var(--text-soft);
+  .verify-cmd__copy {
+    flex-shrink: 0;
+    min-height: 2rem;
+    padding: 0.3rem 0.65rem;
+    border: 1px solid var(--border-on-dark-strong);
+    background: transparent;
+    color: var(--paper);
+    cursor: pointer;
     font-family: var(--font-mono);
-    font-size: 0.72rem;
+    font-size: 0.68rem;
+    white-space: nowrap;
+    transition:
+      background-color var(--motion-quick),
+      color var(--motion-quick),
+      border-color var(--motion-quick);
+  }
+
+  .verify-cmd__copy:hover,
+  .verify-cmd__copy[data-copied="true"] {
+    border-color: var(--jade);
+    background: var(--jade);
+    color: var(--ink);
+  }
+
+  .verify-cmd code {
+    display: block;
+    padding: 1rem;
+    color: var(--paper);
+    font-family: var(--font-mono);
+    font-size: 0.82rem;
     overflow-wrap: anywhere;
   }
 
-  @media (max-width: 800px) {
-    .download-hero__layout,
-    .platforms-heading,
+  @media (max-width: 860px) {
+    .download-top__header,
     .verify-layout {
       grid-template-columns: 1fr;
-    }
-
-    .download-hero__layout {
-      align-items: start;
     }
   }
 </style>

@@ -2,6 +2,7 @@
 import { Image } from "astro:assets";
 
 import mark from "../../../desktop-qt/resources/branding/chaft-mark.png";
+import { currentRelease } from "../data/releases";
 import { sitePath } from "../lib/site-path";
 
 const year = new Date().getUTCFullYear();
@@ -37,7 +38,7 @@ const groups = [
       { href: sitePath("/privacy/"), label: "Privacy disclosure" },
       { href: "https://github.com/Jurshsmith/chaft/blob/main/LICENSE", label: "AGPL-3.0-or-later" },
       { href: "https://github.com/Jurshsmith/chaft/blob/main/SECURITY.md", label: "Security policy" },
-      { href: sitePath("/licenses/OFL-SpaceGrotesk.txt"), label: "Font license" },
+      { href: sitePath("/licenses/OFL-Geist.txt"), label: "Font license" },
     ],
   },
 ];
@@ -45,111 +46,141 @@ const groups = [
 
 <footer class="site-footer">
   <div class="shell site-footer__inner">
-    <div class="site-footer__lead">
-      <a class="footer-brand" href={sitePath("/")} aria-label="Chaft home">
-        <span class="footer-brand__mark" aria-hidden="true">
-          <Image src={mark} alt="" width={40} height={40} format="webp" quality={90} loading="lazy" />
-        </span>
-        <span>chaft</span>
-      </a>
-      <p>Open-source desktop chat for small teams.</p>
+    <div class="site-footer__top">
+      <div class="site-footer__lead">
+        <p>Open-source desktop chat for small teams.</p>
+        <p class="site-footer__release-meta">
+          v{currentRelease.version} · macOS (Apple Silicon &amp; Intel)
+        </p>
+        <a class="site-footer__cta" href={sitePath("/download/")}>
+          Download for macOS <span aria-hidden="true">↓</span>
+        </a>
+      </div>
+
+      <nav class="footer-nav" aria-label="Footer navigation">
+        {groups.map((group) => (
+          <div class="footer-nav__group">
+            <p>{group.label}</p>
+            <ul>
+              {group.links.map((link) => (
+                <li><a href={link.href}>{link.label}</a></li>
+              ))}
+            </ul>
+          </div>
+        ))}
+      </nav>
     </div>
 
-    <nav class="footer-nav" aria-label="Footer navigation">
-      {groups.map((group) => (
-        <div class="footer-nav__group">
-          <p>{group.label}</p>
-          <ul>
-            {group.links.map((link) => <li><a href={link.href}>{link.label}</a></li>)}
-          </ul>
-        </div>
-      ))}
-    </nav>
+    <div class="site-footer__monument">
+      <a class="footer-brand" href={sitePath("/")} aria-label="Chaft home">
+        <span class="footer-brand__mark" aria-hidden="true">
+          <Image src={mark} alt="" width={72} height={72} format="webp" quality={90} loading="lazy" />
+        </span>
+        <span class="footer-brand__word">chaft</span>
+      </a>
+    </div>
 
     <div class="site-footer__bottom">
-      <p>© {year} Chaft.</p>
-      <p class="site-footer__status"><span aria-hidden="true"></span> Canary · not independently audited</p>
+      <p>© {year} Chaft · AGPL-3.0-or-later</p>
+      <p class="site-footer__status">
+        <span aria-hidden="true"></span>
+        macOS Apple Developer ID signed &amp; notarized · Windows &amp; Linux coming soon
+      </p>
     </div>
   </div>
 </footer>
 
 <style>
   .site-footer {
-    --border-subtle: #34423e;
-    --text-faint: #91a09a;
-    --text-muted: #bdc8c4;
-    --text-strong: #fffdf7;
+    --border-subtle: rgb(255 255 255 / 16%);
+    --text-faint: #9c9c95;
+    --text-muted: #c2c2bc;
+    --text-strong: #ffffff;
     border-top: 1px solid var(--border-subtle);
-    background: #17211f;
+    background: var(--ink);
     color: var(--text-strong);
   }
 
   .site-footer__inner {
-    padding-block: clamp(3rem, 6vw, 5rem) 1.5rem;
+    padding-block: clamp(3.5rem, 6vw, 5.5rem) 1.75rem;
   }
 
-  .site-footer__lead {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 2rem;
-    padding-bottom: clamp(2.5rem, 5vw, 4rem);
+  .site-footer__top {
+    display: grid;
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.45fr);
+    gap: clamp(2.5rem, 6vw, 5rem);
+    padding-bottom: clamp(3rem, 6vw, 4.75rem);
     border-bottom: 1px solid var(--border-subtle);
   }
 
-  .footer-brand {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.8rem;
-    color: var(--text-strong);
-    font-size: clamp(2.25rem, 5vw, 4.25rem);
-    font-weight: 500;
-    letter-spacing: -0.065em;
-    line-height: 1;
-    text-decoration: none;
-  }
-
-  .footer-brand__mark {
+  .site-footer__lead {
     display: grid;
-    width: 3rem;
-    height: 3rem;
-    place-items: center;
-    overflow: hidden;
-    border-radius: var(--radius-sm);
-    background: var(--surface-raised);
+    align-content: start;
+    gap: 1rem;
   }
 
-  .footer-brand__mark :global(img) {
-    width: 2.35rem;
-    height: 2.35rem;
-    object-fit: contain;
-  }
-
-  .site-footer__lead > p {
-    max-width: 24rem;
+  .site-footer__lead > p:first-child {
+    max-width: 24ch;
     margin: 0;
-    color: var(--text-muted);
-    font-size: 1rem;
-    text-align: right;
+    color: var(--text-strong);
+    font-size: clamp(1.25rem, 2.2vw, 1.7rem);
+    font-weight: 500;
+    letter-spacing: -0.03em;
+    line-height: 1.25;
+  }
+
+  .site-footer__release-meta {
+    margin: 0;
+    color: var(--text-faint);
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  .site-footer__cta {
+    display: inline-flex;
+    width: max-content;
+    min-height: 2.85rem;
+    align-items: center;
+    gap: 0.6rem;
+    margin-top: 0.35rem;
+    padding: 0.7rem 1.2rem;
+    border: 1px solid var(--jade);
+    background: var(--jade);
+    color: var(--ink);
+    font-size: 0.88rem;
+    font-weight: 500;
+    text-decoration: none;
+    transition:
+      background-color var(--motion-quick),
+      border-color var(--motion-quick);
+  }
+
+  .site-footer__cta:hover {
+    border-color: var(--paper);
+    background: var(--paper);
   }
 
   .footer-nav {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 2rem;
-    padding-block: clamp(2.5rem, 5vw, 4rem);
+    gap: 2rem 1.5rem;
   }
 
   .footer-nav__group > p {
     margin: 0 0 0.9rem;
-    color: #71d8b9;
-    font-size: 0.78rem;
+    color: var(--jade);
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
     font-weight: 500;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
   }
 
   .footer-nav ul {
     display: grid;
-    gap: 0.28rem;
+    gap: 0.25rem;
     margin: 0;
     padding: 0;
     list-style: none;
@@ -162,59 +193,92 @@ const groups = [
     color: var(--text-muted);
     font-size: 0.9rem;
     text-decoration: none;
+    transition: color var(--motion-quick);
   }
 
   .footer-nav a:hover {
     color: var(--text-strong);
   }
 
+  .site-footer__monument {
+    padding-block: clamp(2rem, 5vw, 3.75rem);
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .footer-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: clamp(1rem, 2.6vw, 2.25rem);
+    color: var(--text-strong);
+    text-decoration: none;
+  }
+
+  .footer-brand__mark {
+    display: grid;
+    width: clamp(3.25rem, 7vw, 6.25rem);
+    height: clamp(3.25rem, 7vw, 6.25rem);
+    flex: 0 0 auto;
+    place-items: center;
+  }
+
+  .footer-brand__mark :global(img) {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+  }
+
+  .footer-brand__word {
+    font-size: clamp(3.75rem, 14vw, 11.5rem);
+    font-weight: 600;
+    letter-spacing: -0.065em;
+    line-height: 0.86;
+  }
+
   .site-footer__bottom {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 1rem 2rem;
+    gap: 0.85rem 2rem;
     padding-top: 1.5rem;
-    border-top: 1px solid var(--border-subtle);
   }
 
   .site-footer__bottom p {
     margin: 0;
     color: var(--text-faint);
     font-family: var(--font-mono);
-    font-size: 0.75rem;
+    font-size: 0.72rem;
+    letter-spacing: 0.04em;
   }
 
   .site-footer__status {
     display: inline-flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: 0.55rem;
   }
 
   .site-footer__status span {
     width: 0.45rem;
     height: 0.45rem;
-    border-radius: 50%;
-    background: var(--brand-coral);
+    flex: 0 0 auto;
+    background: var(--jade);
   }
 
   .footer-brand:focus-visible,
-  .footer-nav a:focus-visible {
-    outline-color: #ff8a72;
+  .footer-nav a:focus-visible,
+  .site-footer__cta:focus-visible {
+    outline-color: var(--jade);
   }
 
-  @media (max-width: 720px) {
-    .site-footer__lead {
-      display: grid;
-      gap: 1rem;
+  @media (max-width: 960px) {
+    .site-footer__top {
+      grid-template-columns: 1fr;
     }
+  }
 
-    .site-footer__lead > p {
-      text-align: left;
-    }
-
+  @media (max-width: 680px) {
     .footer-nav {
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 2rem 1.5rem;
+      gap: 2rem 1.25rem;
     }
 
     .footer-nav a {
@@ -223,7 +287,7 @@ const groups = [
 
     .site-footer__bottom {
       align-items: flex-start;
-      flex-direction: column-reverse;
+      flex-direction: column;
     }
   }
 </style>

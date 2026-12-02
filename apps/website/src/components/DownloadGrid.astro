@@ -1,8 +1,5 @@
 ---
-import {
-  currentRelease,
-  formatBytes,
-} from "../data/releases";
+import { currentRelease, formatBytes } from "../data/releases";
 import { buildPublicDownloadPlatforms } from "../lib/download-options";
 import { sitePath } from "../lib/site-path";
 
@@ -12,131 +9,235 @@ interface Props {
 
 const { compact = false } = Astro.props;
 const platforms = buildPublicDownloadPlatforms(currentRelease);
+const availablePlatforms = platforms.filter(
+  (platform) => platform.availability === "available",
+);
+const upcomingPlatforms = platforms.filter(
+  (platform) => platform.availability === "coming-soon",
+);
 ---
 
 <div
-  class:list={["download-grid", { "download-grid--compact": compact }]}
+  class:list={["download-surface", { "download-surface--compact": compact }]}
   data-download-grid
 >
-  {platforms.map((platform) => (
-    <article
-      class:list={[
-        "download-card",
-        { "download-card--coming-soon": platform.availability === "coming-soon" },
-      ]}
+  {availablePlatforms.map((platform) => (
+    <section
+      class="macos-band"
       id={`download-${platform.id}`}
       data-download-card
       data-os={platform.id}
       data-availability={platform.availability}
+      aria-label={`${platform.label} downloads`}
     >
-      <header class="download-card__header">
-        <div>
-          <span class="platform-code" aria-hidden="true">{platform.code}</span>
-          <h3>{platform.label}</h3>
+      <div class="macos-band__bar">
+        <div class="macos-band__title">
+          <h2>{platform.label}</h2>
+          <span class="macos-band__verified">Apple Developer ID signed &amp; notarized</span>
         </div>
-        {platform.availability === "available" ? (
-          <span
-            class="recommended"
-            data-recommended
-            aria-label="Recommended for this device"
-            hidden
-          >
-            Recommended
-          </span>
-        ) : (
-          <span class="coming-soon-badge" data-coming-soon-badge>
-            Coming soon
-          </span>
-        )}
-      </header>
 
-      {platform.availability === "available" ? (
-        <div class="download-options">
-          {platform.options.map(({
-            asset,
-            accessibleName,
-            formatLabel,
-            variantLabel,
-            releaseVersion,
-            isFromCurrentRelease,
-            signingLabel,
-          }) => (
-            <div class="download-option" data-download-option={asset.id}>
-              <div class="download-option__summary">
-                <div>
-                  <strong>{variantLabel}</strong>
-                  <span>{formatLabel} · {formatBytes(asset.sizeBytes)} · {signingLabel}</span>
-                  {!isFromCurrentRelease && (
-                    <span class="download-option__version">
-                      v{releaseVersion} · from release history
+        <span
+          class="recommended"
+          data-recommended
+          aria-label="Recommended for this device"
+          hidden
+        >
+          Recommended for this Mac
+        </span>
+      </div>
+
+      <div class="macos-options">
+        {platform.options.map(
+          (
+            {
+              asset,
+              accessibleName,
+              formatLabel,
+              variantLabel,
+              releaseVersion,
+              isFromCurrentRelease,
+              signingLabel,
+            },
+            index,
+          ) => {
+            const isArm64 = asset.arch === "arm64";
+            const shortSha = asset.sha256
+              ? `${asset.sha256.slice(0, 14)}…${asset.sha256.slice(-10)}`
+              : "Not published";
+
+            return (
+              <article
+                class:list={[
+                  "download-option",
+                  isArm64 ? "download-option--primary" : "download-option--secondary",
+                ]}
+                data-download-option={asset.id}
+              >
+                <div class="download-option__summary">
+                  <div class="download-option__head">
+                    <span class="download-option__chip">
+                      {isArm64 ? "APPLE SILICON · M1–M4" : "INTEL MAC · X86_64"}
+                    </span>
+                    <span class="download-option__size">
+                      {formatLabel} · {formatBytes(asset.sizeBytes)}
+                    </span>
+                  </div>
+
+                  <h3>
+                    <strong>{variantLabel}</strong>
+                  </h3>
+
+                  <p class="download-option__note">
+                    {isArm64
+                      ? "Best for Macs with Apple M1, M2, M3, or M4 chips."
+                      : "For older Intel-based Macs running macOS."}
+                    {!isFromCurrentRelease && ` (v${releaseVersion} · release archive)`}
+                  </p>
+
+                  {asset.available ? (
+                    <a
+                      class:list={[
+                        "download-action",
+                        index === 0 ? "download-action--jade" : "download-action--ink",
+                      ]}
+                      href={asset.url}
+                      aria-label={accessibleName}
+                    >
+                      <span>Download {formatLabel}</span>
+                      <span aria-hidden="true">↓</span>
+                    </a>
+                  ) : (
+                    <span class="download-action download-action--pending">
+                      Package pending
                     </span>
                   )}
                 </div>
-                {asset.available ? (
-                  <a
-                    class="download-action"
-                    href={asset.url}
-                    aria-label={accessibleName}
-                  >
-                    Download
-                    <span aria-hidden="true">↓</span>
-                  </a>
-                ) : (
-                  <span class="download-action download-action--pending">
-                    Package pending
-                  </span>
-                )}
-              </div>
 
-              {asset.available && (
-                <details class="package-evidence">
-                  <summary>Verify this package</summary>
-                  <dl>
-                    <div>
-                      <dt>Release</dt>
-                      <dd>v{releaseVersion}</dd>
+                {asset.available && (
+                  <div class="download-option__integrity">
+                    <div class="sha-row">
+                      <div class="sha-row__value">
+                        <span>SHA-256</span>
+                        <code title={asset.sha256 ?? undefined}>{shortSha}</code>
+                      </div>
+                      {asset.sha256 && (
+                        <button
+                          type="button"
+                          class="copy-btn"
+                          data-copy-text={asset.sha256}
+                          aria-label={`Copy SHA-256 checksum for ${variantLabel}`}
+                        >
+                          Copy SHA-256
+                        </button>
+                      )}
                     </div>
-                    <div>
-                      <dt>File</dt>
-                      <dd>{asset.filename ?? "Not published"}</dd>
-                    </div>
-                    <div>
-                      <dt>Signing</dt>
-                      <dd>{signingLabel}</dd>
-                    </div>
-                    <div class="package-evidence__digest">
-                      <dt>SHA-256</dt>
-                      <dd><code>{asset.sha256 ?? "Not published"}</code></dd>
-                    </div>
-                  </dl>
-                  <div class="package-evidence__links">
-                    {asset.evidence.checksums && (
-                      <a href={asset.evidence.checksums.url}>Checksums</a>
-                    )}
-                    <a href={sitePath(`/releases/${releaseVersion}/#${asset.id}`)}>
-                      All evidence
-                    </a>
+
+                    <details class="package-evidence">
+                      <summary>Verify this package</summary>
+                      <dl>
+                        <div>
+                          <dt>Release</dt>
+                          <dd>v{releaseVersion}</dd>
+                        </div>
+                        <div>
+                          <dt>File</dt>
+                          <dd>{asset.filename ?? "Not published"}</dd>
+                        </div>
+                        <div>
+                          <dt>Signing</dt>
+                          <dd>{signingLabel}</dd>
+                        </div>
+                        <div class="package-evidence__digest">
+                          <dt>Full SHA-256</dt>
+                          <dd><code>{asset.sha256 ?? "Not published"}</code></dd>
+                        </div>
+                      </dl>
+                      <div class="package-evidence__links">
+                        {asset.evidence.checksums && (
+                          <a href={asset.evidence.checksums.url}>Checksums</a>
+                        )}
+                        {asset.evidence.sbom && (
+                          <a href={asset.evidence.sbom.url}>SBOM</a>
+                        )}
+                        {asset.evidence.verification && (
+                          <a href={asset.evidence.verification.url}>Notarization receipt</a>
+                        )}
+                        <a href={sitePath(`/releases/${releaseVersion}/#${asset.id}`)}>
+                          All evidence →
+                        </a>
+                      </div>
+                    </details>
                   </div>
-                </details>
-              )}
-            </div>
-          ))}
-        </div>
-      ) : (
-        <div class="coming-soon-panel" data-coming-soon-panel>
-          <p>{platform.comingSoonNote}</p>
-          <div class="coming-soon-panel__links">
-            <a href={sitePath("/docs/getting-started/build-desktop/")}>
-              Build from source
-            </a>
-            <a href={sitePath("/releases/")}>
-              Release archive
-            </a>
-          </div>
-        </div>
-      )}
-    </article>
+                )}
+              </article>
+            );
+          },
+        )}
+      </div>
+
+      <ol class="macos-install-steps" aria-label="How to install Chaft on macOS">
+        <li>
+          <span>01</span>
+          <p>Open the downloaded <code>.dmg</code> disk image.</p>
+        </li>
+        <li>
+          <span>02</span>
+          <p>Drag <strong>Chaft</strong> into your <strong>Applications</strong> folder.</p>
+        </li>
+        <li>
+          <span>03</span>
+          <p>Launch normally — signed with Apple Developer ID and notarized by Apple.</p>
+        </li>
+      </ol>
+    </section>
   ))}
+
+  {upcomingPlatforms.length > 0 && (
+    <div class="upcoming-strip" aria-label="Other platforms">
+      {upcomingPlatforms.map((platform) => (
+        <article
+          class="upcoming-cell"
+          id={`download-${platform.id}`}
+          data-download-card
+          data-os={platform.id}
+          data-availability={platform.availability}
+        >
+          <div class="upcoming-cell__head">
+            <div>
+              <span class="platform-code" aria-hidden="true">{platform.code}</span>
+              <h3>{platform.label}</h3>
+            </div>
+            <span class="coming-soon-badge" data-coming-soon-badge>
+              Coming soon
+            </span>
+          </div>
+          <p class="upcoming-cell__note" data-coming-soon-panel>
+            {platform.id === "windows"
+              ? "Native Windows builds are coming soon."
+              : "Native Linux packages are coming soon."}
+          </p>
+        </article>
+      ))}
+
+      <article class="upcoming-cell upcoming-cell--source">
+        <div class="upcoming-cell__head">
+          <div>
+            <span class="platform-code" aria-hidden="true">src</span>
+            <h3>Build from source</h3>
+          </div>
+          <span class="source-badge">AGPL-3.0</span>
+        </div>
+        <div class="upcoming-cell__links">
+          <a href={sitePath("/docs/getting-started/build-desktop/")}>
+            Build guide <span aria-hidden="true">→</span>
+          </a>
+          <a href={sitePath("/releases/")}>
+            Release archive <span aria-hidden="true">→</span>
+          </a>
+        </div>
+      </article>
+    </div>
+  )}
 </div>
 
 <script>
@@ -174,195 +275,262 @@ const platforms = buildPublicDownloadPlatforms(currentRelease);
       }
     });
   }
+
+  document.querySelectorAll<HTMLButtonElement>("[data-copy-text]").forEach((button) => {
+    if (button.dataset.copyBound === "true") return;
+    button.dataset.copyBound = "true";
+    const originalLabel = button.textContent ?? "Copy";
+
+    button.addEventListener("click", async () => {
+      const text = button.dataset.copyText;
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+        button.textContent = "Copied ✓";
+        button.dataset.copied = "true";
+        window.setTimeout(() => {
+          button.textContent = originalLabel;
+          delete button.dataset.copied;
+        }, 2000);
+      } catch {
+        button.textContent = "Copy failed";
+        window.setTimeout(() => {
+          button.textContent = originalLabel;
+        }, 2000);
+      }
+    });
+  });
 </script>
 
 <style>
-  .download-grid {
+  .download-surface {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 1rem;
+    gap: 0;
   }
 
-  .download-card {
-    display: grid;
-    min-width: 0;
-    align-content: start;
-    gap: 1.4rem;
-    padding: clamp(1.25rem, 2.8vw, 1.8rem);
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-md);
-    background: var(--surface-raised);
-    transition:
-      border-color var(--motion-quick),
-      box-shadow var(--motion-quick),
-      transform var(--motion-quick);
+  .macos-band {
+    border: 1px solid var(--ink);
+    background: var(--paper);
   }
 
-  .download-card:hover {
-    transform: translateY(-2px);
-    border-color: var(--border-strong);
-    box-shadow: 0 12px 30px rgb(23 33 31 / 8%);
-  }
-
-  .download-card[data-platform-match="true"] {
-    border-color: var(--accent);
-    box-shadow: inset 0 3px 0 var(--accent);
-  }
-
-  .download-card__header {
+  .macos-band__bar {
     display: flex;
-    min-height: 4rem;
-    align-items: flex-start;
+    flex-wrap: wrap;
+    align-items: center;
     justify-content: space-between;
-    gap: 0.75rem;
+    gap: 0.85rem 1.5rem;
+    padding: 1rem 1.5rem;
+    border-bottom: 1px solid var(--ink);
+    background: var(--stone);
+  }
+
+  .macos-band__title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.45rem 0.9rem;
   }
 
   .platform-code {
-    display: block;
-    margin-bottom: 0.35rem;
-    color: var(--accent);
+    color: var(--text-muted);
     font-family: var(--font-mono);
-    font-size: 0.75rem;
-    font-weight: 600;
-    letter-spacing: 0.08em;
+    font-size: 0.72rem;
+    font-weight: 500;
+    letter-spacing: 0.1em;
     text-transform: uppercase;
   }
 
-  h3 {
+  .macos-band__title h2 {
     margin: 0;
-    font-size: clamp(1.6rem, 3vw, 2rem);
+    font-size: clamp(1.35rem, 2.2vw, 1.75rem);
+    letter-spacing: -0.03em;
+  }
+
+  .macos-band__verified {
+    color: var(--accent);
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    font-weight: 500;
+    letter-spacing: 0.04em;
   }
 
   .recommended {
-    max-width: 9rem;
-    padding: 0.35rem 0.5rem;
-    border-radius: 999px;
-    background: var(--secure-surface);
-    color: var(--accent);
+    padding: 0.3rem 0.65rem;
+    border: 1px solid var(--ink);
+    background: var(--jade);
+    color: var(--ink);
     font-family: var(--font-mono);
-    font-size: 0.69rem;
-    line-height: 1.25;
-    text-align: center;
-  }
-
-  .download-card--coming-soon {
-    background: var(--surface-base);
-  }
-
-  .download-card--coming-soon .platform-code {
-    color: var(--text-faint);
-  }
-
-  .coming-soon-badge {
-    max-width: 9rem;
-    padding: 0.35rem 0.55rem;
-    border: 1px solid var(--border-subtle);
-    border-radius: 999px;
-    background: var(--surface-raised);
-    color: var(--text-soft);
-    font-family: var(--font-mono);
-    font-size: 0.69rem;
-    line-height: 1.25;
-    text-align: center;
-  }
-
-  .coming-soon-panel {
-    display: grid;
-    gap: 1rem;
-    padding: 1rem;
-    border: 1px dashed var(--border-subtle);
-    border-radius: var(--radius-sm);
-    background: var(--surface-raised);
-  }
-
-  .coming-soon-panel p {
-    margin: 0;
-    color: var(--text-muted);
-    font-size: 0.9rem;
-    line-height: 1.55;
-  }
-
-  .coming-soon-panel__links {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.5rem 1rem;
-    font-size: 0.8rem;
-  }
-
-  .coming-soon-panel__links a {
-    color: var(--accent);
+    font-size: 0.68rem;
     font-weight: 500;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
   }
 
-  .download-options {
+  .macos-options {
     display: grid;
-    gap: 0.75rem;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .download-option {
+    display: grid;
+    grid-template-rows: auto auto;
+    align-content: start;
     min-width: 0;
-    overflow: hidden;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-sm);
-    background: var(--surface-base);
+    background: var(--stone);
+  }
+
+  .download-option + .download-option {
+    border-left: 1px solid var(--ink);
   }
 
   .download-option__summary {
+    display: grid;
+    align-content: start;
+    gap: 0.9rem;
+    padding: clamp(1.5rem, 3vw, 2.25rem);
+    background: var(--paper);
+  }
+
+  .download-option__head {
     display: flex;
-    min-height: 5rem;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 0.75rem;
-    padding: 0.9rem;
+    gap: 0.5rem 1rem;
   }
 
-  .download-option__summary > div {
-    display: grid;
-    min-width: 0;
-    gap: 0.15rem;
+  .download-option__chip {
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
   }
 
-  .download-option__summary strong {
-    color: var(--text-strong);
-    font-size: 0.94rem;
+  .download-option__size {
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+  }
+
+  .download-option__summary h3 {
+    margin: 0;
+    font-size: clamp(1.45rem, 2.4vw, 1.95rem);
+    letter-spacing: -0.035em;
+    line-height: 1.08;
+  }
+
+  .download-option__summary h3 strong {
     font-weight: 500;
   }
 
-  .download-option__summary > div > span {
-    color: var(--text-faint);
-    font-family: var(--font-mono);
-    font-size: 0.71rem;
-  }
-
-  .download-option__version {
-    color: var(--accent) !important;
+  .download-option__note {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: 0.94rem;
+    line-height: 1.5;
   }
 
   .download-action {
     display: inline-flex;
-    min-height: 2.75rem;
-    flex: 0 0 auto;
+    min-height: 3.25rem;
+    width: 100%;
     align-items: center;
-    justify-content: center;
-    gap: 0.4rem;
-    padding: 0.65rem 0.75rem;
-    border-radius: var(--radius-sm);
-    background: var(--accent);
-    color: var(--on-accent);
-    font-size: 0.84rem;
-    font-weight: 500;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-top: 0.5rem;
+    padding: 0.9rem 1.25rem;
+    border: 1px solid var(--ink);
+    font-size: 0.95rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
     line-height: 1;
     text-decoration: none;
+    transition:
+      background-color var(--motion-quick),
+      color var(--motion-quick);
   }
 
-  .download-action:hover {
-    background: #09654f;
+  .download-action--jade {
+    background: var(--jade);
+    color: var(--ink);
+  }
+
+  .download-action--jade:hover {
+    background: var(--ink);
+    color: var(--paper);
+  }
+
+  .download-action--ink {
+    background: var(--ink);
+    color: var(--paper);
+  }
+
+  .download-action--ink:hover {
+    background: var(--jade);
+    color: var(--ink);
   }
 
   .download-action--pending {
-    border: 1px solid var(--border-subtle);
-    background: transparent;
-    color: var(--text-faint);
+    background: var(--stone);
+    color: var(--text-muted);
+  }
+
+  .download-option__integrity {
+    border-top: 1px solid var(--border-subtle);
+    background: var(--stone);
+  }
+
+  .sha-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem 1rem;
+    padding: 0.85rem clamp(1.5rem, 3vw, 2.25rem);
+  }
+
+  .sha-row__value {
+    display: flex;
+    align-items: baseline;
+    gap: 0.6rem;
+    min-width: 0;
+  }
+
+  .sha-row__value span {
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 0.66rem;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+  }
+
+  .sha-row__value code {
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    overflow-wrap: anywhere;
+  }
+
+  .copy-btn {
+    min-height: 2.2rem;
+    padding: 0.38rem 0.75rem;
+    border: 1px solid var(--ink);
+    background: var(--paper);
+    color: var(--ink);
+    cursor: pointer;
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    font-weight: 500;
+    transition:
+      background-color var(--motion-quick),
+      color var(--motion-quick);
+  }
+
+  .copy-btn:hover,
+  .copy-btn[data-copied="true"] {
+    background: var(--ink);
+    color: var(--paper);
   }
 
   .package-evidence {
@@ -371,22 +539,23 @@ const platforms = buildPublicDownloadPlatforms(currentRelease);
 
   .package-evidence summary {
     min-height: 2.75rem;
-    padding: 0.75rem 0.9rem;
+    padding: 0.75rem clamp(1.5rem, 3vw, 2.25rem);
     color: var(--text-soft);
     cursor: pointer;
-    font-size: 0.78rem;
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
     font-weight: 500;
   }
 
   .package-evidence summary:hover {
-    color: var(--accent);
+    color: var(--ink);
   }
 
   .package-evidence dl {
     display: grid;
     gap: 0.7rem;
     margin: 0;
-    padding: 0 0.9rem 0.9rem;
+    padding: 0 clamp(1.5rem, 3vw, 2.25rem) 1rem;
   }
 
   .package-evidence dl div {
@@ -396,27 +565,28 @@ const platforms = buildPublicDownloadPlatforms(currentRelease);
   }
 
   .package-evidence dt {
-    color: var(--text-faint);
+    color: var(--text-muted);
     font-family: var(--font-mono);
-    font-size: 0.66rem;
+    font-size: 0.64rem;
+    letter-spacing: 0.08em;
     text-transform: uppercase;
   }
 
   .package-evidence dd {
     margin: 0;
-    color: var(--text-soft);
+    color: var(--ink);
     font-family: var(--font-mono);
-    font-size: 0.7rem;
+    font-size: 0.72rem;
     overflow-wrap: anywhere;
   }
 
   .package-evidence__links {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.5rem 1rem;
-    padding: 0.75rem 0.9rem;
+    gap: 0.55rem 1.2rem;
+    padding: 0.85rem clamp(1.5rem, 3vw, 2.25rem);
     border-top: 1px solid var(--border-subtle);
-    font-size: 0.78rem;
+    font-size: 0.8rem;
   }
 
   .package-evidence__links a {
@@ -424,28 +594,132 @@ const platforms = buildPublicDownloadPlatforms(currentRelease);
     font-weight: 500;
   }
 
-  .download-grid--compact .download-card {
-    padding: 1.25rem;
+  .macos-install-steps {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin: 0;
+    padding: 0;
+    border-top: 1px solid var(--ink);
+    background: var(--paper);
+    list-style: none;
   }
 
-  @media (max-width: 980px) {
-    .download-grid {
+  .macos-install-steps li {
+    display: flex;
+    align-items: baseline;
+    gap: 0.75rem;
+    padding: 1rem 1.5rem;
+  }
+
+  .macos-install-steps li + li {
+    border-left: 1px solid var(--border-subtle);
+  }
+
+  .macos-install-steps span {
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    font-weight: 600;
+  }
+
+  .macos-install-steps p {
+    margin: 0;
+    color: var(--text-soft);
+    font-size: 0.86rem;
+    line-height: 1.45;
+  }
+
+  .macos-install-steps code {
+    font-family: var(--font-mono);
+    font-size: 0.8em;
+  }
+
+  .upcoming-strip {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    border: 1px solid var(--ink);
+    border-top: 0;
+    background: var(--stone);
+  }
+
+  .upcoming-cell {
+    display: grid;
+    gap: 0.65rem;
+    padding: 1.25rem 1.5rem;
+    align-content: start;
+  }
+
+  .upcoming-cell + .upcoming-cell {
+    border-left: 1px solid var(--ink);
+  }
+
+  .upcoming-cell__head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem;
+  }
+
+  .upcoming-cell h3 {
+    margin: 0.2rem 0 0;
+    font-size: 1.1rem;
+    letter-spacing: -0.02em;
+  }
+
+  .coming-soon-badge,
+  .source-badge {
+    padding: 0.25rem 0.5rem;
+    border: 1px solid var(--border-subtle);
+    background: var(--paper);
+    color: var(--text-soft);
+    font-family: var(--font-mono);
+    font-size: 0.66rem;
+    font-weight: 500;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+
+  .upcoming-cell__note {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: 0.86rem;
+    line-height: 1.45;
+  }
+
+  .upcoming-cell__links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1.25rem;
+    font-size: 0.86rem;
+  }
+
+  .upcoming-cell__links a {
+    color: var(--ink);
+    font-weight: 500;
+    text-decoration: none;
+  }
+
+  .upcoming-cell__links a:hover {
+    text-decoration: underline;
+  }
+
+  @media (max-width: 900px) {
+    .macos-options,
+    .macos-install-steps,
+    .upcoming-strip {
       grid-template-columns: 1fr;
     }
 
-    .download-card__header {
-      min-height: auto;
-    }
-  }
-
-  @media (max-width: 420px) {
-    .download-option__summary {
-      align-items: stretch;
-      flex-direction: column;
+    .download-option + .download-option,
+    .macos-install-steps li + li,
+    .upcoming-cell + .upcoming-cell {
+      border-left: 0;
+      border-top: 1px solid var(--ink);
     }
 
-    .download-action {
-      width: 100%;
+    .macos-install-steps li + li {
+      border-top-color: var(--border-subtle);
     }
   }
 </style>

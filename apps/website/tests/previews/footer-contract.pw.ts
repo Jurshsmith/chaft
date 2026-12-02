@@ -17,7 +17,7 @@ test.describe("shared footer contract", () => {
     const wordmark = footer.getByRole("link", { name: "Chaft home" });
     await expect(wordmark).toHaveText(/chaft/);
     await expect(wordmark).toHaveAttribute("href", "/");
-    await expect(footer.locator(".site-footer__lead > p")).toHaveText(
+    await expect(footer.locator(".site-footer__lead > p").first()).toHaveText(
       "Open-source desktop chat for small teams.",
     );
 
@@ -29,8 +29,8 @@ test.describe("shared footer contract", () => {
       "Project",
       "Legal",
     ]);
-    await expect(footer.locator(".site-footer__status")).toHaveText(
-      "Canary · not independently audited",
+    await expect(footer.locator(".site-footer__status")).toContainText(
+      "macOS Apple Developer ID signed & notarized",
     );
 
     for (const [label, href] of [
@@ -43,6 +43,7 @@ test.describe("shared footer contract", () => {
         "AGPL-3.0-or-later",
         "https://github.com/Jurshsmith/chaft/blob/main/LICENSE",
       ],
+      ["Font license", "/licenses/OFL-Geist.txt"],
     ] as const) {
       await expect(footer.getByRole("link", { name: label, exact: true })).toHaveAttribute(
         "href",
@@ -53,12 +54,13 @@ test.describe("shared footer contract", () => {
     const [bodyFont, wordmarkFont, navigationFont] = await Promise.all([
       footer
         .locator(".site-footer__lead > p")
+        .first()
         .evaluate((element) => getComputedStyle(element).fontFamily),
       wordmark.evaluate((element) => getComputedStyle(element).fontFamily),
       navigation.evaluate((element) => getComputedStyle(element).fontFamily),
     ]);
-    expect(bodyFont).toContain("Space Grotesk");
-    expect(wordmarkFont).toContain("Space Grotesk");
-    expect(navigationFont).toContain("Space Grotesk");
+    expect(bodyFont).toContain("Geist");
+    expect(wordmarkFont).toContain("Geist");
+    expect(navigationFont).toContain("Geist");
   });
 });
