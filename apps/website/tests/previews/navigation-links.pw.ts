@@ -166,6 +166,24 @@ test.describe("desktop homepage anchor navigation", () => {
       await page.setViewportSize(viewport);
       await openPage(page, "/");
 
+      const stackStyles = await page.evaluate(() =>
+        ["product", "how-it-works", "ownership"].map((id) => {
+          const el = document.getElementById(id);
+          if (!(el instanceof HTMLElement)) return null;
+          const style = getComputedStyle(el);
+          return {
+            id,
+            position: style.position,
+            zIndex: Number.parseInt(style.zIndex || "0", 10),
+          };
+        }),
+      );
+      expect(stackStyles).toEqual([
+        { id: "product", position: "sticky", zIndex: 1 },
+        { id: "how-it-works", position: "sticky", zIndex: 2 },
+        { id: "ownership", position: "sticky", zIndex: 3 },
+      ]);
+
       const desktopNav = page.locator(".desktop-nav");
       const productLink = desktopNav.getByRole("link", {
         name: "Product",
@@ -228,6 +246,48 @@ test.describe("desktop homepage anchor navigation", () => {
       await howItWorksLink.click();
       await expectSectionDockedBelowHeader(page, "#how-it-works");
       await expect(howItWorksLink).toHaveAttribute("aria-current", "location");
+
+      // 5. Repeat-click deck reset: click Product (#product hash), scroll down into #ownership
+      //    while hash stays #product, then click Product again -> deck resets cleanly to #product
+      await productLink.click();
+      await expectSectionDockedBelowHeader(page, "#product");
+      await page.evaluate(() => {
+        const stack = document.querySelector(".chapter-stack");
+        const header = document.querySelector("[data-site-header]");
+        const ch1 = document.getElementById("product");
+        const ch2 = document.getElementById("how-it-works");
+        if (
+          !(stack instanceof HTMLElement) ||
+          !(header instanceof HTMLElement) ||
+          !(ch1 instanceof HTMLElement) ||
+          !(ch2 instanceof HTMLElement)
+        ) {
+          return;
+        }
+        const stackTop = stack.getBoundingClientRect().top + window.scrollY;
+        const ownershipStaticTop =
+          stackTop +
+          ch1.getBoundingClientRect().height +
+          ch2.getBoundingClientRect().height;
+        window.scrollTo({
+          top: Math.round(ownershipStaticTop - header.getBoundingClientRect().height),
+          behavior: "instant",
+        });
+      });
+      await expectSectionDockedBelowHeader(page, "#ownership");
+      expect(await page.evaluate(() => window.location.hash)).toBe("#product");
+      await productLink.click();
+      await expectSectionDockedBelowHeader(page, "#product");
+      await expectHeadingUnobscured(page, "#product");
+
+      // 6. Keyboard focus reveal: while #how-it-works covers #product, focusing #product CTA
+      //    programmatically resets scroll so the focused link is uncovered (WCAG 2.4.11)
+      await howItWorksLink.click();
+      await expectSectionDockedBelowHeader(page, "#how-it-works");
+      const productCta = page.locator("#product .chapter__cta a");
+      await productCta.focus();
+      await expectSectionDockedBelowHeader(page, "#product");
+      await expectHeadingUnobscured(page, "#product");
     });
   }
 

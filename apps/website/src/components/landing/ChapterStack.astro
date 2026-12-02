@@ -219,9 +219,216 @@ const syncSteps = [
   </section>
 </div>
 
+<script is:inline>
+  (() => {
+    const stack = document.querySelector(".chapter-stack");
+    if (!(stack instanceof HTMLElement)) return;
+
+    const chapters = Array.from(stack.querySelectorAll(":scope > .chapter[id]")).filter(
+      (el) => el instanceof HTMLElement,
+    );
+    if (chapters.length === 0) return;
+
+    const chapterById = new Map(chapters.map((chapter) => [chapter.id, chapter]));
+    const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+    const normalizePath = (pathname) => {
+      let normalized = pathname || "/";
+      if (!normalized.startsWith("/")) normalized = `/${normalized}`;
+      normalized = normalized.replace(/\/index\.html$/i, "/");
+      if (!normalized.endsWith("/")) normalized = `${normalized}/`;
+      return normalized;
+    };
+
+    const decodeFragment = (hash) => {
+      if (!hash || hash.length <= 1) return "";
+      try {
+        return decodeURIComponent(hash.slice(1));
+      } catch {
+        return hash.slice(1);
+      }
+    };
+
+    const getHeaderOffset = () => {
+      const header = document.querySelector("[data-site-header]");
+      if (header instanceof HTMLElement) {
+        return header.getBoundingClientRect().height;
+      }
+      return 58.6;
+    };
+
+    const getStaticChapterTop = (targetChapter) => {
+      const stackTop = stack.getBoundingClientRect().top + window.scrollY;
+      let offset = 0;
+      for (const sibling of chapters) {
+        if (sibling === targetChapter) break;
+        offset += sibling.getBoundingClientRect().height;
+      }
+      return stackTop + offset;
+    };
+
+    const revealChapterImmediately = (chapter) => {
+      chapter.querySelectorAll("[data-reveal]").forEach((el) => {
+        el.classList.add("is-revealed");
+      });
+    };
+
+    const scrollToChapter = (chapter, options = {}) => {
+      const behavior =
+        options.behavior ?? (reducedMotionQuery.matches ? "instant" : "smooth");
+      revealChapterImmediately(chapter);
+      const targetY = Math.max(
+        0,
+        Math.round(getStaticChapterTop(chapter) - getHeaderOffset()),
+      );
+      window.dispatchEvent(
+        new CustomEvent("chaft:chapter-navigate", {
+          detail: { id: chapter.id, targetY },
+        }),
+      );
+      window.scrollTo({ top: targetY, behavior });
+    };
+
+    window.__chaftScrollToChapter = (id, options = {}) => {
+      const chapter = chapterById.get(id);
+      if (!chapter) return false;
+      scrollToChapter(chapter, options);
+      return true;
+    };
+
+    // Intercept same-page links targeting any sticky chapter (including repeat clicks
+    // when location.hash already matches) and reset directly to the chapter's static top.
+    document.addEventListener("click", (event) => {
+      if (
+        event.defaultPrevented ||
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey ||
+        !(event.target instanceof Element)
+      ) {
+        return;
+      }
+
+      const link = event.target.closest("a[href]");
+      if (
+        !(link instanceof HTMLAnchorElement) ||
+        link.hasAttribute("download") ||
+        link.target === "_blank"
+      ) {
+        return;
+      }
+
+      let targetUrl = null;
+      try {
+        targetUrl = new URL(link.href, window.location.href);
+      } catch {
+        return;
+      }
+
+      if (
+        targetUrl.origin !== window.location.origin ||
+        normalizePath(targetUrl.pathname) !== normalizePath(window.location.pathname)
+      ) {
+        return;
+      }
+
+      const fragmentId = decodeFragment(targetUrl.hash);
+      const targetChapter = chapterById.get(fragmentId);
+      if (!targetChapter) return;
+
+      event.preventDefault();
+      const normalizedHash = `#${fragmentId}`;
+      if (window.location.hash !== normalizedHash) {
+        window.history.pushState(
+          null,
+          "",
+          `${window.location.pathname}${window.location.search}${normalizedHash}`,
+        );
+      }
+      scrollToChapter(targetChapter);
+    });
+
+    // Keep browser Back/Forward and external hashchange aligned with static chapter coordinates.
+    const syncFromLocationHash = (behavior) => {
+      const fragmentId = decodeFragment(window.location.hash);
+      const targetChapter = chapterById.get(fragmentId);
+      if (!targetChapter) return;
+      scrollToChapter(targetChapter, { behavior });
+    };
+
+    window.addEventListener("hashchange", () => syncFromLocationHash());
+    window.addEventListener("popstate", () => syncFromLocationHash());
+
+    // On cross-page entry to /#product, /#how-it-works, or /#ownership, snap cleanly after
+    // sticky motion styles and fonts settle unless the user already interacted.
+    const initialFragment = decodeFragment(window.location.hash);
+    if (chapterById.has(initialFragment)) {
+      let userScrolled = false;
+      const markUserScrolled = () => {
+        userScrolled = true;
+      };
+      window.addEventListener("wheel", markUserScrolled, { once: true, passive: true });
+      window.addEventListener("touchstart", markUserScrolled, { once: true, passive: true });
+      window.addEventListener("keydown", markUserScrolled, { once: true });
+
+      const snapInitialChapter = () => {
+        if (userScrolled) return;
+        syncFromLocationHash("instant");
+      };
+
+      if (document.readyState === "loading") {
+        document.addEventListener(
+          "DOMContentLoaded",
+          () => window.requestAnimationFrame(snapInitialChapter),
+          { once: true },
+        );
+      } else {
+        window.requestAnimationFrame(snapInitialChapter);
+      }
+      if (document.fonts && typeof document.fonts.ready?.then === "function") {
+        document.fonts.ready.then(() => window.requestAnimationFrame(snapInitialChapter));
+      }
+    }
+
+    // WCAG 2.4.11 Focus Not Obscured: if keyboard focus moves backwards into an underlying
+    // sticky chapter (or behind the fixed header), reset scroll so the chapter is uncovered.
+    stack.addEventListener("focusin", (event) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      const chapter = target.closest(".chapter[id]");
+      if (!(chapter instanceof HTMLElement) || target === chapter) return;
+
+      const chapterIndex = chapters.indexOf(chapter);
+      if (chapterIndex === -1) return;
+
+      const targetRect = target.getBoundingClientRect();
+      const headerOffset = getHeaderOffset();
+      const nextChapter = chapters[chapterIndex + 1];
+      const nextChapterTop =
+        nextChapter instanceof HTMLElement
+          ? nextChapter.getBoundingClientRect().top
+          : Number.POSITIVE_INFINITY;
+
+      const coveredByNextChapter =
+        nextChapter instanceof HTMLElement &&
+        window.getComputedStyle(chapter).position === "sticky" &&
+        nextChapterTop < Math.min(window.innerHeight, targetRect.bottom + 12);
+      const hiddenBehindHeader = targetRect.top < headerOffset + 4;
+
+      if (coveredByNextChapter || hiddenBehindHeader) {
+        scrollToChapter(chapter, { behavior: "instant" });
+      }
+    });
+  })();
+</script>
+
 <style>
   .chapter-stack {
     position: relative;
+    isolation: isolate;
+    z-index: 1;
   }
 
   .chapter {
@@ -230,14 +437,17 @@ const syncSteps = [
   }
 
   .chapter--sage {
+    z-index: 1;
     background: var(--mist);
   }
 
   .chapter--periwinkle {
+    z-index: 2;
     background: var(--slate);
   }
 
   .chapter--linen {
+    z-index: 3;
     background: var(--pewter);
   }
 
@@ -421,6 +631,21 @@ const syncSteps = [
     font-size: 0.72rem;
     letter-spacing: 0.05em;
     text-transform: uppercase;
+  }
+
+  @media (min-width: 1120px) and (min-height: 820px) and (prefers-reduced-motion: no-preference) {
+    :global(html.has-motion) .chapter {
+      position: sticky;
+      top: calc(var(--header-height) + 1px);
+      min-height: calc(100svh - var(--header-height) - 1px);
+      display: grid;
+      align-items: center;
+      box-shadow: 0 -20px 50px rgb(17 17 19 / 6%);
+    }
+
+    :global(html.has-motion) .chapter__layout {
+      padding-block: 3rem;
+    }
   }
 
   @media (max-width: 960px) {
