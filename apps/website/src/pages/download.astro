@@ -55,9 +55,10 @@ const publishedDate = currentRelease.publishedAt
   </section>
 
   <section class="verify-section section--deep" aria-labelledby="verify-title">
+    <div class="verify-section__ambient" aria-hidden="true"></div>
     <div class="shell verify-layout">
       <div>
-        <p class="eyebrow">Integrity verification</p>
+        <p class="verify-kicker">Integrity verification</p>
         <h2 id="verify-title">Verify in one command.</h2>
         <p>
           Compare the SHA-256 digest of your downloaded DMG against the value on
@@ -78,11 +79,11 @@ const publishedDate = currentRelease.publishedAt
         {macosAssets.map((asset) => {
           const filename = asset.filename ?? `Chaft-${currentRelease.version}-macOS-${asset.arch}.dmg`;
           const command = `shasum -a 256 ${filename}`;
-          const archLabel = asset.arch === "arm64" ? "APPLE SILICON (ARM64)" : "INTEL (X86_64)";
+          const archLabel = asset.arch === "arm64" ? "Apple Silicon (arm64)" : "Intel (x86_64)";
           return (
             <div class="verify-cmd">
               <div class="verify-cmd__head">
-                <span>MACOS · {archLabel}</span>
+                <span>macOS · {archLabel}</span>
                 <button
                   type="button"
                   class="verify-cmd__copy"
@@ -92,7 +93,7 @@ const publishedDate = currentRelease.publishedAt
                   Copy command
                 </button>
               </div>
-              <code>{command}</code>
+              <code><span class="cmd-prompt" aria-hidden="true">$</span> {command}</code>
             </div>
           );
         })}
@@ -103,35 +104,35 @@ const publishedDate = currentRelease.publishedAt
 
 <style>
   .download-top {
-    padding-block: clamp(2.25rem, 4.5vw, 3.75rem) clamp(3.5rem, 6vw, 5.5rem);
-    background: var(--paper);
+    padding-block: clamp(2rem, 3.8vw, 3.25rem) clamp(4rem, 7vw, 6.25rem);
+    background: linear-gradient(180deg, var(--alabaster) 0%, var(--paper) 34%);
   }
 
   .download-top__header {
     display: grid;
-    grid-template-columns: minmax(0, 1.35fr) minmax(16rem, 0.55fr);
-    gap: 2rem clamp(2rem, 5vw, 4.5rem);
+    grid-template-columns: minmax(0, 1.35fr) minmax(15rem, 0.55fr);
+    gap: 2rem clamp(2.5rem, 6vw, 5.5rem);
     align-items: end;
     margin-bottom: clamp(2rem, 3.5vw, 2.75rem);
   }
 
   .download-top__header h1 {
-    margin-bottom: 0.75rem;
-    font-size: clamp(2.65rem, 5.5vw, 4.75rem);
-    letter-spacing: -0.045em;
-    line-height: 0.98;
+    margin-bottom: 0.85rem;
+    font-size: clamp(2.85rem, 6vw, 5.25rem);
+    letter-spacing: -0.048em;
+    line-height: 0.96;
   }
 
   .download-top__header .lede {
     max-width: 46ch;
     margin: 0;
     color: var(--text-muted);
-    font-size: clamp(0.98rem, 1.4vw, 1.1rem);
+    font-size: clamp(1rem, 1.45vw, 1.12rem);
   }
 
   .download-top__links {
     display: grid;
-    border-top: 1px solid var(--ink);
+    border-top: 1px solid var(--hairline);
   }
 
   .download-top__links a {
@@ -139,40 +140,62 @@ const publishedDate = currentRelease.publishedAt
     align-items: center;
     justify-content: space-between;
     gap: 1rem;
-    min-height: 2.75rem;
+    min-height: 2.85rem;
     padding-block: 0.5rem;
-    border-bottom: 1px solid var(--border-subtle);
+    border-bottom: 1px solid var(--hairline);
     color: var(--ink);
-    font-size: 0.88rem;
+    font-size: 0.9rem;
     font-weight: 500;
     text-decoration: none;
     transition: color var(--motion-quick);
   }
 
   .download-top__links a:hover {
-    color: var(--accent);
+    color: var(--terracotta-deep);
   }
 
   .verify-section {
-    padding-block: clamp(3.5rem, 6.5vw, 5.5rem);
-    border-top: 1px solid var(--border-on-dark);
+    position: relative;
+    overflow: hidden;
+    padding-block: clamp(4rem, 7vw, 6rem);
+    border-top: 1px solid var(--hairline-dark);
+  }
+
+  .verify-section__ambient {
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(circle at 80% 20%, rgb(230 118 78 / 11%), transparent 42%),
+      radial-gradient(circle at 18% 85%, rgb(223 220 240 / 7%), transparent 46%);
+    pointer-events: none;
   }
 
   .verify-layout {
+    position: relative;
     display: grid;
     grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
-    gap: clamp(2.25rem, 6vw, 5.5rem);
+    gap: clamp(2.5rem, 6vw, 5.5rem);
     align-items: start;
+  }
+
+  .verify-kicker {
+    margin: 0 0 1rem;
+    color: var(--terracotta);
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    font-weight: 500;
+    letter-spacing: 0.11em;
+    text-transform: uppercase;
   }
 
   .verify-layout h2 {
     margin-bottom: 1rem;
-    font-size: clamp(2rem, 4vw, 3.25rem);
+    font-size: clamp(2.1rem, 4.2vw, 3.4rem);
   }
 
-  .verify-layout > div:first-child > p:not(.eyebrow) {
+  .verify-layout > div:first-child > p:not(.verify-kicker) {
     max-width: 44ch;
-    margin-bottom: 1.75rem;
+    margin-bottom: 1.85rem;
   }
 
   .verify-commands {
@@ -181,8 +204,10 @@ const publishedDate = currentRelease.publishedAt
   }
 
   .verify-cmd {
-    border: 1px solid var(--border-on-dark-strong);
-    background: #141413;
+    overflow: hidden;
+    border: 1px solid var(--hairline-dark-strong);
+    border-radius: 6px;
+    background: var(--obsidian-elevated);
   }
 
   .verify-cmd__head {
@@ -190,23 +215,25 @@ const publishedDate = currentRelease.publishedAt
     align-items: center;
     justify-content: space-between;
     gap: 1rem;
-    padding: 0.65rem 1rem;
-    border-bottom: 1px solid var(--border-on-dark);
+    padding: 0.72rem 1.1rem;
+    border-bottom: 1px solid var(--hairline-dark);
   }
 
   .verify-cmd__head span {
-    color: var(--jade);
+    color: var(--terracotta);
     font-family: var(--font-mono);
-    font-size: 0.68rem;
+    font-size: 0.7rem;
     font-weight: 500;
-    letter-spacing: 0.08em;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
   }
 
   .verify-cmd__copy {
     flex-shrink: 0;
-    min-height: 2rem;
-    padding: 0.3rem 0.65rem;
-    border: 1px solid var(--border-on-dark-strong);
+    min-height: 2.05rem;
+    padding: 0.3rem 0.7rem;
+    border: 1px solid var(--hairline-dark-strong);
+    border-radius: 3px;
     background: transparent;
     color: var(--paper);
     cursor: pointer;
@@ -221,18 +248,23 @@ const publishedDate = currentRelease.publishedAt
 
   .verify-cmd__copy:hover,
   .verify-cmd__copy[data-copied="true"] {
-    border-color: var(--jade);
-    background: var(--jade);
+    border-color: var(--terracotta);
+    background: var(--terracotta);
     color: var(--ink);
   }
 
   .verify-cmd code {
     display: block;
-    padding: 1rem;
+    padding: 1.05rem 1.1rem;
     color: var(--paper);
     font-family: var(--font-mono);
-    font-size: 0.82rem;
+    font-size: 0.84rem;
     overflow-wrap: anywhere;
+  }
+
+  .cmd-prompt {
+    color: var(--terracotta);
+    user-select: none;
   }
 
   @media (max-width: 860px) {

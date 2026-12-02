@@ -29,7 +29,7 @@ test.describe("production landing-page product story", () => {
     await openLandingPage(page);
   });
 
-  test("leads with the split editorial hero, color-blocked chapters, and direct macOS downloads", async ({
+  test("leads with editorial hero artwork, interactive macOS showcase, chapters, and direct downloads", async ({
     page,
   }) => {
     const hero = page.locator(".hero[data-chaft-hero='baseline']");
@@ -44,23 +44,29 @@ test.describe("production landing-page product story", () => {
     await expect(hero.locator(".hero__note")).toContainText(
       /available now for macos.*windows and linux coming soon/i,
     );
-    await expect(hero.getByRole("link", { name: /how it works/i })).toHaveAttribute(
+    await expect(hero.getByRole("link", { name: /see how it works/i })).toHaveAttribute(
       "href",
       "#how-it-works",
     );
 
-    const frame = hero.getByRole("img", {
-      name: /Chaft desktop workspace showing the #product-launch room/i,
-    });
-    await expect(frame).toBeVisible();
-    await expect(frame).toContainText("release-note.md");
-    await expect(frame).toContainText("3 reachable");
+    await expect(hero.locator(".hero__img")).toBeVisible();
+
+    const tabs = page.locator("[data-product-tabs]");
+    await expect(tabs).toBeVisible();
+    await expect(tabs.locator("#panel-rooms")).toContainText("release-note.md");
+    await tabs.getByRole("tab", { name: /Local Search/i }).click();
+    await expect(tabs.locator("#panel-search")).toBeVisible();
+    await expect(tabs.locator("#panel-search")).toContainText("3 local hits");
+    await tabs.getByRole("tab", { name: /Direct Peer Sync/i }).click();
+    await expect(tabs.locator("#panel-sync")).toBeVisible();
+    await expect(tabs.locator("#panel-sync")).toContainText("Optional replica");
 
     const workspace = page.locator("#product");
     await expect(workspace.getByRole("heading", { level: 2 })).toHaveText(
       "Everyday team chat, running locally.",
     );
-    await expect(workspace.locator(".chapter__list > li")).toHaveCount(4);
+    await expect(workspace.locator(".chapter__list > li")).toHaveCount(3);
+    await expect(workspace.locator(".chapter__plate img")).toBeVisible();
 
     const operatingModel = page.locator("#how-it-works");
     await expect(operatingModel.getByRole("heading", { level: 2 })).toHaveText(
@@ -83,7 +89,7 @@ test.describe("production landing-page product story", () => {
     await expect(community.getByRole("heading", { level: 2 })).toHaveText(
       /Built in the open\.\s*Strengthened by every contribution\./,
     );
-    await expect(community.locator("[data-community-avatar]")).toHaveCount(10);
+    await expect(community.locator(".community-story__plate img")).toBeVisible();
     await expect(
       community.getByRole("link", { name: /Open a public issue/i }),
     ).toHaveAttribute("href", "https://github.com/Jurshsmith/chaft/issues");
@@ -124,7 +130,7 @@ test.describe("production landing-page product story", () => {
     expect(layout.documentWidth).toBeLessThanOrEqual(layout.viewportWidth);
 
     const viewport = page.viewportSize();
-    if (viewport && viewport.width >= 900) {
+    if (viewport && viewport.width >= 980) {
       const drawer = page.locator("[data-header-drawer]");
       await drawer.locator("summary").click();
       await expect(drawer).toHaveAttribute("open", "");
@@ -134,6 +140,13 @@ test.describe("production landing-page product story", () => {
     }
 
     if (viewport && viewport.width <= 680) {
+      const mobileMenu = page.locator("[data-mobile-nav]");
+      await mobileMenu.locator("summary").click();
+      await expect(mobileMenu).toHaveAttribute("open", "");
+      await expect(mobileMenu.locator("nav")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(mobileMenu).not.toHaveAttribute("open", "");
+
       const heroButtonHeights = await page
         .locator(".hero__actions .button")
         .evaluateAll((buttons) =>

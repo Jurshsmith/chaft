@@ -99,6 +99,70 @@ const robotsPolicy = deployment.isPreview
       <slot />
     </main>
     <SiteFooter />
+    <script is:inline>
+      (() => {
+        const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        const progressBar = document.querySelector("[data-scroll-progress]");
+
+        if (progressBar instanceof HTMLElement) {
+          let rafId = 0;
+          const updateProgress = () => {
+            rafId = 0;
+            const max = Math.max(
+              document.documentElement.scrollHeight - window.innerHeight,
+              1,
+            );
+            const ratio = Math.min(Math.max(window.scrollY / max, 0), 1);
+            progressBar.style.transform = `scaleX(${ratio.toFixed(4)})`;
+          };
+          window.addEventListener(
+            "scroll",
+            () => {
+              if (!rafId) rafId = window.requestAnimationFrame(updateProgress);
+            },
+            { passive: true },
+          );
+          updateProgress();
+        }
+
+        if (reduced || !("IntersectionObserver" in window)) return;
+        const targets = Array.from(document.querySelectorAll("[data-reveal]"));
+        if (targets.length === 0) return;
+
+        document.documentElement.classList.add("has-motion");
+        const revealVisible = () => {
+          targets.forEach((el) => {
+            if (el.classList.contains("is-revealed")) return;
+            const rect = el.getBoundingClientRect();
+            if (rect.top < window.innerHeight + 120) {
+              el.classList.add("is-revealed");
+            }
+          });
+        };
+
+        const observer = new IntersectionObserver(
+          (entries) => {
+            entries.forEach((entry) => {
+              if (!entry.isIntersecting) return;
+              entry.target.classList.add("is-revealed");
+              observer.unobserve(entry.target);
+            });
+          },
+          { rootMargin: "120px 0px 100px 0px", threshold: 0.01 },
+        );
+
+        targets.forEach((el) => {
+          const rect = el.getBoundingClientRect();
+          if (rect.top < window.innerHeight + 120) {
+            el.classList.add("is-revealed");
+          } else {
+            observer.observe(el);
+          }
+        });
+        window.addEventListener("hashchange", revealVisible);
+        window.addEventListener("scroll", revealVisible, { passive: true });
+      })();
+    </script>
     {deployment.isPreview && (
       <style is:inline>
         {`

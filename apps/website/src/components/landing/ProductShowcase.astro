@@ -1,0 +1,884 @@
+---
+---
+
+<section class="showcase" aria-labelledby="thesis-title">
+  <div class="shell showcase__intro" data-reveal>
+    <p class="eyebrow">The architecture</p>
+    <h2 id="thesis-title">
+      Most team chat rents back your own history. Chaft keeps every room, reply,
+      and file on your devices.
+    </h2>
+  </div>
+
+  <div class="showcase__stage">
+    <div class="shell showcase__grid">
+      <div class="studio-preview" data-product-tabs data-reveal="scale">
+        <div class="studio-tabs" role="tablist" aria-label="Chaft workspace views">
+          <button
+            type="button"
+            role="tab"
+            id="tab-rooms"
+            aria-selected="true"
+            aria-controls="panel-rooms"
+            data-tab-btn="rooms"
+            class="is-active"
+          >
+            Rooms &amp; Threads
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="tab-search"
+            aria-selected="false"
+            aria-controls="panel-search"
+            data-tab-btn="search"
+          >
+            Local Search ⌘K
+          </button>
+          <button
+            type="button"
+            role="tab"
+            id="tab-sync"
+            aria-selected="false"
+            aria-controls="panel-sync"
+            data-tab-btn="sync"
+          >
+            Direct Peer Sync
+          </button>
+        </div>
+
+        <div class="mac-window" role="region" aria-label="Interactive Chaft desktop workspace preview">
+          <div class="mac-window__bar" aria-hidden="true">
+            <div class="mac-lights">
+              <span class="mac-light mac-light--red"></span>
+              <span class="mac-light mac-light--yellow"></span>
+              <span class="mac-light mac-light--green"></span>
+            </div>
+            <span class="mac-window__title">northwind-lab — Chaft</span>
+            <span class="mac-window__status"><i></i> 3 Macs synced</span>
+          </div>
+
+          <div class="mac-window__body">
+            <aside class="mac-sidebar" aria-hidden="true">
+              <div class="mac-ws">
+                <strong>northwind-lab</strong>
+                <span>On-device workspace</span>
+              </div>
+              <div class="mac-nav-group">
+                <p>Rooms</p>
+                <ul>
+                  <li class="is-current"># product-launch</li>
+                  <li># engineering</li>
+                  <li># design-critique</li>
+                  <li># releases</li>
+                </ul>
+              </div>
+              <div class="mac-nav-group">
+                <p>Authorized Macs</p>
+                <ul class="mac-peers">
+                  <li><i></i> Maya · MacBook Pro</li>
+                  <li><i></i> Devon · Mac Studio</li>
+                  <li><i></i> You · This Mac</li>
+                </ul>
+              </div>
+            </aside>
+
+            <div class="mac-panes">
+              <div
+                class="mac-pane is-active"
+                id="panel-rooms"
+                role="tabpanel"
+                aria-labelledby="tab-rooms"
+                data-tab-panel="rooms"
+              >
+                <div class="mac-pane__head">
+                  <strong># product-launch</strong>
+                  <span>Local history verified</span>
+                </div>
+                <div class="mac-messages">
+                  <div class="mac-msg">
+                    <span class="mac-av mac-av--warm">M</span>
+                    <div>
+                      <p class="mac-msg__meta"><strong>Maya</strong> <time>10:42</time></p>
+                      <p>Apple notarization just cleared. Can you drop the release note here?</p>
+                    </div>
+                  </div>
+                  <div class="mac-msg">
+                    <span class="mac-av mac-av--sage">Y</span>
+                    <div>
+                      <p class="mac-msg__meta"><strong>You</strong> <time>10:43</time></p>
+                      <p>Uploaded. Encrypted before sync and pushing straight to everyone online.</p>
+                      <div class="mac-file">
+                        <span class="mac-file__badge">MD</span>
+                        <div>
+                          <strong>release-note.md</strong>
+                          <small>18 KB · E2E encrypted · Verified</small>
+                        </div>
+                        <span class="mac-file__ok">Delivered</span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="mac-msg">
+                    <span class="mac-av mac-av--lilac">D</span>
+                    <div>
+                      <p class="mac-msg__meta"><strong>Devon</strong> <time>10:43</time></p>
+                      <p>Got it instantly—searchable offline too.</p>
+                    </div>
+                  </div>
+                </div>
+                <div class="mac-composer" aria-hidden="true">
+                  <span>Message #product-launch…</span>
+                  <span class="mac-composer__key">↵</span>
+                </div>
+              </div>
+
+              <div
+                class="mac-pane"
+                id="panel-search"
+                role="tabpanel"
+                aria-labelledby="tab-search"
+                data-tab-panel="search"
+                hidden
+              >
+                <div class="mac-pane__head">
+                  <strong>Instant local search</strong>
+                  <span>0 ms · Works offline</span>
+                </div>
+                <div class="mac-search-box">
+                  <span class="mac-search-key">⌘K</span>
+                  <strong>release-note</strong>
+                  <span class="mac-search-count">3 local hits</span>
+                </div>
+                <div class="mac-search-results">
+                  <div class="mac-hit">
+                    <div>
+                      <strong>release-note.md</strong>
+                      <small>#product-launch · Attachment · 18 KB</small>
+                    </div>
+                    <span>Verified</span>
+                  </div>
+                  <div class="mac-hit">
+                    <div>
+                      <strong>Maya · 10:42</strong>
+                      <small>"Apple notarization just cleared. Can you drop the release note here?"</small>
+                    </div>
+                    <span>#product-launch</span>
+                  </div>
+                  <div class="mac-hit">
+                    <div>
+                      <strong>You · Yesterday</strong>
+                      <small>"Drafted the macOS release-note checklist before tagging canary.5"</small>
+                    </div>
+                    <span>#releases</span>
+                  </div>
+                </div>
+              </div>
+
+              <div
+                class="mac-pane"
+                id="panel-sync"
+                role="tabpanel"
+                aria-labelledby="tab-sync"
+                data-tab-panel="sync"
+                hidden
+              >
+                <div class="mac-pane__head">
+                  <strong>Direct peer sync</strong>
+                  <span>No central server</span>
+                </div>
+                <div class="mac-sync-view">
+                  <div class="mac-sync-row">
+                    <div>
+                      <strong>Maya's MacBook Pro (arm64)</strong>
+                      <small>Signed event · AEAD ciphertext payload</small>
+                    </div>
+                    <span class="mac-sync-pill">Verified</span>
+                  </div>
+                  <div class="mac-sync-row">
+                    <div>
+                      <strong>Devon's Mac Studio (x86_64)</strong>
+                      <small>Causal history checked locally · Up to date</small>
+                    </div>
+                    <span class="mac-sync-pill">Verified</span>
+                  </div>
+                  <div class="mac-sync-row mac-sync-row--muted">
+                    <div>
+                      <strong>Optional replica</strong>
+                      <small>Carries ciphertext only when peers sleep · Never holds keys</small>
+                    </div>
+                    <span class="mac-sync-pill mac-sync-pill--soft">Optional</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="metric-column">
+        <div class="metric-card metric-card--sage" data-reveal style="--reveal-delay: 80ms;">
+          <span class="metric-card__eyebrow">Infrastructure</span>
+          <strong>0</strong>
+          <p>Central servers required to create rooms, search archives, or sync with teammates.</p>
+        </div>
+
+        <div class="metric-card metric-card--linen" data-reveal style="--reveal-delay: 160ms;">
+          <span class="metric-card__eyebrow">Ownership</span>
+          <strong>100%</strong>
+          <p>Device-signed, locally indexed history that remains fast and readable offline.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script is:inline>
+  (() => {
+    document.querySelectorAll("[data-product-tabs]").forEach((root) => {
+      const buttons = Array.from(root.querySelectorAll("[data-tab-btn]"));
+      const panels = Array.from(root.querySelectorAll("[data-tab-panel]"));
+
+      const activate = (id) => {
+        buttons.forEach((btn) => {
+          const active = btn.getAttribute("data-tab-btn") === id;
+          btn.setAttribute("aria-selected", active ? "true" : "false");
+          btn.classList.toggle("is-active", active);
+        });
+        panels.forEach((panel) => {
+          const active = panel.getAttribute("data-tab-panel") === id;
+          panel.toggleAttribute("hidden", !active);
+          panel.classList.toggle("is-active", active);
+        });
+      };
+
+      buttons.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const id = btn.getAttribute("data-tab-btn");
+          if (id) activate(id);
+        });
+      });
+    });
+  })();
+</script>
+
+<style>
+  .showcase {
+    background: var(--paper);
+  }
+
+  .showcase__intro {
+    padding-block: clamp(4rem, 7.5vw, 6.75rem) clamp(2.75rem, 5vw, 4.5rem);
+  }
+
+  .showcase__intro h2 {
+    max-width: 22ch;
+    margin: 0;
+    color: var(--ink);
+    font-size: clamp(2.1rem, 4.5vw, 3.85rem);
+    font-weight: 500;
+    letter-spacing: -0.045em;
+    line-height: 1.05;
+  }
+
+  .showcase__stage {
+    padding-block: clamp(2.5rem, 5vw, 4.5rem) clamp(4rem, 7.5vw, 6.5rem);
+    background: var(--alabaster);
+  }
+
+  .showcase__grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.85fr) minmax(17rem, 0.85fr);
+    gap: clamp(1.5rem, 3vw, 2.5rem);
+    align-items: stretch;
+  }
+
+  .studio-preview {
+    display: grid;
+    min-width: 0;
+    gap: 1rem;
+    align-content: start;
+  }
+
+  .studio-tabs {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    width: fit-content;
+    max-width: 100%;
+    padding: 0.3rem;
+    border-radius: 6px;
+    background: var(--stone);
+  }
+
+  .studio-tabs button {
+    min-height: 2.35rem;
+    padding: 0.45rem 0.95rem;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    font-size: 0.84rem;
+    font-weight: 500;
+    transition:
+      background-color var(--motion-quick),
+      color var(--motion-quick),
+      box-shadow var(--motion-quick);
+  }
+
+  .studio-tabs button:hover {
+    color: var(--ink);
+  }
+
+  .studio-tabs button.is-active {
+    background: var(--paper);
+    color: var(--ink);
+    box-shadow: 0 2px 8px rgb(17 17 19 / 8%);
+  }
+
+  .mac-window {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    border: 1px solid rgb(17 17 19 / 10%);
+    border-radius: 12px;
+    background: var(--paper);
+    box-shadow: var(--shadow-window);
+  }
+
+  .mac-window__bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.72rem 1rem;
+    border-bottom: 1px solid var(--hairline);
+    background: #f5f4f0;
+  }
+
+  .mac-lights {
+    display: flex;
+    gap: 0.42rem;
+  }
+
+  .mac-light {
+    width: 0.68rem;
+    height: 0.68rem;
+    border-radius: 50%;
+  }
+
+  .mac-light--red {
+    background: #e86b5e;
+  }
+
+  .mac-light--yellow {
+    background: #e6b84c;
+  }
+
+  .mac-light--green {
+    background: #67b96b;
+  }
+
+  .mac-window__title {
+    color: var(--text-muted);
+    font-size: 0.78rem;
+    font-weight: 500;
+  }
+
+  .mac-window__status {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.38rem;
+    color: var(--accent);
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+  }
+
+  .mac-window__status i {
+    width: 0.42rem;
+    height: 0.42rem;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+
+  .mac-window__body {
+    display: grid;
+    grid-template-columns: 13.5rem minmax(0, 1fr);
+    min-height: 21.5rem;
+  }
+
+  .mac-sidebar {
+    display: grid;
+    align-content: start;
+    gap: 1.2rem;
+    padding: 1.1rem 0.9rem;
+    border-right: 1px solid var(--hairline);
+    background: #faf9f6;
+  }
+
+  .mac-ws {
+    display: grid;
+    gap: 0.1rem;
+    padding-bottom: 0.8rem;
+    border-bottom: 1px solid var(--hairline);
+  }
+
+  .mac-ws strong {
+    color: var(--ink);
+    font-size: 0.9rem;
+    font-weight: 600;
+  }
+
+  .mac-ws span {
+    color: var(--text-muted);
+    font-size: 0.72rem;
+  }
+
+  .mac-nav-group p {
+    margin: 0 0 0.4rem;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 0.64rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .mac-nav-group ul {
+    display: grid;
+    gap: 0.15rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .mac-nav-group li {
+    padding: 0.32rem 0.55rem;
+    border-radius: 5px;
+    color: var(--text-soft);
+    font-size: 0.8rem;
+  }
+
+  .mac-nav-group li.is-current {
+    background: var(--ink);
+    color: var(--paper);
+    font-weight: 500;
+  }
+
+  .mac-peers li {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    font-size: 0.75rem;
+    color: var(--text-muted);
+  }
+
+  .mac-peers i {
+    width: 0.38rem;
+    height: 0.38rem;
+    flex: 0 0 auto;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+
+  .mac-panes {
+    display: grid;
+    min-width: 0;
+    background: var(--paper);
+  }
+
+  .mac-pane {
+    display: grid;
+    min-width: 0;
+    grid-template-rows: auto 1fr auto;
+    animation: paneFade 240ms var(--ease-out-expo);
+  }
+
+  .mac-pane[hidden] {
+    display: none;
+  }
+
+  @keyframes paneFade {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  .mac-pane__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.8rem 1.15rem;
+    border-bottom: 1px solid var(--hairline);
+  }
+
+  .mac-pane__head strong {
+    color: var(--ink);
+    font-size: 0.88rem;
+    font-weight: 600;
+  }
+
+  .mac-pane__head span {
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+  }
+
+  .mac-messages {
+    display: grid;
+    align-content: start;
+    gap: 0.9rem;
+    padding: 1rem 1.15rem;
+  }
+
+  .mac-msg {
+    display: grid;
+    grid-template-columns: 1.9rem minmax(0, 1fr);
+    gap: 0.7rem;
+    align-items: start;
+  }
+
+  .mac-av {
+    display: grid;
+    width: 1.9rem;
+    height: 1.9rem;
+    place-items: center;
+    border-radius: 50%;
+    color: var(--ink);
+    font-size: 0.72rem;
+    font-weight: 600;
+  }
+
+  .mac-av--warm {
+    background: var(--terracotta-soft);
+  }
+
+  .mac-av--sage {
+    background: var(--sage);
+  }
+
+  .mac-av--lilac {
+    background: var(--periwinkle);
+  }
+
+  .mac-msg__meta {
+    margin: 0 0 0.15rem;
+    font-size: 0.8rem;
+  }
+
+  .mac-msg__meta strong {
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  .mac-msg__meta time {
+    margin-left: 0.35rem;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 0.66rem;
+  }
+
+  .mac-msg p:last-child {
+    margin: 0;
+    color: var(--text-soft);
+    font-size: 0.84rem;
+    line-height: 1.48;
+  }
+
+  .mac-file {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.7rem;
+    max-width: 24rem;
+    margin-top: 0.5rem;
+    padding: 0.55rem 0.75rem;
+    border: 1px solid var(--hairline);
+    border-radius: 6px;
+    background: var(--alabaster);
+  }
+
+  .mac-file__badge {
+    display: grid;
+    width: 1.8rem;
+    height: 1.8rem;
+    place-items: center;
+    border-radius: 4px;
+    background: var(--ink);
+    color: var(--paper);
+    font-family: var(--font-mono);
+    font-size: 0.62rem;
+  }
+
+  .mac-file > div {
+    display: grid;
+    min-width: 0;
+  }
+
+  .mac-file strong {
+    color: var(--ink);
+    font-size: 0.78rem;
+  }
+
+  .mac-file small {
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 0.64rem;
+  }
+
+  .mac-file__ok {
+    padding: 0.18rem 0.45rem;
+    border-radius: 999px;
+    background: var(--sage);
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: 0.62rem;
+    font-weight: 500;
+  }
+
+  .mac-composer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 0 1.15rem 1rem;
+    padding: 0.55rem 0.8rem;
+    border: 1px solid var(--hairline);
+    border-radius: 7px;
+    background: var(--alabaster);
+    color: var(--text-muted);
+    font-size: 0.8rem;
+  }
+
+  .mac-composer__key {
+    padding: 0.12rem 0.4rem;
+    border-radius: 4px;
+    background: var(--ink);
+    color: var(--paper);
+    font-family: var(--font-mono);
+    font-size: 0.66rem;
+  }
+
+  .mac-search-box {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin: 1rem 1.15rem 0;
+    padding: 0.7rem 0.9rem;
+    border: 1px solid var(--hairline-strong);
+    border-radius: 7px;
+    background: var(--alabaster);
+  }
+
+  .mac-search-key {
+    padding: 0.15rem 0.4rem;
+    border-radius: 4px;
+    background: var(--ink);
+    color: var(--paper);
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+  }
+
+  .mac-search-box strong {
+    font-family: var(--font-mono);
+    font-size: 0.86rem;
+    font-weight: 500;
+  }
+
+  .mac-search-count {
+    margin-left: auto;
+    color: var(--accent);
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+  }
+
+  .mac-search-results,
+  .mac-sync-view {
+    display: grid;
+    align-content: start;
+    gap: 0.65rem;
+    padding: 1rem 1.15rem 1.25rem;
+  }
+
+  .mac-hit,
+  .mac-sync-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.78rem 0.9rem;
+    border-radius: 7px;
+    background: var(--alabaster);
+  }
+
+  .mac-hit > div,
+  .mac-sync-row > div {
+    display: grid;
+    gap: 0.15rem;
+  }
+
+  .mac-hit strong,
+  .mac-sync-row strong {
+    color: var(--ink);
+    font-size: 0.84rem;
+    font-weight: 600;
+  }
+
+  .mac-hit small,
+  .mac-sync-row small {
+    color: var(--text-muted);
+    font-size: 0.76rem;
+  }
+
+  .mac-hit > span,
+  .mac-sync-pill {
+    flex-shrink: 0;
+    padding: 0.2rem 0.5rem;
+    border-radius: 999px;
+    background: var(--sage);
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: 0.64rem;
+    font-weight: 500;
+  }
+
+  .mac-sync-row--muted {
+    background: var(--paper);
+    border: 1px dashed var(--hairline-strong);
+  }
+
+  .mac-sync-pill--soft {
+    background: var(--stone);
+    color: var(--text-soft);
+  }
+
+  .metric-column {
+    display: grid;
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+    gap: 1.25rem;
+    padding-top: 3.35rem;
+  }
+
+  .metric-card {
+    display: grid;
+    align-content: space-between;
+    gap: 1rem;
+    padding: clamp(1.75rem, 3vw, 2.35rem);
+    border-radius: 6px;
+    color: var(--ink);
+  }
+
+  .metric-card--sage {
+    background: var(--sage);
+  }
+
+  .metric-card--linen {
+    background: var(--linen);
+  }
+
+  .metric-card__eyebrow {
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .metric-card strong {
+    font-size: clamp(3.25rem, 5.5vw, 4.85rem);
+    font-weight: 500;
+    letter-spacing: -0.055em;
+    line-height: 0.92;
+  }
+
+  .metric-card p {
+    max-width: 26ch;
+    margin: 0;
+    color: #242428;
+    font-size: 0.94rem;
+    line-height: 1.5;
+  }
+
+  @media (max-width: 1020px) {
+    .showcase__grid {
+      grid-template-columns: 1fr;
+    }
+
+    .metric-column {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      grid-template-rows: auto;
+      padding-top: 0;
+    }
+  }
+
+  @media (max-width: 720px) {
+    .mac-window__body {
+      grid-template-columns: 1fr;
+    }
+
+    .mac-sidebar {
+      display: none;
+    }
+
+    .metric-column {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  @media (max-width: 560px) {
+    .studio-tabs {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      width: 100%;
+      gap: 0.25rem;
+    }
+
+    .studio-tabs button {
+      padding: 0.45rem 0.35rem;
+      font-size: 0.72rem;
+      line-height: 1.25;
+      text-align: center;
+    }
+
+    .mac-window__title {
+      display: none;
+    }
+
+    .mac-pane__head {
+      flex-wrap: wrap;
+      gap: 0.35rem 0.75rem;
+      padding: 0.7rem 0.9rem;
+    }
+
+    .mac-messages,
+    .mac-search-results,
+    .mac-sync-view {
+      padding: 0.85rem 0.9rem;
+    }
+
+    .mac-composer,
+    .mac-search-box {
+      margin-inline: 0.9rem;
+    }
+
+    .mac-hit,
+    .mac-sync-row {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 0.5rem;
+    }
+
+    .mac-file {
+      grid-template-columns: auto minmax(0, 1fr);
+    }
+
+    .mac-file__ok {
+      grid-column: 2;
+      width: max-content;
+    }
+  }
+</style>

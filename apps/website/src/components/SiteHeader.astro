@@ -60,15 +60,15 @@ function isFragmentLink(link: HeaderLink): boolean {
       </a>
 
       <details class="header-drawer" data-header-drawer>
-        <summary class="header-drawer__trigger">
-          <span>Download</span>
+        <summary class="header-drawer__trigger" aria-expanded="false">
+          <span>Download for macOS</span>
           <span class="header-drawer__plus" aria-hidden="true">+</span>
         </summary>
 
         <div class="header-drawer__panel" role="region" aria-label="Quick macOS downloads">
           <div class="header-drawer__meta">
-            <span>MACOS · v{currentRelease.version}</span>
-            <span>APPLE NOTARIZED</span>
+            <span>macOS · v{currentRelease.version}</span>
+            <span>Apple notarized</span>
           </div>
 
           <div class="header-drawer__downloads">
@@ -127,7 +127,7 @@ function isFragmentLink(link: HeaderLink): boolean {
       </a>
 
       <details class="mobile-nav" data-mobile-nav>
-        <summary>
+        <summary aria-expanded="false">
           <span>Menu</span>
           <span class="mobile-nav__plus" aria-hidden="true">+</span>
         </summary>
@@ -157,6 +157,7 @@ function isFragmentLink(link: HeaderLink): boolean {
       </details>
     </div>
   </div>
+  <span class="scroll-progress" data-scroll-progress aria-hidden="true"></span>
 </header>
 
 <script is:inline>
@@ -184,6 +185,15 @@ function isFragmentLink(link: HeaderLink): boolean {
     ).filter((el) => el instanceof HTMLDetailsElement);
 
     drawers.forEach((drawer) => {
+      const summary = drawer.querySelector("summary");
+      const syncExpanded = () => {
+        if (summary instanceof HTMLElement) {
+          summary.setAttribute("aria-expanded", drawer.open ? "true" : "false");
+        }
+      };
+      drawer.addEventListener("toggle", syncExpanded);
+      syncExpanded();
+
       drawer.addEventListener("click", (event) => {
         if (event.target instanceof Element && event.target.closest("a")) {
           drawer.removeAttribute("open");
@@ -218,11 +228,26 @@ function isFragmentLink(link: HeaderLink): boolean {
     position: sticky;
     top: 0;
     z-index: 40;
-    border-bottom: 1px solid var(--ink);
-    background: var(--paper);
+    border-bottom: 1px solid var(--hairline);
+    background: rgb(255 255 255 / 94%);
+    backdrop-filter: blur(14px);
+  }
+
+  .scroll-progress {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 5;
+    height: 2px;
+    background: var(--terracotta);
+    transform: scaleX(0);
+    transform-origin: left center;
+    pointer-events: none;
   }
 
   .site-header__bar {
+    position: relative;
     display: flex;
     min-height: var(--header-height);
     align-items: stretch;
@@ -239,8 +264,7 @@ function isFragmentLink(link: HeaderLink): boolean {
     display: inline-flex;
     align-items: center;
     gap: 0.55rem;
-    padding-inline: clamp(1rem, 2.2vw, 1.6rem);
-    border-right: 1px solid var(--ink);
+    padding-inline: clamp(1.1rem, 2.2vw, 1.75rem);
     background: var(--ink);
     color: var(--paper);
     font-size: 1.15rem;
@@ -252,11 +276,11 @@ function isFragmentLink(link: HeaderLink): boolean {
   }
 
   .brand:hover {
-    background: #1c1c1a;
+    background: #232429;
   }
 
   .brand:focus-visible {
-    outline-color: var(--jade);
+    outline-color: var(--terracotta);
     outline-offset: -3px;
   }
 
@@ -276,8 +300,8 @@ function isFragmentLink(link: HeaderLink): boolean {
 
   .brand-context {
     padding-left: 0.55rem;
-    border-left: 1px solid rgb(255 255 255 / 22%);
-    color: #b8b8b2;
+    border-left: 1px solid rgb(255 255 255 / 20%);
+    color: #b8b9c0;
     font-family: var(--font-mono);
     font-size: 0.68rem;
     font-weight: 400;
@@ -293,11 +317,10 @@ function isFragmentLink(link: HeaderLink): boolean {
   .header-drawer__trigger {
     display: inline-flex;
     align-items: center;
-    gap: 0.85rem;
+    gap: 1.35rem;
     min-height: var(--header-height);
-    padding-inline: 1.3rem;
-    border-right: 1px solid var(--ink);
-    background: var(--jade);
+    padding-inline: 1.4rem;
+    background: var(--terracotta);
     color: var(--ink);
     cursor: pointer;
     font-size: 0.88rem;
@@ -314,7 +337,7 @@ function isFragmentLink(link: HeaderLink): boolean {
 
   .header-drawer__trigger:hover,
   .header-drawer[open] .header-drawer__trigger {
-    background: var(--jade-hover);
+    background: var(--terracotta-hover);
   }
 
   .header-drawer__trigger:focus-visible {
@@ -337,12 +360,11 @@ function isFragmentLink(link: HeaderLink): boolean {
   .header-drawer__panel {
     position: absolute;
     top: calc(100% + 1px);
-    left: -1px;
+    left: 0;
     z-index: 50;
-    width: min(23.5rem, calc(100vw - 1rem));
-    border: 1px solid var(--ink);
-    border-top: 0;
-    background: var(--jade);
+    width: min(24rem, calc(100vw - 1rem));
+    background: var(--terracotta);
+    box-shadow: 0 24px 64px rgb(17 17 19 / 18%);
     color: var(--ink);
   }
 
@@ -351,12 +373,12 @@ function isFragmentLink(link: HeaderLink): boolean {
     align-items: center;
     justify-content: space-between;
     gap: 0.75rem;
-    padding: 0.75rem 1.25rem;
-    border-bottom: 1px solid var(--ink);
+    padding: 0.8rem 1.35rem;
+    border-bottom: 1px solid rgb(17 17 19 / 14%);
     font-family: var(--font-mono);
     font-size: 0.68rem;
     font-weight: 500;
-    letter-spacing: 0.08em;
+    letter-spacing: 0.06em;
     text-transform: uppercase;
   }
 
@@ -369,8 +391,8 @@ function isFragmentLink(link: HeaderLink): boolean {
     align-items: center;
     justify-content: space-between;
     gap: 1rem;
-    padding: 1rem 1.25rem;
-    border-bottom: 1px solid var(--ink);
+    padding: 1.05rem 1.35rem;
+    border-bottom: 1px solid rgb(17 17 19 / 14%);
     color: var(--ink);
     text-decoration: none;
     transition: background-color var(--motion-quick), color var(--motion-quick);
@@ -390,7 +412,7 @@ function isFragmentLink(link: HeaderLink): boolean {
   .header-drawer__item small {
     font-family: var(--font-mono);
     font-size: 0.72rem;
-    color: #163026;
+    color: #291610;
   }
 
   .header-drawer__arrow {
@@ -398,9 +420,10 @@ function isFragmentLink(link: HeaderLink): boolean {
     width: 2rem;
     height: 2rem;
     place-items: center;
-    border: 1px solid var(--ink);
+    border: 1px solid rgb(17 17 19 / 30%);
     font-family: var(--font-mono);
     font-size: 0.88rem;
+    transition: transform var(--motion-quick), border-color var(--motion-quick);
   }
 
   .header-drawer__item:hover {
@@ -409,20 +432,21 @@ function isFragmentLink(link: HeaderLink): boolean {
   }
 
   .header-drawer__item:hover small {
-    color: #b8b8b2;
+    color: #b8b9c0;
   }
 
   .header-drawer__item:hover .header-drawer__arrow {
-    border-color: var(--jade);
-    background: var(--jade);
+    border-color: var(--terracotta);
+    background: var(--terracotta);
     color: var(--ink);
+    transform: translateY(2px);
   }
 
   .header-drawer__foot {
     display: grid;
     gap: 0.35rem;
-    padding: 0.9rem 1.25rem 1.05rem;
-    background: var(--paper);
+    padding: 1rem 1.35rem 1.15rem;
+    background: var(--alabaster);
   }
 
   .header-drawer__all {
@@ -436,7 +460,7 @@ function isFragmentLink(link: HeaderLink): boolean {
   }
 
   .header-drawer__all:hover {
-    text-decoration: underline;
+    color: var(--terracotta-deep);
   }
 
   .header-drawer__foot p {
@@ -451,11 +475,13 @@ function isFragmentLink(link: HeaderLink): boolean {
   .desktop-nav {
     display: flex;
     align-items: stretch;
+    padding-right: clamp(0.75rem, 2.5vw, 2.25rem);
   }
 
   .desktop-nav ul {
     display: flex;
-    align-items: stretch;
+    align-items: center;
+    gap: clamp(1rem, 2.2vw, 2.1rem);
     margin: 0;
     padding: 0;
     list-style: none;
@@ -463,44 +489,44 @@ function isFragmentLink(link: HeaderLink): boolean {
 
   .desktop-nav li {
     display: flex;
-    align-items: stretch;
+    align-items: center;
   }
 
   .desktop-nav a {
     position: relative;
     display: inline-flex;
+    min-height: 2.75rem;
     align-items: center;
-    gap: 0.3rem;
-    padding-inline: clamp(0.85rem, 1.5vw, 1.35rem);
-    border-left: 1px solid var(--border-subtle);
+    gap: 0.25rem;
     color: var(--text-soft);
-    font-size: 0.86rem;
+    font-size: 0.88rem;
     font-weight: 500;
     letter-spacing: -0.01em;
     text-decoration: none;
-    transition:
-      background-color var(--motion-quick),
-      color var(--motion-quick);
+    transition: color var(--motion-quick);
   }
 
-  .desktop-nav a:hover {
-    background: var(--stone);
-    color: var(--ink);
-  }
-
-  .desktop-nav a[aria-current] {
-    color: var(--ink);
-    background: var(--stone);
-  }
-
-  .desktop-nav a[aria-current]::after {
+  .desktop-nav a::after {
     position: absolute;
     right: 0;
-    bottom: 0;
+    bottom: 0.45rem;
     left: 0;
-    height: 3px;
+    height: 1.5px;
     background: var(--ink);
+    transform: scaleX(0);
+    transform-origin: left center;
+    transition: transform var(--motion-quick);
     content: "";
+  }
+
+  .desktop-nav a:hover,
+  .desktop-nav a[aria-current] {
+    color: var(--ink);
+  }
+
+  .desktop-nav a:hover::after,
+  .desktop-nav a[aria-current]::after {
+    transform: scaleX(1);
   }
 
   .nav-ext {
@@ -517,9 +543,8 @@ function isFragmentLink(link: HeaderLink): boolean {
   .mobile-download {
     display: inline-flex;
     align-items: center;
-    padding-inline: 0.9rem;
-    border-left: 1px solid var(--ink);
-    background: var(--jade);
+    padding-inline: 1rem;
+    background: var(--terracotta);
     color: var(--ink);
     font-size: 0.82rem;
     font-weight: 500;
@@ -527,7 +552,7 @@ function isFragmentLink(link: HeaderLink): boolean {
   }
 
   .mobile-nav {
-    position: relative;
+    position: static;
     display: flex;
     align-items: stretch;
   }
@@ -537,8 +562,8 @@ function isFragmentLink(link: HeaderLink): boolean {
     align-items: center;
     gap: 0.45rem;
     min-height: var(--header-height);
-    padding-inline: 0.9rem;
-    border-left: 1px solid var(--ink);
+    padding-inline: 1rem;
+    border-left: 1px solid var(--hairline);
     background: var(--paper);
     color: var(--ink);
     cursor: pointer;
@@ -568,23 +593,24 @@ function isFragmentLink(link: HeaderLink): boolean {
   }
 
   .mobile-nav nav {
-    position: fixed;
-    top: calc(var(--header-height) + 1px);
+    position: absolute;
+    top: calc(100% + 1px);
     right: 0;
     left: 0;
     z-index: 60;
     display: grid;
-    border-bottom: 1px solid var(--ink);
+    border-bottom: 1px solid var(--hairline-strong);
     background: var(--paper);
+    box-shadow: 0 24px 56px rgb(17 17 19 / 14%);
   }
 
   .mobile-nav nav a {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    min-height: 3.1rem;
+    min-height: 3.15rem;
     padding: 0.85rem var(--page-gutter);
-    border-bottom: 1px solid var(--border-subtle);
+    border-bottom: 1px solid var(--hairline);
     color: var(--ink);
     font-size: 0.95rem;
     font-weight: 500;
@@ -597,16 +623,16 @@ function isFragmentLink(link: HeaderLink): boolean {
 
   .mobile-nav nav a[aria-current],
   .mobile-nav nav a:hover {
-    background: var(--stone);
+    background: var(--alabaster);
   }
 
   .mobile-nav nav a.mobile-nav__download {
-    background: var(--jade);
+    background: var(--terracotta);
     color: var(--ink);
     font-weight: 600;
   }
 
-  @media (max-width: 860px) {
+  @media (max-width: 960px) {
     .header-drawer,
     .desktop-nav {
       display: none;
@@ -628,7 +654,7 @@ function isFragmentLink(link: HeaderLink): boolean {
 
     .mobile-download,
     .mobile-nav summary {
-      padding-inline: 0.65rem;
+      padding-inline: 0.7rem;
     }
   }
 </style>

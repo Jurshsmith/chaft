@@ -1,4 +1,7 @@
 ---
+import { Image } from "astro:assets";
+
+import heroLightStudy from "../../assets/editorial/hero-light-study.jpg";
 import { currentRelease } from "../../data/releases";
 import { sitePath } from "../../lib/site-path";
 
@@ -10,135 +13,32 @@ const { hasPublishedDownloads } = Astro.props;
 ---
 
 <section class="hero hero--editorial" data-chaft-hero="baseline" aria-labelledby="hero-title">
-  <div class="hero__stage">
-    <div class="hero__stage-meta hero__stage-meta--top" aria-hidden="true">
-      <span>CHAFT DESKTOP · MACOS</span>
-      <span>v{currentRelease.version} · APPLE NOTARIZED</span>
+  <div class="hero__canvas" data-parallax-stage>
+    <div class="hero__media" data-parallax-layer>
+      <Image
+        src={heroLightStudy}
+        alt="Sunlit architectural fluted glass and layered terracotta, sage, and periwinkle studio light study"
+        widths={[960, 1440, 1920]}
+        sizes="100vw"
+        format="webp"
+        quality={86}
+        loading="eager"
+        fetchpriority="high"
+        class="hero__img"
+      />
     </div>
 
-    <div
-      class="hero__frame"
-      role="img"
-      aria-label="Chaft desktop workspace showing the #product-launch room with encrypted attachment release-note.md syncing directly between three authorized Macs"
-    >
-      <div class="app-window">
-        <div class="app-window__chrome" aria-hidden="true">
-          <div class="app-window__lights">
-            <span></span><span></span><span></span>
-          </div>
-          <span class="app-window__title">northwind-lab — Chaft</span>
-          <span class="app-window__badge">SYNCED · 3 DEVICES</span>
-        </div>
-
-        <div class="app-window__body">
-          <aside class="app-sidebar" aria-hidden="true">
-            <div class="app-sidebar__ws">
-              <strong>northwind-lab</strong>
-              <span>LOCAL WORKSPACE</span>
-            </div>
-
-            <div class="app-sidebar__group">
-              <p>ROOMS</p>
-              <ul>
-                <li class="is-active"><span>#</span> product-launch</li>
-                <li><span>#</span> engineering</li>
-                <li><span>#</span> design-review</li>
-                <li><span>#</span> releases</li>
-              </ul>
-            </div>
-
-            <div class="app-sidebar__group">
-              <p>AUTHORIZED DEVICES</p>
-              <ul class="app-sidebar__peers">
-                <li><i></i> Maya · MacBook Pro</li>
-                <li><i></i> Devon · Mac Studio</li>
-                <li><i></i> You · This Mac</li>
-              </ul>
-            </div>
-          </aside>
-
-          <div class="app-main" aria-hidden="true">
-            <div class="app-main__bar">
-              <div class="app-main__room">
-                <span>#</span>
-                <strong>product-launch</strong>
-                <small>Local history verified</small>
-              </div>
-              <div class="app-main__tools">
-                <span class="app-search">Search history <b>⌘K</b></span>
-                <span class="app-status"><i></i> 3 reachable</span>
-              </div>
-            </div>
-
-            <div class="app-messages">
-              <div class="app-msg">
-                <span class="app-avatar app-avatar--maya">M</span>
-                <div class="app-msg__content">
-                  <div class="app-msg__head">
-                    <strong>Maya</strong>
-                    <time>10:42</time>
-                  </div>
-                  <p>macOS notarization just cleared. Can you drop the release note into this room?</p>
-                </div>
-              </div>
-
-              <div class="app-msg">
-                <span class="app-avatar app-avatar--you">Y</span>
-                <div class="app-msg__content">
-                  <div class="app-msg__head">
-                    <strong>You</strong>
-                    <time>10:43</time>
-                    <span class="app-sig">SIGNED</span>
-                  </div>
-                  <p>Uploaded. Encrypted before sync and pushing directly to everyone online.</p>
-                  <div class="app-attachment">
-                    <span class="app-attachment__tag">MD</span>
-                    <div>
-                      <strong>release-note.md</strong>
-                      <small>18 KB · E2E encrypted · SHA-256 verified</small>
-                    </div>
-                    <span class="app-attachment__state">DELIVERED</span>
-                  </div>
-                </div>
-              </div>
-
-              <div class="app-msg">
-                <span class="app-avatar app-avatar--devon">D</span>
-                <div class="app-msg__content">
-                  <div class="app-msg__head">
-                    <strong>Devon</strong>
-                    <time>10:43</time>
-                  </div>
-                  <p>Received here. Full thread indexed locally and ready offline.</p>
-                  <div class="app-reactions">
-                    <span>✓ 3</span>
-                    <span>2 replies</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div class="app-composer">
-              <span>Message #product-launch</span>
-              <span class="app-composer__send">SEND ↵</span>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div class="hero__stage-meta hero__stage-meta--bottom" aria-hidden="true">
-      <span>LOCAL HISTORY · DIRECT PEER SYNC</span>
-      <span>0 CENTRAL SERVERS</span>
+    <div class="hero__glass-tags" aria-hidden="true">
+      <span class="hero__glass-tag">macOS · Apple notarized</span>
+      <span class="hero__glass-tag hero__glass-tag--version">v{currentRelease.version}</span>
     </div>
   </div>
 
-  <div class="hero__spread">
+  <div class="shell hero__spread">
     <div class="hero__deck">
       <p class="lede">
-        Chaft keeps rooms, replies, files, search, and workspace history on each
-        teammate's device. New activity syncs directly when authorized devices
-        connect—without a hosted server.
+        Rooms, replies, files, and instant local search on every teammate's
+        Mac—syncing directly between authorized devices with no central server.
       </p>
       <p class="hero__note body-copy">
         Available now for macOS (Apple Silicon &amp; Intel) · Windows and Linux coming soon
@@ -148,558 +48,229 @@ const { hasPublishedDownloads } = Astro.props;
     <div class="hero__headline">
       <h1 id="hero-title">Team chat without a central server.</h1>
       <div class="button-row hero__actions">
-        <a class="button button--jade" href={sitePath("/download/")}>
-          {hasPublishedDownloads ? "Download for macOS" : "View the early build"}
-          <span aria-hidden="true">↓</span>
+        <a class="button" href={sitePath("/download/")}>
+          <span>{hasPublishedDownloads ? "Download for macOS" : "View the early build"}</span>
+          <span class="btn-arrow" aria-hidden="true">↓</span>
         </a>
-        <a class="button button--secondary" href="#how-it-works">
-          How it works <span aria-hidden="true">↓</span>
+        <a class="hero__text-link" href="#how-it-works">
+          <span>See how it works</span>
+          <span class="btn-arrow" aria-hidden="true">↓</span>
         </a>
       </div>
     </div>
   </div>
 </section>
 
+<script is:inline>
+  (() => {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const stage = document.querySelector("[data-parallax-stage]");
+    const layer = document.querySelector("[data-parallax-layer]");
+    if (!(stage instanceof HTMLElement) || !(layer instanceof HTMLElement)) return;
+
+    let targetX = 0;
+    let targetY = 0;
+    let currentX = 0;
+    let currentY = 0;
+    let rafId = 0;
+
+    const tick = () => {
+      currentX += (targetX - currentX) * 0.08;
+      currentY += (targetY - currentY) * 0.08;
+      layer.style.transform = `scale(1.045) translate3d(${currentX.toFixed(2)}px, ${currentY.toFixed(2)}px, 0)`;
+      if (Math.abs(targetX - currentX) > 0.05 || Math.abs(targetY - currentY) > 0.05) {
+        rafId = window.requestAnimationFrame(tick);
+      } else {
+        rafId = 0;
+      }
+    };
+
+    stage.addEventListener("pointermove", (event) => {
+      if (event.pointerType !== "mouse") return;
+      const rect = stage.getBoundingClientRect();
+      const nx = (event.clientX - rect.left) / Math.max(rect.width, 1) - 0.5;
+      const ny = (event.clientY - rect.top) / Math.max(rect.height, 1) - 0.5;
+      targetX = nx * -16;
+      targetY = ny * -12;
+      if (!rafId) rafId = window.requestAnimationFrame(tick);
+    });
+
+    stage.addEventListener("pointerleave", () => {
+      targetX = 0;
+      targetY = 0;
+      if (!rafId) rafId = window.requestAnimationFrame(tick);
+    });
+  })();
+</script>
+
 <style>
   .hero {
-    border-bottom: 1px solid var(--ink);
     background: var(--paper);
   }
 
-  .hero__stage {
+  .hero__canvas {
     position: relative;
-    display: grid;
+    height: clamp(16.5rem, 45svh, 28.5rem);
+    overflow: hidden;
+    background: var(--alabaster);
+  }
+
+  .hero__media {
+    position: absolute;
+    inset: 0;
+    transform: scale(1.045);
+    will-change: transform;
+  }
+
+  .hero__img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center 46%;
+  }
+
+  .hero__glass-tags {
+    position: absolute;
+    right: var(--page-gutter);
+    bottom: 1.25rem;
+    left: var(--page-gutter);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
     gap: 0.75rem;
-    padding: clamp(0.8rem, 1.5vw, 1.15rem) var(--page-gutter) clamp(0.9rem, 1.6vw, 1.25rem);
-    border-bottom: 1px solid var(--ink);
-    background: var(--ink);
-    color: var(--paper);
+    pointer-events: none;
   }
 
-  .hero__stage-meta {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-    color: #9c9c95;
-    font-family: var(--font-mono);
-    font-size: 0.66rem;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-  }
-
-  .hero__stage-meta--top span:last-child {
-    color: var(--jade);
-  }
-
-  .hero__frame {
-    width: min(100%, 72rem);
-    margin-inline: auto;
-  }
-
-  .app-window {
-    border: 1px solid rgb(255 255 255 / 22%);
-    background: var(--paper);
+  .hero__glass-tag {
+    padding: 0.42rem 0.75rem;
+    background: rgb(255 255 255 / 84%);
+    backdrop-filter: blur(12px);
     color: var(--ink);
-  }
-
-  .app-window__chrome {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-    padding: 0.48rem 0.9rem;
-    border-bottom: 1px solid var(--ink);
-    background: #141413;
-    color: var(--paper);
-  }
-
-  .app-window__lights {
-    display: flex;
-    gap: 0.4rem;
-  }
-
-  .app-window__lights span {
-    width: 0.55rem;
-    height: 0.55rem;
-    border: 1px solid rgb(255 255 255 / 32%);
-    background: transparent;
-  }
-
-  .app-window__title {
-    color: #d0d0ca;
-    font-family: var(--font-mono);
-    font-size: 0.7rem;
-    letter-spacing: 0.03em;
-  }
-
-  .app-window__badge {
-    padding: 0.16rem 0.42rem;
-    background: var(--jade);
-    color: var(--ink);
-    font-family: var(--font-mono);
-    font-size: 0.62rem;
-    font-weight: 500;
-    letter-spacing: 0.08em;
-  }
-
-  .app-window__body {
-    display: grid;
-    grid-template-columns: 14rem minmax(0, 1fr);
-  }
-
-  .app-sidebar {
-    display: grid;
-    align-content: start;
-    gap: 0.9rem;
-    padding: 0.85rem 0.9rem;
-    border-right: 1px solid var(--ink);
-    background: #161614;
-    color: #e6e6e2;
-  }
-
-  .app-sidebar__ws {
-    display: grid;
-    gap: 0.15rem;
-    padding-bottom: 0.65rem;
-    border-bottom: 1px solid rgb(255 255 255 / 14%);
-  }
-
-  .app-sidebar__ws strong {
-    color: var(--paper);
-    font-size: 0.88rem;
-    font-weight: 600;
-    letter-spacing: -0.02em;
-  }
-
-  .app-sidebar__ws span {
-    color: #9c9c95;
-    font-family: var(--font-mono);
-    font-size: 0.6rem;
-    letter-spacing: 0.1em;
-  }
-
-  .app-sidebar__group p {
-    margin: 0 0 0.35rem;
-    color: #9c9c95;
-    font-family: var(--font-mono);
-    font-size: 0.6rem;
-    letter-spacing: 0.1em;
-  }
-
-  .app-sidebar__group ul {
-    display: grid;
-    gap: 0.1rem;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-
-  .app-sidebar__group li {
-    display: flex;
-    align-items: center;
-    gap: 0.45rem;
-    padding: 0.25rem 0.42rem;
-    color: #c2c2bc;
-    font-size: 0.78rem;
-  }
-
-  .app-sidebar__group li span {
-    color: #8c8c86;
-    font-family: var(--font-mono);
-  }
-
-  .app-sidebar__group li.is-active {
-    background: var(--jade);
-    color: var(--ink);
-    font-weight: 600;
-  }
-
-  .app-sidebar__group li.is-active span {
-    color: var(--ink);
-  }
-
-  .app-sidebar__peers li {
-    font-size: 0.72rem;
-    color: #b8b8b2;
-  }
-
-  .app-sidebar__peers i {
-    width: 0.36rem;
-    height: 0.36rem;
-    flex: 0 0 auto;
-    background: var(--jade);
-  }
-
-  .app-main {
-    display: grid;
-    grid-template-rows: auto 1fr auto;
-    background: var(--paper);
-  }
-
-  .app-main__bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-    padding: 0.58rem 1.05rem;
-    border-bottom: 1px solid var(--border-subtle);
-    background: var(--stone);
-  }
-
-  .app-main__room {
-    display: flex;
-    align-items: baseline;
-    gap: 0.45rem;
-    min-width: 0;
-  }
-
-  .app-main__room span {
-    color: var(--text-muted);
-    font-family: var(--font-mono);
-    font-weight: 500;
-  }
-
-  .app-main__room strong {
-    color: var(--ink);
-    font-size: 0.88rem;
-    font-weight: 600;
-    letter-spacing: -0.02em;
-  }
-
-  .app-main__room small {
-    margin-left: 0.35rem;
-    color: var(--text-muted);
-    font-family: var(--font-mono);
-    font-size: 0.64rem;
-  }
-
-  .app-main__tools {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-  }
-
-  .app-search {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.55rem;
-    padding: 0.22rem 0.5rem;
-    border: 1px solid var(--border-subtle);
-    background: var(--paper);
-    color: var(--text-muted);
-    font-size: 0.7rem;
-  }
-
-  .app-search b {
-    font-family: var(--font-mono);
-    font-size: 0.64rem;
-    font-weight: 500;
-    color: var(--ink);
-  }
-
-  .app-status {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-    color: var(--text-soft);
-    font-family: var(--font-mono);
-    font-size: 0.66rem;
-  }
-
-  .app-status i {
-    width: 0.4rem;
-    height: 0.4rem;
-    background: #077054;
-  }
-
-  .app-messages {
-    display: grid;
-    gap: 0.68rem;
-    padding: 0.8rem 1.05rem;
-  }
-
-  .app-msg {
-    display: grid;
-    grid-template-columns: 1.75rem minmax(0, 1fr);
-    gap: 0.65rem;
-    align-items: start;
-  }
-
-  .app-avatar {
-    display: grid;
-    width: 1.75rem;
-    height: 1.75rem;
-    place-items: center;
-    border: 1px solid var(--ink);
     font-family: var(--font-mono);
     font-size: 0.68rem;
-    font-weight: 600;
-  }
-
-  .app-avatar--maya {
-    background: var(--sand);
-    color: var(--ink);
-  }
-
-  .app-avatar--you {
-    background: var(--jade);
-    color: var(--ink);
-  }
-
-  .app-avatar--devon {
-    background: var(--ice);
-    color: var(--ink);
-  }
-
-  .app-msg__head {
-    display: flex;
-    align-items: baseline;
-    gap: 0.45rem;
-    margin-bottom: 0.12rem;
-  }
-
-  .app-msg__head strong {
-    color: var(--ink);
-    font-size: 0.82rem;
-    font-weight: 600;
-  }
-
-  .app-msg__head time {
-    color: var(--text-muted);
-    font-family: var(--font-mono);
-    font-size: 0.64rem;
-  }
-
-  .app-sig {
-    padding: 0.06rem 0.3rem;
-    border: 1px solid var(--ink);
-    background: var(--stone);
-    color: var(--ink);
-    font-family: var(--font-mono);
-    font-size: 0.56rem;
     font-weight: 500;
-    letter-spacing: 0.06em;
-  }
-
-  .app-msg__content p {
-    margin: 0;
-    color: var(--text-soft);
-    font-size: 0.82rem;
-    line-height: 1.42;
-  }
-
-  .app-attachment {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 0.65rem;
-    max-width: 26rem;
-    margin-top: 0.42rem;
-    padding: 0.42rem 0.65rem;
-    border: 1px solid var(--ink);
-    background: var(--stone);
-  }
-
-  .app-attachment__tag {
-    display: grid;
-    width: 1.7rem;
-    height: 1.7rem;
-    place-items: center;
-    background: var(--ink);
-    color: var(--paper);
-    font-family: var(--font-mono);
-    font-size: 0.62rem;
-    font-weight: 500;
-  }
-
-  .app-attachment > div {
-    display: grid;
-    min-width: 0;
-  }
-
-  .app-attachment strong {
-    color: var(--ink);
-    font-size: 0.78rem;
-    font-weight: 600;
-  }
-
-  .app-attachment small {
-    color: var(--text-muted);
-    font-family: var(--font-mono);
-    font-size: 0.63rem;
-  }
-
-  .app-attachment__state {
-    padding: 0.14rem 0.38rem;
-    background: var(--jade);
-    color: var(--ink);
-    font-family: var(--font-mono);
-    font-size: 0.58rem;
-    font-weight: 600;
-    letter-spacing: 0.06em;
-  }
-
-  .app-reactions {
-    display: flex;
-    gap: 0.4rem;
-    margin-top: 0.35rem;
-  }
-
-  .app-reactions span {
-    padding: 0.12rem 0.38rem;
-    border: 1px solid var(--border-subtle);
-    background: var(--stone);
-    color: var(--text-soft);
-    font-family: var(--font-mono);
-    font-size: 0.62rem;
-  }
-
-  .app-composer {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 1rem;
-    padding: 0.5rem 1.05rem;
-    border-top: 1px solid var(--border-subtle);
-    background: var(--stone);
-    color: var(--text-muted);
-    font-size: 0.78rem;
-  }
-
-  .app-composer__send {
-    padding: 0.24rem 0.5rem;
-    background: var(--ink);
-    color: var(--paper);
-    font-family: var(--font-mono);
-    font-size: 0.62rem;
-    letter-spacing: 0.06em;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
   }
 
   .hero__spread {
     display: grid;
-    grid-template-columns: minmax(0, 0.42fr) minmax(0, 0.58fr);
+    grid-template-columns: minmax(0, 0.38fr) minmax(0, 0.62fr);
+    gap: clamp(2rem, 5vw, 5.5rem);
+    padding-block: clamp(2rem, 3.8vw, 3.25rem) clamp(2.25rem, 4.2vw, 3.5rem);
+    align-items: stretch;
   }
 
   .hero__deck {
     display: flex;
     flex-direction: column;
     justify-content: space-between;
-    gap: 1.25rem;
-    padding: clamp(1.5rem, 2.5vw, 2.25rem) clamp(1.5rem, 3vw, 2.75rem) clamp(1.5rem, 2.5vw, 2.15rem) var(--page-gutter);
-    border-right: 1px solid var(--ink);
-    background: var(--paper);
+    gap: 2rem;
+    padding-top: 0.45rem;
   }
 
   .hero__deck .lede {
-    max-width: 34ch;
+    max-width: 31ch;
     margin: 0;
     color: var(--text-soft);
-    font-size: clamp(0.98rem, 1.3vw, 1.1rem);
-    line-height: 1.52;
+    font-size: clamp(1.02rem, 1.35vw, 1.16rem);
+    line-height: 1.56;
   }
 
   .hero__note {
     margin: 0;
-    padding-top: 1rem;
-    border-top: 1px solid var(--border-subtle);
     color: var(--text-muted);
     font-family: var(--font-mono);
     font-size: 0.7rem;
-    letter-spacing: 0.04em;
-    line-height: 1.45;
+    letter-spacing: 0.05em;
+    line-height: 1.55;
     text-transform: uppercase;
   }
 
   .hero__headline {
     display: grid;
     align-content: space-between;
-    gap: 1.4rem;
-    padding: clamp(1.5rem, 2.5vw, 2.25rem) var(--page-gutter) clamp(1.5rem, 2.5vw, 2.15rem) clamp(1.5rem, 3vw, 2.75rem);
-    background: var(--paper);
+    gap: clamp(1.65rem, 3vw, 2.5rem);
   }
 
   .hero__headline h1 {
-    max-width: 13ch;
+    max-width: 11.5ch;
     margin: 0;
     color: var(--ink);
-    font-size: clamp(2.5rem, 4.9vw, 4.65rem);
+    font-size: clamp(2.75rem, 5.8vw, 5.55rem);
     font-weight: 500;
-    letter-spacing: -0.045em;
-    line-height: 0.98;
+    letter-spacing: -0.05em;
+    line-height: 0.95;
     text-wrap: balance;
   }
 
   .hero__actions {
-    gap: 0.75rem;
+    gap: 1.25rem 1.75rem;
+  }
+
+  .hero__actions .btn-arrow {
+    display: inline-block;
+    transition: transform var(--motion-quick);
+  }
+
+  .hero__actions a:hover .btn-arrow {
+    transform: translateY(2px);
+  }
+
+  .hero__text-link {
+    display: inline-flex;
+    min-height: 2.95rem;
+    align-items: center;
+    gap: 0.5rem;
+    color: var(--ink);
+    font-size: 0.94rem;
+    font-weight: 500;
+    text-decoration: none;
+    border-bottom: 1px solid var(--hairline-strong);
+    padding-bottom: 0.15rem;
+    transition:
+      border-color var(--motion-quick),
+      color var(--motion-quick);
+  }
+
+  .hero__text-link:hover {
+    border-color: var(--terracotta-deep);
+    color: var(--terracotta-deep);
   }
 
   @media (max-width: 960px) {
+    .hero__canvas {
+      height: clamp(14rem, 34svh, 21rem);
+    }
+
     .hero__spread {
       grid-template-columns: 1fr;
+      gap: 1.75rem;
+      padding-block: 2rem 2.5rem;
     }
 
     .hero__headline {
       order: -1;
-      padding: clamp(2rem, 6vw, 3rem) var(--page-gutter) 1.75rem;
-      border-bottom: 1px solid var(--border-subtle);
     }
 
     .hero__deck {
-      padding: 1.5rem var(--page-gutter) 2rem;
-      border-right: 0;
-    }
-
-    .app-window__body {
-      grid-template-columns: 1fr;
-    }
-
-    .app-sidebar {
-      display: none;
+      gap: 1.25rem;
+      padding-top: 0;
     }
   }
 
-  @media (max-width: 680px) {
-    .hero__stage {
-      gap: 0.85rem;
-      padding-block: 1rem 1.25rem;
+  @media (max-width: 520px) {
+    .hero__glass-tags {
+      bottom: 0.85rem;
     }
 
-    .hero__stage-meta {
-      font-size: 0.6rem;
-    }
-
-    .hero__stage-meta span:last-child {
-      text-align: right;
-    }
-
-    .app-main__room small,
-    .app-search {
-      display: none;
-    }
-
-    .app-messages {
-      gap: 0.85rem;
-      padding: 0.9rem;
-    }
-
-    .app-attachment {
-      grid-template-columns: auto minmax(0, 1fr);
-    }
-
-    .app-attachment__state {
-      grid-column: 2;
-      width: max-content;
+    .hero__glass-tag {
+      padding: 0.32rem 0.55rem;
+      font-size: 0.62rem;
     }
 
     .hero__headline h1 {
-      font-size: clamp(2.25rem, 10vw, 3.1rem);
-    }
-  }
-
-  @media (max-width: 420px) {
-    .app-window__title {
-      display: none;
+      font-size: clamp(2.45rem, 11vw, 3.25rem);
     }
   }
 </style>
