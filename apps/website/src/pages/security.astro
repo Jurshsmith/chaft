@@ -1,4 +1,7 @@
 ---
+import { Image } from "astro:assets";
+
+import ownershipArt from "../assets/editorial/chapter-ownership.jpg";
 import SecurityTrustHero from "../components/security/SecurityTrustHero.astro";
 import BaseLayout from "../layouts/BaseLayout.astro";
 
@@ -79,8 +82,11 @@ const securityPolicyUrl = "https://github.com/Jurshsmith/chaft/blob/main/SECURIT
     data-security-properties
   >
     <div class="shell">
-      <div class="security-section-intro">
-        <h2 id="current-security-properties-title">Current security properties</h2>
+      <div class="security-section-intro" data-reveal>
+        <div>
+          <p class="eyebrow">Implemented guarantees</p>
+          <h2 id="current-security-properties-title">Current security properties</h2>
+        </div>
         <p>
           These properties are implemented in the current code. They do not guarantee
           complete secrecy, complete history, or availability.
@@ -89,8 +95,11 @@ const securityPolicyUrl = "https://github.com/Jurshsmith/chaft/blob/main/SECURIT
 
       <ul class="security-property-list">
         {securityProperties.map((property) => (
-          <li>
-            <h3>{property.title}</h3>
+          <li data-reveal>
+            <h3>
+              <span class="prop-dot" aria-hidden="true"></span>
+              {property.title}
+            </h3>
             <p>{property.body}</p>
           </li>
         ))}
@@ -99,23 +108,38 @@ const securityPolicyUrl = "https://github.com/Jurshsmith/chaft/blob/main/SECURIT
   </section>
 
   <section
-    class="security-limits section--deep"
+    class="security-limits"
     id="canary-limits"
     aria-labelledby="canary-limits-title"
     data-security-limits
   >
     <div class="shell">
-      <div class="security-limits__intro">
-        <h2 id="canary-limits-title">Why the canary is not production ready</h2>
-        <p>
-          Cryptographic building blocks are present, but production safety also depends on
-          the device, release channel, network, recovery path, and independent review.
-        </p>
+      <div class="security-limits__top">
+        <div class="security-limits__intro" data-reveal>
+          <p class="eyebrow">Known boundaries</p>
+          <h2 id="canary-limits-title">Why the canary is not production ready</h2>
+          <p>
+            Cryptographic building blocks are present, but production safety also depends on
+            the device, release channel, network, recovery path, and independent review.
+          </p>
+        </div>
+
+        <figure class="security-limits__plate" data-reveal="scale">
+          <Image
+            src={ownershipArt}
+            alt="Precision anodized aluminum cube and honed travertine arch on textured linen paper in golden-hour light"
+            widths={[480, 760]}
+            sizes="(max-width: 900px) 100vw, 34vw"
+            format="webp"
+            quality={85}
+            loading="lazy"
+          />
+        </figure>
       </div>
 
       <div class="security-limit-grid">
         {canaryLimits.map((limit) => (
-          <article>
+          <article data-reveal>
             <h3>{limit.title}</h3>
             <p>{limit.body}</p>
           </article>
@@ -130,12 +154,12 @@ const securityPolicyUrl = "https://github.com/Jurshsmith/chaft/blob/main/SECURIT
     data-security-report
   >
     <div class="shell security-report__inner">
-      <div>
+      <div data-reveal>
         <p class="security-report__label">Private disclosure</p>
         <h2 id="security-report-title">Report a vulnerability privately</h2>
       </div>
 
-      <div class="security-report__body">
+      <div class="security-report__body" data-reveal style="--reveal-delay: 80ms;">
         <p>
           Use a private security advisory for suspected plaintext or key exposure, signature
           or authorization bypasses, malformed peer acceptance, replica plaintext access, or
@@ -160,21 +184,23 @@ const securityPolicyUrl = "https://github.com/Jurshsmith/chaft/blob/main/SECURIT
   .security-properties,
   .security-limits,
   .security-report {
-    padding-block: clamp(4.5rem, 9vw, 7rem);
+    padding-block: clamp(4.5rem, 8.5vw, 7.25rem);
+  }
+
+  .security-properties {
+    background: var(--paper);
   }
 
   .security-section-intro,
-  .security-limits__intro,
   .security-report__inner {
     display: grid;
-    grid-template-columns: minmax(0, 0.82fr) minmax(20rem, 1.18fr);
-    gap: clamp(2rem, 7vw, 6rem);
+    grid-template-columns: minmax(0, 0.85fr) minmax(20rem, 1.15fr);
+    gap: clamp(2rem, 6vw, 6rem);
   }
 
-  .security-section-intro,
-  .security-limits__intro {
+  .security-section-intro {
     align-items: end;
-    margin-block-end: clamp(2.5rem, 5vw, 4rem);
+    margin-block-end: clamp(2.75rem, 5vw, 4.25rem);
   }
 
   .security-section-intro h2,
@@ -182,95 +208,151 @@ const securityPolicyUrl = "https://github.com/Jurshsmith/chaft/blob/main/SECURIT
   .security-report h2 {
     max-width: 15ch;
     margin: 0;
-    font-size: clamp(2.25rem, 4.4vw, 3.75rem);
+    color: var(--ink);
+    font-size: clamp(2.2rem, 4.3vw, 3.65rem);
+    letter-spacing: -0.044em;
+    line-height: 1.03;
     text-wrap: balance;
   }
 
-  .security-section-intro > p,
-  .security-limits__intro > p {
-    max-width: 40rem;
+  .security-section-intro > p {
+    max-width: 42rem;
     margin: 0;
-    color: var(--text-soft);
+    color: var(--text-muted);
     font-family: var(--font-body);
     font-size: 1.04rem;
-    line-height: 1.65;
+    line-height: 1.62;
   }
 
   .security-property-list {
     margin: 0;
     padding: 0;
-    border-block: 1px solid var(--border-subtle);
+    border-top: 1px solid var(--hairline);
     list-style: none;
   }
 
   .security-property-list li {
     display: grid;
-    grid-template-columns: minmax(12rem, 0.82fr) minmax(0, 1.18fr);
-    gap: clamp(1.5rem, 5vw, 4.5rem);
+    grid-template-columns: minmax(13rem, 0.85fr) minmax(0, 1.15fr);
+    gap: clamp(1.5rem, 5vw, 5rem);
     align-items: baseline;
-    padding-block: clamp(1.3rem, 3vw, 1.8rem);
-  }
-
-  .security-property-list li + li {
-    border-top: 1px solid var(--border-subtle);
+    padding-block: clamp(1.5rem, 3vw, 2rem);
+    border-bottom: 1px solid var(--hairline);
+    transition: background-color var(--motion-quick);
   }
 
   .security-property-list h3 {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.7rem;
     margin: 0;
-    color: var(--text-strong);
+    color: var(--ink);
     font-size: clamp(1.08rem, 1.8vw, 1.28rem);
+    font-weight: 500;
+  }
+
+  .prop-dot {
+    width: 0.45rem;
+    height: 0.45rem;
+    flex: 0 0 auto;
+    border-radius: 50%;
+    background: var(--terracotta);
   }
 
   .security-property-list p {
-    max-width: 45rem;
+    max-width: 46rem;
     margin: 0;
     color: var(--text-soft);
     font-family: var(--font-body);
-    line-height: 1.65;
+    font-size: 0.98rem;
+    line-height: 1.64;
   }
 
   .security-limits {
-    background:
-      radial-gradient(circle at 18% 18%, rgb(216 86 63 / 7%), transparent 24rem),
-      var(--surface-ink);
+    background: var(--linen);
+    color: var(--ink);
+  }
+
+  .security-limits__top {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(16rem, 0.75fr);
+    gap: clamp(2rem, 5vw, 5rem);
+    align-items: end;
+    margin-block-end: clamp(2.75rem, 5vw, 4rem);
+  }
+
+  .security-limits__intro {
+    display: grid;
+    gap: 1.1rem;
+  }
+
+  .security-limits__intro > p:not(.eyebrow) {
+    max-width: 44ch;
+    margin: 0;
+    color: #2f2f34;
+    font-family: var(--font-body);
+    font-size: 1.04rem;
+    line-height: 1.62;
+  }
+
+  .security-limits__plate {
+    margin: 0;
+    overflow: hidden;
+    border-radius: 6px;
+    box-shadow: 0 24px 60px rgb(17 17 19 / 10%);
+  }
+
+  .security-limits__plate :global(img) {
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 10;
+    object-fit: cover;
   }
 
   .security-limit-grid {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    border-block: 1px solid var(--border-subtle);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1.25rem;
   }
 
   .security-limit-grid article {
-    min-height: 12.5rem;
-    padding: clamp(1.4rem, 3vw, 2rem);
+    display: grid;
+    align-content: start;
+    gap: 0.65rem;
+    padding: clamp(1.45rem, 2.8vw, 1.95rem);
+    border-radius: 6px;
+    background: var(--paper);
+    box-shadow: 0 10px 30px rgb(17 17 19 / 5%);
+    transition:
+      transform var(--motion-quick),
+      box-shadow var(--motion-quick);
   }
 
-  .security-limit-grid article:nth-child(even) {
-    border-inline-start: 1px solid var(--border-subtle);
-  }
-
-  .security-limit-grid article:nth-child(n + 3) {
-    border-top: 1px solid var(--border-subtle);
+  .security-limit-grid article:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-lift);
   }
 
   .security-limit-grid h3 {
-    margin-block-end: 0.8rem;
-    color: var(--text-strong);
-    font-size: clamp(1.08rem, 1.8vw, 1.28rem);
+    margin: 0;
+    padding-top: 0.75rem;
+    border-top: 2px solid var(--terracotta);
+    color: var(--ink);
+    font-size: 1.12rem;
+    font-weight: 600;
   }
 
   .security-limit-grid p {
-    max-width: 35rem;
     margin: 0;
     color: var(--text-muted);
     font-family: var(--font-body);
-    line-height: 1.62;
+    font-size: 0.92rem;
+    line-height: 1.58;
   }
 
   .security-report {
-    border-top: 2px solid var(--brand-coral);
-    background: var(--surface-raised);
+    border-top: 1px solid var(--hairline);
+    background: var(--alabaster);
   }
 
   .security-report__inner {
@@ -279,11 +361,11 @@ const securityPolicyUrl = "https://github.com/Jurshsmith/chaft/blob/main/SECURIT
 
   .security-report__label {
     margin-block-end: 1rem;
-    color: var(--warning);
-    font-family: var(--font-ui);
-    font-size: 0.78rem;
-    font-weight: 600;
-    letter-spacing: 0.06em;
+    color: var(--terracotta-deep);
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    font-weight: 500;
+    letter-spacing: 0.1em;
     text-transform: uppercase;
   }
 
@@ -295,33 +377,48 @@ const securityPolicyUrl = "https://github.com/Jurshsmith/chaft/blob/main/SECURIT
     margin-block-end: 1rem;
     color: var(--text-soft);
     font-family: var(--font-body);
+    font-size: 1rem;
     line-height: 1.65;
   }
 
   .security-report__actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.8rem 1.2rem;
+    gap: 0.85rem 1.5rem;
     align-items: center;
-    margin-top: 1.6rem;
+    margin-top: 1.85rem;
   }
 
   .security-report__policy {
     display: inline-flex;
-    min-height: 2.85rem;
+    min-height: 2.95rem;
     align-items: center;
-    color: var(--text-soft);
+    color: var(--ink);
     font-weight: 500;
-    text-underline-offset: 0.3em;
+    text-decoration: none;
+    border-bottom: 1px solid var(--hairline-strong);
+    transition:
+      color var(--motion-quick),
+      border-color var(--motion-quick);
   }
 
   .security-report__policy:hover {
-    color: var(--accent);
+    color: var(--terracotta-deep);
+    border-color: var(--terracotta-deep);
+  }
+
+  @media (max-width: 960px) {
+    .security-limits__top {
+      grid-template-columns: 1fr;
+    }
+
+    .security-limit-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
   }
 
   @media (max-width: 800px) {
     .security-section-intro,
-    .security-limits__intro,
     .security-report__inner {
       grid-template-columns: 1fr;
       gap: 1.5rem;
@@ -340,25 +437,10 @@ const securityPolicyUrl = "https://github.com/Jurshsmith/chaft/blob/main/SECURIT
       padding-block: 3.75rem;
     }
 
-    .security-property-list li {
-      grid-template-columns: 1fr;
-      gap: 0.45rem;
-    }
-
+    .security-property-list li,
     .security-limit-grid {
       grid-template-columns: 1fr;
-    }
-
-    .security-limit-grid article {
-      min-height: auto;
-    }
-
-    .security-limit-grid article:nth-child(even) {
-      border-inline-start: 0;
-    }
-
-    .security-limit-grid article:nth-child(n + 2) {
-      border-top: 1px solid var(--border-subtle);
+      gap: 0.75rem;
     }
 
     .security-report__actions {

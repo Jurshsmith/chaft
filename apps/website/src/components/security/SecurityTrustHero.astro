@@ -17,6 +17,7 @@ const boundaries = [
   aria-labelledby="security-page-title"
   data-security-trust-hero
 >
+  <div class="security-trust-hero__ambient" aria-hidden="true"></div>
   <div class="shell security-trust-hero__inner">
     <div class="security-trust-hero__grid">
       <div class="security-trust-hero__copy" data-security-trust-copy>
@@ -45,33 +46,61 @@ const boundaries = [
       <figure class="trust-path" aria-labelledby="trust-path-caption" data-security-trust-path>
         <div class="trust-path__head" aria-hidden="true">
           <span>One signed event</span>
-          <span>Verified on-device</span>
+          <span class="trust-path__verified"><i></i> Verified on-device</span>
         </div>
 
-        <div class="trust-path__map" aria-hidden="true">
-          <div class="trust-path__node trust-path__node--device trust-path__node--author">
-            <span class="trust-path__device-mark"><i></i></span>
-            <strong>Device A</strong>
-            <span>Signs event</span>
-          </div>
+        <div class="trust-path__stage" aria-hidden="true">
+          <svg
+            class="trust-path__lines"
+            viewBox="0 0 600 300"
+            preserveAspectRatio="none"
+            focusable="false"
+          >
+            <line x1="120" y1="106" x2="480" y2="106" class="trust-line trust-line--peer" />
+            <line x1="300" y1="156" x2="300" y2="232" class="trust-line trust-line--replica" />
+          </svg>
 
-          <div class="trust-path__event">
-            <span class="trust-path__event-label">Signed event</span>
-            <strong>Encrypted content</strong>
-            <span>Message · attachment details</span>
-            <small>Visible metadata: author · time · size</small>
-          </div>
+          <div class="trust-path__map">
+            <div class="trust-path__node trust-path__node--device trust-path__node--author">
+              <span class="trust-path__glyph">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6">
+                  <rect x="3" y="4" width="18" height="12" rx="2" />
+                  <path d="M2 20h20" />
+                </svg>
+              </span>
+              <strong>Device A</strong>
+              <span>Signs event</span>
+            </div>
 
-          <div class="trust-path__node trust-path__node--device trust-path__node--reader">
-            <span class="trust-path__device-mark"><i></i></span>
-            <strong>Device B</strong>
-            <span>Verifies event</span>
-          </div>
+            <div class="trust-path__event">
+              <span class="trust-path__event-label">Signed event</span>
+              <strong>Encrypted content</strong>
+              <span>Message · attachment details</span>
+              <small>Visible metadata · author · time · size</small>
+            </div>
 
-          <div class="trust-path__node trust-path__node--replica">
-            <span class="trust-path__replica-mark"><i></i><i></i><i></i></span>
-            <strong>Optional replica</strong>
-            <span>Signed history + ciphertext</span>
+            <div class="trust-path__node trust-path__node--device trust-path__node--reader">
+              <span class="trust-path__glyph trust-path__glyph--verified">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6">
+                  <rect x="3" y="4" width="18" height="12" rx="2" />
+                  <path d="M9 10l2 2 4-4" />
+                  <path d="M2 20h20" />
+                </svg>
+              </span>
+              <strong>Device B</strong>
+              <span>Verifies event</span>
+            </div>
+
+            <div class="trust-path__node trust-path__node--replica">
+              <span class="trust-path__glyph trust-path__glyph--replica">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6">
+                  <rect x="4" y="4" width="16" height="5" rx="1.5" />
+                  <rect x="4" y="13" width="16" height="5" rx="1.5" />
+                </svg>
+              </span>
+              <strong>Optional replica</strong>
+              <span>Signed history + ciphertext</span>
+            </div>
           </div>
         </div>
 
@@ -97,22 +126,17 @@ const boundaries = [
   .security-trust-hero {
     position: relative;
     overflow: clip;
-    padding-block: clamp(3.75rem, 8vw, 6.5rem) 0;
-    border-bottom: 1px solid var(--border-subtle);
-    background:
-      radial-gradient(circle at 78% 38%, rgb(75 195 162 / 9%), transparent 28rem),
-      var(--surface-ink);
+    padding-block: clamp(3.5rem, 7vw, 6rem) 0;
+    background: var(--obsidian);
+    color: var(--paper);
   }
 
-  .security-trust-hero::before {
+  .security-trust-hero__ambient {
     position: absolute;
     inset: 0;
     background:
-      linear-gradient(rgb(255 253 247 / 2.5%) 1px, transparent 1px),
-      linear-gradient(90deg, rgb(255 253 247 / 2.5%) 1px, transparent 1px);
-    background-size: 32px 32px;
-    content: "";
-    mask-image: linear-gradient(90deg, transparent 12%, #000 72%, transparent);
+      radial-gradient(circle at 76% 30%, rgb(230 118 78 / 11%), transparent 42%),
+      radial-gradient(circle at 22% 82%, rgb(223 220 240 / 8%), transparent 44%);
     pointer-events: none;
   }
 
@@ -123,7 +147,7 @@ const boundaries = [
 
   .security-trust-hero__grid {
     display: grid;
-    grid-template-columns: minmax(0, 0.9fr) minmax(24rem, 1.1fr);
+    grid-template-columns: minmax(0, 0.88fr) minmax(24rem, 1.12fr);
     gap: clamp(2.5rem, 6vw, 5.5rem);
     align-items: center;
   }
@@ -133,78 +157,88 @@ const boundaries = [
   }
 
   .security-trust-hero__kicker {
-    margin-block-end: 1rem;
-    color: var(--accent);
+    margin-block-end: 1.1rem;
+    color: var(--terracotta);
     font-family: var(--font-mono);
-    font-size: 0.76rem;
-    font-weight: 600;
-    letter-spacing: 0.08em;
+    font-size: 0.74rem;
+    font-weight: 500;
+    letter-spacing: 0.12em;
     text-transform: uppercase;
   }
 
   .security-trust-hero h1 {
     max-width: 12ch;
-    margin-block-end: 1.4rem;
-    font-size: clamp(2.75rem, 5vw, 4.5rem);
+    margin-block-end: 1.35rem;
+    color: var(--paper);
+    font-size: clamp(2.85rem, 5.4vw, 4.9rem);
+    letter-spacing: -0.048em;
+    line-height: 0.96;
     text-wrap: balance;
   }
 
   .security-trust-hero__lede {
-    max-width: 34rem;
+    max-width: 38ch;
     margin-block-end: 0;
-    color: var(--text-soft);
-    font-size: clamp(1.05rem, 1.6vw, 1.2rem);
+    color: #c8c9d1;
+    font-size: clamp(1.02rem, 1.45vw, 1.16rem);
     line-height: 1.62;
   }
 
   .security-trust-hero__warning {
     margin-block: 1.75rem;
-    padding: 0.9rem 1rem;
-    border: 1px solid color-mix(in srgb, var(--warning) 72%, var(--border-subtle));
-    border-radius: var(--radius-sm);
-    background: color-mix(in srgb, var(--warning) 9%, transparent);
+    padding: 0.95rem 1.15rem;
+    border-left: 2px solid var(--terracotta);
+    border-radius: 0 4px 4px 0;
+    background: rgb(255 255 255 / 4.5%);
   }
 
   .security-trust-hero__warning p {
     margin: 0;
-    color: var(--text-soft);
+    color: #e2e3ea;
     font-family: var(--font-body);
-    font-size: 0.92rem;
-    line-height: 1.5;
+    font-size: 0.9rem;
+    line-height: 1.52;
   }
 
   .security-trust-hero__actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.8rem 1.15rem;
+    gap: 0.85rem 1.5rem;
     align-items: center;
   }
 
   .security-trust-hero__text-link {
     display: inline-flex;
-    min-height: 2.85rem;
+    min-height: 2.95rem;
     align-items: center;
     gap: 0.45rem;
-    color: var(--text-soft);
+    color: #e6e6ea;
+    font-size: 0.92rem;
     font-weight: 500;
-    text-underline-offset: 0.3em;
+    text-decoration: none;
+    border-bottom: 1px solid rgb(255 255 255 / 26%);
+    padding-bottom: 0.1rem;
+    transition:
+      color var(--motion-quick),
+      border-color var(--motion-quick);
   }
 
   .security-trust-hero__text-link:hover {
-    color: var(--accent);
+    color: var(--terracotta);
+    border-color: var(--terracotta);
   }
 
   .trust-path {
     min-width: 0;
     margin: 0;
     overflow: hidden;
-    border: 1px solid #5b6b65;
-    border-radius: clamp(0.8rem, 2vw, 1.2rem);
-    background: #f4f1e8;
-    color: #17211f;
+    border: 1px solid rgb(255 255 255 / 13%);
+    border-radius: 10px;
+    background: #14151a;
+    color: var(--paper);
     box-shadow:
-      0 1.6rem 4rem rgb(0 0 0 / 22%),
-      0 0 0 0.45rem rgb(255 253 247 / 3%);
+      0 32px 80px rgb(0 0 0 / 45%),
+      inset 0 1px 0 rgb(255 255 255 / 8%);
   }
 
   .trust-path__head,
@@ -213,78 +247,91 @@ const boundaries = [
     gap: 1rem;
     align-items: center;
     justify-content: space-between;
-    padding: 0.75rem 0.9rem;
+    padding: 0.85rem 1.15rem;
   }
 
   .trust-path__head {
-    border-bottom: 1px solid #d4d0c4;
-    color: #59645f;
+    border-bottom: 1px solid rgb(255 255 255 / 10%);
+    background: rgb(255 255 255 / 2.5%);
+    color: #9e9fa8;
     font-family: var(--font-mono);
-    font-size: 0.7rem;
-    letter-spacing: 0.06em;
+    font-size: 0.68rem;
+    letter-spacing: 0.08em;
     text-transform: uppercase;
   }
 
-  .trust-path__head span:last-child {
-    color: #077054;
-    font-weight: 600;
+  .trust-path__verified {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.42rem;
+    color: var(--terracotta);
+    font-weight: 500;
+  }
+
+  .trust-path__verified i {
+    width: 0.42rem;
+    height: 0.42rem;
+    border-radius: 50%;
+    background: var(--terracotta);
+  }
+
+  .trust-path__stage {
+    position: relative;
+    background:
+      radial-gradient(circle at 50% 42%, rgb(230 118 78 / 12%), transparent 56%),
+      #101116;
+  }
+
+  .trust-path__lines {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+
+  .trust-line {
+    stroke: rgb(255 255 255 / 22%);
+    stroke-width: 1.2;
+  }
+
+  .trust-line--peer {
+    stroke: rgb(230 118 78 / 48%);
+    stroke-dasharray: 5 5;
+  }
+
+  .trust-line--replica {
+    stroke: rgb(223 220 240 / 32%);
+    stroke-dasharray: 4 5;
   }
 
   .trust-path__map {
     position: relative;
+    z-index: 1;
     display: grid;
     grid-template-areas:
       "author event reader"
       ". replica .";
-    grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.25fr) minmax(0, 0.82fr);
-    gap: clamp(0.65rem, 2.2vw, 1.45rem);
+    grid-template-columns: minmax(0, 0.78fr) minmax(0, 1.38fr) minmax(0, 0.78fr);
+    gap: clamp(0.8rem, 2vw, 1.35rem);
     align-items: center;
-    min-height: clamp(17rem, 30vw, 21rem);
-    padding: clamp(1rem, 3vw, 2rem);
-    background:
-      linear-gradient(rgb(23 33 31 / 4%) 1px, transparent 1px),
-      linear-gradient(90deg, rgb(23 33 31 / 4%) 1px, transparent 1px),
-      #eee9de;
-    background-size: 24px 24px;
-  }
-
-  .trust-path__map::before,
-  .trust-path__map::after {
-    position: absolute;
-    border-color: #9fa69f;
-    pointer-events: none;
-    content: "";
-  }
-
-  .trust-path__map::before {
-    top: 35%;
-    right: 13%;
-    left: 13%;
-    border-top: 1px dashed #9fa69f;
-  }
-
-  .trust-path__map::after {
-    top: 35%;
-    bottom: 22%;
-    left: 50%;
-    border-left: 1px dashed #9fa69f;
+    min-height: clamp(18rem, 29vw, 21.5rem);
+    padding: clamp(1.35rem, 2.8vw, 2.1rem);
   }
 
   .trust-path__node,
   .trust-path__event {
-    position: relative;
-    z-index: 1;
     display: grid;
     justify-items: center;
     text-align: center;
   }
 
   .trust-path__node {
-    gap: 0.28rem;
-    padding: clamp(0.65rem, 1.8vw, 0.9rem) 0.45rem;
-    border: 1px solid #c5c1b6;
-    border-radius: 0.65rem;
-    background: #fffdf7;
+    gap: 0.25rem;
+    padding: 0.95rem 0.65rem;
+    border: 1px solid rgb(255 255 255 / 12%);
+    border-radius: 8px;
+    background: #181a21;
   }
 
   .trust-path__node--author {
@@ -297,139 +344,129 @@ const boundaries = [
 
   .trust-path__node--replica {
     grid-area: replica;
+    border-style: dashed;
+    border-color: rgb(255 255 255 / 18%);
+    background: rgb(20 21 26 / 88%);
+    padding: 0.8rem 1rem;
+  }
+
+  .trust-path__glyph {
+    display: grid;
+    width: 2.15rem;
+    height: 2.15rem;
+    place-items: center;
+    margin-bottom: 0.2rem;
+    border-radius: 6px;
+    background: rgb(255 255 255 / 6%);
+    color: #e6e6ea;
+  }
+
+  .trust-path__glyph--verified {
+    background: rgb(230 118 78 / 14%);
+    color: var(--terracotta);
+  }
+
+  .trust-path__glyph--replica {
+    background: rgb(223 220 240 / 10%);
+    color: #dfdcf0;
   }
 
   .trust-path__node strong,
   .trust-path__event strong {
-    color: #17211f;
-    font-size: clamp(0.72rem, 1.2vw, 0.86rem);
-    line-height: 1.2;
+    color: var(--paper);
+    font-size: clamp(0.78rem, 1.15vw, 0.9rem);
+    font-weight: 500;
+    line-height: 1.25;
   }
 
   .trust-path__node > span:last-child,
   .trust-path__event > span {
-    color: #59645f;
+    color: #a4a5ae;
     font-family: var(--font-body);
-    font-size: clamp(0.62rem, 1vw, 0.72rem);
-    line-height: 1.35;
-  }
-
-  .trust-path__device-mark {
-    position: relative;
-    display: block;
-    width: 1.5rem;
-    height: 1.05rem;
-    margin-block-end: 0.2rem;
-    border: 1px solid #077054;
-    border-radius: 0.2rem;
-    background: #dcece3;
-  }
-
-  .trust-path__device-mark::after {
-    position: absolute;
-    right: 0.35rem;
-    bottom: -0.28rem;
-    left: 0.35rem;
-    border-bottom: 1px solid #077054;
-    content: "";
-  }
-
-  .trust-path__device-mark i {
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    width: 0.3rem;
-    height: 0.3rem;
-    transform: translate(-50%, -50%);
-    border-radius: 50%;
-    background: #077054;
-  }
-
-  .trust-path__replica-mark {
-    display: grid;
-    gap: 0.13rem;
-    width: 1.55rem;
-    margin-block-end: 0.15rem;
-  }
-
-  .trust-path__replica-mark i {
-    height: 0.28rem;
-    border: 1px solid #31564f;
-    border-radius: 999px;
-    background: #e3ebe3;
+    font-size: clamp(0.66rem, 0.95vw, 0.74rem);
+    line-height: 1.38;
   }
 
   .trust-path__event {
     grid-area: event;
-    gap: 0.38rem;
-    padding: clamp(0.85rem, 2vw, 1.15rem) 0.65rem;
-    border: 1px solid #077054;
-    border-radius: 0.75rem;
-    background: #dcece3;
-    box-shadow: 0 0 0 0.35rem rgb(7 112 84 / 8%);
+    gap: 0.35rem;
+    padding: clamp(1rem, 2vw, 1.3rem) 0.9rem;
+    border: 1px solid rgb(230 118 78 / 55%);
+    border-radius: 8px;
+    background:
+      linear-gradient(180deg, rgb(230 118 78 / 14%), rgb(230 118 78 / 5%)),
+      #191a21;
+    box-shadow: 0 12px 32px rgb(0 0 0 / 32%);
   }
 
   .trust-path__event-label {
-    color: #077054 !important;
+    color: var(--terracotta) !important;
     font-family: var(--font-mono) !important;
-    font-size: clamp(0.58rem, 0.9vw, 0.67rem) !important;
-    font-weight: 600;
-    letter-spacing: 0.06em;
+    font-size: 0.64rem !important;
+    font-weight: 500;
+    letter-spacing: 0.1em;
     text-transform: uppercase;
   }
 
   .trust-path__event small {
-    margin-top: 0.25rem;
-    padding-top: 0.45rem;
-    border-top: 1px solid rgb(7 112 84 / 24%);
-    color: #5e6965;
+    margin-top: 0.35rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid rgb(255 255 255 / 11%);
+    color: #b5b6bf;
     font-family: var(--font-mono);
-    font-size: clamp(0.54rem, 0.85vw, 0.63rem);
-    line-height: 1.4;
+    font-size: 0.62rem;
+    line-height: 1.45;
   }
 
   .trust-path figcaption {
-    border-top: 1px solid #d4d0c4;
-    color: #34403c;
+    border-top: 1px solid rgb(255 255 255 / 10%);
+    background: rgb(255 255 255 / 2%);
+    color: #b4b5be;
     font-family: var(--font-body);
-    font-size: 0.76rem;
-    line-height: 1.45;
+    font-size: 0.8rem;
+    line-height: 1.48;
   }
 
   .security-boundary-rail {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
-    margin: clamp(3rem, 6vw, 4.5rem) 0 0;
-    border-top: 1px solid var(--border-subtle);
+    margin: clamp(3.25rem, 6vw, 4.75rem) 0 0;
+    border-top: 1px solid rgb(255 255 255 / 12%);
   }
 
   .security-boundary-rail > div {
     display: grid;
-    gap: 0.28rem;
-    padding: 1.1rem clamp(0.75rem, 2vw, 1.2rem) 1.25rem;
-    border-inline-start: 1px solid var(--border-subtle);
+    gap: 0.35rem;
+    padding: 1.35rem clamp(0.85rem, 2vw, 1.5rem) 1.65rem;
   }
 
-  .security-boundary-rail > div:last-child {
-    border-inline-end: 1px solid var(--border-subtle);
+  .security-boundary-rail > div + div {
+    border-inline-start: 1px solid rgb(255 255 255 / 10%);
+  }
+
+  .security-boundary-rail > div:first-child {
+    padding-inline-start: 0;
   }
 
   .security-boundary-rail dt {
-    color: var(--text-faint);
-    font-family: var(--font-ui);
-    font-size: 0.74rem;
+    color: #9a9ba3;
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
     font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
   }
 
   .security-boundary-rail dd {
     margin: 0;
-    color: var(--text-strong);
+    color: var(--paper);
     font-family: var(--font-body);
-    font-size: 0.9rem;
+    font-size: 0.94rem;
+    font-weight: 500;
     line-height: 1.35;
   }
 
-  @media (max-width: 840px) {
+  @media (max-width: 900px) {
     .security-trust-hero__grid {
       grid-template-columns: 1fr;
       gap: 2.5rem;
@@ -448,18 +485,27 @@ const boundaries = [
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
+    .security-boundary-rail > div:first-child {
+      padding-inline-start: clamp(0.85rem, 2vw, 1.5rem);
+    }
+
+    .security-boundary-rail > div:nth-child(odd) {
+      border-inline-start: 0;
+      padding-inline-start: 0;
+    }
+
     .security-boundary-rail > div:nth-child(n + 3) {
-      border-top: 1px solid var(--border-subtle);
+      border-top: 1px solid rgb(255 255 255 / 10%);
     }
   }
 
   @media (max-width: 520px) {
     .security-trust-hero {
-      padding-top: 3.5rem;
+      padding-top: 3rem;
     }
 
     .security-trust-hero h1 {
-      font-size: clamp(2.3rem, 11vw, 3.2rem);
+      font-size: clamp(2.4rem, 11vw, 3.25rem);
     }
 
     .security-trust-hero__actions {
@@ -476,39 +522,27 @@ const boundaries = [
     .trust-path__head {
       align-items: flex-start;
       flex-direction: column;
-      gap: 0.2rem;
+      gap: 0.3rem;
     }
 
-    .trust-path__map {
-      min-height: 16rem;
-      padding: 0.8rem;
+    .trust-path__lines {
+      display: none;
     }
 
-    .trust-path figcaption {
-      padding: 0.75rem 0.8rem;
-    }
-  }
-
-  @media (max-width: 420px) {
     .trust-path__map {
       grid-template-areas:
         "author reader"
         "event event"
         "replica replica";
       grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 0.7rem;
+      gap: 0.8rem;
       min-height: auto;
-    }
-
-    .trust-path__map::before,
-    .trust-path__map::after {
-      display: none;
+      padding: 1rem;
     }
 
     .trust-path__event,
     .trust-path__node--replica {
-      width: min(100%, 14rem);
-      justify-self: center;
+      width: 100%;
     }
   }
 

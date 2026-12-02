@@ -172,28 +172,27 @@ const isOverview = currentId === "index";
   .docs-prose :global(pre) {
     max-width: 100%;
     overflow: auto;
-    padding: 1rem 1.1rem;
-    border: 1px solid var(--surface-ink);
-    border-radius: var(--radius-sm);
-    background: var(--surface-ink);
-    box-shadow: 5px 6px 0 rgb(23 33 31 / 10%);
-    line-height: 1.55;
+    padding: 1.1rem 1.25rem;
+    border: 1px solid var(--hairline-dark);
+    border-radius: 6px;
+    background: var(--obsidian);
+    line-height: 1.58;
   }
 
   .docs-prose :global(pre code) {
     padding: 0;
     border: 0;
     background: transparent;
-    color: #e8eee9;
-    font-size: 0.8rem;
+    color: #e6e7ee;
+    font-size: 0.82rem;
   }
 
   .docs-prose :global(blockquote) {
-    padding: 1.15rem 1.25rem;
-    border: 1px solid color-mix(in srgb, var(--accent) 34%, var(--border-subtle));
-    border-left: 4px solid var(--accent);
-    border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-    background: var(--secure-surface);
+    padding: 1.15rem 1.35rem;
+    border: 1px solid var(--hairline);
+    border-left: 3px solid var(--terracotta-deep);
+    border-radius: 0 6px 6px 0;
+    background: var(--alabaster);
   }
 
   .docs-prose :global(blockquote p:last-child) {
@@ -300,23 +299,26 @@ const isOverview = currentId === "index";
   .docs-prose--overview :global(#report-a-problem + ul > li) {
     min-width: 0;
     margin: 0;
-    padding: clamp(1.1rem, 2.5vw, 1.45rem);
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-sm);
-    background: var(--surface-raised);
+    padding: clamp(1.15rem, 2.5vw, 1.5rem);
+    border: 1px solid var(--hairline);
+    border-radius: 6px;
+    background: var(--alabaster);
   }
 
   .docs-prose--overview :global(#start-here + ul > li) {
     min-height: 11.5rem;
+    background: var(--paper);
+    box-shadow: 0 10px 28px rgb(17 17 19 / 4%);
   }
 
   .docs-prose--overview :global(#current-preview-limits + ul > li) {
-    border-top: 3px solid var(--warning);
+    border-top: 2px solid var(--terracotta);
+    background: var(--linen);
   }
 
   .docs-prose--overview :global(#report-a-problem + ul > li:last-child) {
-    border-color: color-mix(in srgb, var(--warning) 45%, var(--border-subtle));
-    background: var(--warning-surface);
+    border-color: var(--hairline-strong);
+    background: var(--linen);
   }
 
   .docs-prose--overview :global(#start-here + ul strong),

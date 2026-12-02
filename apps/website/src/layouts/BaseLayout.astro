@@ -134,7 +134,7 @@ const robotsPolicy = deployment.isPreview
           targets.forEach((el) => {
             if (el.classList.contains("is-revealed")) return;
             const rect = el.getBoundingClientRect();
-            if (rect.top < window.innerHeight + 120) {
+            if (rect.top < window.innerHeight + 220) {
               el.classList.add("is-revealed");
             }
           });
@@ -148,19 +148,29 @@ const robotsPolicy = deployment.isPreview
               observer.unobserve(entry.target);
             });
           },
-          { rootMargin: "120px 0px 100px 0px", threshold: 0.01 },
+          { rootMargin: "220px 0px 220px 0px", threshold: 0 },
         );
 
         targets.forEach((el) => {
           const rect = el.getBoundingClientRect();
-          if (rect.top < window.innerHeight + 120) {
+          if (rect.top < window.innerHeight + 220) {
             el.classList.add("is-revealed");
           } else {
             observer.observe(el);
           }
         });
-        window.addEventListener("hashchange", revealVisible);
-        window.addEventListener("scroll", revealVisible, { passive: true });
+        let revealRaf = 0;
+        const scheduleReveal = () => {
+          if (revealRaf) return;
+          revealRaf = window.requestAnimationFrame(() => {
+            revealRaf = 0;
+            revealVisible();
+          });
+        };
+        window.addEventListener("hashchange", scheduleReveal);
+        window.addEventListener("scroll", scheduleReveal, { passive: true });
+        window.addEventListener("scrollend", revealVisible, { passive: true });
+        window.addEventListener("resize", scheduleReveal, { passive: true });
       })();
     </script>
     {deployment.isPreview && (
