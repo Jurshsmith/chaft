@@ -28,6 +28,10 @@ pub struct WireEventEnvelope {
     pub schema_version: Option<u32>,
     #[prost(bytes = "vec", optional, tag = "13")]
     pub raw_signable_bytes: Option<Vec<u8>>,
+    #[prost(uint64, optional, tag = "14")]
+    pub author_seq: Option<u64>,
+    #[prost(string, optional, tag = "15")]
+    pub author_prev_event_id: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Enumeration)]
@@ -375,6 +379,10 @@ pub struct WireOpenMlsWorkspaceGroupMemberAdded {
     pub welcome: Vec<u8>,
     #[prost(bytes, tag = "10")]
     pub ratchet_tree: Vec<u8>,
+    #[prost(string, optional, tag = "11")]
+    pub commit_event_id: Option<String>,
+    #[prost(string, optional, tag = "12")]
+    pub parent_commit_event_id: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -393,6 +401,10 @@ pub struct WireOpenMlsWorkspaceGroupMemberRemoved {
     pub commit: Vec<u8>,
     #[prost(bytes, tag = "7")]
     pub ratchet_tree: Vec<u8>,
+    #[prost(string, optional, tag = "8")]
+    pub commit_event_id: Option<String>,
+    #[prost(string, optional, tag = "9")]
+    pub parent_commit_event_id: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -419,6 +431,10 @@ pub struct WireOpenMlsChannelGroupMemberAdded {
     pub welcome: Vec<u8>,
     #[prost(bytes, tag = "11")]
     pub ratchet_tree: Vec<u8>,
+    #[prost(string, optional, tag = "12")]
+    pub commit_event_id: Option<String>,
+    #[prost(string, optional, tag = "13")]
+    pub parent_commit_event_id: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -439,6 +455,10 @@ pub struct WireOpenMlsChannelGroupMemberRemoved {
     pub commit: Vec<u8>,
     #[prost(bytes, tag = "8")]
     pub ratchet_tree: Vec<u8>,
+    #[prost(string, optional, tag = "9")]
+    pub commit_event_id: Option<String>,
+    #[prost(string, optional, tag = "10")]
+    pub parent_commit_event_id: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -455,6 +475,10 @@ pub struct WireOpenMlsWorkspaceGroupSelfUpdated {
     pub commit: Vec<u8>,
     #[prost(bytes, tag = "6")]
     pub ratchet_tree: Vec<u8>,
+    #[prost(string, optional, tag = "7")]
+    pub commit_event_id: Option<String>,
+    #[prost(string, optional, tag = "8")]
+    pub parent_commit_event_id: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -473,6 +497,10 @@ pub struct WireOpenMlsChannelGroupSelfUpdated {
     pub commit: Vec<u8>,
     #[prost(bytes, tag = "7")]
     pub ratchet_tree: Vec<u8>,
+    #[prost(string, optional, tag = "8")]
+    pub commit_event_id: Option<String>,
+    #[prost(string, optional, tag = "9")]
+    pub parent_commit_event_id: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -687,6 +715,7 @@ pub enum WireSyncRequestKind {
     SubmitJoinResponse = 8,
     FetchJoinRequests = 9,
     FetchJoinResponses = 10,
+    RbsrReconcile = 11,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -724,6 +753,44 @@ pub struct WireBlobAvailability {
 }
 
 #[derive(Clone, PartialEq, Message)]
+pub struct WireRbsrBound {
+    #[prost(int64, tag = "1")]
+    pub physical_ms: i64,
+    #[prost(string, tag = "2")]
+    pub event_id: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct WireRbsrRange {
+    #[prost(message, optional, tag = "1")]
+    pub lower_bound: Option<WireRbsrBound>,
+    #[prost(message, optional, tag = "2")]
+    pub upper_bound: Option<WireRbsrBound>,
+    #[prost(bytes, tag = "3")]
+    pub fingerprint: Vec<u8>,
+    #[prost(uint64, tag = "4")]
+    pub count: u64,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct WireRbsrRangeResult {
+    #[prost(message, optional, tag = "1")]
+    pub lower_bound: Option<WireRbsrBound>,
+    #[prost(message, optional, tag = "2")]
+    pub upper_bound: Option<WireRbsrBound>,
+    #[prost(bool, tag = "3")]
+    pub matched: bool,
+    #[prost(bytes, tag = "4")]
+    pub fingerprint: Vec<u8>,
+    #[prost(uint64, tag = "5")]
+    pub count: u64,
+    #[prost(message, repeated, tag = "6")]
+    pub subranges: Vec<WireRbsrRange>,
+    #[prost(string, repeated, tag = "7")]
+    pub event_ids: Vec<String>,
+}
+
+#[derive(Clone, PartialEq, Message)]
 pub struct WireSyncRequest {
     #[prost(enumeration = "WireSyncRequestKind", tag = "1")]
     pub kind: i32,
@@ -733,8 +800,6 @@ pub struct WireSyncRequest {
     pub events: Vec<Vec<u8>>,
     #[prost(bytes, repeated, tag = "4")]
     pub authorization_events: Vec<Vec<u8>>,
-    #[prost(bytes, repeated, tag = "9")]
-    pub authorization_snapshots: Vec<Vec<u8>>,
     #[prost(string, repeated, tag = "5")]
     pub blob_hashes: Vec<String>,
     #[prost(message, repeated, tag = "6")]
@@ -743,6 +808,8 @@ pub struct WireSyncRequest {
     pub blob_descriptors: Vec<WireBlobDescriptor>,
     #[prost(string, optional, tag = "8")]
     pub workspace_id: Option<String>,
+    #[prost(bytes, repeated, tag = "9")]
+    pub authorization_snapshots: Vec<Vec<u8>>,
     #[prost(message, repeated, tag = "10")]
     pub event_envelopes: Vec<WireEventEnvelope>,
     #[prost(message, repeated, tag = "11")]
@@ -753,6 +820,10 @@ pub struct WireSyncRequest {
     pub inventory_start_index: Option<u64>,
     #[prost(uint64, optional, tag = "14")]
     pub inventory_limit: Option<u64>,
+    #[prost(uint64, optional, tag = "15")]
+    pub inventory_after_rowid: Option<u64>,
+    #[prost(message, repeated, tag = "16")]
+    pub rbsr_ranges: Vec<WireRbsrRange>,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -802,6 +873,36 @@ pub struct WireTrustSnapshotPersonDeviceLink {
 }
 
 #[derive(Clone, PartialEq, Message)]
+pub struct WireTrustSnapshotInvite {
+    #[prost(string, tag = "1")]
+    pub invite_id: String,
+    #[prost(string, tag = "2")]
+    pub invitee_device_id: String,
+    #[prost(enumeration = "WireWorkspaceRole", tag = "3")]
+    pub role: i32,
+    #[prost(string, tag = "4")]
+    pub status: String,
+    #[prost(string, optional, tag = "5")]
+    pub capability_public_key: Option<String>,
+    #[prost(uint32, optional, tag = "6")]
+    pub max_claims: Option<u32>,
+    #[prost(uint32, tag = "7")]
+    pub claim_count: u32,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct WireTrustSnapshotJoinRequest {
+    #[prost(string, tag = "1")]
+    pub request_id: String,
+    #[prost(string, tag = "2")]
+    pub requester_device_id: String,
+    #[prost(string, tag = "3")]
+    pub status: String,
+    #[prost(string, optional, tag = "4")]
+    pub source_invite_id: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Message)]
 pub struct WireTrustSnapshot {
     #[prost(uint32, tag = "1")]
     pub schema_version: u32,
@@ -821,6 +922,12 @@ pub struct WireTrustSnapshot {
     pub event_channels: Vec<WireTrustSnapshotEventChannel>,
     #[prost(message, repeated, tag = "9")]
     pub person_device_links: Vec<WireTrustSnapshotPersonDeviceLink>,
+    #[prost(message, repeated, tag = "10")]
+    pub invites: Vec<WireTrustSnapshotInvite>,
+    #[prost(message, repeated, tag = "11")]
+    pub join_requests: Vec<WireTrustSnapshotJoinRequest>,
+    #[prost(string, repeated, tag = "12")]
+    pub removed_device_ids: Vec<String>,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -853,4 +960,8 @@ pub struct WireSyncResponse {
     pub event_envelopes: Vec<WireEventEnvelope>,
     #[prost(uint64, optional, tag = "8")]
     pub inventory_total_count: Option<u64>,
+    #[prost(uint64, optional, tag = "9")]
+    pub inventory_next_cursor: Option<u64>,
+    #[prost(message, repeated, tag = "10")]
+    pub rbsr_results: Vec<WireRbsrRangeResult>,
 }

@@ -1,121 +1,14 @@
 use chaft_types::{
     AttachmentRef, ChannelId, ContentKeyScope, DeviceId, DeviceKeyPackageId, EncryptedBlobRef,
-    EventBody, EventId, HybridTimestamp, MessageId, PayloadEncryption, PersonId,
-    ReplicaStorageClass, SealedPayload, SignableEvent, SignedEvent, SignedTrustSnapshot,
-    TrustSnapshot, TrustSnapshotChannel, TrustSnapshotEventChannel, TrustSnapshotMessage,
-    TrustSnapshotPersonDeviceLink, TrustSnapshotRole, WorkspaceAccessPolicy, WorkspaceId,
-    WorkspaceInviteResolution, WorkspaceJoinRequestResolution, WorkspaceRole,
+    EventBody, EventId, MessageId, PersonId, ReplicaStorageClass, SealedPayload,
 };
-use prost::Message;
 
-use crate::{SYNC_FRAME_MAX_BYTES, WireError, messages::*};
-
-fn role_to_wire(role: WorkspaceRole) -> i32 {
-    match role {
-        WorkspaceRole::Owner => WireWorkspaceRole::Owner as i32,
-        WorkspaceRole::Admin => WireWorkspaceRole::Admin as i32,
-        WorkspaceRole::Member => WireWorkspaceRole::Member as i32,
-        WorkspaceRole::Guest => WireWorkspaceRole::Guest as i32,
-    }
-}
-
-fn role_from_wire(role: i32) -> Result<WorkspaceRole, WireError> {
-    match WireWorkspaceRole::try_from(role).map_err(|_| WireError::WorkspaceRole(role))? {
-        WireWorkspaceRole::Owner => Ok(WorkspaceRole::Owner),
-        WireWorkspaceRole::Admin => Ok(WorkspaceRole::Admin),
-        WireWorkspaceRole::Member => Ok(WorkspaceRole::Member),
-        WireWorkspaceRole::Guest => Ok(WorkspaceRole::Guest),
-        WireWorkspaceRole::Unspecified => Err(WireError::WorkspaceRole(role)),
-    }
-}
-
-fn access_policy_to_wire(policy: WorkspaceAccessPolicy) -> i32 {
-    match policy {
-        WorkspaceAccessPolicy::InviteOnly => WireWorkspaceAccessPolicy::InviteOnly as i32,
-        WorkspaceAccessPolicy::RequestAccess => WireWorkspaceAccessPolicy::RequestAccess as i32,
-        WorkspaceAccessPolicy::Discoverable => WireWorkspaceAccessPolicy::Discoverable as i32,
-    }
-}
-
-fn access_policy_from_wire(policy: i32) -> Result<WorkspaceAccessPolicy, WireError> {
-    match WireWorkspaceAccessPolicy::try_from(policy)
-        .map_err(|_| WireError::WorkspaceAccessPolicy(policy))?
-    {
-        WireWorkspaceAccessPolicy::InviteOnly => Ok(WorkspaceAccessPolicy::InviteOnly),
-        WireWorkspaceAccessPolicy::RequestAccess => Ok(WorkspaceAccessPolicy::RequestAccess),
-        WireWorkspaceAccessPolicy::Discoverable => Ok(WorkspaceAccessPolicy::Discoverable),
-        WireWorkspaceAccessPolicy::Unspecified => Err(WireError::WorkspaceAccessPolicy(policy)),
-    }
-}
-
-fn invite_resolution_to_wire(resolution: WorkspaceInviteResolution) -> i32 {
-    match resolution {
-        WorkspaceInviteResolution::Revoked => WireWorkspaceInviteResolution::Revoked as i32,
-    }
-}
-
-fn invite_resolution_from_wire(resolution: i32) -> Result<WorkspaceInviteResolution, WireError> {
-    match WireWorkspaceInviteResolution::try_from(resolution)
-        .map_err(|_| WireError::WorkspaceInviteResolution(resolution))?
-    {
-        WireWorkspaceInviteResolution::Revoked => Ok(WorkspaceInviteResolution::Revoked),
-        WireWorkspaceInviteResolution::Unspecified => {
-            Err(WireError::WorkspaceInviteResolution(resolution))
-        }
-    }
-}
-
-fn join_request_resolution_to_wire(resolution: WorkspaceJoinRequestResolution) -> i32 {
-    match resolution {
-        WorkspaceJoinRequestResolution::Approved => {
-            WireWorkspaceJoinRequestResolution::Approved as i32
-        }
-        WorkspaceJoinRequestResolution::Declined => {
-            WireWorkspaceJoinRequestResolution::Declined as i32
-        }
-        WorkspaceJoinRequestResolution::Revoked => {
-            WireWorkspaceJoinRequestResolution::Revoked as i32
-        }
-    }
-}
-
-fn join_request_resolution_from_wire(
-    resolution: i32,
-) -> Result<WorkspaceJoinRequestResolution, WireError> {
-    match WireWorkspaceJoinRequestResolution::try_from(resolution)
-        .map_err(|_| WireError::WorkspaceJoinRequestResolution(resolution))?
-    {
-        WireWorkspaceJoinRequestResolution::Approved => {
-            Ok(WorkspaceJoinRequestResolution::Approved)
-        }
-        WireWorkspaceJoinRequestResolution::Declined => {
-            Ok(WorkspaceJoinRequestResolution::Declined)
-        }
-        WireWorkspaceJoinRequestResolution::Revoked => Ok(WorkspaceJoinRequestResolution::Revoked),
-        WireWorkspaceJoinRequestResolution::Unspecified => {
-            Err(WireError::WorkspaceJoinRequestResolution(resolution))
-        }
-    }
-}
-
-fn encryption_to_wire(mode: &PayloadEncryption) -> i32 {
-    match mode {
-        PayloadEncryption::DevelopmentPlaintext => {
-            WirePayloadEncryption::DevelopmentPlaintext as i32
-        }
-        PayloadEncryption::Aes256GcmSiv => WirePayloadEncryption::Aes256GcmSiv as i32,
-        PayloadEncryption::OpenMlsPending => WirePayloadEncryption::OpenMlsPending as i32,
-    }
-}
-
-fn encryption_from_wire(mode: i32) -> Result<PayloadEncryption, WireError> {
-    match WirePayloadEncryption::try_from(mode).map_err(|_| WireError::PayloadEncryption(mode))? {
-        WirePayloadEncryption::DevelopmentPlaintext => Ok(PayloadEncryption::DevelopmentPlaintext),
-        WirePayloadEncryption::Aes256GcmSiv => Ok(PayloadEncryption::Aes256GcmSiv),
-        WirePayloadEncryption::OpenMlsPending => Ok(PayloadEncryption::OpenMlsPending),
-        WirePayloadEncryption::Unspecified => Err(WireError::PayloadEncryption(mode)),
-    }
-}
+use super::enums::{
+    access_policy_from_wire, access_policy_to_wire, encryption_from_wire, encryption_to_wire,
+    invite_resolution_from_wire, invite_resolution_to_wire, join_request_resolution_from_wire,
+    join_request_resolution_to_wire, role_from_wire, role_to_wire,
+};
+use crate::{WireError, messages::*};
 
 fn encode_content_key_scope(scope: &ContentKeyScope) -> WireContentKeyScope {
     let kind = match scope {
@@ -218,7 +111,7 @@ fn decode_attachments(
     attachments.into_iter().map(decode_attachment).collect()
 }
 
-fn encode_event_body(body: &EventBody) -> WireEventBody {
+pub(crate) fn encode_event_body(body: &EventBody) -> WireEventBody {
     use wire_event_body::Kind;
 
     let kind = match body {
@@ -445,6 +338,8 @@ fn encode_event_body(body: &EventBody) -> WireEventBody {
             commit: commit.clone(),
             welcome: welcome.clone(),
             ratchet_tree: ratchet_tree.clone(),
+            commit_event_id: None,
+            parent_commit_event_id: None,
         }),
         EventBody::OpenMlsWorkspaceGroupMemberRemoved {
             removed_device_id,
@@ -462,6 +357,8 @@ fn encode_event_body(body: &EventBody) -> WireEventBody {
             epoch: *epoch,
             commit: commit.clone(),
             ratchet_tree: ratchet_tree.clone(),
+            commit_event_id: None,
+            parent_commit_event_id: None,
         }),
         EventBody::OpenMlsChannelGroupMemberAdded {
             channel_id,
@@ -487,6 +384,8 @@ fn encode_event_body(body: &EventBody) -> WireEventBody {
             commit: commit.clone(),
             welcome: welcome.clone(),
             ratchet_tree: ratchet_tree.clone(),
+            commit_event_id: None,
+            parent_commit_event_id: None,
         }),
         EventBody::OpenMlsChannelGroupMemberRemoved {
             channel_id,
@@ -506,6 +405,8 @@ fn encode_event_body(body: &EventBody) -> WireEventBody {
             epoch: *epoch,
             commit: commit.clone(),
             ratchet_tree: ratchet_tree.clone(),
+            commit_event_id: None,
+            parent_commit_event_id: None,
         }),
         EventBody::OpenMlsWorkspaceGroupSelfUpdated {
             protocol,
@@ -521,6 +422,8 @@ fn encode_event_body(body: &EventBody) -> WireEventBody {
             epoch: *epoch,
             commit: commit.clone(),
             ratchet_tree: ratchet_tree.clone(),
+            commit_event_id: None,
+            parent_commit_event_id: None,
         }),
         EventBody::OpenMlsChannelGroupSelfUpdated {
             channel_id,
@@ -538,6 +441,8 @@ fn encode_event_body(body: &EventBody) -> WireEventBody {
             epoch: *epoch,
             commit: commit.clone(),
             ratchet_tree: ratchet_tree.clone(),
+            commit_event_id: None,
+            parent_commit_event_id: None,
         }),
         EventBody::ContentKeyEpochPublished {
             scope,
@@ -635,7 +540,7 @@ fn encode_event_body(body: &EventBody) -> WireEventBody {
     WireEventBody { kind: Some(kind) }
 }
 
-fn decode_event_body(body: WireEventBody) -> Result<EventBody, WireError> {
+pub(crate) fn decode_event_body(body: WireEventBody) -> Result<EventBody, WireError> {
     use wire_event_body::Kind;
 
     match body.kind.ok_or(WireError::EventBodyKindMissing)? {
@@ -746,9 +651,10 @@ fn decode_event_body(body: WireEventBody) -> Result<EventBody, WireError> {
             key_package: body.key_package,
         }),
         Kind::PeerEndpointPublished(body) => {
+            // Preserve raw optional strings without `.trim().is_empty()` mutation so wire codec
+            // round-trips bijectively (`decode(encode(e)) == Ok(e)`).
             let replica_storage_class = body
                 .replica_storage_class
-                .filter(|value| !value.trim().is_empty())
                 .map(|value| {
                     ReplicaStorageClass::from_wire(&value)
                         .ok_or(WireError::ReplicaStorageClass(value))
@@ -761,9 +667,7 @@ fn decode_event_body(body: WireEventBody) -> Result<EventBody, WireError> {
                 is_backup_peer: body.is_backup_peer,
                 expires_at_ms: body.expires_at_ms,
                 replica_storage_class,
-                replica_retention_hint: body
-                    .replica_retention_hint
-                    .filter(|value| !value.trim().is_empty()),
+                replica_retention_hint: body.replica_retention_hint,
             })
         }
         Kind::OpenMlsWorkspaceGroupMemberAdded(body) => {
@@ -861,7 +765,7 @@ fn decode_event_body(body: WireEventBody) -> Result<EventBody, WireError> {
             message_id: MessageId(body.message_id),
             sealed_markdown: decode_sealed_payload(
                 body.sealed_markdown
-                    .ok_or(WireError::EventBodyKindMissing)?,
+                    .ok_or(WireError::SealedPayloadMissing)?,
             )?,
             attachments: decode_attachments(body.attachments)?,
         }),
@@ -870,7 +774,7 @@ fn decode_event_body(body: WireEventBody) -> Result<EventBody, WireError> {
             reply_to_message_id: MessageId(body.reply_to_message_id),
             sealed_markdown: decode_sealed_payload(
                 body.sealed_markdown
-                    .ok_or(WireError::EventBodyKindMissing)?,
+                    .ok_or(WireError::SealedPayloadMissing)?,
             )?,
             attachments: decode_attachments(body.attachments)?,
         }),
@@ -882,7 +786,7 @@ fn decode_event_body(body: WireEventBody) -> Result<EventBody, WireError> {
             message_id: MessageId(body.message_id),
             sealed_markdown: decode_sealed_payload(
                 body.sealed_markdown
-                    .ok_or(WireError::EventBodyKindMissing)?,
+                    .ok_or(WireError::SealedPayloadMissing)?,
             )?,
         }),
         Kind::MessageDeleted(body) => Ok(EventBody::MessageDeleted {
@@ -901,311 +805,4 @@ fn decode_event_body(body: WireEventBody) -> Result<EventBody, WireError> {
             event_id: EventId(body.event_id),
         }),
     }
-}
-
-pub fn encode_event_envelope(event: &SignedEvent) -> WireEventEnvelope {
-    WireEventEnvelope {
-        event_id: event.event_id.0.clone(),
-        workspace_id: event.event.workspace_id.0.clone(),
-        channel_id: event.event.channel_id.as_ref().map(|id| id.0.clone()),
-        author_device_id: event.event.author_device_id.0.clone(),
-        physical_ms: event.event.timestamp.physical_ms,
-        logical: event.event.timestamp.logical,
-        parent_ids: event
-            .event
-            .parents
-            .iter()
-            .map(|id| id.0.as_bytes().to_vec())
-            .collect(),
-        body_json: Vec::new(),
-        signature: event.signature.clone(),
-        author_public_key: event.author_public_key.clone(),
-        body: Some(encode_event_body(&event.event.body)),
-        schema_version: (event.event.schema_version != 1).then_some(event.event.schema_version),
-        raw_signable_bytes: None,
-    }
-}
-
-pub fn encode_event(event: &SignedEvent) -> Vec<u8> {
-    encode_event_envelope(event).encode_to_vec()
-}
-
-pub fn decode_wire_envelope(bytes: &[u8]) -> Result<WireEventEnvelope, WireError> {
-    validate_sync_frame_len(bytes.len())?;
-    Ok(WireEventEnvelope::decode(bytes)?)
-}
-
-pub fn decode_event_envelope(wire: WireEventEnvelope) -> Result<SignedEvent, WireError> {
-    let body = match wire.body {
-        Some(body) => decode_event_body(body)?,
-        None => serde_json::from_slice::<EventBody>(&wire.body_json)?,
-    };
-    let event = SignableEvent {
-        schema_version: wire.schema_version.unwrap_or(1),
-        workspace_id: WorkspaceId(wire.workspace_id),
-        channel_id: wire.channel_id.map(ChannelId),
-        author_device_id: DeviceId(wire.author_device_id),
-        timestamp: HybridTimestamp {
-            physical_ms: wire.physical_ms,
-            logical: wire.logical,
-        },
-        parents: wire
-            .parent_ids
-            .into_iter()
-            .map(|id| EventId(String::from_utf8_lossy(&id).into_owned()))
-            .collect(),
-        body,
-    };
-    let recomputed =
-        SignedEvent::from_author_signature(event, wire.author_public_key, wire.signature);
-    if recomputed.event_id.0 != wire.event_id {
-        return Err(WireError::EventIdMismatch {
-            expected: wire.event_id,
-            actual: recomputed.event_id.0,
-        });
-    }
-
-    Ok(recomputed)
-}
-
-pub fn decode_event(bytes: &[u8]) -> Result<SignedEvent, WireError> {
-    decode_event_envelope(decode_wire_envelope(bytes)?)
-}
-
-fn encode_trust_snapshot_role(role: &TrustSnapshotRole) -> WireTrustSnapshotRole {
-    WireTrustSnapshotRole {
-        device_id: role.device_id.0.clone(),
-        role: role_to_wire(role.role),
-    }
-}
-
-fn decode_trust_snapshot_role(role: WireTrustSnapshotRole) -> Result<TrustSnapshotRole, WireError> {
-    Ok(TrustSnapshotRole {
-        device_id: DeviceId(role.device_id),
-        role: role_from_wire(role.role)?,
-    })
-}
-
-fn encode_trust_snapshot_channel(channel: &TrustSnapshotChannel) -> WireTrustSnapshotChannel {
-    WireTrustSnapshotChannel {
-        channel_id: channel.channel_id.0.clone(),
-        is_private: channel.is_private,
-        creator_device_id: channel.creator_device_id.0.clone(),
-        member_device_ids: channel
-            .member_device_ids
-            .iter()
-            .map(|device_id| device_id.0.clone())
-            .collect(),
-    }
-}
-
-fn decode_trust_snapshot_channel(channel: WireTrustSnapshotChannel) -> TrustSnapshotChannel {
-    TrustSnapshotChannel {
-        channel_id: ChannelId(channel.channel_id),
-        is_private: channel.is_private,
-        creator_device_id: DeviceId(channel.creator_device_id),
-        member_device_ids: channel
-            .member_device_ids
-            .into_iter()
-            .map(DeviceId)
-            .collect(),
-    }
-}
-
-fn encode_trust_snapshot_message(message: &TrustSnapshotMessage) -> WireTrustSnapshotMessage {
-    WireTrustSnapshotMessage {
-        message_id: message.message_id.0.clone(),
-        channel_id: message.channel_id.0.clone(),
-        author_device_id: message
-            .author_device_id
-            .as_ref()
-            .map(|device_id| device_id.0.clone()),
-    }
-}
-
-fn decode_trust_snapshot_message(message: WireTrustSnapshotMessage) -> TrustSnapshotMessage {
-    TrustSnapshotMessage {
-        message_id: MessageId(message.message_id),
-        channel_id: ChannelId(message.channel_id),
-        author_device_id: message.author_device_id.map(DeviceId),
-    }
-}
-
-fn encode_trust_snapshot_event_channel(
-    event_channel: &TrustSnapshotEventChannel,
-) -> WireTrustSnapshotEventChannel {
-    WireTrustSnapshotEventChannel {
-        event_id: event_channel.event_id.0.clone(),
-        channel_id: event_channel.channel_id.0.clone(),
-    }
-}
-
-fn decode_trust_snapshot_event_channel(
-    event_channel: WireTrustSnapshotEventChannel,
-) -> TrustSnapshotEventChannel {
-    TrustSnapshotEventChannel {
-        event_id: EventId(event_channel.event_id),
-        channel_id: ChannelId(event_channel.channel_id),
-    }
-}
-
-fn encode_trust_snapshot_person_device_link(
-    link: &TrustSnapshotPersonDeviceLink,
-) -> WireTrustSnapshotPersonDeviceLink {
-    WireTrustSnapshotPersonDeviceLink {
-        person_id: link.person_id.0.clone(),
-        device_id: link.device_id.0.clone(),
-    }
-}
-
-fn decode_trust_snapshot_person_device_link(
-    link: WireTrustSnapshotPersonDeviceLink,
-) -> TrustSnapshotPersonDeviceLink {
-    TrustSnapshotPersonDeviceLink {
-        person_id: PersonId(link.person_id),
-        device_id: DeviceId(link.device_id),
-    }
-}
-
-fn encode_trust_snapshot_inner(snapshot: &TrustSnapshot) -> WireTrustSnapshot {
-    WireTrustSnapshot {
-        schema_version: snapshot.schema_version,
-        workspace_id: snapshot.workspace_id.0.clone(),
-        root_event_id: snapshot.root_event_id.0.clone(),
-        root_author_device_id: snapshot.root_author_device_id.0.clone(),
-        roles: snapshot
-            .roles
-            .iter()
-            .map(encode_trust_snapshot_role)
-            .collect(),
-        channels: snapshot
-            .channels
-            .iter()
-            .map(encode_trust_snapshot_channel)
-            .collect(),
-        messages: snapshot
-            .messages
-            .iter()
-            .map(encode_trust_snapshot_message)
-            .collect(),
-        event_channels: snapshot
-            .event_channels
-            .iter()
-            .map(encode_trust_snapshot_event_channel)
-            .collect(),
-        person_device_links: snapshot
-            .person_device_links
-            .iter()
-            .map(encode_trust_snapshot_person_device_link)
-            .collect(),
-    }
-}
-
-fn decode_trust_snapshot_inner(snapshot: WireTrustSnapshot) -> Result<TrustSnapshot, WireError> {
-    Ok(TrustSnapshot {
-        schema_version: snapshot.schema_version,
-        workspace_id: WorkspaceId(snapshot.workspace_id),
-        root_event_id: EventId(snapshot.root_event_id),
-        root_author_device_id: DeviceId(snapshot.root_author_device_id),
-        roles: snapshot
-            .roles
-            .into_iter()
-            .map(decode_trust_snapshot_role)
-            .collect::<Result<Vec<_>, _>>()?,
-        channels: snapshot
-            .channels
-            .into_iter()
-            .map(decode_trust_snapshot_channel)
-            .collect(),
-        messages: snapshot
-            .messages
-            .into_iter()
-            .map(decode_trust_snapshot_message)
-            .collect(),
-        event_channels: snapshot
-            .event_channels
-            .into_iter()
-            .map(decode_trust_snapshot_event_channel)
-            .collect(),
-        person_device_links: snapshot
-            .person_device_links
-            .into_iter()
-            .map(decode_trust_snapshot_person_device_link)
-            .collect(),
-    })
-}
-
-fn looks_like_json(bytes: &[u8]) -> bool {
-    bytes
-        .iter()
-        .find(|byte| !byte.is_ascii_whitespace())
-        .is_some_and(|byte| *byte == b'{')
-}
-
-pub fn encode_trust_snapshot(snapshot: &SignedTrustSnapshot) -> Vec<u8> {
-    encode_trust_snapshot_envelope(snapshot).encode_to_vec()
-}
-
-pub fn encode_trust_snapshot_envelope(snapshot: &SignedTrustSnapshot) -> WireSignedTrustSnapshot {
-    WireSignedTrustSnapshot {
-        snapshot: Some(encode_trust_snapshot_inner(&snapshot.snapshot)),
-        root_event: Some(encode_event_envelope(&snapshot.root_event)),
-        author_public_key: snapshot.author_public_key.clone(),
-        signature: snapshot.signature.clone(),
-    }
-}
-
-pub fn decode_trust_snapshot_envelope(
-    wire: WireSignedTrustSnapshot,
-) -> Result<SignedTrustSnapshot, WireError> {
-    Ok(SignedTrustSnapshot {
-        snapshot: decode_trust_snapshot_inner(
-            wire.snapshot
-                .ok_or(WireError::TrustSnapshotFieldMissing("snapshot"))?,
-        )?,
-        root_event: decode_event_envelope(
-            wire.root_event
-                .ok_or(WireError::TrustSnapshotFieldMissing("root_event"))?,
-        )?,
-        author_public_key: wire.author_public_key,
-        signature: wire.signature,
-    })
-}
-
-pub fn decode_trust_snapshot(bytes: &[u8]) -> Result<SignedTrustSnapshot, WireError> {
-    validate_sync_frame_len(bytes.len())?;
-    if looks_like_json(bytes) {
-        return serde_json::from_slice(bytes).map_err(WireError::TrustSnapshot);
-    }
-
-    decode_trust_snapshot_envelope(WireSignedTrustSnapshot::decode(bytes)?)
-}
-
-pub fn encode_sync_request(request: &WireSyncRequest) -> Vec<u8> {
-    request.encode_to_vec()
-}
-
-pub fn decode_sync_request(bytes: &[u8]) -> Result<WireSyncRequest, WireError> {
-    validate_sync_frame_len(bytes.len())?;
-    Ok(WireSyncRequest::decode(bytes)?)
-}
-
-pub fn encode_sync_response(response: &WireSyncResponse) -> Vec<u8> {
-    response.encode_to_vec()
-}
-
-pub fn decode_sync_response(bytes: &[u8]) -> Result<WireSyncResponse, WireError> {
-    validate_sync_frame_len(bytes.len())?;
-    Ok(WireSyncResponse::decode(bytes)?)
-}
-
-fn validate_sync_frame_len(len: usize) -> Result<(), WireError> {
-    if len <= SYNC_FRAME_MAX_BYTES {
-        return Ok(());
-    }
-
-    Err(WireError::SyncFrameTooLarge {
-        len,
-        max: SYNC_FRAME_MAX_BYTES,
-    })
 }
