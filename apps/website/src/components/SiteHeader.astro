@@ -391,7 +391,7 @@ function isFragmentLink(link: HeaderLink): boolean {
     mobileMedia.addEventListener("change", closeAllDrawers);
 
     const setupSectionObserver = () => {
-      if (!isHomePage() || !("IntersectionObserver" in window)) return;
+      if (!isHomePage()) return;
       const observedLandmarks = Array.from(
         document.querySelectorAll(
           "[data-chaft-hero], .proof-strip, .showcase, #product, #how-it-works, #ownership, #community, #download, .resource-strip, footer",
@@ -407,64 +407,108 @@ function isFragmentLink(link: HeaderLink): boolean {
         header instanceof HTMLElement
           ? Math.round(header.getBoundingClientRect().height)
           : 58;
-      const intersecting = new Set();
-      let hasObservedInitial = false;
+      let pinnedNavigation = null;
 
-      const observer = new IntersectionObserver(
-        (entries) => {
-          entries.forEach((entry) => {
-            if (entry.isIntersecting) {
-              intersecting.add(entry.target);
-            } else {
-              intersecting.delete(entry.target);
-            }
-          });
-
-          const isInitial = !hasObservedInitial;
-          hasObservedInitial = true;
-          if (
-            isInitial &&
-            window.scrollY === 0 &&
-            trackedFragmentIds.has(decodeFragment(window.location.hash))
-          ) {
+      const syncActiveLandmark = () => {
+        if (pinnedNavigation !== null) {
+          const { id, until, targetY, lastDist } = pinnedNavigation;
+          const dist =
+            typeof targetY === "number" ? Math.abs(window.scrollY - targetY) : 0;
+          const reachedTarget = typeof targetY === "number" && dist <= 4;
+          const movedAway = typeof targetY === "number" && dist > lastDist + 8;
+          if (!reachedTarget && !movedAway && performance.now() < until) {
+            pinnedNavigation.lastDist = Math.min(lastDist, dist);
+            setActiveFragment(id);
             return;
           }
+          pinnedNavigation = null;
+        }
 
-          const liveHeaderHeight =
-            header instanceof HTMLElement
-              ? header.getBoundingClientRect().height
-              : headerHeight;
-          const bandTop = liveHeaderHeight + 2;
-          const bandBottom = Math.max(bandTop + 1, window.innerHeight * 0.35);
+        const liveHeaderHeight =
+          header instanceof HTMLElement
+            ? header.getBoundingClientRect().height
+            : headerHeight;
+        const bandTop = liveHeaderHeight + 2;
+        const bandBottom = Math.max(bandTop + 1, window.innerHeight * 0.35);
 
-          let bestEl = null;
-          let bestOverlap = 0;
-          observedLandmarks.forEach((el) => {
-            if (!intersecting.has(el)) return;
-            const rect = el.getBoundingClientRect();
-            const overlap = Math.max(
-              0,
-              Math.min(rect.bottom, bandBottom) - Math.max(rect.top, bandTop),
-            );
-            if (overlap > 0 && overlap >= bestOverlap) {
-              bestOverlap = overlap;
-              bestEl = el;
-            }
-          });
-
-          if (bestEl instanceof HTMLElement && trackedFragmentIds.has(bestEl.id)) {
-            setActiveFragment(bestEl.id);
-          } else {
-            setActiveFragment("");
+        let bestEl = null;
+        let bestOverlap = 0;
+        observedLandmarks.forEach((el) => {
+          const rect = el.getBoundingClientRect();
+          const overlap = Math.max(
+            0,
+            Math.min(rect.bottom, bandBottom) - Math.max(rect.top, bandTop),
+          );
+          // >= lets higher z-index sticky chapters later in DOM win cleanly when stacked
+          if (overlap > 0 && overlap >= bestOverlap) {
+            bestOverlap = overlap;
+            bestEl = el;
           }
-        },
-        {
-          rootMargin: `-${headerHeight + 2}px 0px -65% 0px`,
-          threshold: [0, 0.1, 0.25, 0.5, 0.75, 1],
-        },
-      );
+        });
 
-      observedLandmarks.forEach((el) => observer.observe(el));
+        if (bestEl instanceof HTMLElement && trackedFragmentIds.has(bestEl.id)) {
+          setActiveFragment(bestEl.id);
+        } else {
+          setActiveFragment("");
+        }
+      };
+
+      window.addEventListener("chaft:chapter-navigate", (event) => {
+        if (!(event instanceof CustomEvent) || !event.detail) return;
+        const { id, targetY } = event.detail;
+        if (typeof id !== "string" || !trackedFragmentIds.has(id)) return;
+        const initialDist =
+          typeof targetY === "number"
+            ? Math.abs(window.scrollY - targetY)
+            : Number.POSITIVE_INFINITY;
+        pinnedNavigation = {
+          id,
+          lastDist: initialDist,
+          targetY: typeof targetY === "number" ? targetY : undefined,
+          until: performance.now() + 1800,
+        };
+        setActiveFragment(id);
+      });
+
+      const releasePinnedNavigation = () => {
+        pinnedNavigation = null;
+      };
+      window.addEventListener("wheel", releasePinnedNavigation, { passive: true });
+      window.addEventListener("touchstart", releasePinnedNavigation, { passive: true });
+
+      let hasObservedInitial = false;
+      if ("IntersectionObserver" in window) {
+        const observer = new IntersectionObserver(
+          () => {
+            const isInitial = !hasObservedInitial;
+            hasObservedInitial = true;
+            if (
+              isInitial &&
+              window.scrollY === 0 &&
+              trackedFragmentIds.has(decodeFragment(window.location.hash))
+            ) {
+              return;
+            }
+            syncActiveLandmark();
+          },
+          {
+            rootMargin: `-${headerHeight + 2}px 0px -65% 0px`,
+            threshold: [0, 0.1, 0.25, 0.5, 0.75, 1],
+          },
+        );
+        observedLandmarks.forEach((el) => observer.observe(el));
+      }
+
+      let scrollRaf = 0;
+      const scheduleLandmarkSync = () => {
+        if (scrollRaf) return;
+        scrollRaf = window.requestAnimationFrame(() => {
+          scrollRaf = 0;
+          syncActiveLandmark();
+        });
+      };
+      window.addEventListener("scroll", scheduleLandmarkSync, { passive: true });
+      window.addEventListener("scrollend", syncActiveLandmark, { passive: true });
     };
 
     if (document.readyState === "loading") {
