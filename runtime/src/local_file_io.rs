@@ -1,6 +1,6 @@
 use std::{
     fs::{self, OpenOptions},
-    io::{Read, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
     process,
     sync::atomic::{AtomicU64, Ordering},
@@ -13,16 +13,64 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
 static SECRET_FILE_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+fn open_regular_file_no_follow(path: &Path) -> Result<Option<fs::File>, RuntimeError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            if metadata.file_type().is_symlink() || !metadata.file_type().is_file() {
+                return Err(RuntimeError::Io(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "refusing to read symlink or non-regular file: {}",
+                        path.display()
+                    ),
+                )));
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    }
+
+    #[cfg(unix)]
+    {
+        match rustix::fs::open(
+            path,
+            rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::CLOEXEC,
+            rustix::fs::Mode::empty(),
+        ) {
+            Ok(fd) => {
+                let file = fs::File::from(fd);
+                let metadata = file.metadata()?;
+                if !metadata.file_type().is_file() {
+                    return Err(RuntimeError::Io(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!("refusing to read non-regular file: {}", path.display()),
+                    )));
+                }
+                Ok(Some(file))
+            }
+            Err(errno) if errno == rustix::io::Errno::NOENT => Ok(None),
+            Err(errno) => Err(io::Error::from(errno).into()),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        match fs::File::open(path) {
+            Ok(file) => Ok(Some(file)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        }
+    }
+}
+
 pub(crate) fn read_local_metadata_file_with_limit(
     path: &Path,
     max_bytes: usize,
     field: &'static str,
 ) -> Result<Option<Vec<u8>>, RuntimeError> {
-    let metadata = match fs::metadata(path) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.into()),
+    let Some(file) = open_regular_file_no_follow(path)? else {
+        return Ok(None);
     };
+    let metadata = file.metadata()?;
     if metadata.len() > max_bytes as u64 {
         return Err(RuntimeError::MetadataFieldTooLarge {
             field,
@@ -31,7 +79,6 @@ pub(crate) fn read_local_metadata_file_with_limit(
         });
     }
 
-    let file = fs::File::open(path)?;
     let mut limited_file = file.take(max_bytes as u64 + 1);
     let mut bytes = Vec::with_capacity(metadata.len().min(max_bytes as u64) as usize);
     limited_file.read_to_end(&mut bytes)?;
@@ -180,7 +227,7 @@ fn create_unique_secret_temp_file(path: &Path) -> Result<(PathBuf, fs::File), Ru
     )))
 }
 
-fn sync_secret_parent_directory(parent: &Path) -> Result<(), RuntimeError> {
+pub(crate) fn sync_secret_parent_directory(parent: &Path) -> Result<(), RuntimeError> {
     #[cfg(unix)]
     {
         fs::File::open(parent)?.sync_all()?;
@@ -190,4 +237,34 @@ fn sync_secret_parent_directory(parent: &Path) -> Result<(), RuntimeError> {
         let _ = fs::File::open(parent).and_then(|directory| directory.sync_all());
     }
     Ok(())
+}
+
+pub(crate) fn sync_directory_tree(dir: &Path) -> Result<(), RuntimeError> {
+    let metadata = fs::symlink_metadata(dir)?;
+    if metadata.file_type().is_symlink() || !metadata.file_type().is_dir() {
+        return Err(RuntimeError::Io(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "refusing to sync symlink or non-directory: {}",
+                dir.display()
+            ),
+        )));
+    }
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        if file_type.is_symlink() {
+            return Err(RuntimeError::Io(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "unexpected symlink in staging tree: {}",
+                    entry.path().display()
+                ),
+            )));
+        }
+        if file_type.is_dir() {
+            sync_directory_tree(&entry.path())?;
+        }
+    }
+    sync_secret_parent_directory(dir)
 }

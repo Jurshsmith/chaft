@@ -16,7 +16,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     RuntimeError, RuntimePaths,
-    local_file_io::{read_local_metadata_file_with_limit, write_secret_file},
+    local_file_io::{
+        read_local_metadata_file_with_limit, sync_directory_tree, sync_secret_parent_directory,
+        write_secret_file,
+    },
 };
 
 pub const STORAGE_FORMAT_ENVELOPE_VERSION: u32 = 1;
@@ -240,25 +243,48 @@ pub(crate) fn prepare_and_guard_data_dir(
     paths: &RuntimePaths,
 ) -> Result<PreparedStorageFormat, RuntimeError> {
     let existing = read_storage_format_envelope(paths)?;
-    if let Some(envelope) = &existing
-        && envelope.min_reader_version > CURRENT_STORAGE_FORMAT_VERSION
-    {
-        tracing::warn!(
-            found_format_version = envelope.storage_format_version,
-            min_reader_version = envelope.min_reader_version,
-            max_supported_version = CURRENT_STORAGE_FORMAT_VERSION,
-            last_writer_app_version = %envelope.last_writer_app_version,
-            "refusing to open data directory written by newer Chaft format"
-        );
-        return Err(RuntimeError::NewerStorageFormat {
-            found_format_version: envelope.storage_format_version,
-            min_reader_version: envelope.min_reader_version,
-            max_supported_version: CURRENT_STORAGE_FORMAT_VERSION,
-            last_writer_app_version: envelope.last_writer_app_version.clone(),
-        });
+    if let Some(envelope) = &existing {
+        if envelope.envelope_version == 0
+            || envelope.storage_format_version < envelope.min_reader_version
+        {
+            return Err(RuntimeError::Io(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "corrupt storage-format.json envelope versions",
+            )));
+        }
+        if envelope.min_reader_version > CURRENT_STORAGE_FORMAT_VERSION {
+            tracing::warn!(
+                found_format_version = envelope.storage_format_version,
+                min_reader_version = envelope.min_reader_version,
+                max_supported_version = CURRENT_STORAGE_FORMAT_VERSION,
+                last_writer_app_version = %envelope.last_writer_app_version,
+                "refusing to open data directory written by newer Chaft format"
+            );
+            return Err(RuntimeError::NewerStorageFormat {
+                found_format_version: envelope.storage_format_version,
+                min_reader_version: envelope.min_reader_version,
+                max_supported_version: CURRENT_STORAGE_FORMAT_VERSION,
+                last_writer_app_version: envelope.last_writer_app_version.clone(),
+            });
+        }
     }
 
-    let db_exists = is_regular_file_no_follow(&paths.event_store);
+    let db_exists = match fs::symlink_metadata(&paths.event_store) {
+        Ok(metadata) => {
+            if metadata.file_type().is_symlink() || !metadata.file_type().is_file() {
+                return Err(RuntimeError::Io(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "refusing to open symlink or non-regular event store: {}",
+                        paths.event_store.display()
+                    ),
+                )));
+            }
+            true
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        Err(error) => return Err(error.into()),
+    };
     let prior_db_schema = if db_exists {
         EventStore::read_file_schema_version_without_migration(&paths.event_store)?
     } else {
@@ -288,22 +314,41 @@ pub(crate) fn prepare_and_guard_data_dir(
             || prior_db_schema < EVENT_STORE_SCHEMA_VERSION);
 
     if needs_upgrade_snapshot {
-        let snapshot_dir = create_pre_upgrade_snapshot(
+        if let Some(existing_snapshot) = find_active_pre_upgrade_snapshot(
             paths,
-            prior_format_version,
             CURRENT_STORAGE_FORMAT_VERSION,
-            prior_db_schema,
             EVENT_STORE_SCHEMA_VERSION,
-        )?;
-        tracing::info!(
-            from_format = prior_format_version,
-            to_format = CURRENT_STORAGE_FORMAT_VERSION,
-            from_schema = prior_db_schema,
-            to_schema = EVENT_STORE_SCHEMA_VERSION,
-            snapshot = %snapshot_dir.display(),
-            "created pre-upgrade storage snapshot"
-        );
-        prune_old_pre_upgrade_snapshots(paths, MAX_RETAINED_PRE_UPGRADE_SNAPSHOTS)?;
+        )? {
+            tracing::info!(
+                from_format = prior_format_version,
+                to_format = CURRENT_STORAGE_FORMAT_VERSION,
+                from_schema = prior_db_schema,
+                to_schema = EVENT_STORE_SCHEMA_VERSION,
+                snapshot = %existing_snapshot.display(),
+                "preserving existing genuine pre-upgrade storage snapshot across retry"
+            );
+        } else {
+            let snapshot_dir = create_pre_upgrade_snapshot(
+                paths,
+                prior_format_version,
+                CURRENT_STORAGE_FORMAT_VERSION,
+                prior_db_schema,
+                EVENT_STORE_SCHEMA_VERSION,
+            )?;
+            tracing::info!(
+                from_format = prior_format_version,
+                to_format = CURRENT_STORAGE_FORMAT_VERSION,
+                from_schema = prior_db_schema,
+                to_schema = EVENT_STORE_SCHEMA_VERSION,
+                snapshot = %snapshot_dir.display(),
+                "created pre-upgrade storage snapshot"
+            );
+            prune_old_pre_upgrade_snapshots(
+                paths,
+                MAX_RETAINED_PRE_UPGRADE_SNAPSHOTS,
+                Some((CURRENT_STORAGE_FORMAT_VERSION, EVENT_STORE_SCHEMA_VERSION)),
+            )?;
+        }
     }
 
     Ok(PreparedStorageFormat {
@@ -316,44 +361,101 @@ pub(crate) fn commit_storage_format_envelope(
     paths: &RuntimePaths,
     prepared: &PreparedStorageFormat,
 ) -> Result<StorageFormatEnvelope, RuntimeError> {
+    let on_disk_existing = read_storage_format_envelope(paths)?;
+    if let Some(on_disk) = &on_disk_existing
+        && on_disk.min_reader_version > CURRENT_STORAGE_FORMAT_VERSION
+    {
+        return Err(RuntimeError::NewerStorageFormat {
+            found_format_version: on_disk.storage_format_version,
+            min_reader_version: on_disk.min_reader_version,
+            max_supported_version: CURRENT_STORAGE_FORMAT_VERSION,
+            last_writer_app_version: on_disk.last_writer_app_version.clone(),
+        });
+    }
+
     let now = now_unix_ms();
-    let existing = prepared.existing.as_ref();
-    let created_at_ms = existing.map_or(now, |envelope| envelope.created_at_ms);
-    let last_migrated_at_ms = if prepared.upgraded_from_version.is_some() || existing.is_none() {
-        now
-    } else {
-        existing.map_or(now, |envelope| envelope.last_migrated_at_ms)
+    let baseline = on_disk_existing.as_ref().or(prepared.existing.as_ref());
+    let merged_existing = match (prepared.existing.as_ref(), on_disk_existing.as_ref()) {
+        (Some(prep), Some(disk)) => Some(StorageFormatEnvelope {
+            envelope_version: prep.envelope_version.max(disk.envelope_version),
+            storage_format_version: prep.storage_format_version.max(disk.storage_format_version),
+            min_reader_version: prep.min_reader_version.max(disk.min_reader_version),
+            last_writer_app_version: disk.last_writer_app_version.clone(),
+            sqlite_events_schema_version: prep
+                .sqlite_events_schema_version
+                .max(disk.sqlite_events_schema_version),
+            sqlite_search_schema_version: prep
+                .sqlite_search_schema_version
+                .max(disk.sqlite_search_schema_version),
+            openmls_storage_version: prep
+                .openmls_storage_version
+                .max(disk.openmls_storage_version),
+            created_at_ms: prep.created_at_ms.min(disk.created_at_ms),
+            last_migrated_at_ms: prep.last_migrated_at_ms.max(disk.last_migrated_at_ms),
+        }),
+        (Some(prep), None) => Some(prep.clone()),
+        (None, Some(disk)) => Some(disk.clone()),
+        (None, None) => None,
     };
+
+    let created_at_ms = merged_existing
+        .as_ref()
+        .map_or(now, |envelope| envelope.created_at_ms);
+    let last_migrated_at_ms =
+        if prepared.upgraded_from_version.is_some() || merged_existing.is_none() {
+            now
+        } else {
+            merged_existing
+                .as_ref()
+                .map_or(now, |envelope| envelope.last_migrated_at_ms)
+        };
     let envelope = StorageFormatEnvelope {
-        envelope_version: existing.map_or(STORAGE_FORMAT_ENVELOPE_VERSION, |env| {
-            env.envelope_version.max(STORAGE_FORMAT_ENVELOPE_VERSION)
-        }),
-        storage_format_version: existing.map_or(CURRENT_STORAGE_FORMAT_VERSION, |env| {
-            env.storage_format_version
-                .max(CURRENT_STORAGE_FORMAT_VERSION)
-        }),
-        min_reader_version: existing.map_or(CURRENT_MIN_READER_STORAGE_FORMAT_VERSION, |env| {
-            env.min_reader_version
-                .max(CURRENT_MIN_READER_STORAGE_FORMAT_VERSION)
-        }),
+        envelope_version: merged_existing
+            .as_ref()
+            .map_or(STORAGE_FORMAT_ENVELOPE_VERSION, |env| {
+                env.envelope_version.max(STORAGE_FORMAT_ENVELOPE_VERSION)
+            }),
+        storage_format_version: merged_existing.as_ref().map_or(
+            CURRENT_STORAGE_FORMAT_VERSION,
+            |env| {
+                env.storage_format_version
+                    .max(CURRENT_STORAGE_FORMAT_VERSION)
+            },
+        ),
+        min_reader_version: merged_existing.as_ref().map_or(
+            CURRENT_MIN_READER_STORAGE_FORMAT_VERSION,
+            |env| {
+                env.min_reader_version
+                    .max(CURRENT_MIN_READER_STORAGE_FORMAT_VERSION)
+            },
+        ),
         last_writer_app_version: env!("CARGO_PKG_VERSION").to_owned(),
-        sqlite_events_schema_version: existing.map_or(EVENT_STORE_SCHEMA_VERSION, |env| {
-            env.sqlite_events_schema_version
-                .max(EVENT_STORE_SCHEMA_VERSION)
-        }),
-        sqlite_search_schema_version: existing.map_or(SEARCH_INDEX_SCHEMA_VERSION, |env| {
-            env.sqlite_search_schema_version
-                .max(SEARCH_INDEX_SCHEMA_VERSION)
-        }),
-        openmls_storage_version: existing.map_or(CURRENT_OPENMLS_STORAGE_VERSION, |env| {
-            env.openmls_storage_version
-                .max(CURRENT_OPENMLS_STORAGE_VERSION)
-        }),
+        sqlite_events_schema_version: merged_existing.as_ref().map_or(
+            EVENT_STORE_SCHEMA_VERSION,
+            |env| {
+                env.sqlite_events_schema_version
+                    .max(EVENT_STORE_SCHEMA_VERSION)
+            },
+        ),
+        sqlite_search_schema_version: merged_existing.as_ref().map_or(
+            SEARCH_INDEX_SCHEMA_VERSION,
+            |env| {
+                env.sqlite_search_schema_version
+                    .max(SEARCH_INDEX_SCHEMA_VERSION)
+            },
+        ),
+        openmls_storage_version: merged_existing.as_ref().map_or(
+            CURRENT_OPENMLS_STORAGE_VERSION,
+            |env| {
+                env.openmls_storage_version
+                    .max(CURRENT_OPENMLS_STORAGE_VERSION)
+            },
+        ),
         created_at_ms,
         last_migrated_at_ms,
     };
 
-    let should_write = existing != Some(&envelope);
+    let should_write = baseline != Some(&envelope);
     if should_write {
         let bytes = serde_json::to_vec_pretty(&envelope)?;
         write_secret_file(&paths.storage_format_file(), &bytes)?;
@@ -482,8 +584,10 @@ fn create_pre_upgrade_snapshot(
     };
     let manifest_bytes = serde_json::to_vec_pretty(&manifest)?;
     write_secret_file(&staging_dir.join("snapshot-manifest.json"), &manifest_bytes)?;
+    sync_directory_tree(&staging_dir)?;
 
     fs::rename(&staging_dir, &final_dir)?;
+    sync_secret_parent_directory(&backups_dir)?;
     staging_guard.disarm();
     Ok(final_dir)
 }
@@ -564,17 +668,62 @@ pub(crate) fn list_pre_upgrade_snapshots(
     Ok(dirs)
 }
 
+fn read_snapshot_manifest(snapshot_dir: &Path) -> Option<PreUpgradeSnapshotManifest> {
+    let manifest_path = snapshot_dir.join("snapshot-manifest.json");
+    let bytes = read_local_metadata_file_with_limit(
+        &manifest_path,
+        16 * 1024 * 1024,
+        "pre-upgrade snapshot manifest",
+    )
+    .ok()??;
+    let manifest: PreUpgradeSnapshotManifest = serde_json::from_slice(&bytes).ok()?;
+    if manifest.schema_version != 1 || !is_regular_file_no_follow(&snapshot_dir.join("events.db")) {
+        return None;
+    }
+    Some(manifest)
+}
+
+fn snapshot_targets_upgrade(snapshot_dir: &Path, target_format: u32, target_sqlite: u32) -> bool {
+    read_snapshot_manifest(snapshot_dir).is_some_and(|manifest| {
+        manifest.to_storage_format_version == target_format
+            && manifest.to_sqlite_events_schema_version == target_sqlite
+            && (manifest.from_storage_format_version < target_format
+                || manifest.from_sqlite_events_schema_version < target_sqlite)
+    })
+}
+
+fn find_active_pre_upgrade_snapshot(
+    paths: &RuntimePaths,
+    target_format: u32,
+    target_sqlite: u32,
+) -> Result<Option<PathBuf>, RuntimeError> {
+    let snapshots = list_pre_upgrade_snapshots(paths)?;
+    Ok(snapshots
+        .into_iter()
+        .find(|dir| snapshot_targets_upgrade(dir, target_format, target_sqlite)))
+}
+
 fn prune_old_pre_upgrade_snapshots(
     paths: &RuntimePaths,
     keep_count: usize,
+    pin_target: Option<(u32, u32)>,
 ) -> Result<(), RuntimeError> {
     let snapshots = list_pre_upgrade_snapshots(paths)?;
     if snapshots.len() <= keep_count {
         return Ok(());
     }
-    let remove_count = snapshots.len() - keep_count;
-    for stale in &snapshots[..remove_count] {
-        let _ = fs::remove_dir_all(stale);
+    let mut remove_budget = snapshots.len() - keep_count;
+    for candidate in &snapshots {
+        if remove_budget == 0 {
+            break;
+        }
+        if let Some((target_format, target_sqlite)) = pin_target
+            && snapshot_targets_upgrade(candidate, target_format, target_sqlite)
+        {
+            continue;
+        }
+        let _ = fs::remove_dir_all(candidate);
+        remove_budget -= 1;
     }
     Ok(())
 }

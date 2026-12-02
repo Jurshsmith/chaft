@@ -1,16 +1,17 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    ffi::OsString,
-    fs::{self, DirBuilder, OpenOptions},
+    fs::{self},
     io::{Cursor, Read, Write},
-    path::{Component, Path, PathBuf},
-    process,
-    sync::atomic::{AtomicU64, Ordering},
+    path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 
-#[cfg(unix)]
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+mod restore_fs;
+use restore_fs::{
+    create_private_subdir_all, create_restore_staging_dir, finalize_restore_staging_dir,
+    is_directory_no_follow, is_regular_file_no_follow, normalize_restore_target_path,
+    resolve_path_from_existing_ancestor, safe_restore_path, write_private_new_file,
+};
 
 use argon2::{Algorithm, Argon2, Params, Version};
 use chaft_crypto::{
@@ -51,8 +52,6 @@ const FULL_BACKUP_MAX_ARCHIVE_BYTES: usize = 512 * 1024 * 1024;
 const FULL_BACKUP_MAX_EXTRACTED_BYTES: u64 = 1024 * 1024 * 1024;
 const FULL_BACKUP_MAX_ENTRIES: usize = 65_536;
 const FULL_BACKUP_PREALLOC_CAP_BYTES: usize = 64 * 1024;
-
-static RESTORE_STAGING_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -121,32 +120,6 @@ struct FullBackupInnerManifest {
     files: Vec<FullBackupManifestEntry>,
 }
 
-struct RestoreStagingGuard {
-    path: Option<PathBuf>,
-}
-
-impl RestoreStagingGuard {
-    fn new(path: PathBuf) -> Self {
-        Self { path: Some(path) }
-    }
-
-    fn path(&self) -> &Path {
-        self.path.as_deref().unwrap_or_else(|| Path::new(""))
-    }
-
-    fn disarm(&mut self) {
-        self.path = None;
-    }
-}
-
-impl Drop for RestoreStagingGuard {
-    fn drop(&mut self) {
-        if let Some(path) = self.path.take() {
-            let _ = fs::remove_dir_all(path);
-        }
-    }
-}
-
 fn now_unix_ms() -> u64 {
     let millis = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -167,18 +140,6 @@ fn validate_backup_passphrase(passphrase: &str) -> Result<(), RuntimeError> {
         return Err(RuntimeError::RecoveryBundlePassphraseRequired);
     }
     Ok(())
-}
-
-fn is_regular_file_no_follow(path: &Path) -> bool {
-    fs::symlink_metadata(path)
-        .ok()
-        .is_some_and(|metadata| metadata.file_type().is_file())
-}
-
-fn is_directory_no_follow(path: &Path) -> bool {
-    fs::symlink_metadata(path)
-        .ok()
-        .is_some_and(|metadata| metadata.file_type().is_dir())
 }
 
 impl LocalRuntime {
@@ -508,6 +469,14 @@ impl LocalRuntime {
         let mut cumulative_bytes = 0u64;
         for index in 0..archive.len() {
             let entry = archive.by_index(index)?;
+            if entry.is_dir()
+                || entry.is_symlink()
+                || entry
+                    .unix_mode()
+                    .is_some_and(|mode| (mode & 0o170000) == 0o120000)
+            {
+                return Err(RuntimeError::InvalidEncryptedBackup);
+            }
             let name = entry.name().to_owned();
             if name == "backup-manifest.json" {
                 if saw_manifest {
@@ -650,7 +619,11 @@ impl LocalRuntime {
 }
 
 fn read_backup_archive_bounded(path: &Path) -> Result<Vec<u8>, RuntimeError> {
-    let metadata = fs::metadata(path)?;
+    let symlink_meta = fs::symlink_metadata(path)?;
+    if symlink_meta.file_type().is_symlink() || !symlink_meta.file_type().is_file() {
+        return Err(RuntimeError::BackupDestinationUnsafe);
+    }
+    let metadata = symlink_meta;
     if metadata.len() > FULL_BACKUP_MAX_ARCHIVE_BYTES as u64 {
         return Err(RuntimeError::MetadataFieldTooLarge {
             field: "encrypted backup file",
@@ -691,234 +664,6 @@ fn parse_backup_container(raw: &[u8]) -> Result<(FullBackupHeader, &[u8]), Runti
     let header: FullBackupHeader = serde_json::from_slice(&raw[prefix_len..body_offset])
         .map_err(|_| RuntimeError::InvalidEncryptedBackup)?;
     Ok((header, &raw[body_offset..]))
-}
-
-fn private_dir_builder() -> DirBuilder {
-    let mut builder = DirBuilder::new();
-    builder.recursive(false);
-    #[cfg(unix)]
-    builder.mode(0o700);
-    builder
-}
-
-fn is_same_or_inside(candidate: &Path, target: &Path) -> bool {
-    candidate == target || candidate.starts_with(target)
-}
-
-fn create_restore_staging_dir(
-    normalized_target: &Path,
-) -> Result<RestoreStagingGuard, RuntimeError> {
-    let parent = normalized_target
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .ok_or_else(|| {
-            RuntimeError::Io(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "backup restore target directory must have a parent directory",
-            ))
-        })?;
-    fs::create_dir_all(parent)?;
-    let canonical_parent = fs::canonicalize(parent)?;
-    let canonical_target = fs::canonicalize(normalized_target).ok();
-    for _ in 0..64 {
-        let seq = RESTORE_STAGING_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let candidate =
-            canonical_parent.join(format!(".chaft-restore-staging-{}-{seq}", process::id()));
-        if is_same_or_inside(&candidate, normalized_target)
-            || canonical_target
-                .as_ref()
-                .is_some_and(|target| is_same_or_inside(&candidate, target))
-        {
-            return Err(RuntimeError::Io(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "restore staging directory must be strictly outside target directory",
-            )));
-        }
-        match private_dir_builder().create(&candidate) {
-            Ok(()) => {
-                #[cfg(unix)]
-                fs::set_permissions(&candidate, fs::Permissions::from_mode(0o700))?;
-                let canonical_staging = fs::canonicalize(&candidate)?;
-                if is_same_or_inside(&canonical_staging, normalized_target)
-                    || canonical_target
-                        .as_ref()
-                        .is_some_and(|target| is_same_or_inside(&canonical_staging, target))
-                {
-                    let _ = fs::remove_dir(&candidate);
-                    return Err(RuntimeError::Io(std::io::Error::new(
-                        std::io::ErrorKind::InvalidInput,
-                        "restore staging directory must be strictly outside target directory",
-                    )));
-                }
-                return Ok(RestoreStagingGuard::new(candidate));
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(error.into()),
-        }
-    }
-    Err(RuntimeError::Io(std::io::Error::new(
-        std::io::ErrorKind::AlreadyExists,
-        "could not create unique restore staging directory",
-    )))
-}
-
-fn create_private_subdir_all(root: &Path, dir: &Path) -> Result<(), RuntimeError> {
-    let relative = dir.strip_prefix(root).map_err(|_| {
-        RuntimeError::Io(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "restore subdirectory escaped staging root",
-        ))
-    })?;
-    let mut current = root.to_path_buf();
-    for component in relative.components() {
-        let Component::Normal(part) = component else {
-            return Err(RuntimeError::InvalidEncryptedBackup);
-        };
-        current.push(part);
-        if !current.exists() {
-            private_dir_builder().create(&current)?;
-            #[cfg(unix)]
-            fs::set_permissions(&current, fs::Permissions::from_mode(0o700))?;
-        }
-    }
-    Ok(())
-}
-
-fn write_private_new_file(path: &Path, bytes: &[u8]) -> Result<(), RuntimeError> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    options.mode(0o600);
-    let mut file = options.open(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    drop(file);
-    #[cfg(unix)]
-    fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
-    Ok(())
-}
-
-fn finalize_restore_staging_dir(
-    staging_guard: &mut RestoreStagingGuard,
-    target_data_dir: &Path,
-    target_existed: bool,
-) -> Result<(), RuntimeError> {
-    let staging_path = staging_guard.path().to_path_buf();
-    if target_existed {
-        match fs::symlink_metadata(target_data_dir) {
-            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
-                return Err(RuntimeError::BackupRestoreTargetNotEmpty);
-            }
-            Ok(_) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                fs::rename(&staging_path, target_data_dir)?;
-                staging_guard.disarm();
-                return Ok(());
-            }
-            Err(error) => return Err(error.into()),
-        }
-        // `remove_dir` atomically refuses non-empty directories.
-        fs::remove_dir(target_data_dir).map_err(|error| {
-            if error.kind() == std::io::ErrorKind::DirectoryNotEmpty {
-                RuntimeError::BackupRestoreTargetNotEmpty
-            } else {
-                RuntimeError::Io(error)
-            }
-        })?;
-        if let Err(rename_error) = fs::rename(&staging_path, target_data_dir) {
-            let _ = fs::create_dir(target_data_dir);
-            return Err(rename_error.into());
-        }
-    } else {
-        match fs::symlink_metadata(target_data_dir) {
-            Ok(_) => return Err(RuntimeError::BackupRestoreTargetNotEmpty),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
-        fs::rename(&staging_path, target_data_dir)?;
-    }
-    staging_guard.disarm();
-    Ok(())
-}
-
-fn normalize_path_with_base(path: &Path, base_dir: &Path) -> PathBuf {
-    let absolute = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        base_dir.join(path)
-    };
-    let mut normalized = PathBuf::new();
-    for component in absolute.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if matches!(
-                    normalized.components().next_back(),
-                    Some(Component::Normal(_))
-                ) {
-                    normalized.pop();
-                } else if !matches!(
-                    normalized.components().next_back(),
-                    Some(Component::RootDir | Component::Prefix(_))
-                ) {
-                    normalized.push(component.as_os_str());
-                }
-            }
-            other => normalized.push(other.as_os_str()),
-        }
-    }
-    normalized
-}
-
-fn normalize_restore_target_path(target_data_dir: &Path) -> Result<PathBuf, RuntimeError> {
-    let normalized = if target_data_dir.is_absolute() {
-        normalize_path_with_base(target_data_dir, Path::new(""))
-    } else {
-        normalize_path_with_base(target_data_dir, &std::env::current_dir()?)
-    };
-    if normalized
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .is_none()
-    {
-        return Err(RuntimeError::Io(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "backup restore target directory must have a parent directory",
-        )));
-    }
-    Ok(normalized)
-}
-
-fn resolve_path_from_existing_ancestor(path: &Path) -> Result<PathBuf, RuntimeError> {
-    let normalized = if path.is_absolute() {
-        normalize_path_with_base(path, Path::new(""))
-    } else {
-        normalize_path_with_base(path, &std::env::current_dir()?)
-    };
-
-    let mut existing = normalized.as_path();
-    let mut missing_components = Vec::<OsString>::new();
-    loop {
-        match fs::symlink_metadata(existing) {
-            Ok(_) => break,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                let name = existing
-                    .file_name()
-                    .ok_or(RuntimeError::BackupDestinationUnsafe)?;
-                missing_components.push(name.to_os_string());
-                existing = existing
-                    .parent()
-                    .ok_or(RuntimeError::BackupDestinationUnsafe)?;
-            }
-            Err(error) => return Err(error.into()),
-        }
-    }
-
-    let mut resolved = fs::canonicalize(existing)?;
-    for component in missing_components.iter().rev() {
-        resolved.push(component);
-    }
-    Ok(resolved)
 }
 
 struct BackupPayloadPlan {
@@ -1050,28 +795,6 @@ impl BackupPayloadPlan {
     }
 }
 
-fn safe_restore_path(root: &Path, relative: &str) -> Option<PathBuf> {
-    if relative.is_empty() || relative.contains('\\') || relative.contains('\0') {
-        return None;
-    }
-    let candidate = Path::new(relative);
-    if candidate.is_absolute() {
-        return None;
-    }
-    let mut out = root.to_path_buf();
-    let mut component_count = 0usize;
-    for component in candidate.components() {
-        match component {
-            Component::Normal(part) => {
-                out.push(part);
-                component_count += 1;
-            }
-            _ => return None,
-        }
-    }
-    (component_count > 0).then_some(out)
-}
-
 fn derive_full_backup_key(
     passphrase: &str,
     kdf: &FullBackupKdf,
@@ -1173,6 +896,7 @@ fn decode_hex_nibble(byte: u8) -> Result<u8, RuntimeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use restore_fs::{is_same_or_inside, normalize_path_with_base};
 
     #[test]
     fn normalize_restore_target_resolves_dot_and_places_staging_outside_target() {

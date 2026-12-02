@@ -29,14 +29,44 @@ const MAX_VERIFIED_DB_CACHE_ENTRIES: usize = 1024;
 static TEMP_RECOVERY_DIR_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct VerifiedDbKey {
-    canonical_path: PathBuf,
+struct FileFingerprint {
+    exists: bool,
     len: u64,
     modified: Option<SystemTime>,
+    #[cfg(unix)]
+    ctime: i64,
+    #[cfg(unix)]
+    ctime_nsec: i64,
     #[cfg(unix)]
     dev: u64,
     #[cfg(unix)]
     ino: u64,
+}
+
+impl FileFingerprint {
+    fn absent() -> Self {
+        Self {
+            exists: false,
+            len: 0,
+            modified: None,
+            #[cfg(unix)]
+            ctime: 0,
+            #[cfg(unix)]
+            ctime_nsec: 0,
+            #[cfg(unix)]
+            dev: 0,
+            #[cfg(unix)]
+            ino: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct VerifiedDbKey {
+    canonical_path: PathBuf,
+    db: FileFingerprint,
+    wal: FileFingerprint,
+    shm: FileFingerprint,
 }
 
 static VERIFIED_QUICK_CHECK_DBS: OnceLock<Mutex<HashSet<VerifiedDbKey>>> = OnceLock::new();
@@ -45,17 +75,38 @@ fn verified_db_cache() -> &'static Mutex<HashSet<VerifiedDbKey>> {
     VERIFIED_QUICK_CHECK_DBS.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
-fn verified_db_key(path: &Path) -> Option<VerifiedDbKey> {
+fn fingerprint_file(path: &Path, require_exists: bool) -> Option<FileFingerprint> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => Some(FileFingerprint {
+            exists: true,
+            len: metadata.len(),
+            modified: metadata.modified().ok(),
+            #[cfg(unix)]
+            ctime: metadata.ctime(),
+            #[cfg(unix)]
+            ctime_nsec: metadata.ctime_nsec(),
+            #[cfg(unix)]
+            dev: metadata.dev(),
+            #[cfg(unix)]
+            ino: metadata.ino(),
+        }),
+        Err(error) if error.kind() == io::ErrorKind::NotFound && !require_exists => {
+            Some(FileFingerprint::absent())
+        }
+        Err(_) => None,
+    }
+}
+
+pub(crate) fn verified_db_key(path: &Path) -> Option<VerifiedDbKey> {
     let canonical_path = fs::canonicalize(path).ok()?;
-    let metadata = fs::metadata(&canonical_path).ok()?;
+    let db = fingerprint_file(&canonical_path, true)?;
+    let wal = fingerprint_file(&sqlite_sidecar_path(&canonical_path, "-wal"), false)?;
+    let shm = fingerprint_file(&sqlite_sidecar_path(&canonical_path, "-shm"), false)?;
     Some(VerifiedDbKey {
         canonical_path,
-        len: metadata.len(),
-        modified: metadata.modified().ok(),
-        #[cfg(unix)]
-        dev: metadata.dev(),
-        #[cfg(unix)]
-        ino: metadata.ino(),
+        db,
+        wal,
+        shm,
     })
 }
 
@@ -94,9 +145,60 @@ pub(crate) fn read_user_version(connection: &Connection) -> Result<u32, StoreErr
     })
 }
 
+pub(crate) fn read_application_id(connection: &Connection) -> Result<i32, StoreError> {
+    let app_id: i64 = connection.pragma_query_value(None, "application_id", |row| row.get(0))?;
+    i32::try_from(app_id)
+        .map_err(|_| StoreError::CorruptDatabase(format!("invalid SQLite application_id {app_id}")))
+}
+
+fn has_any_user_tables(connection: &Connection) -> Result<bool, StoreError> {
+    let exists: i64 = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%')",
+        [],
+        |row| row.get(0),
+    )?;
+    Ok(exists != 0)
+}
+
+fn has_table(connection: &Connection, table_name: &str) -> Result<bool, StoreError> {
+    let exists: i64 = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+        params![table_name],
+        |row| row.get(0),
+    )?;
+    Ok(exists != 0)
+}
+
+pub(crate) fn verify_application_id(
+    connection: &Connection,
+    user_version: u32,
+) -> Result<(), StoreError> {
+    let app_id = read_application_id(connection)?;
+    if app_id == EVENT_STORE_APPLICATION_ID {
+        return Ok(());
+    }
+    if app_id != 0 {
+        return Err(StoreError::UnexpectedApplicationId {
+            found: app_id,
+            expected: EVENT_STORE_APPLICATION_ID,
+        });
+    }
+    // `application_id == 0` is permitted only for a fresh empty database or a legacy canary v0
+    // database (`user_version == 0` with an existing `events` table).
+    if user_version == 0 && (!has_any_user_tables(connection)? || has_table(connection, "events")?)
+    {
+        return Ok(());
+    }
+    Err(StoreError::UnexpectedApplicationId {
+        found: app_id,
+        expected: EVENT_STORE_APPLICATION_ID,
+    })
+}
+
 pub(crate) fn run_migrations(
     connection: &Connection,
     db_path: Option<&Path>,
+    pre_configure_cache_key: Option<VerifiedDbKey>,
 ) -> Result<(), StoreError> {
     let initial = read_user_version(connection)?;
     if initial > EVENT_STORE_SCHEMA_VERSION {
@@ -105,9 +207,10 @@ pub(crate) fn run_migrations(
             max_supported: EVENT_STORE_SCHEMA_VERSION,
         });
     }
+    verify_application_id(connection, initial)?;
 
     let needs_migration = initial < EVENT_STORE_SCHEMA_VERSION;
-    let cache_key = db_path.and_then(verified_db_key);
+    let cache_key = pre_configure_cache_key.or_else(|| db_path.and_then(verified_db_key));
     let already_verified = !needs_migration
         && cache_key.as_ref().is_some_and(|key| {
             verified_db_cache()
@@ -119,7 +222,7 @@ pub(crate) fn run_migrations(
         verify_quick_check(connection)?;
     }
     if !needs_migration {
-        if !already_verified && let Some(key) = db_path.and_then(verified_db_key) {
+        if !already_verified && let Some(key) = cache_key {
             remember_verified_db(key);
         }
         return Ok(());
@@ -133,6 +236,7 @@ pub(crate) fn run_migrations(
             max_supported: EVENT_STORE_SCHEMA_VERSION,
         });
     }
+    verify_application_id(&tx, current)?;
     if current == EVENT_STORE_SCHEMA_VERSION {
         drop(tx);
         if let Some(key) = db_path.and_then(verified_db_key) {
@@ -621,13 +725,39 @@ mod tests {
         let key_after = verified_db_key(&db_path).unwrap();
         #[cfg(unix)]
         assert_eq!(
-            (key_before.dev, key_before.ino),
-            (key_after.dev, key_after.ino)
+            (key_before.db.dev, key_before.db.ino),
+            (key_after.db.dev, key_after.db.ino)
         );
-        assert_ne!(key_before.len, key_after.len);
+        assert_ne!(key_before.db.len, key_after.db.len);
         assert_ne!(key_before, key_after);
 
         assert!(EventStore::open(&db_path).is_err());
+    }
+
+    #[test]
+    fn quick_check_cache_invalidates_when_wal_sidecar_is_tampered() {
+        let tempdir = tempfile::tempdir().unwrap();
+        let db_path = tempdir.path().join("events-wal.db");
+        {
+            let store = EventStore::open(&db_path).unwrap();
+            assert!(store.checkpoint_truncate().unwrap());
+        }
+        {
+            let _reopened = EventStore::open(&db_path).unwrap();
+        }
+        let key_before = verified_db_key(&db_path).unwrap();
+        assert!(
+            verified_db_cache()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .contains(&key_before)
+        );
+
+        let wal_path = sqlite_sidecar_path(&db_path, "-wal");
+        fs::write(&wal_path, vec![0xA5; 4096]).unwrap();
+        let key_after = verified_db_key(&db_path).unwrap();
+        assert_ne!(key_before.wal, key_after.wal);
+        assert_ne!(key_before, key_after);
     }
 
     #[cfg(unix)]
