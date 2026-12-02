@@ -550,7 +550,6 @@ fn trust_snapshot_for_event_omits_unrelated_channels_messages_and_roles() {
         invite_bystander,
         target_channel,
         unrelated_channel,
-        target_message.clone(),
         unrelated_message.clone(),
     ];
 
@@ -665,13 +664,7 @@ fn trust_snapshot_for_private_channel_event_keeps_author_membership() {
         &member,
         &MessageId("msg_private".to_owned()),
     );
-    let history = vec![
-        root,
-        invite_member,
-        private_channel,
-        grant_member,
-        member_message.clone(),
-    ];
+    let history = vec![root, invite_member, private_channel, grant_member];
 
     let (snapshot, _) =
         trust_snapshot_for_event_from_events(workspace_id, &history, &member_message).unwrap();
@@ -744,6 +737,12 @@ fn trust_snapshot_for_events_scopes_batch_dependencies() {
         &bystander,
         &MessageId("msg_unrelated".to_owned()),
     );
+    let new_target_message = plaintext_message(
+        &workspace_id,
+        &target_channel_id,
+        &author,
+        &MessageId("msg_new_target".to_owned()),
+    );
     let history = vec![
         root,
         invite_author,
@@ -755,11 +754,7 @@ fn trust_snapshot_for_events_scopes_batch_dependencies() {
         read_marker.clone(),
         unrelated_message.clone(),
     ];
-    let targets = vec![
-        target_message.clone(),
-        reaction.clone(),
-        read_marker.clone(),
-    ];
+    let targets = vec![new_target_message, reaction, read_marker];
 
     let (snapshot, _) =
         trust_snapshot_for_events_from_events(workspace_id, &history, &targets).unwrap();

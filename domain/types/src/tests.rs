@@ -15,6 +15,8 @@ fn event_id_is_stable_for_same_signable_event_and_signature() {
             logical: 1,
         },
         parents: vec![EventId("evt_parent".to_owned())],
+        author_seq: None,
+        author_prev_event_id: None,
         body: EventBody::MessageCreated {
             message_id: MessageId("msg_test".to_owned()),
             markdown: "hello".to_owned(),
@@ -216,6 +218,8 @@ fn generated_ids_fit_declared_identifier_budgets() {
                 logical: 1,
             },
             parents: Vec::new(),
+            author_seq: None,
+            author_prev_event_id: None,
             body: EventBody::MessageCreated {
                 message_id: MessageId::new(),
                 markdown: "hello".to_owned(),
@@ -244,6 +248,8 @@ fn canonical_event_id_validation_matches_wire_format() {
                 logical: 1,
             },
             parents: Vec::new(),
+            author_seq: None,
+            author_prev_event_id: None,
             body: EventBody::MessageCreated {
                 message_id: MessageId::new(),
                 markdown: "hello".to_owned(),
@@ -510,4 +516,167 @@ fn identifier_validation_rejects_oversized_values() {
             max_bytes: PERSON_ID_MAX_BYTES,
         })
     );
+}
+
+#[test]
+fn v1_signing_bytes_and_event_id_remain_exact_while_v2_is_domain_separated_and_canonical() {
+    let mut v1 = SignableEvent::new(
+        WorkspaceId("wrk_vec".to_owned()),
+        Some(ChannelId("chn_vec".to_owned())),
+        DeviceId("dev_vec".to_owned()),
+        EventBody::MessageCreated {
+            message_id: MessageId("msg_vec".to_owned()),
+            markdown: "hello".to_owned(),
+            attachments: Vec::new(),
+        },
+    );
+    v1.timestamp = HybridTimestamp {
+        physical_ms: 1700000000000,
+        logical: 0,
+    };
+
+    let expected_v1_bytes = br#"{"schema_version":1,"workspace_id":"wrk_vec","channel_id":"chn_vec","author_device_id":"dev_vec","timestamp":{"physical_ms":1700000000000,"logical":0},"parents":[],"body":{"kind":"message_created","message_id":"msg_vec","markdown":"hello","attachments":[]}}"#;
+    assert_eq!(v1.signing_bytes(), expected_v1_bytes);
+
+    let signed_v1_a = SignedEvent::from_author_signature(v1.clone(), vec![1; 32], vec![9; 64]);
+    let signed_v1_b = SignedEvent::from_author_signature(v1.clone(), vec![2; 32], vec![9; 64]);
+    assert_eq!(signed_v1_a.event_id, signed_v1_b.event_id);
+
+    let v2 = v1
+        .clone()
+        .with_schema_version(SIGNABLE_EVENT_SCHEMA_VERSION_V2)
+        .with_author_chain(1, Some(signed_v1_a.event_id.clone()));
+    let v2_bytes = v2.signing_bytes();
+    assert!(v2_bytes.starts_with(EVENT_V2_SIGNING_DOMAIN));
+    let canonical_json: serde_json::Value =
+        serde_json::from_slice(&v2_bytes[EVENT_V2_SIGNING_DOMAIN.len()..]).unwrap();
+    assert_eq!(canonical_json["author_seq"], 1);
+    assert_eq!(
+        canonical_json["author_prev_event_id"],
+        signed_v1_a.event_id.0
+    );
+
+    let signed_v2_a = SignedEvent::from_author_signature(v2.clone(), vec![1; 32], vec![9; 64]);
+    let signed_v2_b = SignedEvent::from_author_signature(v2, vec![2; 32], vec![9; 64]);
+    assert_ne!(signed_v2_a.event_id, signed_v2_b.event_id);
+    assert!(is_canonical_event_id_str(&signed_v2_a.event_id.0));
+}
+
+#[test]
+fn hybrid_timestamp_is_strictly_monotonic_and_advances_on_observe() {
+    let mut prev = HybridTimestamp::now_monotonic();
+    for _ in 0..64 {
+        let next = HybridTimestamp::now();
+        assert!(next > prev, "expected {next:?} > {prev:?}");
+        prev = next;
+    }
+
+    let far_future = HybridTimestamp {
+        physical_ms: prev.physical_ms.saturating_add(60_000),
+        logical: 7,
+    };
+    let observed = HybridTimestamp::observe(far_future);
+    assert!(observed > far_future);
+    assert!(observed > prev);
+
+    let behind = HybridTimestamp {
+        physical_ms: observed.physical_ms - 10_000,
+        logical: 99,
+    };
+    let after_behind = HybridTimestamp::observe(behind);
+    assert!(after_behind > observed);
+}
+
+#[test]
+fn strict_id_validation_rejects_empty_whitespace_control_colons_and_channel_path() {
+    assert!(validate_strict_id_str("channel ID", "chn_abc123", CHANNEL_ID_MAX_BYTES).is_ok());
+
+    for invalid in [
+        "",
+        "chn with space",
+        "chn\nnewline",
+        "chn\0ctrl",
+        "chn:colon",
+        "wrk/channel/chn_1",
+    ] {
+        assert!(
+            validate_strict_id_str("channel ID", invalid, CHANNEL_ID_MAX_BYTES).is_err(),
+            "should reject {invalid:?}"
+        );
+    }
+
+    let valid_v2 = SignedEvent::from_author_signature(
+        SignableEvent::new(
+            WorkspaceId::new(),
+            Some(ChannelId::new()),
+            DeviceId::from_public_key_bytes(b"pk"),
+            EventBody::MessageCreated {
+                message_id: MessageId::new(),
+                markdown: "hi".to_owned(),
+                attachments: Vec::new(),
+            },
+        )
+        .with_schema_version(SIGNABLE_EVENT_SCHEMA_VERSION_V2)
+        .with_author_chain(1, None),
+        vec![1; 32],
+        vec![2; 64],
+    );
+    assert!(validate_strict_signed_event_ids(&valid_v2).is_ok());
+
+    let invalid_v2 = SignedEvent::from_author_signature(
+        SignableEvent::new(
+            WorkspaceId("wrk:bad".to_owned()),
+            None,
+            DeviceId("dev_ok".to_owned()),
+            EventBody::WorkspaceCreated {
+                name: "Test".to_owned(),
+            },
+        )
+        .with_schema_version(SIGNABLE_EVENT_SCHEMA_VERSION_V2),
+        vec![1; 32],
+        vec![2; 64],
+    );
+    assert!(validate_strict_signed_event_ids(&invalid_v2).is_err());
+}
+
+#[test]
+fn trust_snapshot_skips_empty_v2_fields_and_round_trips_populated_ones() {
+    let legacy_json = serde_json::json!({
+        "schema_version": 1,
+        "workspace_id": "wrk_1",
+        "root_event_id": "evt_root",
+        "root_author_device_id": "dev_owner",
+        "roles": [],
+        "channels": [],
+        "messages": [],
+        "event_channels": [],
+        "person_device_links": []
+    });
+    let mut snapshot: TrustSnapshot = serde_json::from_value(legacy_json.clone()).unwrap();
+    assert!(snapshot.invites.is_empty());
+    assert!(snapshot.join_requests.is_empty());
+    assert!(snapshot.removed_device_ids.is_empty());
+    assert_eq!(serde_json::to_value(&snapshot).unwrap(), legacy_json);
+
+    snapshot.invites.push(TrustSnapshotInvite {
+        invite_id: "inv_1".to_owned(),
+        max_claims: 2,
+        claim_count: 1,
+        revoked: false,
+        invitee_device_id: None,
+        claimed_device_ids: vec![DeviceId("dev_a".to_owned())],
+        claimed_request_ids: vec!["req_1".to_owned()],
+    });
+    snapshot.join_requests.push(TrustSnapshotJoinRequest {
+        request_id: "req_1".to_owned(),
+        requester_device_id: DeviceId("dev_a".to_owned()),
+        resolved: Some(WorkspaceJoinRequestResolution::Approved),
+    });
+    snapshot
+        .removed_device_ids
+        .push(DeviceId("dev_removed".to_owned()));
+
+    let encoded = serde_json::to_vec(&snapshot).unwrap();
+    let decoded: TrustSnapshot = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(decoded, snapshot);
 }

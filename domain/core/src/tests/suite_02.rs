@@ -327,7 +327,7 @@ fn oversized_openmls_event_artifacts_are_rejected_before_authorization_apply() {
 }
 
 #[test]
-fn only_workspace_and_channel_creators_can_author_openmls_commits() {
+fn active_admins_can_commit_openmls_membership_and_any_member_can_self_update() {
     let workspace_id = WorkspaceId::new();
     let channel_id = ChannelId::new();
     let owner = DeviceId("dev_owner".to_owned());
@@ -381,7 +381,7 @@ fn only_workspace_and_channel_creators_can_author_openmls_commits() {
     let member_grant = signed(SignableEvent::new(
         workspace_id.clone(),
         None,
-        owner.clone(),
+        owner,
         EventBody::ChannelMemberAdded {
             channel_id: channel_id.clone(),
             member_device_id: member.clone(),
@@ -395,7 +395,7 @@ fn only_workspace_and_channel_creators_can_author_openmls_commits() {
         admin_grant,
         member_grant,
     ];
-    let workspace_commit = signed(SignableEvent::new(
+    let admin_workspace_commit = signed(SignableEvent::new(
         workspace_id.clone(),
         None,
         admin.clone(),
@@ -412,13 +412,13 @@ fn only_workspace_and_channel_creators_can_author_openmls_commits() {
             ratchet_tree: vec![3],
         },
     ));
-    let channel_commit = signed(SignableEvent::new(
-        workspace_id,
+    let admin_channel_commit = signed(SignableEvent::new(
+        workspace_id.clone(),
         Some(channel_id.clone()),
-        admin.clone(),
+        admin,
         EventBody::OpenMlsChannelGroupMemberAdded {
             channel_id: channel_id.clone(),
-            invitee_device_id: member,
+            invitee_device_id: member.clone(),
             invitee_key_package_id: DeviceKeyPackageId::new(),
             invitee_key_package_ref: "ref-channel".to_owned(),
             protocol: "openmls/channel-group/rfc9420".to_owned(),
@@ -430,22 +430,62 @@ fn only_workspace_and_channel_creators_can_author_openmls_commits() {
             ratchet_tree: vec![3],
         },
     ));
-
-    assert_eq!(
-        authorize_event_with_history(&history, &workspace_commit),
-        Err(AuthorizationError::WorkspaceOpenMlsCommitterDenied {
-            device_id: admin.clone(),
-            creator_device_id: owner.clone(),
-        })
-    );
-    assert_eq!(
-        authorize_event_with_history(&history, &channel_commit),
-        Err(AuthorizationError::ChannelOpenMlsCommitterDenied {
+    let member_workspace_commit = signed(SignableEvent::new(
+        workspace_id.clone(),
+        None,
+        member.clone(),
+        EventBody::OpenMlsWorkspaceGroupMemberAdded {
+            invitee_device_id: member.clone(),
+            invitee_key_package_id: DeviceKeyPackageId::new(),
+            invitee_key_package_ref: "ref-workspace-member".to_owned(),
+            protocol: "openmls/workspace-group/rfc9420".to_owned(),
+            ciphersuite: "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519".to_owned(),
+            group_id: "group-workspace".to_owned(),
+            epoch: 1,
+            commit: vec![1],
+            welcome: vec![2],
+            ratchet_tree: vec![3],
+        },
+    ));
+    let member_workspace_self_update = signed(SignableEvent::new(
+        workspace_id.clone(),
+        None,
+        member.clone(),
+        EventBody::OpenMlsWorkspaceGroupSelfUpdated {
+            protocol: "openmls/workspace-group/rfc9420".to_owned(),
+            ciphersuite: "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519".to_owned(),
+            group_id: "group-workspace".to_owned(),
+            epoch: 2,
+            commit: vec![4],
+            ratchet_tree: vec![5],
+        },
+    ));
+    let member_channel_self_update = signed(SignableEvent::new(
+        workspace_id,
+        Some(channel_id.clone()),
+        member,
+        EventBody::OpenMlsChannelGroupSelfUpdated {
             channel_id,
-            device_id: admin,
-            creator_device_id: owner,
+            protocol: "openmls/channel-group/rfc9420".to_owned(),
+            ciphersuite: "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519".to_owned(),
+            group_id: "group-channel".to_owned(),
+            epoch: 2,
+            commit: vec![4],
+            ratchet_tree: vec![5],
+        },
+    ));
+
+    assert!(authorize_event_with_history(&history, &admin_workspace_commit).is_ok());
+    assert!(authorize_event_with_history(&history, &admin_channel_commit).is_ok());
+    assert_eq!(
+        authorize_event_with_history(&history, &member_workspace_commit),
+        Err(AuthorizationError::InsufficientRole {
+            role: WorkspaceRole::Member,
+            action: "manage_openmls_group",
         })
     );
+    assert!(authorize_event_with_history(&history, &member_workspace_self_update).is_ok());
+    assert!(authorize_event_with_history(&history, &member_channel_self_update).is_ok());
 }
 
 #[test]
