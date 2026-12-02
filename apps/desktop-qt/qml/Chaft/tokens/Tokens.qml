@@ -8,15 +8,15 @@ QtObject {
     property string activeThemeId: Themes.defaultThemeId
     readonly property var activeTheme: Themes.themeById(activeThemeId)
 
-    // Stable Chaft identity colors sampled from the approved gradient mark.
+    // Stable Chaft identity colors anchored in the Sapphire Aperture brand system.
     // Themes derive semantic roles from these anchors without recoloring the
     // logo itself.
-    readonly property color brandInk: "#222426"
-    readonly property color brandNight: "#182021"
-    readonly property color brandBlue: "#2f54a5"
-    readonly property color brandSky: "#66beeb"
-    readonly property color brandCoral: "#f48058"
-    readonly property color brandViolet: "#414287"
+    readonly property color brandInk: "#0e131d"
+    readonly property color brandNight: "#0b0e14"
+    readonly property color brandBlue: "#1d4696"
+    readonly property color brandSky: "#78b7ec"
+    readonly property color brandCoral: "#2452b2"
+    readonly property color brandViolet: "#364682"
     readonly property color brandCanvas: "#ffffff"
 
     readonly property color rail: activeTheme.rail

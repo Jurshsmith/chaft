@@ -16,9 +16,9 @@ Item {
     Rectangle {
         visible: root.showCanvas
         anchors.centerIn: parent
-        width: parent.width * 0.64
-        height: parent.height * 0.64
-        radius: width * 0.07
+        width: parent.width * 0.56
+        height: parent.height * 0.56
+        radius: width * 0.14
         color: root.canvasColor
     }
 
