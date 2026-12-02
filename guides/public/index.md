@@ -10,8 +10,8 @@ draft: false
 
 # Documentation
 
-Learn how to try the early desktop build, work in rooms, authorize devices, and
-understand how sync works without a required central chat server.
+Get started with the early desktop build, set up rooms and authorized devices,
+and learn how Chaft syncs without a central server.
 
 > **Early build.** Use non-sensitive test data, keep separate backups, and expect
 > interfaces and credential formats to change.
@@ -62,6 +62,8 @@ understand how sync works without a required central chat server.
 - [Testing Chaft](development/testing.md) maps changes to their required checks.
 - [Release process](development/release-process.md) explains the difference
   between temporary CI artifacts and public GitHub Release downloads.
+- [Linux release signing](development/linux-release-signing.md): How Linux
+  preview packages are signed and verified.
 
 ## Reference
 
@@ -71,30 +73,28 @@ understand how sync works without a required central chat server.
 
 ## Current preview limits
 
-- **Sync depends on reachability:** New room history moves between authorized
-  devices only when they can connect directly or through an explicit replica.
-  Delivery is not guaranteed.
-- **Recovery and discovery are not hosted:** Chaft does not provide hosted
-  account recovery, global workspace discovery, or production support. Keep
-  separate backups of the material you need.
+- **Sync requires reachability:** Updates move between authorized devices only
+  when they connect directly or via an explicit replica. Delivery is not
+  guaranteed.
+- **No hosted recovery or discovery:** Chaft does not offer hosted account
+  recovery, workspace discovery, or production support. Keep your own backups.
 - **Removal protects future access only:** Removing a member and rotating keys
-  cannot retract content another device already received.
+  cannot erase messages another device already received.
 
 [Read the full security model](concepts/security-model.md) before expanding a
 test workspace.
 
 ## Report a problem
 
-- **Public bugs and documentation:**
-  [Open a public issue](https://github.com/Jurshsmith/chaft/issues/new) with the
-  operating system, build or source revision, failed action, expected result,
-  and a minimal reproduction.
-- **Security findings:**
-  [Report suspected vulnerabilities privately][private-security-report].
-  Do not open a public issue for a security finding.
+- **Bugs and documentation:**
+  [Open a public issue](https://github.com/Jurshsmith/chaft/issues/new) with
+  your OS, build or commit, steps to reproduce, and what you expected.
+- **Security issues:**
+  [Report suspected vulnerabilities privately][private-security-report]. Never
+  file a public issue for a vulnerability.
 
-Before sharing logs or screenshots, remove credentials, passphrases, local
-paths, workspace identifiers, and message content.
+Strip credentials, passphrases, local paths, workspace IDs, and message
+content before sharing logs or screenshots.
 
 [create-workspace]: getting-started/workspace-lifecycle.md#create-a-workspace
 [private-security-report]: https://github.com/Jurshsmith/chaft/security/advisories/new

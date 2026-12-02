@@ -1,7 +1,9 @@
 ---
 import { Image } from "astro:assets";
 
-import ownershipArt from "../assets/editorial/chapter-ownership.jpg";
+import boundariesArt from "../assets/editorial/security-boundaries.jpg";
+import disclosureArt from "../assets/editorial/security-disclosure.jpg";
+import propertiesArt from "../assets/editorial/security-properties.jpg";
 import SecurityTrustHero from "../components/security/SecurityTrustHero.astro";
 import BaseLayout from "../layouts/BaseLayout.astro";
 
@@ -10,61 +12,72 @@ const description =
 
 const securityProperties = [
   {
+    id: "verified",
     title: "Verified locally",
     body:
-      "Each device builds workspace state from signed history. No central server, peer, or replica is authoritative.",
+      "Each device builds workspace state from signed history. No server, peer, or replica holds authority.",
   },
   {
+    id: "signed",
     title: "Signed by devices",
     body:
-      "Persistent device identities sign events, and receiving devices verify those signatures before using the events.",
+      "Persistent device keys sign every event, and receiving Macs verify each signature before applying it.",
   },
   {
+    id: "closed",
     title: "Authorization fails closed",
     body:
-      "Membership and administrative changes are checked against causal history. Missing authorization context is rejected and shown as a history gap.",
+      "Membership and admin changes are checked against prior history. Missing authorization context is rejected and flagged as a history gap.",
   },
   {
+    id: "encrypted",
     title: "Content encrypted before sync",
     body:
-      "Message and attachment content is encrypted before replication. Routing and activity metadata remains visible.",
+      "Message and attachment content is encrypted before sync. Routing and activity metadata stays visible.",
   },
   {
+    id: "bounded",
     title: "Untrusted input is bounded",
     body:
-      "Received frames, identifiers, lists, strings, events, and blobs have explicit size or count limits before normal use.",
+      "Incoming frames, events, fields, and attachments face strict size and count limits before processing.",
   },
 ] as const;
 
 const canaryLimits = [
   {
+    id: "audit",
     title: "Independent review",
     body: "No independent security audit has been completed.",
   },
   {
+    id: "device",
     title: "Local device exposure",
     body:
-      "Production OS-backed keychain or user-unlocked vault integration is incomplete. The event database and local search index are not a full-disk encrypted vault.",
+      "OS keychain and user-unlocked vault integration are not finished. The local database and search index are not an encrypted vault.",
   },
   {
+    id: "metadata",
     title: "Visible metadata",
     body:
-      "Encryption does not hide identifiers, authorship, timing, endpoints, membership, sizes, or causal relationships.",
+      "Encryption protects content, not metadata. Authors, timestamps, endpoints, membership, and message sizes remain visible.",
   },
   {
+    id: "signing",
     title: "Release signing",
     body:
-      "macOS releases starting with v0.1.0-canary.5 are Developer ID signed and Apple notarized. Windows and Linux public support are coming soon, and automatic trusted updates are not yet available. Check each package's release evidence.",
+      "macOS builds from v0.1.0-canary.5 onward are Apple signed and notarized. Windows and Linux builds are coming soon, and verified auto-updates are not yet available.",
   },
   {
+    id: "availability",
     title: "Availability",
     body:
-      "Public relay and discovery are default-deny. Delivery depends on reachable devices or replicas and is not guaranteed.",
+      "Public relay and discovery are off by default. Delivery depends on reachable devices or replicas and is not guaranteed.",
   },
   {
+    id: "recovery",
     title: "Recovery and revocation",
     body:
-      "Recovery bundles do not restore a complete account or workspace. Removing a member cannot erase plaintext or keys already copied to a device.",
+      "Recovery bundles do not restore a full workspace. Removing a member stops future access, not copies already saved on their device.",
   },
 ] as const;
 
@@ -81,26 +94,75 @@ const securityPolicyUrl = "https://github.com/Jurshsmith/chaft/blob/main/SECURIT
     aria-labelledby="current-security-properties-title"
     data-security-properties
   >
-    <div class="shell">
-      <div class="security-section-intro" data-reveal>
-        <div>
-          <p class="eyebrow">Implemented guarantees</p>
+    <div class="shell security-properties__layout">
+      <div class="security-properties__rail">
+        <div class="security-properties__intro" data-reveal>
+          <p class="eyebrow security-eyebrow">Implemented guarantees</p>
           <h2 id="current-security-properties-title">Current security properties</h2>
+          <p class="security-properties__lede">
+            These protections run in the current build. They do not guarantee hidden
+            metadata, complete history, or uninterrupted delivery.
+          </p>
         </div>
-        <p>
-          These properties are implemented in the current code. They do not guarantee
-          complete secrecy, complete history, or availability.
-        </p>
+
+        <figure class="security-plate security-plate--properties" data-reveal="scale">
+          <div class="security-plate__frame">
+            <Image
+              src={propertiesArt}
+              alt="Deep Swiss Cobalt optical glass slab casting a sapphire caustic beside a clear hexagonal crystal prism and brushed aluminum cylinders on pale honed concrete"
+              widths={[480, 760, 1080]}
+              sizes="(max-width: 960px) 100vw, 40vw"
+              format="webp"
+              quality={85}
+              loading="lazy"
+            />
+          </div>
+          <figcaption>On-device verification · Signed event log</figcaption>
+        </figure>
       </div>
 
       <ul class="security-property-list">
         {securityProperties.map((property) => (
           <li data-reveal>
-            <h3>
-              <span class="prop-dot" aria-hidden="true"></span>
-              {property.title}
-            </h3>
-            <p>{property.body}</p>
+            <span class="security-property__icon" aria-hidden="true">
+              {property.id === "verified" && (
+                <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+                  <path d="M10 2.5L4 5v4.8c0 3.7 2.55 6.95 6 7.7 3.45-.75 6-4 6-7.7V5l-6-2.5Z" />
+                  <path d="M7.4 10.2l1.8 1.8 3.6-3.8" />
+                </svg>
+              )}
+              {property.id === "signed" && (
+                <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+                  <circle cx="7.2" cy="10" r="3.2" />
+                  <path d="M10.4 10h6.6" />
+                  <path d="M14.5 10v2.6" />
+                  <path d="M17 10v1.8" />
+                </svg>
+              )}
+              {property.id === "closed" && (
+                <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+                  <rect x="4" y="9" width="12" height="8" rx="2" />
+                  <path d="M7 9V6.5a3 3 0 0 1 6 0V9" />
+                  <path d="M10 12.2v2" />
+                </svg>
+              )}
+              {property.id === "encrypted" && (
+                <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+                  <path d="M10 2.5 16.5 6.2v7.6L10 17.5 3.5 13.8V6.2L10 2.5Z" />
+                  <path d="M10 10 16.5 6.2M10 10 3.5 6.2M10 10v7.5" />
+                </svg>
+              )}
+              {property.id === "bounded" && (
+                <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+                  <path d="M6.5 3.5H4a1 1 0 0 0-1 1V7M13.5 3.5H16a1 1 0 0 1 1 1V7M6.5 16.5H4a1 1 0 0 1-1-1V13M13.5 16.5H16a1 1 0 0 0 1-1V13" />
+                  <path d="M7 10h6" />
+                </svg>
+              )}
+            </span>
+            <div class="security-property__copy">
+              <h3>{property.title}</h3>
+              <p>{property.body}</p>
+            </div>
           </li>
         ))}
       </ul>
@@ -116,31 +178,76 @@ const securityPolicyUrl = "https://github.com/Jurshsmith/chaft/blob/main/SECURIT
     <div class="shell">
       <div class="security-limits__top">
         <div class="security-limits__intro" data-reveal>
-          <p class="eyebrow">Known boundaries</p>
+          <p class="eyebrow security-eyebrow">Known boundaries</p>
           <h2 id="canary-limits-title">Why the canary is not production ready</h2>
-          <p>
-            Cryptographic building blocks are present, but production safety also depends on
-            the device, release channel, network, recovery path, and independent review.
+          <p class="security-limits__lede">
+            Strong cryptography is only part of production safety. Device storage, updates,
+            recovery, and an independent audit are still incomplete.
           </p>
         </div>
 
-        <figure class="security-limits__plate" data-reveal="scale">
-          <Image
-            src={ownershipArt}
-            alt="Precision anodized aluminum cube and honed mineral stone arch on cool pewter architectural paper against dark slate"
-            widths={[480, 760]}
-            sizes="(max-width: 900px) 100vw, 34vw"
-            format="webp"
-            quality={85}
-            loading="lazy"
-          />
+        <figure class="security-plate security-plate--boundaries" data-reveal="scale">
+          <div class="security-plate__frame">
+            <Image
+              src={boundariesArt}
+              alt="Frosted-edge optical glass partition standing on honed limestone dividing a dark obsidian block from a translucent Swiss Cobalt glass cube and brushed aluminum calibration bar"
+              widths={[560, 880, 1200]}
+              sizes="(max-width: 960px) 100vw, 44vw"
+              format="webp"
+              quality={85}
+              loading="lazy"
+            />
+          </div>
+          <figcaption>Explicit trust boundaries · Unaudited preview</figcaption>
         </figure>
       </div>
 
       <div class="security-limit-grid">
         {canaryLimits.map((limit) => (
           <article data-reveal>
-            <h3>{limit.title}</h3>
+            <div class="security-limit-card__head">
+              <span class="security-limit-card__icon" aria-hidden="true">
+                {limit.id === "audit" && (
+                  <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+                    <circle cx="8" cy="8" r="4.8" />
+                    <path d="M11.6 11.6 15.2 15.2" />
+                    <path d="M6.4 8h3.2" />
+                  </svg>
+                )}
+                {limit.id === "device" && (
+                  <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+                    <rect x="2.8" y="3.5" width="12.4" height="8.5" rx="1.6" />
+                    <path d="M1.8 14.5h14.4" />
+                  </svg>
+                )}
+                {limit.id === "metadata" && (
+                  <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+                    <path d="M2.2 9s2.5-4.3 6.8-4.3S15.8 9 15.8 9s-2.5 4.3-6.8 4.3S2.2 9 2.2 9Z" />
+                    <circle cx="9" cy="9" r="1.9" />
+                  </svg>
+                )}
+                {limit.id === "signing" && (
+                  <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+                    <circle cx="9" cy="7.2" r="4.2" />
+                    <path d="M6.7 10.9 5.8 15.5 9 13.8l3.2 1.7-.9-4.6" />
+                  </svg>
+                )}
+                {limit.id === "availability" && (
+                  <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+                    <circle cx="4.5" cy="9" r="2.2" />
+                    <circle cx="13.5" cy="9" r="2.2" />
+                    <path d="M7.4 9h3.2" stroke-dasharray="1.6 1.6" />
+                  </svg>
+                )}
+                {limit.id === "recovery" && (
+                  <svg viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" focusable="false">
+                    <path d="M4.2 6.8A5.4 5.4 0 1 1 3.8 10.6" />
+                    <path d="M3.2 3.8v3.2h3.2" />
+                  </svg>
+                )}
+              </span>
+              <h3>{limit.title}</h3>
+            </div>
             <p>{limit.body}</p>
           </article>
         ))}
@@ -154,23 +261,38 @@ const securityPolicyUrl = "https://github.com/Jurshsmith/chaft/blob/main/SECURIT
     data-security-report
   >
     <div class="shell security-report__inner">
-      <div data-reveal>
+      <figure class="security-plate security-plate--disclosure" data-reveal="scale">
+        <div class="security-plate__frame">
+          <Image
+            src={disclosureArt}
+            alt="Matte pale-silver sealed archival envelope beside a chamfered brushed stainless-steel paperweight pinning a Swiss Cobalt silk ribbon on honed limestone"
+            widths={[560, 880, 1200]}
+            sizes="(max-width: 960px) 100vw, 45vw"
+            format="webp"
+            quality={85}
+            loading="lazy"
+          />
+        </div>
+        <figcaption>Private advisories · Coordinated disclosure</figcaption>
+      </figure>
+
+      <div class="security-report__content" data-reveal>
         <p class="security-report__label">Private disclosure</p>
         <h2 id="security-report-title">Report a vulnerability privately</h2>
-      </div>
-
-      <div class="security-report__body" data-reveal>
-        <p>
-          Use a private security advisory for suspected plaintext or key exposure, signature
-          or authorization bypasses, malformed peer acceptance, replica plaintext access, or
-          denial of service through unbounded work.
-        </p>
-        <p>
-          Do not put sensitive reproduction details in a public issue. If private advisories
-          are unavailable, share only minimal details until a private channel is agreed.
-        </p>
+        <div class="security-report__body">
+          <p>
+            Open a private advisory for suspected key or plaintext leaks, signature or
+            permission bypasses, malformed-input bugs, or denial-of-service issues.
+          </p>
+          <p>
+            Never post exploit details in a public issue. If advisories are unavailable,
+            share minimal context until a private channel is set up.
+          </p>
+        </div>
         <div class="security-report__actions">
-          <a class="button" href={advisoryUrl}>Open a private security advisory</a>
+          <a class="button button--warm" href={advisoryUrl}>
+            Open a private security advisory
+          </a>
           <a class="security-report__policy" href={securityPolicyUrl}>
             Read the security policy
           </a>
@@ -184,129 +306,220 @@ const securityPolicyUrl = "https://github.com/Jurshsmith/chaft/blob/main/SECURIT
   .security-properties,
   .security-limits,
   .security-report {
-    padding-block: clamp(4.5rem, 8.5vw, 7.25rem);
+    padding-block: clamp(4.75rem, 8.5vw, 7.5rem);
   }
 
-  .security-properties {
-    background: var(--paper);
+  .security-eyebrow,
+  .security-report__label {
+    display: inline-block;
+    margin-block-end: 0.95rem;
+    color: var(--cobalt);
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    font-weight: 500;
+    letter-spacing: 0.11em;
+    line-height: 1.4;
+    text-transform: uppercase;
   }
 
-  .security-section-intro,
-  .security-report__inner {
-    display: grid;
-    grid-template-columns: minmax(0, 0.85fr) minmax(20rem, 1.15fr);
-    gap: clamp(2rem, 6vw, 6rem);
-  }
-
-  .security-section-intro {
-    align-items: end;
-    margin-block-end: clamp(2.75rem, 5vw, 4.25rem);
-  }
-
-  .security-section-intro h2,
+  .security-properties h2,
   .security-limits h2,
   .security-report h2 {
     max-width: 15ch;
     margin: 0;
     color: var(--ink);
-    font-size: clamp(2.2rem, 4.3vw, 3.65rem);
+    font-size: clamp(2.2rem, 4.1vw, 3.5rem);
     letter-spacing: -0.044em;
     line-height: 1.03;
     text-wrap: balance;
   }
 
-  .security-section-intro > p {
-    max-width: 42rem;
+  /* Shared bespoke architectural studio plate */
+  .security-plate {
+    display: grid;
+    gap: 0.78rem;
+    margin: 0;
+  }
+
+  .security-plate__frame {
+    overflow: hidden;
+    border: 1px solid var(--hairline);
+    border-radius: 6px;
+    background: var(--mist);
+    box-shadow:
+      0 24px 58px rgb(11 14 20 / 10%),
+      0 2px 8px rgb(11 14 20 / 5%);
+  }
+
+  .security-plate__frame :global(img) {
+    width: 100%;
+    height: auto;
+    object-fit: cover;
+    transition: transform 800ms var(--ease-out-expo);
+  }
+
+  .security-plate:hover .security-plate__frame :global(img) {
+    transform: scale(1.03);
+  }
+
+  .security-plate--properties .security-plate__frame :global(img) {
+    aspect-ratio: 4 / 3;
+  }
+
+  .security-plate--boundaries .security-plate__frame :global(img),
+  .security-plate--disclosure .security-plate__frame :global(img) {
+    aspect-ratio: 16 / 10;
+  }
+
+  .security-plate figcaption {
+    color: #465164;
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    font-weight: 500;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  /* Band 2: Current security properties */
+  .security-properties {
+    background: var(--paper);
+  }
+
+  .security-properties__layout {
+    display: grid;
+    grid-template-columns: minmax(0, 0.42fr) minmax(0, 0.58fr);
+    gap: clamp(2.5rem, 5.5vw, 5.25rem);
+    align-items: start;
+  }
+
+  .security-properties__rail {
+    position: sticky;
+    top: calc(var(--header-height) + 2rem);
+    display: grid;
+    gap: clamp(1.75rem, 3vw, 2.35rem);
+    min-width: 0;
+  }
+
+  .security-properties__intro {
+    display: grid;
+    gap: 0.95rem;
+  }
+
+  .security-properties__intro .security-eyebrow {
+    margin-block-end: 0;
+  }
+
+  .security-properties__lede {
+    max-width: 38ch;
     margin: 0;
     color: var(--text-muted);
     font-family: var(--font-body);
-    font-size: 1.04rem;
+    font-size: 1.02rem;
     line-height: 1.62;
   }
 
   .security-property-list {
+    display: grid;
+    gap: 0.95rem;
     margin: 0;
     padding: 0;
-    border-top: 1px solid var(--hairline);
     list-style: none;
+    min-width: 0;
   }
 
   .security-property-list li {
     display: grid;
-    grid-template-columns: minmax(13rem, 0.85fr) minmax(0, 1.15fr);
-    gap: clamp(1.5rem, 5vw, 5rem);
-    align-items: baseline;
-    padding-block: clamp(1.5rem, 3vw, 2rem);
-    border-bottom: 1px solid var(--hairline);
-    transition: background-color var(--motion-quick);
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 1.1rem;
+    align-items: start;
+    min-width: 0;
+    padding: clamp(1.35rem, 2.4vw, 1.75rem);
+    border: 1px solid var(--hairline);
+    border-radius: 8px;
+    background: var(--paper);
+    box-shadow: 0 2px 10px rgb(11 14 20 / 2.5%);
+    transition:
+      border-color var(--motion-quick),
+      background-color var(--motion-quick),
+      transform var(--motion-quick),
+      box-shadow var(--motion-quick);
+  }
+
+  .security-property-list li:hover {
+    border-color: var(--cobalt-border);
+    background: #fafcff;
+    transform: translateY(-2px);
+    box-shadow: 0 14px 34px rgb(11 14 20 / 6%);
+  }
+
+  .security-property__icon {
+    display: grid;
+    width: 2.4rem;
+    height: 2.4rem;
+    place-items: center;
+    margin-top: 0.05rem;
+    border: 1px solid rgb(29 70 150 / 16%);
+    border-radius: 7px;
+    background: var(--cobalt-soft);
+    color: var(--cobalt);
+  }
+
+  .security-property__copy {
+    display: grid;
+    gap: 0.45rem;
+    min-width: 0;
   }
 
   .security-property-list h3 {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.7rem;
     margin: 0;
     color: var(--ink);
-    font-size: clamp(1.08rem, 1.8vw, 1.28rem);
-    font-weight: 500;
-  }
-
-  .prop-dot {
-    width: 0.45rem;
-    height: 0.45rem;
-    flex: 0 0 auto;
-    border-radius: 50%;
-    background: var(--cobalt);
+    font-size: clamp(1.08rem, 1.55vw, 1.22rem);
+    font-weight: 600;
+    letter-spacing: -0.024em;
+    line-height: 1.25;
   }
 
   .security-property-list p {
-    max-width: 46rem;
+    max-width: 44ch;
     margin: 0;
     color: var(--text-soft);
     font-family: var(--font-body);
-    font-size: 0.98rem;
-    line-height: 1.64;
+    font-size: 0.96rem;
+    line-height: 1.62;
   }
 
+  /* Band 3: Why the canary is not production ready */
   .security-limits {
+    border-top: 1px solid var(--hairline);
     background: var(--pewter);
     color: var(--ink);
   }
 
   .security-limits__top {
     display: grid;
-    grid-template-columns: minmax(0, 1.15fr) minmax(16rem, 0.75fr);
-    gap: clamp(2rem, 5vw, 5rem);
-    align-items: end;
-    margin-block-end: clamp(2.75rem, 5vw, 4rem);
+    grid-template-columns: minmax(0, 1.02fr) minmax(0, 0.98fr);
+    gap: clamp(2rem, 5vw, 4.75rem);
+    align-items: center;
+    margin-block-end: clamp(2.75rem, 5vw, 4.25rem);
   }
 
   .security-limits__intro {
     display: grid;
-    gap: 1.1rem;
+    gap: 1rem;
+    min-width: 0;
   }
 
-  .security-limits__intro > p:not(.eyebrow) {
-    max-width: 44ch;
+  .security-limits__intro .security-eyebrow {
+    margin-block-end: 0;
+  }
+
+  .security-limits__lede {
+    max-width: 42ch;
     margin: 0;
-    color: #2f2f34;
+    color: #2d3646;
     font-family: var(--font-body);
     font-size: 1.04rem;
     line-height: 1.62;
-  }
-
-  .security-limits__plate {
-    margin: 0;
-    overflow: hidden;
-    border-radius: 6px;
-    box-shadow: 0 24px 60px rgb(17 17 19 / 10%);
-  }
-
-  .security-limits__plate :global(img) {
-    width: 100%;
-    height: auto;
-    aspect-ratio: 16 / 10;
-    object-fit: cover;
   }
 
   .security-limit-grid {
@@ -318,14 +531,18 @@ const securityPolicyUrl = "https://github.com/Jurshsmith/chaft/blob/main/SECURIT
   .security-limit-grid article {
     display: grid;
     align-content: start;
-    gap: 0.65rem;
-    padding: clamp(1.45rem, 2.8vw, 1.95rem);
+    gap: 0.85rem;
+    min-width: 0;
+    padding: clamp(1.45rem, 2.5vw, 1.85rem);
+    border: 1px solid rgb(14 19 29 / 8%);
+    border-top: 2px solid var(--cobalt);
     border-radius: 6px;
     background: var(--paper);
-    box-shadow: 0 10px 30px rgb(17 17 19 / 5%);
+    box-shadow: 0 10px 28px rgb(11 14 20 / 5%);
     transition:
       transform var(--motion-quick),
-      box-shadow var(--motion-quick);
+      box-shadow var(--motion-quick),
+      border-color var(--motion-quick);
   }
 
   .security-limit-grid article:hover {
@@ -333,51 +550,77 @@ const securityPolicyUrl = "https://github.com/Jurshsmith/chaft/blob/main/SECURIT
     box-shadow: var(--shadow-lift);
   }
 
+  .security-limit-card__head {
+    display: flex;
+    align-items: center;
+    gap: 0.72rem;
+    padding-bottom: 0.78rem;
+    border-bottom: 1px solid var(--hairline);
+  }
+
+  .security-limit-card__icon {
+    display: grid;
+    width: 1.95rem;
+    height: 1.95rem;
+    flex: 0 0 auto;
+    place-items: center;
+    border: 1px solid rgb(29 70 150 / 14%);
+    border-radius: 5px;
+    background: var(--mist);
+    color: var(--cobalt);
+  }
+
   .security-limit-grid h3 {
     margin: 0;
-    padding-top: 0.75rem;
-    border-top: 2px solid var(--cobalt);
     color: var(--ink);
-    font-size: 1.12rem;
+    font-size: 1.08rem;
     font-weight: 600;
+    letter-spacing: -0.02em;
+    line-height: 1.24;
   }
 
   .security-limit-grid p {
     margin: 0;
     color: var(--text-muted);
     font-family: var(--font-body);
-    font-size: 0.92rem;
+    font-size: 0.93rem;
     line-height: 1.58;
   }
 
+  /* Band 4: Report a vulnerability privately */
   .security-report {
     border-top: 1px solid var(--hairline);
     background: var(--mist);
   }
 
   .security-report__inner {
-    align-items: start;
+    display: grid;
+    grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+    gap: clamp(2.25rem, 5.5vw, 5.25rem);
+    align-items: center;
+  }
+
+  .security-report__content {
+    display: grid;
+    gap: 1.15rem;
+    min-width: 0;
+    max-width: 38rem;
   }
 
   .security-report__label {
-    margin-block-end: 1rem;
-    color: var(--cobalt);
-    font-family: var(--font-mono);
-    font-size: 0.74rem;
-    font-weight: 500;
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
+    margin-block-end: 0;
   }
 
   .security-report__body {
-    max-width: 42rem;
+    display: grid;
+    gap: 0.85rem;
   }
 
   .security-report__body p {
-    margin-block-end: 1rem;
+    margin: 0;
     color: var(--text-soft);
     font-family: var(--font-body);
-    font-size: 1rem;
+    font-size: 1.01rem;
     line-height: 1.65;
   }
 
@@ -386,7 +629,7 @@ const securityPolicyUrl = "https://github.com/Jurshsmith/chaft/blob/main/SECURIT
     flex-wrap: wrap;
     gap: 0.85rem 1.5rem;
     align-items: center;
-    margin-top: 1.85rem;
+    margin-top: 0.5rem;
   }
 
   .security-report__policy {
@@ -394,6 +637,7 @@ const securityPolicyUrl = "https://github.com/Jurshsmith/chaft/blob/main/SECURIT
     min-height: 2.95rem;
     align-items: center;
     color: var(--ink);
+    font-size: 0.94rem;
     font-weight: 500;
     text-decoration: none;
     border-bottom: 1px solid var(--hairline-strong);
@@ -408,25 +652,23 @@ const securityPolicyUrl = "https://github.com/Jurshsmith/chaft/blob/main/SECURIT
   }
 
   @media (max-width: 960px) {
-    .security-limits__top {
+    .security-properties__layout,
+    .security-limits__top,
+    .security-report__inner {
       grid-template-columns: 1fr;
+      gap: 2.25rem;
+    }
+
+    .security-properties__rail {
+      position: static;
     }
 
     .security-limit-grid {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
-  }
 
-  @media (max-width: 800px) {
-    .security-section-intro,
-    .security-report__inner {
-      grid-template-columns: 1fr;
-      gap: 1.5rem;
-    }
-
-    .security-property-list li {
-      grid-template-columns: minmax(10rem, 0.7fr) minmax(0, 1.3fr);
-      gap: 1.5rem;
+    .security-plate--disclosure {
+      order: 2;
     }
   }
 
@@ -437,10 +679,19 @@ const securityPolicyUrl = "https://github.com/Jurshsmith/chaft/blob/main/SECURIT
       padding-block: 3.75rem;
     }
 
-    .security-property-list li,
+    .security-property-list li {
+      gap: 0.85rem;
+      padding: 1.2rem;
+    }
+
+    .security-property__icon {
+      width: 2.15rem;
+      height: 2.15rem;
+    }
+
     .security-limit-grid {
       grid-template-columns: 1fr;
-      gap: 0.75rem;
+      gap: 1rem;
     }
 
     .security-report__actions {
@@ -461,6 +712,10 @@ const securityPolicyUrl = "https://github.com/Jurshsmith/chaft/blob/main/SECURIT
     .security-report * {
       animation: none !important;
       transition: none !important;
+    }
+
+    .security-plate:hover .security-plate__frame :global(img) {
+      transform: none;
     }
   }
 </style>

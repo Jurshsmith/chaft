@@ -28,29 +28,27 @@ import communityCraftArt from "../../assets/editorial/community-craft.jpg";
 
     <div class="community-story__body" data-reveal>
       <p class="eyebrow">Open source</p>
-      <h2 id="community-story-title">
-        Built in the open. Strengthened by every contribution.
-      </h2>
+      <h2 id="community-story-title">Built in the open.</h2>
       <p class="community-story__copy">
-        Inspect every line of the local sync engine and desktop client, file
-        issues, or help bring native Windows and Linux packages alongside macOS.
+        Read the Rust sync core and desktop client, report bugs, or help bring
+        Windows and Linux builds alongside macOS.
       </p>
 
       <div class="community-links">
         <a href="https://github.com/Jurshsmith/chaft" target="_blank" rel="noreferrer">
-          <span>Explore source on GitHub</span>
+          <span>Explore source on GitHub<span class="sr-only"> (opens in a new tab)</span></span>
           <span class="link-arrow" aria-hidden="true">↗</span>
         </a>
         <a href="https://github.com/Jurshsmith/chaft/blob/main/CONTRIBUTING.md" target="_blank" rel="noreferrer">
-          <span>Read contributing guide</span>
+          <span>Read contributing guide<span class="sr-only"> (opens in a new tab)</span></span>
           <span class="link-arrow" aria-hidden="true">↗</span>
         </a>
         <a href="https://github.com/Jurshsmith/chaft/issues" target="_blank" rel="noreferrer">
-          <span>Open a public issue</span>
+          <span>Open a public issue<span class="sr-only"> (opens in a new tab)</span></span>
           <span class="link-arrow" aria-hidden="true">↗</span>
         </a>
         <a href="https://github.com/Jurshsmith/chaft/blob/main/SECURITY.md" target="_blank" rel="noreferrer">
-          <span>Private vulnerability reporting</span>
+          <span>Private vulnerability reporting<span class="sr-only"> (opens in a new tab)</span></span>
           <span class="link-arrow" aria-hidden="true">↗</span>
         </a>
       </div>
@@ -136,6 +134,7 @@ import communityCraftArt from "../../assets/editorial/community-craft.jpg";
   }
 
   .community-links a {
+    position: relative;
     display: flex;
     align-items: center;
     justify-content: space-between;

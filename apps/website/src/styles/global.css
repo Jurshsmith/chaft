@@ -281,6 +281,10 @@ p {
   transform: translateY(0);
 }
 
+main[tabindex="-1"]:focus {
+  outline: none;
+}
+
 .shell {
   width: min(100%, calc(var(--content-width) + (2 * var(--page-gutter))));
   margin-inline: auto;
@@ -489,7 +493,11 @@ p {
 }
 
 [id] {
-  scroll-margin-top: 5.5rem;
+  scroll-margin-top: calc(var(--header-height) + 1.75rem);
+}
+
+section[id] {
+  scroll-margin-top: calc(var(--header-height) + 1px);
 }
 
 .feature-card p {

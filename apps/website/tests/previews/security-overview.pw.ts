@@ -2,7 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { type Page, expect, test } from "@playwright/test";
 
 const warning =
-  "Early preview—unaudited. Do not use Chaft canary builds for sensitive or production communication.";
+  "Early preview, unaudited. Do not use Chaft canary builds for sensitive or production communication.";
 
 async function openSecurityPage(page: Page) {
   const response = await page.goto("/security/", { waitUntil: "domcontentloaded" });

@@ -52,9 +52,46 @@ describe("GitHub-compatible public guide links", () => {
     ).toBe("/chaft/docs/concepts/security/#key-storage");
   });
 
-  it("leaves external, hash-only, and non-Markdown links untouched", () => {
+  it("rewrites exact same-site Chaft URLs to the active base path while preserving query and hash", () => {
+    expect(
+      rewritePublicGuideUrl("https://chaft.ai/download/", source, {
+        guidesRoot,
+        basePath: "/",
+      }),
+    ).toBe("/download/");
+    expect(
+      rewritePublicGuideUrl("https://chaft.ai/download/", source, {
+        guidesRoot,
+        basePath: "/chaft/",
+      }),
+    ).toBe("/chaft/download/");
+    expect(
+      rewritePublicGuideUrl("https://chaft.ai/download/?os=macos#platforms", source, {
+        guidesRoot,
+        basePath: "/",
+      }),
+    ).toBe("/download/?os=macos#platforms");
+    expect(
+      rewritePublicGuideUrl("https://chaft.ai/download/?os=macos#platforms", source, {
+        guidesRoot,
+        basePath: "/chaft",
+      }),
+    ).toBe("/chaft/download/?os=macos#platforms");
+    expect(
+      rewritePublicGuideUrl("https://chaft.ai", source, {
+        guidesRoot,
+        basePath: "/chaft/",
+      }),
+    ).toBe("/chaft/");
+  });
+
+  it("leaves external, non-production-origin, hash-only, and non-Markdown links untouched", () => {
     for (const url of [
       "https://github.com/Jurshsmith/chaft/blob/main/SECURITY.md",
+      "https://docs.chaft.ai/download/",
+      "https://chaft.ai.example/download/",
+      "http://chaft.ai/download/",
+      "https://user@chaft.ai/download/",
       "mailto:security@example.com",
       "#local-heading",
       "../assets/diagram.png",
@@ -98,6 +135,7 @@ describe("GitHub-compatible public guide links", () => {
       type: "root",
       children: [
         { type: "link", url: "../concepts/security.md#key-storage", children: [] },
+        { type: "link", url: "https://chaft.ai/download/#platforms", children: [] },
         { type: "definition", identifier: "security", url: "../concepts/security.md" },
       ],
     };
@@ -107,6 +145,7 @@ describe("GitHub-compatible public guide links", () => {
 
     expect(tree.children.map(({ url }) => url)).toEqual([
       "/chaft/docs/concepts/security/#key-storage",
+      "/chaft/download/#platforms",
       "/chaft/docs/concepts/security/",
     ]);
   });
