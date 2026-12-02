@@ -1,0 +1,607 @@
+---
+import { sitePath } from "../../lib/site-path";
+
+const workspaceItems = [
+  {
+    index: "01",
+    title: "Rooms and replies",
+    copy: "Keep team conversations organized by room with focused threaded replies and clear context.",
+  },
+  {
+    index: "02",
+    title: "Files and local search",
+    copy: "Share notes, docs, and attachments—indexed locally on your Mac for instant offline search.",
+  },
+  {
+    index: "03",
+    title: "Invitations and access",
+    copy: "Invite teammates explicitly and verify every authorized device against workspace history.",
+  },
+  {
+    index: "04",
+    title: "Offline-first reliability",
+    copy: "Read full history and draft messages on flights or spotty Wi-Fi; sync automatically when peers reconnect.",
+  },
+] as const;
+
+const syncSteps = [
+  {
+    index: "01",
+    title: "Create",
+    copy: "Start a workspace locally on your Mac and create the rooms your team needs.",
+  },
+  {
+    index: "02",
+    title: "Invite",
+    copy: "Share a workspace invitation and review which teammate devices are authorized to enter.",
+  },
+  {
+    index: "03",
+    title: "Sync",
+    copy: "Connected devices exchange signed, encrypted updates directly—with no central server in the middle.",
+  },
+] as const;
+
+const ownershipItems = [
+  {
+    index: "01",
+    title: "Verified on every device",
+    copy: "Receiving devices validate signatures and membership rules locally before accepting any event.",
+  },
+  {
+    index: "02",
+    title: "Encrypted before sync",
+    copy: "Message and attachment payloads are encrypted before replication; routing metadata remains visible to peers.",
+  },
+  {
+    index: "03",
+    title: "Clear operational boundaries",
+    copy: "Chaft provides local storage and encrypted sync; your team manages device security, backups, and recovery.",
+  },
+  {
+    index: "04",
+    title: "Auditable macOS releases",
+    copy: "Every macOS build ships Apple Developer ID signed and notarized with SHA-256 checksums and SBOM evidence.",
+  },
+] as const;
+---
+
+<div class="chapter-stack">
+  <section
+    class="chapter chapter--jade"
+    id="product"
+    aria-labelledby="chapter-workspace-title"
+    data-chapter="workspace"
+  >
+    <div class="chapter__grid">
+      <div class="chapter__lead">
+        <div class="chapter__index-block">
+          <span class="chapter__number" aria-hidden="true">01</span>
+          <div>
+            <p class="chapter__kicker">CHAPTER 01</p>
+            <p class="chapter__name">Workspace</p>
+          </div>
+        </div>
+
+        <div class="chapter-card" aria-hidden="true">
+          <div class="chapter-card__head">
+            <span>LOCAL SEARCH · 0MS</span>
+            <span>OFFLINE READY</span>
+          </div>
+          <div class="chapter-card__query">
+            <span>⌘K</span>
+            <strong>release-note.md</strong>
+          </div>
+          <div class="chapter-card__hits">
+            <div>
+              <strong>#product-launch</strong>
+              <small>Uploaded. Encrypted before sync…</small>
+            </div>
+            <div>
+              <strong>release-note.md · 18 KB</strong>
+              <small>Verified on this Mac · Today 10:43</small>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="chapter__body">
+        <h2 id="chapter-workspace-title">Everyday team chat, running locally.</h2>
+        <p class="chapter__intro">
+          Rooms, replies, files, and fast search live on each teammate's Mac—familiar
+          to use, without renting your own archive from a cloud vendor.
+        </p>
+
+        <ul class="chapter__list" data-chapter-list="workspace">
+          {workspaceItems.map((item) => (
+            <li>
+              <span class="chapter__item-index" aria-hidden="true">{item.index}</span>
+              <div>
+                <h3>{item.title}</h3>
+                <p>{item.copy}</p>
+              </div>
+            </li>
+          ))}
+        </ul>
+
+        <div class="chapter__action">
+          <a class="button" href={sitePath("/download/")}>
+            Download for macOS <span aria-hidden="true">↓</span>
+          </a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section
+    class="chapter chapter--ice"
+    id="how-it-works"
+    aria-labelledby="sync-title"
+    data-chapter="direct-sync"
+  >
+    <div class="chapter__grid">
+      <div class="chapter__lead">
+        <div class="chapter__index-block">
+          <span class="chapter__number" aria-hidden="true">02</span>
+          <div>
+            <p class="chapter__kicker">CHAPTER 02</p>
+            <p class="chapter__name">Direct Sync</p>
+          </div>
+        </div>
+
+        <div class="chapter-card chapter-card--flow" aria-hidden="true">
+          <div class="chapter-card__head">
+            <span>PEER EXCHANGE</span>
+            <span>SIGNED LOG</span>
+          </div>
+          <div class="sync-flow">
+            <div class="sync-flow__node">
+              <strong>Device A</strong>
+              <span>Signs &amp; encrypts event</span>
+            </div>
+            <div class="sync-flow__bridge">
+              <span>⇄ DIRECT PEER SYNC</span>
+            </div>
+            <div class="sync-flow__node">
+              <strong>Device B</strong>
+              <span>Verifies causal history</span>
+            </div>
+          </div>
+          <div class="chapter-card__foot">
+            <span>Optional replica carries ciphertext only</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="chapter__body">
+        <h2 id="sync-title">Create, invite, then sync.</h2>
+        <p class="chapter__intro">
+          Each device holds its own identity and verified history. New activity
+          moves directly between authorized teammates when they connect.
+        </p>
+
+        <ol class="chapter__list sync-steps">
+          {syncSteps.map((step) => (
+            <li>
+              <span class="chapter__item-index" aria-hidden="true">{step.index}</span>
+              <div>
+                <h3>{step.title}</h3>
+                <p>{step.copy}</p>
+              </div>
+            </li>
+          ))}
+        </ol>
+
+        <div class="chapter__action">
+          <a class="button" href={sitePath("/docs/concepts/architecture/")}>
+            Read the architecture <span aria-hidden="true">→</span>
+          </a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section
+    class="chapter chapter--sand"
+    id="ownership"
+    aria-labelledby="responsibilities-title"
+    data-chapter="ownership"
+  >
+    <div class="chapter__grid">
+      <div class="chapter__lead">
+        <div class="chapter__index-block">
+          <span class="chapter__number" aria-hidden="true">03</span>
+          <div>
+            <p class="chapter__kicker">CHAPTER 03</p>
+            <p class="chapter__name">Ownership</p>
+          </div>
+        </div>
+
+        <div class="chapter-card chapter-card--matrix">
+          <div class="chapter-card__head">
+            <span>RESPONSIBILITY SPLIT</span>
+            <span>TRANSPARENT</span>
+          </div>
+          <div class="matrix-columns">
+            <div>
+              <p class="matrix-label">Chaft provides</p>
+              <ul>
+                <li>Local history &amp; search</li>
+                <li>Device-signed updates</li>
+                <li>Encrypted content</li>
+              </ul>
+            </div>
+            <div>
+              <p class="matrix-label">Your team manages</p>
+              <ul>
+                <li>Device security</li>
+                <li>Workspace backups</li>
+                <li>Peer reachability</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="chapter__body">
+        <h2 id="responsibilities-title">Your keys. Your devices. Clear boundaries.</h2>
+        <p class="chapter__intro">
+          Removing the required central server gives your team control over its
+          archive—and keeps the operational tradeoffs explicit from day one.
+        </p>
+
+        <ul class="chapter__list">
+          {ownershipItems.map((item) => (
+            <li>
+              <span class="chapter__item-index" aria-hidden="true">{item.index}</span>
+              <div>
+                <h3>{item.title}</h3>
+                <p>{item.copy}</p>
+              </div>
+            </li>
+          ))}
+        </ul>
+
+        <div class="chapter__action">
+          <a class="button" href={sitePath("/security/")}>
+            Explore security model <span aria-hidden="true">→</span>
+          </a>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<style>
+  .chapter-stack {
+    position: relative;
+  }
+
+  .chapter {
+    position: relative;
+    border-top: 1px solid var(--ink);
+    color: var(--ink);
+  }
+
+  .chapter--jade {
+    z-index: 1;
+    background: var(--jade);
+  }
+
+  .chapter--ice {
+    z-index: 2;
+    background: var(--ice);
+  }
+
+  .chapter--sand {
+    z-index: 3;
+    background: var(--sand);
+  }
+
+  .chapter__grid {
+    display: grid;
+    grid-template-columns: minmax(0, 0.42fr) minmax(0, 0.58fr);
+    min-height: 100%;
+  }
+
+  .chapter__lead {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-start;
+    gap: 2rem;
+    padding: clamp(2.25rem, 3.8vw, 3.25rem) clamp(1.5rem, 3.2vw, 2.75rem) clamp(2.25rem, 3.8vw, 3.25rem) var(--page-gutter);
+    border-right: 1px solid var(--ink);
+  }
+
+  .chapter__index-block {
+    display: flex;
+    align-items: flex-start;
+    gap: 1.25rem;
+  }
+
+  .chapter__number {
+    font-size: clamp(3.25rem, 6vw, 5.25rem);
+    font-weight: 500;
+    letter-spacing: -0.06em;
+    line-height: 0.85;
+  }
+
+  .chapter__kicker {
+    margin: 0 0 0.35rem;
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    font-weight: 500;
+    letter-spacing: 0.1em;
+  }
+
+  .chapter__name {
+    margin: 0;
+    color: var(--ink);
+    font-size: clamp(1.35rem, 2.2vw, 1.9rem);
+    font-weight: 500;
+    letter-spacing: -0.03em;
+    line-height: 1.1;
+  }
+
+  .chapter-card {
+    border: 1px solid var(--ink);
+    background: var(--paper);
+    color: var(--ink);
+  }
+
+  .chapter-card__head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.6rem 0.9rem;
+    border-bottom: 1px solid var(--ink);
+    background: var(--ink);
+    color: var(--paper);
+    font-family: var(--font-mono);
+    font-size: 0.64rem;
+    letter-spacing: 0.08em;
+  }
+
+  .chapter-card__query {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    padding: 0.8rem 0.9rem;
+    border-bottom: 1px solid var(--ink);
+    background: var(--stone);
+  }
+
+  .chapter-card__query span {
+    padding: 0.16rem 0.38rem;
+    border: 1px solid var(--ink);
+    background: var(--paper);
+    font-family: var(--font-mono);
+    font-size: 0.66rem;
+    font-weight: 600;
+  }
+
+  .chapter-card__query strong {
+    font-family: var(--font-mono);
+    font-size: 0.82rem;
+    font-weight: 500;
+  }
+
+  .chapter-card__hits > div {
+    display: grid;
+    gap: 0.18rem;
+    padding: 0.75rem 0.9rem;
+  }
+
+  .chapter-card__hits > div + div {
+    border-top: 1px solid var(--border-subtle);
+  }
+
+  .chapter-card__hits strong {
+    font-size: 0.82rem;
+    font-weight: 600;
+  }
+
+  .chapter-card__hits small {
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+  }
+
+  .sync-flow {
+    display: grid;
+    gap: 0;
+  }
+
+  .sync-flow__node {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.85rem 0.9rem;
+  }
+
+  .sync-flow__node strong {
+    font-size: 0.86rem;
+    font-weight: 600;
+  }
+
+  .sync-flow__node span {
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+  }
+
+  .sync-flow__bridge {
+    padding: 0.5rem 0.9rem;
+    border-block: 1px solid var(--ink);
+    background: var(--stone);
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+    font-weight: 500;
+    letter-spacing: 0.06em;
+  }
+
+  .chapter-card__foot {
+    padding: 0.65rem 0.9rem;
+    border-top: 1px solid var(--border-subtle);
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 0.66rem;
+  }
+
+  .matrix-columns {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .matrix-columns > div {
+    padding: 0.9rem;
+  }
+
+  .matrix-columns > div + div {
+    border-left: 1px solid var(--ink);
+    background: var(--stone);
+  }
+
+  .matrix-label {
+    margin: 0 0 0.65rem;
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: 0.66rem;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+
+  .matrix-columns ul {
+    display: grid;
+    gap: 0.45rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .matrix-columns li {
+    color: var(--text-soft);
+    font-size: 0.82rem;
+    line-height: 1.35;
+  }
+
+  .chapter__body {
+    display: grid;
+    align-content: start;
+    gap: 1.05rem;
+    padding: clamp(2.25rem, 3.8vw, 3.25rem) var(--page-gutter) clamp(2.25rem, 3.8vw, 3.25rem) clamp(1.5rem, 3.2vw, 3rem);
+  }
+
+  .chapter__body h2 {
+    max-width: 18ch;
+    margin: 0;
+    color: var(--ink);
+    font-size: clamp(1.9rem, 3.3vw, 2.95rem);
+    letter-spacing: -0.04em;
+    line-height: 1.04;
+  }
+
+  .chapter__intro {
+    max-width: 50ch;
+    margin: 0;
+    color: #1f1f1d;
+    font-size: 0.98rem;
+    line-height: 1.5;
+  }
+
+  .chapter__list {
+    margin: 0.25rem 0 0;
+    padding: 0;
+    border-top: 1px solid var(--ink);
+    list-style: none;
+  }
+
+  .chapter__list li {
+    display: grid;
+    grid-template-columns: 2.5rem minmax(0, 1fr);
+    gap: 0.35rem 0.9rem;
+    align-items: baseline;
+    padding-block: 0.85rem;
+    border-bottom: 1px solid var(--ink);
+  }
+
+  .chapter__item-index {
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+  }
+
+  .chapter__list h3 {
+    margin: 0 0 0.2rem;
+    color: var(--ink);
+    font-size: 1.05rem;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+
+  .chapter__list p {
+    max-width: 50ch;
+    margin: 0;
+    color: #222220;
+    font-size: 0.9rem;
+    line-height: 1.45;
+  }
+
+  .chapter__action {
+    margin-top: 0.35rem;
+  }
+
+  .chapter__action .button:hover {
+    border-color: var(--ink);
+    background: var(--paper);
+    color: var(--ink);
+  }
+
+  @media (min-width: 1120px) and (min-height: 820px) and (prefers-reduced-motion: no-preference) {
+    .chapter {
+      position: sticky;
+      top: var(--header-height);
+      min-height: calc(100svh - var(--header-height));
+      display: grid;
+    }
+  }
+
+  @media (max-width: 960px) {
+    .chapter__grid {
+      grid-template-columns: 1fr;
+    }
+
+    .chapter__lead {
+      padding: 2.5rem var(--page-gutter) 1.75rem;
+      border-right: 0;
+      border-bottom: 1px solid var(--ink);
+      gap: 1.5rem;
+    }
+
+    .chapter__body {
+      padding: 2rem var(--page-gutter) 2.75rem;
+    }
+  }
+
+  @media (max-width: 520px) {
+    .matrix-columns {
+      grid-template-columns: 1fr;
+    }
+
+    .matrix-columns > div + div {
+      border-left: 0;
+      border-top: 1px solid var(--ink);
+    }
+
+    .chapter__list li {
+      grid-template-columns: 2rem minmax(0, 1fr);
+      gap: 0.35rem 0.65rem;
+    }
+  }
+</style>

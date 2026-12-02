@@ -1,52 +1,60 @@
 ---
 import { currentRelease, type ReleaseManifest } from "../data/releases";
+import { sitePath } from "../lib/site-path";
 interface Props { release?: ReleaseManifest; }
 const { release = currentRelease } = Astro.props;
-const hasSignedLinux = release.assets.some((asset) => asset.os === "linux" && asset.signingStatus === "signed");
-const hasNotarizedMacos = release.assets.some((asset) => asset.os === "macos" && asset.signingStatus === "notarized");
-const allSignedOrNotarized =
-  release.assets.length > 0 &&
-  release.assets.every(
-    (asset) => asset.signingStatus === "signed" || asset.signingStatus === "notarized",
-  );
-const leadLabel = allSignedOrNotarized
-  ? "Canary release."
-  : hasSignedLinux || hasNotarizedMacos
-    ? "Canary."
-    : "Unsigned canary.";
+const hasNotarizedMacos = release.assets.some(
+  (asset) => asset.os === "macos" && asset.signingStatus === "notarized",
+);
+const leadLabel = hasNotarizedMacos ? "Early release." : "Preview release.";
 ---
 
 <aside class="release-safety" role="note" data-release-warning>
-  <strong>Preview safety</strong>
-  <p><span>{leadLabel}</span> Unaudited. Do not use Chaft canary builds for sensitive or production communication.</p>
+  <strong>Release note</strong>
+  <p>
+    <span>{leadLabel}</span> Independent security audit is not yet complete.
+    Review the <a href={sitePath("/security/")}>security overview</a> for current boundaries.
+  </p>
 </aside>
 
 <style>
   .release-safety {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
-    gap: 0.45rem 1rem;
+    gap: 0.45rem 1.25rem;
     align-items: baseline;
-    padding: 0.9rem 1rem;
-    border: 1px solid var(--warning);
-    border-radius: var(--radius-sm);
-    background: var(--warning-surface);
+    padding: 0.95rem 1.15rem;
+    border: 1px solid var(--ink);
+    border-left: 4px solid var(--ink);
+    border-radius: 0;
+    background: var(--sand);
+    color: var(--ink);
   }
 
   .release-safety strong {
-    color: var(--warning-text);
-    font-size: 0.82rem;
-    font-weight: 600;
+    color: var(--ink);
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
   }
 
   .release-safety p {
     margin: 0;
-    color: var(--warning-text);
+    color: var(--text-soft);
     font-size: 0.9rem;
+    line-height: 1.5;
   }
 
   .release-safety p span {
+    color: var(--ink);
     font-weight: 600;
+  }
+
+  .release-safety a {
+    color: var(--ink);
+    font-weight: 500;
   }
 
   @media (max-width: 620px) {
