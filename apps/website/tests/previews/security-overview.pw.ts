@@ -1,9 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { type Page, expect, test } from "@playwright/test";
 
-const warning =
-  "Early preview, unaudited. Do not use Chaft canary builds for sensitive or production communication.";
-
 async function openSecurityPage(page: Page) {
   const response = await page.goto("/security/", { waitUntil: "domcontentloaded" });
   expect(response?.ok()).toBe(true);
@@ -13,7 +10,7 @@ async function openSecurityPage(page: Page) {
   await expect(page.locator("main")).toBeVisible();
 }
 
-test("presents the current trust boundary, limits, and private reporting path", async ({
+test("presents streamlined security protection stages, limits, and private reporting path", async ({
   page,
 }) => {
   await page.emulateMedia({ colorScheme: "light", reducedMotion: "reduce" });
@@ -27,21 +24,17 @@ test("presents the current trust boundary, limits, and private reporting path", 
   const hero = page.locator("[data-security-trust-hero]");
   const copy = page.locator("[data-security-trust-copy]");
   const visual = page.locator("[data-security-trust-path]");
-  const rail = hero.locator(".security-boundary-rail");
 
   await expect(hero).toBeVisible();
   await expect(hero.getByRole("heading", { level: 1 })).toHaveText(
     "What Chaft protects today.",
   );
-  await expect(hero).toContainText("encrypts message and attachment content before sync");
-  await expect(hero).toContainText("verifies received events locally");
-  await expect(hero.getByLabel("Canary warning")).toHaveText(warning);
-
-  const warningOccurrences = await page.locator("body").evaluate(
-    (body, exactWarning) => (body as HTMLElement).innerText.split(exactWarning).length - 1,
-    warning,
-  );
-  expect(warningOccurrences).toBe(1);
+  await expect(hero).toContainText("encrypted before sync");
+  await expect(hero).toContainText("verified locally");
+  await expect(hero.locator(".security-trust-hero__warning")).toHaveCount(0);
+  await expect(hero.locator(".security-boundary-rail")).toHaveCount(0);
+  await expect(hero).not.toContainText("Security · Canary");
+  await expect(hero).not.toContainText("Early preview");
 
   await expect(hero.getByRole("link", { name: "Read the security model" })).toHaveAttribute(
     "href",
@@ -53,24 +46,40 @@ test("presents the current trust boundary, limits, and private reporting path", 
   );
   await expect(hero.getByRole("link", { name: /private security advisory/i })).toHaveCount(0);
 
-  for (const [label, value] of [
-    ["Content", "Encrypted before sync"],
-    ["Metadata", "Visible"],
-    ["Audit", "Not completed"],
-    ["Use", "Non-sensitive testing"],
-  ] as const) {
-    await expect(rail.locator("div").filter({ hasText: label })).toContainText(value);
-  }
-
   await expect(visual).toBeVisible();
-  await expect(visual.locator("img")).toHaveCount(0);
+  await expect(visual.locator("img")).toHaveCount(3);
   await expect(visual).toContainText("Device A");
   await expect(visual).toContainText("Signed event");
   await expect(visual).toContainText("Device B");
   await expect(visual).toContainText("Optional replica");
-  await expect(visual.locator("figcaption")).toContainText(
-    "The peer or replica that carried it is never authoritative.",
+  await expect(visual.locator("figcaption")).toContainText("No relay is authoritative.");
+
+  const encryptPanel = visual.locator('[data-security-panel="encrypt"]');
+  const relayPanel = visual.locator('[data-security-panel="relay"]');
+  const verifyPanel = visual.locator('[data-security-panel="verify"]');
+  await expect(encryptPanel).toHaveAttribute("data-active", "true");
+  await expect(encryptPanel.locator("img")).toBeVisible();
+  expect(
+    await encryptPanel
+      .locator("img")
+      .evaluate((img) => img instanceof HTMLImageElement && img.complete && img.naturalWidth > 0),
+  ).toBe(true);
+
+  await visual.getByRole("tab", { name: /Optional replica/i }).click();
+  await expect(visual.getByRole("tab", { name: /Optional replica/i })).toHaveAttribute(
+    "aria-selected",
+    "true",
   );
+  await expect(relayPanel).toHaveAttribute("data-active", "true");
+  await expect(relayPanel.locator("img")).toBeVisible();
+
+  await visual.getByRole("tab", { name: /Device B/i }).click();
+  await expect(visual.getByRole("tab", { name: /Device B/i })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(verifyPanel).toHaveAttribute("data-active", "true");
+  await expect(verifyPanel.locator("img")).toBeVisible();
 
   const properties = page.locator("[data-security-properties]");
   await expect(
@@ -89,13 +98,11 @@ test("presents the current trust boundary, limits, and private reporting path", 
   await expect(properties).not.toContainText(/\b0[1-5]\b/);
 
   const limits = page.locator("[data-security-limits]");
-  await expect(
-    limits.getByRole("heading", { name: "Why the canary is not production ready" }),
-  ).toBeVisible();
+  await expect(limits.getByRole("heading", { name: "Current limits" })).toBeVisible();
   await expect(limits.locator("article")).toHaveCount(6);
   for (const title of [
     "Independent review",
-    "Local device exposure",
+    "Local device storage",
     "Visible metadata",
     "Release signing",
     "Availability",
@@ -213,7 +220,9 @@ test("keeps the complete security route usable without JavaScript", async ({
   await expect(page.locator("[data-security-properties]")).toBeVisible();
   await expect(page.locator("[data-security-limits]")).toBeVisible();
   await expect(page.locator("[data-security-report]")).toBeVisible();
-  await expect(page.getByText(warning, { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "What Chaft protects today.",
+  );
 
   await context.close();
 });
