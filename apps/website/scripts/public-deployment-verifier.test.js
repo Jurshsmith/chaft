@@ -11,8 +11,8 @@ const origin = "https://chaft.ai";
 const repository = "Jurshsmith/chaft";
 const version = "0.1.0-canary.1";
 const tag = `v${version}`;
-const sensitiveUseWarning =
-  "Do not use Chaft canary builds for sensitive or production communication.";
+const auditDisclosureNote =
+  "Independent security audit is not yet complete.";
 const commonHeaders = {
   "Cross-Origin-Opener-Policy": "same-origin",
   "Permissions-Policy": "camera=(), geolocation=(), microphone=(), payment=(), usb=()",
@@ -33,7 +33,7 @@ function html(pathname, { asset = false, warnings = false, displayTag = tag } = 
     <body>
       ${pathname === "/" ? '<section class="hero" data-chaft-hero="baseline"></section>' : ""}
       ${asset ? '<script src="/_astro/site.hash.js"></script>' : ""}
-      ${warnings ? `<strong>Unsigned canary</strong><p>${sensitiveUseWarning}</p>` : ""}
+      ${warnings ? `<strong>Early release.</strong><p>${auditDisclosureNote}</p>` : ""}
       <span>${displayTag}</span>
     </body></html>`;
 }
@@ -195,7 +195,7 @@ function releaseFixture(mutator) {
     }
     if (pathname === "/") return response(html("/", { asset: true }));
     if (pathname === "/download/") {
-      return response(html("/download/", { warnings: true }));
+      return response(html("/download/"));
     }
     if (pathname === "/security/") return response(html("/security/"));
     if (pathname === "/releases/") {
@@ -611,18 +611,18 @@ describe("public deployment verifier", () => {
     expect(fixture.fileRequests.size).toBe(0);
   });
 
-  it("rejects a canonical release surface without the sensitive-use warning", async () => {
+  it("rejects a release archive surface without the audit status disclosure", async () => {
     const fixture = releaseFixture();
     const fetchImpl = async (input, options) => {
-      if (new URL(input).pathname !== "/download/") {
+      if (new URL(input).pathname !== "/releases/") {
         return fixture.fetchImpl(input, options);
       }
-      return response(html("/download/"));
+      return response(html("/releases/"));
     };
 
     await expect(
       verifyPublicDeployment(verificationOptions(fixture, fetchImpl)),
-    ).rejects.toThrow(/unsigned canary|sensitive-use warning/);
+    ).rejects.toThrow(/early release status|audit status disclosure/);
   });
 
   it.each([

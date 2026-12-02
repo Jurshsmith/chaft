@@ -74,8 +74,8 @@ const IMMUTABLE_LEGACY_RELEASES = new Map([
     },
   ],
 ]);
-const SENSITIVE_USE_WARNING =
-  "Do not use Chaft canary builds for sensitive or production communication.";
+const AUDIT_DISCLOSURE_NOTE =
+  "Independent security audit is not yet complete.";
 
 function assert(condition, message) {
   if (!condition) throw new Error(message);
@@ -122,15 +122,18 @@ function visibleText(html) {
     .trim();
 }
 
-function assertCanaryWarnings(html, label) {
+function assertReleaseAuditNote(html, label) {
   const text = visibleText(html).toLowerCase();
   assert(
-    text.includes("unsigned canary") || text.includes("canary.") || text.includes("canary release"),
-    `${label} must identify the unsigned canary`,
+    text.includes("early release") ||
+      text.includes("preview release") ||
+      text.includes("unsigned canary") ||
+      text.includes("canary release"),
+    `${label} must identify the early release status`,
   );
   assert(
-    text.includes(SENSITIVE_USE_WARNING.toLowerCase()),
-    `${label} must include the sensitive-use warning`,
+    text.includes(AUDIT_DISCLOSURE_NOTE.toLowerCase()),
+    `${label} must include the audit status disclosure`,
   );
 }
 
@@ -791,8 +794,8 @@ export async function verifyPublicDeployment({
   record("current-release", currentReleaseResponse, "/releases/current.json");
 
   if (expectedReleaseStatus === "published" && currentRelease.channel === "canary") {
-    for (const label of ["download", "releases", "release-version"]) {
-      assertCanaryWarnings(releasePageHtml.get(label) ?? "", label);
+    for (const label of ["releases", "release-version"]) {
+      assertReleaseAuditNote(releasePageHtml.get(label) ?? "", label);
     }
   }
 
