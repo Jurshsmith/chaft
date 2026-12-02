@@ -2,6 +2,7 @@ import { realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 
 import { docIdFromEntry, docRoutePath } from "./docs.ts";
+import { PRODUCTION_ORIGIN } from "./preview-contract.mjs";
 
 function isInside(root, candidate) {
   const pathFromRoot = relative(root, candidate);
@@ -59,10 +60,42 @@ function splitMarkdownUrl(url) {
   return { decodedPath, fragment };
 }
 
-export function rewritePublicGuideUrl(url, sourcePath, options) {
+function rewriteSameSiteUrl(url, basePath) {
+  let parsed;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return null;
+  }
+
   if (
-    typeof url !== "string" ||
-    url.length === 0 ||
+    parsed.origin !== PRODUCTION_ORIGIN ||
+    parsed.username ||
+    parsed.password
+  ) {
+    return null;
+  }
+
+  const pathname = parsed.pathname.startsWith("/")
+    ? parsed.pathname
+    : `/${parsed.pathname}`;
+  return `${normalizeBasePath(basePath)}${pathname}${parsed.search}${parsed.hash}`;
+}
+
+export function rewritePublicGuideUrl(url, sourcePath, options) {
+  if (typeof url !== "string" || url.length === 0) {
+    return url;
+  }
+
+  if (/^https:/i.test(url)) {
+    const sameSite = rewriteSameSiteUrl(url, options.basePath);
+    if (sameSite !== null) {
+      return sameSite;
+    }
+    return url;
+  }
+
+  if (
     url.startsWith("#") ||
     url.startsWith("//") ||
     /^[a-z][a-z\d+.-]*:/i.test(url)

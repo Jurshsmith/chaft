@@ -87,7 +87,7 @@ test.describe("production landing-page product story", () => {
     const community = page.locator("[data-community-story]");
     await expect(community).toHaveCount(1);
     await expect(community.getByRole("heading", { level: 2 })).toHaveText(
-      /Built in the open\.\s*Strengthened by every contribution\./,
+      /Built in the open\./,
     );
     await expect(community.locator(".community-story__plate img")).toBeVisible();
     await expect(

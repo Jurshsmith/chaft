@@ -55,7 +55,7 @@ const releaseEvidenceLinks = release.releaseEvidence === null
         <h1 id="release-title">Chaft v{release.version}</h1>
         <p class="lede">
           {isPublished
-            ? "Desktop packages and the integrity records published with them."
+            ? "Desktop packages, checksums, and build records for this release."
             : "Desktop packages will appear after their release evidence passes validation."}
         </p>
       </div>
@@ -95,8 +95,8 @@ const releaseEvidenceLinks = release.releaseEvidence === null
           <h2 id="packages-title">Choose your system.</h2>
         </div>
         <p>
-          Architecture and format are visible before download. Open evidence
-          only when you need to verify the artifact.
+          Choose your architecture below. Expand any package to check its
+          SHA-256 digest and build records.
         </p>
       </div>
 
@@ -177,7 +177,7 @@ const releaseEvidenceLinks = release.releaseEvidence === null
       {releaseEvidenceLinks.length > 0 && (
         <details class="release-evidence">
           <summary>Release-wide evidence</summary>
-          <p>Evidence shared by every platform package in this release.</p>
+          <p>Shared source, inventory, and aggregate checksums for this release.</p>
           <nav aria-label="Release-wide evidence files">
             {releaseEvidenceLinks.map(({ label, file }) => (
               <a href={file.url}>{label}</a>
@@ -187,6 +187,36 @@ const releaseEvidenceLinks = release.releaseEvidence === null
       )}
     </div>
   </section>
+
+  <script is:inline>
+    (() => {
+      const openTargetArtifact = () => {
+        const rawHash = window.location.hash;
+        if (!rawHash || rawHash.length < 2) return;
+        let id = "";
+        try {
+          id = decodeURIComponent(rawHash.slice(1));
+        } catch {
+          return;
+        }
+        const target = document.getElementById(id);
+        if (!(target instanceof HTMLElement) || !target.classList.contains("artifact-row")) {
+          return;
+        }
+        const details = target.querySelector("details.artifact-evidence");
+        if (details instanceof HTMLDetailsElement) {
+          details.open = true;
+        }
+      };
+
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", openTargetArtifact, { once: true });
+      } else {
+        openTargetArtifact();
+      }
+      window.addEventListener("hashchange", openTargetArtifact);
+    })();
+  </script>
 </BaseLayout>
 
 <style>
@@ -335,8 +365,20 @@ const releaseEvidenceLinks = release.releaseEvidence === null
     min-width: 0;
   }
 
+  .artifact-row {
+    transition:
+      background-color var(--motion-quick),
+      box-shadow var(--motion-quick);
+  }
+
   .artifact-row + .artifact-row {
     border-top: 1px solid var(--border-subtle);
+  }
+
+  .artifact-row:target {
+    --text-faint: var(--text-soft);
+    background: var(--cobalt-soft);
+    box-shadow: inset 3px 0 0 var(--cobalt);
   }
 
   .artifact-row__primary {

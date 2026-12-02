@@ -9,7 +9,7 @@ import BaseLayout from "../layouts/BaseLayout.astro";
 import { sitePath } from "../lib/site-path";
 
 const description =
-  "Open-source desktop chat for small teams. Chaft keeps message history on each teammate's device and syncs new activity between authorized devices when they connect.";
+  "Open-source desktop chat for small teams. Messages stay on each teammate's Mac and sync directly between authorized devices.";
 
 const structuredData = {
   "@context": "https://schema.org",
@@ -44,7 +44,7 @@ const resources = [
   {
     index: "02",
     label: "Security",
-    copy: "Cryptographic properties, current limits, and private reporting",
+    copy: "Current protections, known limits, and private reporting",
     href: sitePath("/security/"),
   },
   {
@@ -67,7 +67,7 @@ const resources = [
 
   <section class="proof-strip" aria-label="Core architecture guarantees">
     <div class="shell proof-strip__inner">
-      <span class="proof-strip__label">Sovereign by design</span>
+      <span class="proof-strip__label">Local by default</span>
       <ul class="proof-strip__items">
         {proofItems.map((item) => (
           <li>{item}</li>

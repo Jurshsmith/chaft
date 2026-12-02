@@ -10,17 +10,17 @@ const workspaceItems = [
   {
     index: "01",
     title: "Rooms and threaded replies",
-    copy: "Organize team discussions by room with focused threads and calm reading flow.",
+    copy: "Organize discussions by room with focused, easy-to-follow threads.",
   },
   {
     index: "02",
     title: "Files and instant local search",
-    copy: "Share docs and attachments indexed directly on your Mac—searchable even offline.",
+    copy: "Share docs and attachments indexed on your Mac for instant offline search.",
   },
   {
     index: "03",
     title: "Explicit device authorization",
-    copy: "Invite teammates and verify each authorized device against workspace history.",
+    copy: "Approve each teammate's device before it joins and syncs workspace history.",
   },
 ] as const;
 
@@ -28,17 +28,17 @@ const syncSteps = [
   {
     index: "01",
     title: "Create",
-    copy: "Start a local workspace on your Mac and add the rooms your team needs.",
+    copy: "Start a local workspace on your Mac and set up your team's rooms.",
   },
   {
     index: "02",
     title: "Invite",
-    copy: "Share a workspace invitation and approve which teammate devices join.",
+    copy: "Send an invite and approve which teammate devices can join.",
   },
   {
     index: "03",
     title: "Sync",
-    copy: "Connected Macs exchange signed, encrypted updates directly with no central bottleneck.",
+    copy: "Connected Macs exchange signed, encrypted updates directly.",
   },
 ] as const;
 ---
@@ -59,8 +59,8 @@ const syncSteps = [
 
         <h2 id="chapter-workspace-title">Everyday team chat, running locally.</h2>
         <p class="chapter__intro">
-          Familiar rooms, replies, files, and fast search—living natively on
-          your Mac instead of behind a hosted SaaS wall.
+          A native desktop workspace that keeps your team's history on disk, not
+          on someone else's server.
         </p>
 
         <ul class="chapter__list" data-chapter-list="workspace">
@@ -129,8 +129,8 @@ const syncSteps = [
 
         <h2 id="sync-title">Create, invite, then sync.</h2>
         <p class="chapter__intro">
-          Each device carries its own cryptographic identity and causal history.
-          New activity syncs directly when authorized devices connect.
+          Every Mac holds its own signing key and verified log. Updates sync
+          directly whenever authorized devices connect.
         </p>
 
         <ol class="chapter__list sync-steps">
@@ -169,8 +169,8 @@ const syncSteps = [
 
         <h2 id="responsibilities-title">Your keys. Your devices. Clear boundaries.</h2>
         <p class="chapter__intro">
-          Removing the required central server puts workspace history back in
-          your team's hands—and makes every operational boundary explicit.
+          Without a central server, your team owns its history and its
+          operational boundaries.
         </p>
 
         <div class="ownership-split">
@@ -186,7 +186,7 @@ const syncSteps = [
           <div>
             <h3>Your team manages</h3>
             <ul>
-              <li>Local device security and credential care</li>
+              <li>Local device security and key storage</li>
               <li>Workspace backups and portable exports</li>
               <li>Peer reachability or optional ciphertext replicas</li>
               <li>Routing metadata visibility between peers</li>
@@ -213,7 +213,7 @@ const syncSteps = [
             loading="lazy"
           />
         </div>
-        <figcaption>Sovereign local storage · Verifiable release evidence</figcaption>
+        <figcaption>Local storage · Verifiable release records</figcaption>
       </figure>
     </div>
   </section>
@@ -230,17 +230,14 @@ const syncSteps = [
   }
 
   .chapter--sage {
-    z-index: 1;
     background: var(--mist);
   }
 
   .chapter--periwinkle {
-    z-index: 2;
     background: var(--slate);
   }
 
   .chapter--linen {
-    z-index: 3;
     background: var(--pewter);
   }
 
@@ -249,7 +246,7 @@ const syncSteps = [
     grid-template-columns: minmax(0, 1fr) minmax(0, 0.96fr);
     gap: clamp(2.5rem, 6vw, 6rem);
     align-items: center;
-    padding-block: clamp(3.5rem, 6.5vw, 5.5rem);
+    padding-block: clamp(4.75rem, 8.5vw, 7.5rem);
   }
 
   .chapter__copy {
@@ -374,9 +371,13 @@ const syncSteps = [
 
   .ownership-split li::before {
     position: absolute;
+    top: 0.62em;
     left: 0;
-    color: var(--cobalt);
-    content: "—";
+    width: 0.36rem;
+    height: 0.36rem;
+    border-radius: 50%;
+    background: var(--cobalt);
+    content: "";
   }
 
   .chapter__cta {
@@ -420,21 +421,6 @@ const syncSteps = [
     font-size: 0.72rem;
     letter-spacing: 0.05em;
     text-transform: uppercase;
-  }
-
-  @media (min-width: 1120px) and (min-height: 820px) and (prefers-reduced-motion: no-preference) {
-    .chapter {
-      position: sticky;
-      top: var(--header-height);
-      min-height: calc(100svh - var(--header-height));
-      display: grid;
-      align-items: center;
-      box-shadow: 0 -20px 50px rgb(17 17 19 / 6%);
-    }
-
-    .chapter__layout {
-      padding-block: 3rem;
-    }
   }
 
   @media (max-width: 960px) {

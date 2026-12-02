@@ -14,10 +14,16 @@ interface HeaderLink {
 }
 
 const currentPath = Astro.url.pathname;
+const homePath = sitePath("/");
+const trimmedHomePath = homePath.length > 1 ? homePath.replace(/\/+$/, "") : homePath;
+const isHome =
+  currentPath === homePath ||
+  currentPath === trimmedHomePath ||
+  currentPath === `${homePath}index.html`;
 const isDocs = currentPath.startsWith(sitePath("/docs/"));
 const links: HeaderLink[] = [
-  { href: sitePath("/#product"), label: "Product" },
-  { href: sitePath("/#how-it-works"), label: "How it works" },
+  { href: isHome ? "#product" : sitePath("/#product"), label: "Product" },
+  { href: isHome ? "#how-it-works" : sitePath("/#how-it-works"), label: "How it works" },
   { href: sitePath("/security/"), label: "Security" },
   { href: sitePath("/docs/"), label: "Documentation", matchPrefix: true },
   { href: "https://github.com/Jurshsmith/chaft", label: "GitHub", external: true },
@@ -40,7 +46,7 @@ function isFragmentLink(link: HeaderLink): boolean {
 }
 ---
 
-<header class="site-header" data-site-header>
+<header class="site-header" data-site-header data-home-path={homePath}>
   <div class="site-header__bar">
     <div class="site-header__left">
       <a class="brand" href={sitePath("/")} aria-label="Chaft home">
@@ -60,7 +66,7 @@ function isFragmentLink(link: HeaderLink): boolean {
       </a>
 
       <details class="header-drawer" data-header-drawer>
-        <summary class="header-drawer__trigger" aria-expanded="false">
+        <summary class="header-drawer__trigger">
           <span>Download for macOS</span>
           <span class="header-drawer__plus" aria-hidden="true">+</span>
         </summary>
@@ -91,7 +97,7 @@ function isFragmentLink(link: HeaderLink): boolean {
             <a href={downloadHref} class="header-drawer__all">
               All download options &amp; checksums <span aria-hidden="true">→</span>
             </a>
-            <p>Windows &amp; Linux builds coming soon</p>
+            <p>Windows and Linux builds coming soon</p>
           </div>
         </div>
       </details>
@@ -127,7 +133,7 @@ function isFragmentLink(link: HeaderLink): boolean {
       </a>
 
       <details class="mobile-nav" data-mobile-nav>
-        <summary aria-expanded="false">
+        <summary>
           <span>Menu</span>
           <span class="mobile-nav__plus" aria-hidden="true">+</span>
         </summary>
@@ -162,14 +168,46 @@ function isFragmentLink(link: HeaderLink): boolean {
 
 <script is:inline>
   (() => {
-    const updateFragmentState = () => {
-      const activeFragment = window.location.pathname === "/"
-        ? window.location.hash.slice(1)
-        : "";
+    const header = document.querySelector("[data-site-header]");
+    const homePath =
+      header instanceof HTMLElement && header.dataset.homePath
+        ? header.dataset.homePath
+        : "/";
 
-      document.querySelectorAll("[data-header-fragment]").forEach((link) => {
-        if (!(link instanceof HTMLAnchorElement)) return;
-        if (link.dataset.headerFragment === activeFragment) {
+    const normalizePath = (pathname) => {
+      let normalized = pathname || "/";
+      if (!normalized.startsWith("/")) normalized = `/${normalized}`;
+      normalized = normalized.replace(/\/index\.html$/i, "/");
+      if (!normalized.endsWith("/")) normalized = `${normalized}/`;
+      return normalized;
+    };
+
+    const decodeFragment = (hash) => {
+      if (!hash || hash.length <= 1) return "";
+      try {
+        return decodeURIComponent(hash.slice(1));
+      } catch {
+        return hash.slice(1);
+      }
+    };
+
+    const normalizedHomePath = normalizePath(homePath);
+    const isHomePage = () => normalizePath(window.location.pathname) === normalizedHomePath;
+
+    const fragmentLinks = Array.from(
+      document.querySelectorAll("[data-header-fragment]"),
+    ).filter((el) => el instanceof HTMLAnchorElement);
+
+    const trackedFragmentIds = new Set(
+      fragmentLinks
+        .map((link) => link.dataset.headerFragment)
+        .filter((id) => typeof id === "string" && id.length > 0),
+    );
+
+    const setActiveFragment = (fragmentId) => {
+      const active = trackedFragmentIds.has(fragmentId) ? fragmentId : "";
+      fragmentLinks.forEach((link) => {
+        if (active && link.dataset.headerFragment === active) {
           link.setAttribute("aria-current", "location");
         } else if (link.getAttribute("aria-current") === "location") {
           link.removeAttribute("aria-current");
@@ -177,27 +215,155 @@ function isFragmentLink(link: HeaderLink): boolean {
       });
     };
 
-    window.addEventListener("hashchange", updateFragmentState);
-    updateFragmentState();
+    const updateFragmentState = () => {
+      if (!isHomePage()) {
+        setActiveFragment("");
+        return;
+      }
+      setActiveFragment(decodeFragment(window.location.hash));
+    };
 
     const drawers = Array.from(
       document.querySelectorAll("[data-header-drawer], [data-mobile-nav]"),
     ).filter((el) => el instanceof HTMLDetailsElement);
 
-    drawers.forEach((drawer) => {
-      const summary = drawer.querySelector("summary");
-      const syncExpanded = () => {
-        if (summary instanceof HTMLElement) {
-          summary.setAttribute("aria-expanded", drawer.open ? "true" : "false");
+    const closeAllDrawers = () => {
+      drawers.forEach((drawer) => {
+        if (drawer.open) drawer.removeAttribute("open");
+      });
+    };
+
+    const focusAnchorTarget = (targetEl) => {
+      if (!(targetEl instanceof HTMLElement)) return;
+      if (!targetEl.hasAttribute("tabindex")) {
+        targetEl.setAttribute("tabindex", "-1");
+        targetEl.addEventListener(
+          "blur",
+          () => {
+            targetEl.removeAttribute("tabindex");
+          },
+          { once: true },
+        );
+      }
+      targetEl.focus({ preventScroll: true });
+    };
+
+    window.addEventListener("hashchange", () => {
+      closeAllDrawers();
+      updateFragmentState();
+    });
+    window.addEventListener("popstate", () => {
+      closeAllDrawers();
+      updateFragmentState();
+    });
+    updateFragmentState();
+
+    fragmentLinks.forEach((link) => {
+      link.addEventListener("click", (event) => {
+        if (
+          event.defaultPrevented ||
+          event.button !== 0 ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.shiftKey ||
+          event.altKey
+        ) {
+          return;
         }
-      };
-      drawer.addEventListener("toggle", syncExpanded);
-      syncExpanded();
+        if (isHomePage() && link.dataset.headerFragment) {
+          setActiveFragment(link.dataset.headerFragment);
+        }
+      });
+    });
+
+    drawers.forEach((drawer) => {
+      let pointerInsideDrawer = false;
+
+      drawer.addEventListener("pointerdown", () => {
+        pointerInsideDrawer = true;
+      });
+      window.addEventListener("pointerup", () => {
+        pointerInsideDrawer = false;
+      });
+      window.addEventListener("pointercancel", () => {
+        pointerInsideDrawer = false;
+      });
 
       drawer.addEventListener("click", (event) => {
-        if (event.target instanceof Element && event.target.closest("a")) {
-          drawer.removeAttribute("open");
+        if (!(event.target instanceof Element)) return;
+        const link = event.target.closest("a");
+        if (!(link instanceof HTMLAnchorElement)) return;
+        if (event.defaultPrevented) return;
+
+        const isModifiedClick =
+          event.button !== 0 ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.shiftKey ||
+          event.altKey;
+        const isKeyboardActivation = event.detail === 0;
+
+        let targetUrl = null;
+        try {
+          targetUrl = new URL(link.href, window.location.href);
+        } catch {
+          targetUrl = null;
         }
+
+        const isDownload = link.hasAttribute("download");
+        const isNewTab = link.target === "_blank";
+        const isExternal = targetUrl !== null && targetUrl.origin !== window.location.origin;
+        const isSamePageHash =
+          !isModifiedClick &&
+          !isDownload &&
+          !isNewTab &&
+          !isExternal &&
+          targetUrl !== null &&
+          normalizePath(targetUrl.pathname) === normalizePath(window.location.pathname) &&
+          targetUrl.hash.length > 1;
+
+        if (isSamePageHash && targetUrl !== null) {
+          const fragmentId = decodeFragment(targetUrl.hash);
+          const targetEl = fragmentId ? document.getElementById(fragmentId) : null;
+          window.requestAnimationFrame(() => {
+            drawer.removeAttribute("open");
+            if (
+              targetEl instanceof HTMLElement &&
+              (isKeyboardActivation ||
+                drawer.contains(document.activeElement) ||
+                document.activeElement === document.body)
+            ) {
+              focusAnchorTarget(targetEl);
+            }
+          });
+          return;
+        }
+
+        if (isDownload || isNewTab || isExternal || isModifiedClick) {
+          window.requestAnimationFrame(() => {
+            drawer.removeAttribute("open");
+          });
+          return;
+        }
+
+        window.requestAnimationFrame(() => {
+          drawer.removeAttribute("open");
+        });
+      });
+
+      drawer.addEventListener("focusout", (event) => {
+        if (!drawer.open || pointerInsideDrawer) return;
+        const nextTarget = event.relatedTarget;
+        if (nextTarget instanceof Node && drawer.contains(nextTarget)) return;
+        window.requestAnimationFrame(() => {
+          if (
+            drawer.open &&
+            !pointerInsideDrawer &&
+            !drawer.contains(document.activeElement)
+          ) {
+            drawer.removeAttribute("open");
+          }
+        });
       });
     });
 
@@ -220,6 +386,94 @@ function isFragmentLink(link: HeaderLink): boolean {
         if (summary instanceof HTMLElement) summary.focus();
       });
     });
+
+    const mobileMedia = window.matchMedia("(max-width: 960px)");
+    mobileMedia.addEventListener("change", closeAllDrawers);
+
+    const setupSectionObserver = () => {
+      if (!isHomePage() || !("IntersectionObserver" in window)) return;
+      const observedLandmarks = Array.from(
+        document.querySelectorAll(
+          "[data-chaft-hero], .proof-strip, .showcase, #product, #how-it-works, #ownership, #community, #download, .resource-strip, footer",
+        ),
+      ).filter((el) => el instanceof HTMLElement);
+
+      const hasTrackedLandmark = observedLandmarks.some((el) =>
+        trackedFragmentIds.has(el.id),
+      );
+      if (!hasTrackedLandmark) return;
+
+      const headerHeight =
+        header instanceof HTMLElement
+          ? Math.round(header.getBoundingClientRect().height)
+          : 58;
+      const intersecting = new Set();
+      let hasObservedInitial = false;
+
+      const observer = new IntersectionObserver(
+        (entries) => {
+          entries.forEach((entry) => {
+            if (entry.isIntersecting) {
+              intersecting.add(entry.target);
+            } else {
+              intersecting.delete(entry.target);
+            }
+          });
+
+          const isInitial = !hasObservedInitial;
+          hasObservedInitial = true;
+          if (
+            isInitial &&
+            window.scrollY === 0 &&
+            trackedFragmentIds.has(decodeFragment(window.location.hash))
+          ) {
+            return;
+          }
+
+          const liveHeaderHeight =
+            header instanceof HTMLElement
+              ? header.getBoundingClientRect().height
+              : headerHeight;
+          const bandTop = liveHeaderHeight + 2;
+          const bandBottom = Math.max(bandTop + 1, window.innerHeight * 0.35);
+
+          let bestEl = null;
+          let bestOverlap = 0;
+          observedLandmarks.forEach((el) => {
+            if (!intersecting.has(el)) return;
+            const rect = el.getBoundingClientRect();
+            const overlap = Math.max(
+              0,
+              Math.min(rect.bottom, bandBottom) - Math.max(rect.top, bandTop),
+            );
+            if (overlap > 0 && overlap >= bestOverlap) {
+              bestOverlap = overlap;
+              bestEl = el;
+            }
+          });
+
+          if (bestEl instanceof HTMLElement && trackedFragmentIds.has(bestEl.id)) {
+            setActiveFragment(bestEl.id);
+          } else {
+            setActiveFragment("");
+          }
+        },
+        {
+          rootMargin: `-${headerHeight + 2}px 0px -65% 0px`,
+          threshold: [0, 0.1, 0.25, 0.5, 0.75, 1],
+        },
+      );
+
+      observedLandmarks.forEach((el) => observer.observe(el));
+    };
+
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", setupSectionObserver, {
+        once: true,
+      });
+    } else {
+      setupSectionObserver();
+    }
   })();
 </script>
 
@@ -363,6 +617,10 @@ function isFragmentLink(link: HeaderLink): boolean {
     left: 0;
     z-index: 50;
     width: min(24rem, calc(100vw - 1rem));
+    max-height: calc(100svh - var(--header-height) - 1px);
+    max-height: calc(100dvh - var(--header-height) - 1px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
     background: var(--cobalt);
     box-shadow: 0 24px 64px rgb(11 14 20 / 24%);
     color: var(--paper);
@@ -601,6 +859,10 @@ function isFragmentLink(link: HeaderLink): boolean {
     left: 0;
     z-index: 60;
     display: grid;
+    max-height: calc(100svh - var(--header-height) - 1px);
+    max-height: calc(100dvh - var(--header-height) - 1px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
     border-bottom: 1px solid var(--hairline-strong);
     background: var(--paper);
     box-shadow: 0 24px 56px rgb(17 17 19 / 14%);

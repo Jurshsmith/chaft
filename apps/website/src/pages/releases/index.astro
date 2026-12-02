@@ -37,8 +37,8 @@ function packageLabel(assetCount: number): string {
         <p class="eyebrow">Desktop release history</p>
         <h1 id="releases-title">Releases</h1>
         <p class="lede">
-          Current and past desktop previews, with package status and integrity
-          records kept together.
+          Current and past desktop builds, published alongside their checksums
+          and verification records.
         </p>
       </div>
 
@@ -67,7 +67,7 @@ function packageLabel(assetCount: number): string {
           <p class="eyebrow">All releases</p>
           <h2 id="history-title">Desktop packages</h2>
         </div>
-        <p>Newest first. Open a release to inspect each artifact and its evidence.</p>
+        <p>Newest first. Open any release for downloads, checksums, and build records.</p>
       </div>
 
       <div class="release-table-wrap">
@@ -125,10 +125,9 @@ function packageLabel(assetCount: number): string {
       </div>
       <div>
         <p>
-          Each published record names the source revision, package size,
-          SHA-256 checksum, signing state, SBOM, provenance, and native
-          verification receipt. The page reports the state as published; it
-          does not imply a stronger one.
+          Every release links to its exact commit, SHA-256 checksum, signing
+          status, SBOM, provenance, and verification receipt. Each record
+          reflects the package as published, with nothing overstated.
         </p>
         <a href={sitePath("/download/")}>Download the current preview →</a>
       </div>

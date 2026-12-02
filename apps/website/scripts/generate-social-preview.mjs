@@ -98,7 +98,7 @@ const artwork = Buffer.from(`
       <circle cx="718" cy="131" r="5" fill="#e9bb4b"/>
       <circle cx="736" cy="131" r="5" fill="#63b967"/>
       <text x="896" y="136" fill="#b6c0d1" text-anchor="middle"
-            font-family="Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="500">northwind-lab — Chaft</text>
+            font-family="Helvetica Neue, Arial, sans-serif" font-size="12" font-weight="500">northwind-lab · Chaft</text>
       <circle cx="1064" cy="131" r="4.5" fill="#78b7ec"/>
       <text x="1076" y="136" fill="#78b7ec"
             font-family="Menlo, Monaco, Courier New, monospace" font-size="11">3 Macs</text>
@@ -176,7 +176,7 @@ const artwork = Buffer.from(`
       <text x="916" y="436" fill="#7787a1"
             font-family="Menlo, Monaco, Courier New, monospace" font-size="10">10:43</text>
       <text x="874" y="455" fill="#d7e0ee"
-            font-family="Helvetica Neue, Arial, sans-serif" font-size="11.5">Got it instantly — searchable offline too.</text>
+            font-family="Helvetica Neue, Arial, sans-serif" font-size="11.5">Got it. Already showing up in local search.</text>
 
       <!-- Composer -->
       <rect x="830" y="486" width="296" height="38" rx="8" fill="#131926" stroke="#27344d"/>

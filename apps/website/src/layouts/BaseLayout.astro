@@ -22,7 +22,7 @@ const siteName = "Chaft";
 const fullTitle = title === siteName ? title : `${title} · ${siteName}`;
 const socialTitle =
   title === siteName
-    ? "Chaft — Team chat without a required central server."
+    ? "Chaft · Team chat without a central server."
     : fullTitle;
 const deployment = resolveWebsiteDeployment({
   deploymentMode: process.env.CHAFT_DEPLOYMENT_MODE,
@@ -97,7 +97,7 @@ const robotsPolicy = deployment.isPreview
       </aside>
     )}
     <SiteHeader />
-    <main id="main-content">
+    <main id="main-content" tabindex="-1">
       <slot />
     </main>
     <SiteFooter />

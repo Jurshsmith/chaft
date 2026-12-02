@@ -5,7 +5,7 @@ import BaseLayout from "../layouts/BaseLayout.astro";
 import { sitePath } from "../lib/site-path";
 
 const description =
-  "Download Chaft for macOS (Apple Silicon and Intel), with Apple Developer ID signing, notarization, and SHA-256 checksums. Windows and Linux builds are coming soon.";
+  "Download Chaft for Apple Silicon and Intel Macs. Signed, Apple notarized, and published with SHA-256 checksums.";
 
 const macosAssets = currentRelease.assets
   .filter((asset) => asset.os === "macos" && asset.available)
@@ -28,8 +28,8 @@ const publishedDate = currentRelease.publishedAt
         <p class="eyebrow">macOS release · v{currentRelease.version}</p>
         <h1 id="download-title">Download Chaft.</h1>
         <p class="lede">
-          Available now for Apple Silicon and Intel Macs. Published {publishedDate} —
-          signed with an Apple Developer ID certificate and notarized by Apple.
+          Native macOS builds for Apple Silicon and Intel, published {publishedDate}.
+          Signed with Apple Developer ID and notarized by Apple.
         </p>
       </div>
 
@@ -61,9 +61,8 @@ const publishedDate = currentRelease.publishedAt
         <p class="verify-kicker">Integrity verification</p>
         <h2 id="verify-title">Verify in one command.</h2>
         <p>
-          Compare the SHA-256 digest of your downloaded DMG against the value on
-          its package card above, or inspect the complete SBOM and notarization
-          receipt in release details.
+          Match your DMG's SHA-256 digest against the card above, or inspect the
+          full SBOM and notarization receipt in release details.
         </p>
         <div class="button-row">
           <a class="button" href={sitePath(`/releases/${currentRelease.version}/`)}>

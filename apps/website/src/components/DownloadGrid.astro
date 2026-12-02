@@ -89,8 +89,8 @@ const upcomingPlatforms = platforms.filter(
 
                   <p class="download-option__note">
                     {isArm64
-                      ? "Best for Macs with Apple M1, M2, M3, or M4 chips."
-                      : "For Intel-based Macs running macOS."}
+                      ? "For Macs with M1, M2, M3, or M4 chips."
+                      : "For Intel-based Macs."}
                     {!isFromCurrentRelease && ` (v${releaseVersion} · release archive)`}
                   </p>
 
@@ -186,7 +186,7 @@ const upcomingPlatforms = platforms.filter(
         </li>
         <li>
           <span>03</span>
-          <p>Launch normally — signed with Apple Developer ID and notarized by Apple.</p>
+          <p>Open normally. No Gatekeeper workarounds required.</p>
         </li>
       </ol>
     </section>

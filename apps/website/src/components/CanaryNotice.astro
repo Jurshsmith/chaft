@@ -10,7 +10,7 @@ const macosNotarized =
   macosAssets.every((asset) => asset.signingStatus === "notarized");
 const warningLead = macosNotarized
   ? "Signed and notarized for macOS (Apple Silicon & Intel), but unaudited."
-  : "Early preview for macOS (Apple Silicon & Intel)—unaudited.";
+  : "Early preview for macOS (Apple Silicon & Intel), unaudited.";
 ---
 
 <aside class="canary-notice" aria-labelledby="canary-notice-title">
@@ -28,7 +28,7 @@ const warningLead = macosNotarized
       <a class="button button--secondary" href={sitePath("/releases/")}>Release notes</a>
     </div>
     <p class="canary-notice__reporting">
-      Currently supporting macOS users only—Windows and Linux builds are coming soon.
+      Currently supporting macOS users only; Windows and Linux builds are coming soon.
       Found a product bug? <a href="https://github.com/Jurshsmith/chaft/issues">Open a public issue</a>.
       Found a vulnerability? <a href="https://github.com/Jurshsmith/chaft/blob/main/SECURITY.md">Use the private reporting process</a>.
     </p>
