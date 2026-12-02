@@ -90,6 +90,9 @@ pub(crate) fn encrypt_local_secret(
     passphrase: &str,
     plaintext: &[u8],
 ) -> Result<Vec<u8>, RuntimeError> {
+    if passphrase.trim().is_empty() {
+        return Err(RuntimeError::LocalSecretPassphraseRequired);
+    }
     let mut salt = [0; LOCAL_SECRET_SALT_LEN];
     UnwrapErr(SysRng).fill_bytes(&mut salt);
     let kdf = LocalSecretKdf {
@@ -130,7 +133,7 @@ pub(crate) fn open_serialized_local_secret(
         return Ok(None);
     };
     if encrypted.storage != LOCAL_SECRET_STORAGE {
-        return Ok(None);
+        return Err(RuntimeError::UnsupportedLocalSecretFile);
     }
     open_local_secret(encrypted, secret_kind, path_hint, passphrase).map(Some)
 }

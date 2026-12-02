@@ -1,4 +1,16 @@
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::{Path, PathBuf},
+    process,
+    sync::{
+        Mutex, OnceLock, RwLock,
+        atomic::{AtomicU64, Ordering},
+    },
+};
+
 use chaft_net::PeerAddress;
+use serde::{Deserialize, Serialize};
 
 use crate::{
     BLOB_TRANSFER_ATTEMPT_ERROR_MAX_BYTES, BLOB_TRANSFER_ATTEMPT_ID_MAX_BYTES,
@@ -9,12 +21,97 @@ use crate::{
     validate_peer_address, write_secret_file,
 };
 
+const BLOB_GC_PINS_FILE: &str = "blob-gc-pins.json";
+const BLOB_GC_PINS_SCHEMA_VERSION: u32 = 1;
+const BLOB_GC_PINS_MAX_BYTES: usize = 1024 * 1024;
+const BLOB_GC_PINS_MAX_ENTRIES: usize = 4_096;
+const BLOB_GC_PIN_LEASE_TTL_MS: u64 = 15 * 60 * 1_000;
+
+static BLOB_TRANSFER_LEDGER_LOCK: Mutex<()> = Mutex::new(());
+static BLOB_GC_PIN_FILE_LOCK: Mutex<()> = Mutex::new(());
+static BLOB_GC_LEASE_SEQ: AtomicU64 = AtomicU64::new(0);
+pub(crate) static BLOB_GC_COORDINATION_LOCK: RwLock<()> = RwLock::new(());
+
+type ActiveBlobPinsMap = Mutex<BTreeMap<(PathBuf, String), usize>>;
+static ACTIVE_BLOB_GC_PINS: OnceLock<ActiveBlobPinsMap> = OnceLock::new();
+
+fn active_blob_gc_pins_map() -> &'static ActiveBlobPinsMap {
+    ACTIVE_BLOB_GC_PINS.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PersistedBlobGcPin {
+    lease_id: String,
+    blob_hash: String,
+    pid: u32,
+    expires_at_unix_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PersistedBlobGcPins {
+    schema_version: u32,
+    entries: Vec<PersistedBlobGcPin>,
+}
+
+impl Default for PersistedBlobGcPins {
+    fn default() -> Self {
+        Self {
+            schema_version: BLOB_GC_PINS_SCHEMA_VERSION,
+            entries: Vec::new(),
+        }
+    }
+}
+
+pub(crate) struct BlobGcPinGuard {
+    store_root: PathBuf,
+    pins_file_path: PathBuf,
+    blob_hash: String,
+    lease_id: String,
+}
+
+impl Drop for BlobGcPinGuard {
+    fn drop(&mut self) {
+        {
+            let mut pins = active_blob_gc_pins_map()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let key = (self.store_root.clone(), self.blob_hash.clone());
+            if let Some(count) = pins.get_mut(&key) {
+                if *count <= 1 {
+                    pins.remove(&key);
+                } else {
+                    *count -= 1;
+                }
+            }
+        }
+        let _file_guard = BLOB_GC_PIN_FILE_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Ok(mut persisted) = read_persisted_blob_gc_pins(&self.pins_file_path) {
+            let before = persisted.entries.len();
+            let now = now_unix_ms();
+            persisted
+                .entries
+                .retain(|entry| entry.lease_id != self.lease_id && entry.expires_at_unix_ms > now);
+            if persisted.entries.len() != before {
+                let _ = write_persisted_blob_gc_pins(&self.pins_file_path, &persisted);
+            }
+        }
+    }
+}
+
 impl LocalRuntime {
     pub fn blob_transfer_ledger(&self) -> Result<BlobTransferLedger, RuntimeError> {
+        let _guard = BLOB_TRANSFER_LEDGER_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         self.read_blob_transfer_ledger()
     }
 
     pub(crate) fn read_blob_transfer_ledger(&self) -> Result<BlobTransferLedger, RuntimeError> {
+        ensure_regular_or_absent_file(&self.paths.blob_transfer_ledger, "blob transfer ledger")?;
         let Some(bytes) = read_local_metadata_file_with_limit(
             &self.paths.blob_transfer_ledger,
             BLOB_TRANSFER_LEDGER_MAX_BYTES,
@@ -27,10 +124,7 @@ impl LocalRuntime {
         if ledger.schema_version != BLOB_TRANSFER_LEDGER_SCHEMA_VERSION {
             ledger = BlobTransferLedger::default();
         } else {
-            if ledger.entries.len() > BLOB_TRANSFER_LEDGER_MAX_ENTRIES {
-                let remove_count = ledger.entries.len() - BLOB_TRANSFER_LEDGER_MAX_ENTRIES;
-                ledger.entries.drain(0..remove_count);
-            }
+            trim_blob_transfer_ledger(&mut ledger.entries);
             for entry in &mut ledger.entries {
                 entry.normalize_after_read();
             }
@@ -42,6 +136,7 @@ impl LocalRuntime {
         &self,
         ledger: &BlobTransferLedger,
     ) -> Result<(), RuntimeError> {
+        ensure_regular_or_absent_file(&self.paths.blob_transfer_ledger, "blob transfer ledger")?;
         let bytes = serde_json::to_vec_pretty(ledger)?;
         write_secret_file(&self.paths.blob_transfer_ledger, &bytes)
     }
@@ -60,6 +155,9 @@ impl LocalRuntime {
         remote_available_chunk_hashes: Vec<String>,
     ) -> Result<BlobTransferAttempt, RuntimeError> {
         validate_peer_address(peer)?;
+        let _guard = BLOB_TRANSFER_LEDGER_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut ledger = self.read_blob_transfer_ledger()?;
         let attempt_count = ledger
             .entries
@@ -100,10 +198,7 @@ impl LocalRuntime {
             error: None,
         };
         ledger.entries.push(attempt.clone());
-        if ledger.entries.len() > BLOB_TRANSFER_LEDGER_MAX_ENTRIES {
-            let remove_count = ledger.entries.len() - BLOB_TRANSFER_LEDGER_MAX_ENTRIES;
-            ledger.entries.drain(0..remove_count);
-        }
+        trim_blob_transfer_ledger(&mut ledger.entries);
         self.write_blob_transfer_ledger(&ledger)?;
         Ok(attempt)
     }
@@ -114,6 +209,9 @@ impl LocalRuntime {
         status: BlobTransferStatus,
         error: Option<String>,
     ) -> Result<BlobTransferAttempt, RuntimeError> {
+        let _guard = BLOB_TRANSFER_LEDGER_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut ledger = self.read_blob_transfer_ledger()?;
         let mut finished = started.clone();
         finished.status = status;
@@ -130,10 +228,7 @@ impl LocalRuntime {
         } else {
             ledger.entries.push(finished.clone());
         }
-        if ledger.entries.len() > BLOB_TRANSFER_LEDGER_MAX_ENTRIES {
-            let remove_count = ledger.entries.len() - BLOB_TRANSFER_LEDGER_MAX_ENTRIES;
-            ledger.entries.drain(0..remove_count);
-        }
+        trim_blob_transfer_ledger(&mut ledger.entries);
         self.write_blob_transfer_ledger(&ledger)?;
         Ok(finished)
     }
@@ -144,6 +239,9 @@ impl LocalRuntime {
         peer: &PeerAddress,
         blob_hash: &str,
     ) -> Result<Vec<BlobTransferAttempt>, RuntimeError> {
+        let _guard = BLOB_TRANSFER_LEDGER_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut ledger = self.read_blob_transfer_ledger()?;
         let finished_at_unix_ms = now_unix_ms();
         let mut reconciled = Vec::new();
@@ -173,6 +271,9 @@ impl LocalRuntime {
         workspace_id: &str,
         blob_hash: &str,
     ) -> Result<Vec<BlobTransferAttempt>, RuntimeError> {
+        let _guard = BLOB_TRANSFER_LEDGER_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut ledger = self.read_blob_transfer_ledger()?;
         let finished_at_unix_ms = now_unix_ms();
         let mut reconciled = Vec::new();
@@ -194,4 +295,177 @@ impl LocalRuntime {
         }
         Ok(reconciled)
     }
+
+    pub(crate) fn in_flight_blob_transfer_hashes(&self) -> Result<BTreeSet<String>, RuntimeError> {
+        let _guard = BLOB_TRANSFER_LEDGER_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let ledger = self.read_blob_transfer_ledger()?;
+        Ok(ledger
+            .entries
+            .into_iter()
+            .filter(|entry| {
+                entry.status == BlobTransferStatus::InProgress
+                    && is_valid_blob_hash(&entry.blob_hash)
+            })
+            .map(|entry| entry.blob_hash)
+            .collect())
+    }
+
+    pub(crate) fn pin_blob_for_gc(&self, blob_hash: &str) -> Result<BlobGcPinGuard, RuntimeError> {
+        if !is_valid_blob_hash(blob_hash) {
+            return Err(chaft_media::MediaError::InvalidHash.into());
+        }
+        let store_root = self.canonical_or_raw_blob_store_root();
+        let pins_file_path = self.paths.data_dir.join(BLOB_GC_PINS_FILE);
+        let seq = BLOB_GC_LEASE_SEQ.fetch_add(1, Ordering::Relaxed);
+        let lease_id = format!("{}:{}:{}", process::id(), now_unix_ms(), seq);
+        {
+            let mut pins = active_blob_gc_pins_map()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let entry = pins
+                .entry((store_root.clone(), blob_hash.to_owned()))
+                .or_insert(0);
+            *entry += 1;
+        }
+        let persist_result = {
+            let _file_guard = BLOB_GC_PIN_FILE_LOCK
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let now = now_unix_ms();
+            let mut persisted = read_persisted_blob_gc_pins(&pins_file_path).unwrap_or_default();
+            persisted
+                .entries
+                .retain(|entry| entry.expires_at_unix_ms > now);
+            persisted.entries.push(PersistedBlobGcPin {
+                lease_id: lease_id.clone(),
+                blob_hash: blob_hash.to_owned(),
+                pid: process::id(),
+                expires_at_unix_ms: now.saturating_add(BLOB_GC_PIN_LEASE_TTL_MS),
+            });
+            if persisted.entries.len() > BLOB_GC_PINS_MAX_ENTRIES {
+                let remove_count = persisted.entries.len() - BLOB_GC_PINS_MAX_ENTRIES;
+                persisted.entries.drain(0..remove_count);
+            }
+            write_persisted_blob_gc_pins(&pins_file_path, &persisted)
+        };
+        if let Err(error) = persist_result {
+            let mut pins = active_blob_gc_pins_map()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let key = (store_root, blob_hash.to_owned());
+            if let Some(count) = pins.get_mut(&key) {
+                if *count <= 1 {
+                    pins.remove(&key);
+                } else {
+                    *count -= 1;
+                }
+            }
+            return Err(error);
+        }
+        Ok(BlobGcPinGuard {
+            store_root,
+            pins_file_path,
+            blob_hash: blob_hash.to_owned(),
+            lease_id,
+        })
+    }
+
+    pub(crate) fn active_blob_gc_pin_hashes(&self) -> Result<BTreeSet<String>, RuntimeError> {
+        let store_root = self.canonical_or_raw_blob_store_root();
+        let mut hashes = BTreeSet::new();
+        {
+            let pins = active_blob_gc_pins_map()
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            for ((pinned_root, blob_hash), count) in pins.iter() {
+                if *count > 0 && pinned_root == &store_root && is_valid_blob_hash(blob_hash) {
+                    hashes.insert(blob_hash.clone());
+                }
+            }
+        }
+        let pins_file_path = self.paths.data_dir.join(BLOB_GC_PINS_FILE);
+        let _file_guard = BLOB_GC_PIN_FILE_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let now = now_unix_ms();
+        let persisted = read_persisted_blob_gc_pins(&pins_file_path)?;
+        for entry in persisted.entries {
+            if entry.expires_at_unix_ms > now && is_valid_blob_hash(&entry.blob_hash) {
+                hashes.insert(entry.blob_hash);
+            }
+        }
+        Ok(hashes)
+    }
+
+    fn canonical_or_raw_blob_store_root(&self) -> PathBuf {
+        fs::canonicalize(&self.paths.blob_store).unwrap_or_else(|_| self.paths.blob_store.clone())
+    }
+}
+
+fn trim_blob_transfer_ledger(entries: &mut Vec<BlobTransferAttempt>) {
+    while entries.len() > BLOB_TRANSFER_LEDGER_MAX_ENTRIES {
+        if let Some(pos) = entries
+            .iter()
+            .position(|entry| entry.status != BlobTransferStatus::InProgress)
+        {
+            entries.remove(pos);
+        } else {
+            entries.remove(0);
+        }
+    }
+}
+
+fn is_valid_blob_hash(hash: &str) -> bool {
+    hash.len() == 64
+        && hash
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn ensure_regular_or_absent_file(path: &Path, label: &str) -> Result<(), RuntimeError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            if metadata.file_type().is_symlink() || !metadata.file_type().is_file() {
+                return Err(RuntimeError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("{label} cannot be a symbolic link or directory"),
+                )));
+            }
+            Ok(())
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn read_persisted_blob_gc_pins(path: &Path) -> Result<PersistedBlobGcPins, RuntimeError> {
+    ensure_regular_or_absent_file(path, "blob GC pin ledger")?;
+    let Some(bytes) =
+        read_local_metadata_file_with_limit(path, BLOB_GC_PINS_MAX_BYTES, "blob GC pin ledger")?
+    else {
+        return Ok(PersistedBlobGcPins::default());
+    };
+    let persisted = serde_json::from_slice::<PersistedBlobGcPins>(&bytes)?;
+    if persisted.schema_version != BLOB_GC_PINS_SCHEMA_VERSION {
+        return Ok(PersistedBlobGcPins::default());
+    }
+    Ok(persisted)
+}
+
+fn write_persisted_blob_gc_pins(
+    path: &Path,
+    persisted: &PersistedBlobGcPins,
+) -> Result<(), RuntimeError> {
+    ensure_regular_or_absent_file(path, "blob GC pin ledger")?;
+    let bytes = serde_json::to_vec(persisted)?;
+    if bytes.len().saturating_add(1) > BLOB_GC_PINS_MAX_BYTES {
+        return Err(RuntimeError::MetadataFieldTooLarge {
+            field: "blob GC pin ledger",
+            actual_bytes: bytes.len().saturating_add(1),
+            max_bytes: BLOB_GC_PINS_MAX_BYTES,
+        });
+    }
+    write_secret_file(path, &bytes)
 }

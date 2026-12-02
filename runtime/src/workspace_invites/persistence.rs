@@ -1,12 +1,16 @@
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Component, Path, PathBuf},
+};
 
 use chaft_core::WorkspaceJoinRequestStatus;
 use chaft_crypto::ContentKey;
 use chaft_identity::verify_device_detached_signature;
 use chaft_types::{
-    DEVICE_DISPLAY_NAME_MAX_BYTES, DeviceId, EventBody, PEER_ENDPOINT_MAX_BYTES,
-    WORKSPACE_ACCESS_POLICY_MAX_BYTES, WORKSPACE_INVITE_APPROVAL_POLICY_MAX_BYTES,
-    WORKSPACE_INVITE_ID_MAX_BYTES, WORKSPACE_INVITE_LABEL_MAX_BYTES, WORKSPACE_INVITE_MAX_CLAIMS,
+    DEVICE_DISPLAY_NAME_MAX_BYTES, DEVICE_ID_MAX_BYTES, DeviceId, EventBody,
+    PEER_ENDPOINT_MAX_BYTES, WORKSPACE_ACCESS_POLICY_MAX_BYTES, WORKSPACE_ID_MAX_BYTES,
+    WORKSPACE_INVITE_APPROVAL_POLICY_MAX_BYTES, WORKSPACE_INVITE_ID_MAX_BYTES,
+    WORKSPACE_INVITE_LABEL_MAX_BYTES, WORKSPACE_INVITE_MAX_CLAIMS,
     WORKSPACE_JOIN_REQUEST_ID_MAX_BYTES, WORKSPACE_JOIN_REQUEST_NOTE_MAX_BYTES, WorkspaceId,
     effective_workspace_invite_max_claims,
 };
@@ -32,6 +36,9 @@ impl LocalRuntime {
         invite_id: &str,
         request_id: &str,
     ) -> Result<(), RuntimeError> {
+        validate_safe_invite_response_identifier(workspace_id, WORKSPACE_ID_MAX_BYTES)?;
+        validate_safe_invite_response_identifier(invite_id, WORKSPACE_INVITE_ID_MAX_BYTES)?;
+        validate_safe_invite_response_identifier(request_id, WORKSPACE_JOIN_REQUEST_ID_MAX_BYTES)?;
         let _profile_guard = INVITE_PROFILE_FINALIZATION_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -47,7 +54,7 @@ impl LocalRuntime {
         let marker_path =
             self.workspace_invite_profile_finalization_path(workspace_id, invite_id, request_id);
         if receipt.profile_finalized {
-            remove_local_marker_file(&marker_path)?;
+            self.remove_checked_local_marker_file(&marker_path)?;
             return Ok(());
         }
 
@@ -66,6 +73,29 @@ impl LocalRuntime {
             },
         )?;
         receipt.profile_pending = true;
+        self.write_workspace_invite_claim_receipt(&receipt_path, &receipt)
+    }
+
+    pub(super) fn mark_workspace_invite_response_imported(
+        &self,
+        workspace_id: &str,
+        invite_id: &str,
+        request_id: &str,
+        response_digest: &str,
+    ) -> Result<(), RuntimeError> {
+        let _profile_guard = INVITE_PROFILE_FINALIZATION_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (mut receipt, receipt_path) =
+            self.workspace_invite_claim_receipt_with_path(invite_id, request_id)?;
+        if receipt.workspace_id != workspace_id
+            || receipt.invite_id != invite_id
+            || receipt.request_id != request_id
+        {
+            return Err(RuntimeError::InvalidWorkspaceInviteResponse);
+        }
+        receipt.response_imported = true;
+        receipt.imported_response_digest = response_digest.to_owned();
         self.write_workspace_invite_claim_receipt(&receipt_path, &receipt)
     }
 
@@ -536,13 +566,13 @@ impl LocalRuntime {
     ) -> Result<Option<StoredWorkspaceInviteClaimReceipt>, RuntimeError> {
         let receipt_path = self.workspace_invite_claim_receipt_path(invite_id, request_id);
         let legacy_path = self.legacy_workspace_invite_claim_receipt_path(invite_id);
-        let (bytes, path) = match read_local_metadata_file_with_limit(
+        let (bytes, path) = match self.read_checked_invite_metadata_file(
             &receipt_path,
             INVITE_CLAIM_RECEIPT_MAX_BYTES,
             "workspace invite claim receipt",
         )? {
             Some(bytes) => (bytes, receipt_path),
-            None => match read_local_metadata_file_with_limit(
+            None => match self.read_checked_invite_metadata_file(
                 &legacy_path,
                 INVITE_CLAIM_RECEIPT_MAX_BYTES,
                 "workspace invite claim receipt",
@@ -578,7 +608,7 @@ impl LocalRuntime {
                 max_bytes: INVITE_CLAIM_RECEIPT_MAX_BYTES,
             });
         }
-        write_secret_file(path, &bytes)
+        self.write_checked_invite_metadata_file(path, &bytes)
     }
 
     pub(super) fn remove_workspace_invite_profile_markers(
@@ -587,7 +617,7 @@ impl LocalRuntime {
         invite_id: &str,
         request_id: &str,
     ) -> Result<(), RuntimeError> {
-        remove_local_marker_file(&self.workspace_invite_profile_finalization_path(
+        self.remove_checked_local_marker_file(&self.workspace_invite_profile_finalization_path(
             workspace_id,
             invite_id,
             request_id,
@@ -595,7 +625,7 @@ impl LocalRuntime {
         // The old implementation keyed one marker by workspace. Only remove it
         // when its embedded coordinates match the claim we just finalized.
         let legacy_path = self.legacy_workspace_invite_profile_finalization_path(workspace_id);
-        if let Some(bytes) = read_local_metadata_file_with_limit(
+        if let Some(bytes) = self.read_checked_invite_metadata_file(
             &legacy_path,
             INVITE_PROFILE_FINALIZATION_MAX_BYTES,
             "workspace invite profile finalization",
@@ -605,7 +635,7 @@ impl LocalRuntime {
             && marker.invite_id == invite_id
             && marker.request_id == request_id
         {
-            remove_local_marker_file(&legacy_path)?;
+            self.remove_checked_local_marker_file(&legacy_path)?;
         }
         Ok(())
     }
@@ -623,16 +653,183 @@ impl LocalRuntime {
                 max_bytes: INVITE_PROFILE_FINALIZATION_MAX_BYTES,
             });
         }
-        write_secret_file(path, &bytes)
+        self.write_checked_invite_metadata_file(path, &bytes)
+    }
+
+    pub(super) fn read_checked_invite_metadata_file(
+        &self,
+        path: &Path,
+        max_bytes: usize,
+        field: &'static str,
+    ) -> Result<Option<Vec<u8>>, RuntimeError> {
+        ensure_safe_invite_storage_path(&self.paths.data_dir, path)?;
+        read_local_metadata_file_with_limit(path, max_bytes, field)
+    }
+
+    pub(super) fn write_checked_invite_metadata_file(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+    ) -> Result<(), RuntimeError> {
+        ensure_safe_invite_storage_path(&self.paths.data_dir, path)?;
+        write_secret_file(path, bytes)
+    }
+
+    pub(super) fn remove_checked_local_marker_file(&self, path: &Path) -> Result<(), RuntimeError> {
+        ensure_safe_invite_storage_path(&self.paths.data_dir, path)?;
+        remove_local_marker_file(path)
     }
 }
 
 pub(crate) fn remove_local_marker_file(path: &Path) -> Result<(), RuntimeError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => {
+            if metadata.file_type().is_symlink() || !metadata.file_type().is_file() {
+                return Err(RuntimeError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "refusing to remove symlink or non-regular invite marker",
+                )));
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    }
     match fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error.into()),
     }
+}
+
+pub(crate) fn ensure_safe_invite_storage_path(
+    data_dir: &Path,
+    path: &Path,
+) -> Result<(), RuntimeError> {
+    let Ok(relative) = path.strip_prefix(data_dir) else {
+        return Err(RuntimeError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "invite storage path escapes runtime data directory",
+        )));
+    };
+    let mut components = relative.components().peekable();
+    if components.peek().is_none() {
+        return Err(RuntimeError::Io(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "invite storage path is empty",
+        )));
+    }
+
+    match fs::symlink_metadata(data_dir) {
+        Ok(metadata) => {
+            if metadata.file_type().is_symlink() || !metadata.file_type().is_dir() {
+                return Err(RuntimeError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    "runtime data directory is a symlink or non-directory",
+                )));
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+
+    let mut current = data_dir.to_path_buf();
+    let mut deepest_existing_dir: Option<PathBuf> =
+        data_dir.is_dir().then(|| data_dir.to_path_buf());
+    while let Some(component) = components.next() {
+        let Component::Normal(part) = component else {
+            return Err(RuntimeError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "invite storage path contains non-normal component",
+            )));
+        };
+        if part.to_string_lossy().contains("..") {
+            return Err(RuntimeError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "invite storage path contains traversal segment",
+            )));
+        }
+        current.push(part);
+        let is_leaf = components.peek().is_none();
+        match fs::symlink_metadata(&current) {
+            Ok(metadata) => {
+                if metadata.file_type().is_symlink() {
+                    return Err(RuntimeError::Io(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "invite storage path traverses a symbolic link",
+                    )));
+                }
+                if is_leaf {
+                    if !metadata.file_type().is_file() {
+                        return Err(RuntimeError::Io(std::io::Error::new(
+                            std::io::ErrorKind::InvalidInput,
+                            "invite storage target is not a regular file",
+                        )));
+                    }
+                } else if !metadata.file_type().is_dir() {
+                    return Err(RuntimeError::Io(std::io::Error::new(
+                        std::io::ErrorKind::InvalidInput,
+                        "invite storage parent is not a directory",
+                    )));
+                } else {
+                    deepest_existing_dir = Some(current.clone());
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+
+    if let Some(existing_dir) = deepest_existing_dir
+        && data_dir.is_dir()
+    {
+        let canonical_root = fs::canonicalize(data_dir)?;
+        let canonical_dir = fs::canonicalize(existing_dir)?;
+        if !canonical_dir.starts_with(&canonical_root) {
+            return Err(RuntimeError::Io(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "invite storage path escapes canonical runtime directory",
+            )));
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_safe_invite_claim_identifier(
+    value: &str,
+    max_bytes: usize,
+) -> Result<(), RuntimeError> {
+    if is_safe_invite_identifier(value, max_bytes) {
+        Ok(())
+    } else {
+        Err(RuntimeError::InvalidWorkspaceInviteClaim)
+    }
+}
+
+pub(crate) fn validate_safe_invite_response_identifier(
+    value: &str,
+    max_bytes: usize,
+) -> Result<(), RuntimeError> {
+    if is_safe_invite_identifier(value, max_bytes) {
+        Ok(())
+    } else {
+        Err(RuntimeError::InvalidWorkspaceInviteResponse)
+    }
+}
+
+fn is_safe_invite_identifier(value: &str, max_bytes: usize) -> bool {
+    if value.is_empty() || value.len() > max_bytes {
+        return false;
+    }
+    value != "."
+        && value != ".."
+        && !value.contains("..")
+        && !value.contains('/')
+        && !value.contains('\\')
+        && !value.contains('\0')
+        && !value.contains(':')
+        && !value
+            .chars()
+            .any(|ch| ch.is_control() || ch.is_whitespace())
 }
 
 pub(crate) fn validate_workspace_invite_claim_record_fields(
@@ -700,11 +897,14 @@ pub(crate) fn validate_invite_artifact(
         return Err(RuntimeError::InvalidWorkspaceInviteClaim);
     }
     validate_workspace_id_reference(&WorkspaceId(artifact.workspace_id.clone()))?;
+    validate_safe_invite_claim_identifier(&artifact.workspace_id, WORKSPACE_ID_MAX_BYTES)?;
     validate_metadata_field_size(
         "invite ID",
         &artifact.invite_id,
         WORKSPACE_INVITE_ID_MAX_BYTES,
     )?;
+    validate_safe_invite_claim_identifier(&artifact.invite_id, WORKSPACE_INVITE_ID_MAX_BYTES)?;
+    validate_safe_invite_claim_identifier(&artifact.inviter_device_id, DEVICE_ID_MAX_BYTES)?;
     validate_metadata_field_size(
         "invite label",
         artifact.invite_label(),

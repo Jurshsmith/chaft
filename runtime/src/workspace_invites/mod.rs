@@ -7,9 +7,10 @@ use chaft_identity::{
 };
 use chaft_store::StoreError;
 use chaft_types::{
-    DEVICE_DISPLAY_NAME_MAX_BYTES, DeviceId, EventBody, SignableEvent,
-    WORKSPACE_INVITE_CAPABILITY_PUBLIC_KEY_MAX_BYTES, WORKSPACE_INVITE_EXPIRES_AT_MAX_BYTES,
-    WORKSPACE_INVITE_ID_MAX_BYTES, WORKSPACE_INVITE_LABEL_MAX_BYTES, WORKSPACE_INVITE_MAX_CLAIMS,
+    DEVICE_DISPLAY_NAME_MAX_BYTES, DEVICE_ID_MAX_BYTES, DeviceId, EventBody, SignableEvent,
+    WORKSPACE_ID_MAX_BYTES, WORKSPACE_INVITE_CAPABILITY_PUBLIC_KEY_MAX_BYTES,
+    WORKSPACE_INVITE_EXPIRES_AT_MAX_BYTES, WORKSPACE_INVITE_ID_MAX_BYTES,
+    WORKSPACE_INVITE_LABEL_MAX_BYTES, WORKSPACE_INVITE_MAX_CLAIMS,
     WORKSPACE_INVITE_SYNC_EXPECTATION_MAX_BYTES, WORKSPACE_JOIN_REQUEST_ID_MAX_BYTES,
     WORKSPACE_JOIN_REQUEST_NOTE_MAX_BYTES, WorkspaceId, WorkspaceRole,
     effective_workspace_invite_max_claims,
@@ -21,7 +22,6 @@ use x25519_dalek::{PublicKey as X25519PublicKey, StaticSecret};
 
 use crate::{
     LocalRuntime, RuntimeError, WorkspaceKeyExport, WorkspaceWriteContext,
-    local_file_io::{read_local_metadata_file_with_limit, write_secret_file},
     runtime_validation::{
         validate_metadata_field_size, validate_peer_endpoint_input, validate_workspace_id_reference,
     },
@@ -50,6 +50,7 @@ pub(crate) const INVITE_RESPONSE_RECEIPT_SCHEMA_VERSION: u32 = 1;
 pub(crate) const INVITE_RESPONSE_RECEIPT_MAX_BYTES: usize = 64 * 1024;
 
 pub(crate) static INVITE_RESPONSE_RECEIPT_LOCK: Mutex<()> = Mutex::new(());
+pub(crate) static INVITE_RESPONSE_IMPORT_LOCK: Mutex<()> = Mutex::new(());
 pub(crate) static INVITE_CLAIM_MUTATION_LOCK: Mutex<()> = Mutex::new(());
 pub(crate) static INVITE_PROFILE_FINALIZATION_LOCK: Mutex<()> = Mutex::new(());
 pub(crate) const INVITE_CLAIM_HISTORY_RETRY_LIMIT: usize = 8;
@@ -211,6 +212,10 @@ pub(crate) struct WorkspaceInviteClaimReceipt {
     profile_finalized: bool,
     #[serde(default)]
     profile_event_ids: Vec<String>,
+    #[serde(default)]
+    response_imported: bool,
+    #[serde(default)]
+    imported_response_digest: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -241,6 +246,8 @@ pub(crate) struct WorkspaceInviteResponseReceipt {
     kind: String,
     schema_version: u32,
     response: WorkspaceInviteResponse,
+    #[serde(default)]
+    claim_digest: String,
 }
 
 impl LocalRuntime {
@@ -446,11 +453,24 @@ impl LocalRuntime {
             profile_pending: false,
             profile_finalized: false,
             profile_event_ids: Vec::new(),
+            response_imported: false,
+            imported_response_digest: String::new(),
         };
-        self.write_workspace_invite_claim_receipt(
-            &self.workspace_invite_claim_receipt_path(&receipt.invite_id, &receipt.request_id),
-            &receipt,
-        )?;
+        let receipt_path =
+            self.workspace_invite_claim_receipt_path(&receipt.invite_id, &receipt.request_id);
+        if self
+            .read_checked_invite_metadata_file(
+                &receipt_path,
+                INVITE_CLAIM_RECEIPT_MAX_BYTES,
+                "workspace invite claim receipt",
+            )?
+            .is_some()
+        {
+            return Err(RuntimeError::WorkspaceInviteAlreadyClaimed {
+                invite_id: receipt.invite_id,
+            });
+        }
+        self.write_workspace_invite_claim_receipt(&receipt_path, &receipt)?;
         Ok(claim)
     }
 
@@ -591,6 +611,36 @@ impl LocalRuntime {
                     invite_id: invite.invite_id,
                 });
             }
+            let matching_join_request = context.events[..claim_index].iter().rev().any(|event| {
+                matches!(
+                    &event.event.body,
+                    EventBody::WorkspaceJoinRequestRecorded {
+                        request_id,
+                        requester_device_id,
+                        display_name,
+                        note,
+                        source_type,
+                        source_invite_id,
+                        source_display_name,
+                        source_approval_policy,
+                        response_peer_endpoint,
+                    } if request_id == &claim.payload.request_id
+                        && requester_device_id == &invitee_device_id
+                        && source_type == "invite_claim"
+                        && source_invite_id == &claim.payload.invite_id
+                        && source_approval_policy == "preapproved"
+                        && display_name.trim() == claim.payload.display_name.trim()
+                        && note.trim() == claim.payload.note.trim()
+                        && source_display_name.trim() == claim.payload.source_display_name.trim()
+                        && response_peer_endpoint.trim()
+                            == claim.payload.response_peer_endpoint.trim()
+                )
+            });
+            if !matching_join_request {
+                return Err(RuntimeError::WorkspaceInviteAlreadyClaimed {
+                    invite_id: invite.invite_id,
+                });
+            }
             let response = self.workspace_invite_response_receipt_or_store(
                 claim,
                 invite.role,
@@ -727,6 +777,30 @@ impl LocalRuntime {
         {
             return Err(RuntimeError::InvalidWorkspaceInviteResponse);
         }
+        validate_safe_invite_response_identifier(
+            &response.payload.workspace_id,
+            WORKSPACE_ID_MAX_BYTES,
+        )?;
+        validate_safe_invite_response_identifier(
+            &response.payload.invite_id,
+            WORKSPACE_INVITE_ID_MAX_BYTES,
+        )?;
+        validate_safe_invite_response_identifier(
+            &response.payload.request_id,
+            WORKSPACE_JOIN_REQUEST_ID_MAX_BYTES,
+        )?;
+        validate_safe_invite_response_identifier(
+            &response.payload.invitee_device_id,
+            DEVICE_ID_MAX_BYTES,
+        )?;
+        validate_safe_invite_response_identifier(
+            &response.payload.responder_device_id,
+            DEVICE_ID_MAX_BYTES,
+        )?;
+
+        let _import_guard = INVITE_RESPONSE_IMPORT_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let receipt = self.workspace_invite_claim_receipt(
             &response.payload.invite_id,
             &response.payload.request_id,
@@ -735,6 +809,7 @@ impl LocalRuntime {
             || receipt.invite_id != response.payload.invite_id
             || receipt.request_id != response.payload.request_id
             || receipt.expected_responder_device_id != response.payload.responder_device_id
+            || receipt.response_imported
         {
             return Err(RuntimeError::InvalidWorkspaceInviteResponse);
         }
@@ -757,6 +832,9 @@ impl LocalRuntime {
         let shared = self
             .invite_response_secret()
             .diffie_hellman(&sender_public_key);
+        if !shared.was_contributory() {
+            return Err(RuntimeError::InvalidWorkspaceInviteResponse);
+        }
         let key = response_content_key(shared.as_bytes());
         let expected_aad = response_aad(
             &response.payload.workspace_id,
@@ -777,6 +855,9 @@ impl LocalRuntime {
         if workspace_key.workspace_id != response.payload.workspace_id {
             return Err(RuntimeError::InvalidWorkspaceInviteResponse);
         }
+        let response_digest = blake3::hash(&serde_json::to_vec(&response)?)
+            .to_hex()
+            .to_string();
         // Persist recovery intent before the key write. A process crash after
         // the key becomes durable must never leave the joiner's profile with no
         // discoverable finalization work. Finalization independently requires
@@ -787,6 +868,12 @@ impl LocalRuntime {
             &response.payload.request_id,
         )?;
         let imported = self.import_workspace_key(workspace_key)?;
+        self.mark_workspace_invite_response_imported(
+            &response.payload.workspace_id,
+            &response.payload.invite_id,
+            &response.payload.request_id,
+            &response_digest,
+        )?;
         // Manual/history-first transfers can already have the signed membership
         // chain locally when the sealed key response arrives. Finalize now in
         // that case; a normal response-first join simply keeps its pending
@@ -814,8 +901,27 @@ impl LocalRuntime {
             || claim.payload.invite_id.is_empty()
             || claim.payload.request_id.is_empty()
             || claim.payload.device_id.is_empty()
-            || decode_hex_32(&claim.payload.response_encryption_public_key).is_err()
         {
+            return Err(RuntimeError::InvalidWorkspaceInviteClaim);
+        }
+        validate_safe_invite_claim_identifier(&claim.payload.workspace_id, WORKSPACE_ID_MAX_BYTES)?;
+        validate_safe_invite_claim_identifier(
+            &claim.payload.invite_id,
+            WORKSPACE_INVITE_ID_MAX_BYTES,
+        )?;
+        validate_safe_invite_claim_identifier(
+            &claim.payload.request_id,
+            WORKSPACE_JOIN_REQUEST_ID_MAX_BYTES,
+        )?;
+        validate_safe_invite_claim_identifier(&claim.payload.device_id, DEVICE_ID_MAX_BYTES)?;
+        validate_safe_invite_claim_identifier(
+            &claim.payload.delivery_device_id,
+            DEVICE_ID_MAX_BYTES,
+        )?;
+        let response_public_key_bytes =
+            decode_hex_32(&claim.payload.response_encryption_public_key)
+                .map_err(|_| RuntimeError::InvalidWorkspaceInviteClaim)?;
+        if !is_contributory_x25519_public_key(&X25519PublicKey::from(response_public_key_bytes)) {
             return Err(RuntimeError::InvalidWorkspaceInviteClaim);
         }
         let signing_bytes = serde_json::to_vec(&claim.payload)?;
@@ -877,6 +983,9 @@ impl LocalRuntime {
         let sender_secret = StaticSecret::random_from_rng(&mut rng);
         let sender_public_key = X25519PublicKey::from(&sender_secret);
         let shared = sender_secret.diffie_hellman(&recipient_public_key);
+        if !shared.was_contributory() {
+            return Err(RuntimeError::InvalidWorkspaceInviteClaim);
+        }
         let key = response_content_key(shared.as_bytes());
         let aad = response_aad(
             &claim.payload.workspace_id,
@@ -931,14 +1040,21 @@ impl LocalRuntime {
             &claim.payload.invite_id,
             &claim.payload.request_id,
         );
-        if let Some(bytes) = read_local_metadata_file_with_limit(
+        let claim_digest = claim_payload_digest(claim)?;
+        if let Some(bytes) = self.read_checked_invite_metadata_file(
             &path,
             INVITE_RESPONSE_RECEIPT_MAX_BYTES,
             "workspace invite response receipt",
         )? {
             let receipt = serde_json::from_slice::<WorkspaceInviteResponseReceipt>(&bytes)
                 .map_err(|_| RuntimeError::InvalidWorkspaceInviteResponse)?;
-            self.validate_workspace_invite_response_receipt(&receipt, claim, role, expires_at)?;
+            self.validate_workspace_invite_response_receipt(
+                &receipt,
+                claim,
+                &claim_digest,
+                role,
+                expires_at,
+            )?;
             return Ok(receipt.response);
         }
 
@@ -954,8 +1070,15 @@ impl LocalRuntime {
             kind: INVITE_RESPONSE_RECEIPT_KIND.to_owned(),
             schema_version: INVITE_RESPONSE_RECEIPT_SCHEMA_VERSION,
             response: response.clone(),
+            claim_digest: claim_digest.clone(),
         };
-        self.validate_workspace_invite_response_receipt(&receipt, claim, role, expires_at)?;
+        self.validate_workspace_invite_response_receipt(
+            &receipt,
+            claim,
+            &claim_digest,
+            role,
+            expires_at,
+        )?;
         let bytes = serde_json::to_vec(&receipt)?;
         if bytes.len().saturating_add(1) > INVITE_RESPONSE_RECEIPT_MAX_BYTES {
             return Err(RuntimeError::MetadataFieldTooLarge {
@@ -964,7 +1087,7 @@ impl LocalRuntime {
                 max_bytes: INVITE_RESPONSE_RECEIPT_MAX_BYTES,
             });
         }
-        write_secret_file(&path, &bytes)?;
+        self.write_checked_invite_metadata_file(&path, &bytes)?;
         Ok(response)
     }
 
@@ -972,12 +1095,14 @@ impl LocalRuntime {
         &self,
         receipt: &WorkspaceInviteResponseReceipt,
         claim: &WorkspaceInviteClaim,
+        expected_claim_digest: &str,
         role: WorkspaceRole,
         expires_at: &str,
     ) -> Result<(), RuntimeError> {
         let response = &receipt.response;
         if receipt.kind != INVITE_RESPONSE_RECEIPT_KIND
             || receipt.schema_version != INVITE_RESPONSE_RECEIPT_SCHEMA_VERSION
+            || (!receipt.claim_digest.is_empty() && receipt.claim_digest != expected_claim_digest)
             || response.payload.kind != WORKSPACE_INVITE_RESPONSE_KIND
             || response.payload.schema_version != WORKSPACE_INVITE_RESPONSE_SCHEMA_VERSION
             || response.payload.workspace_id != claim.payload.workspace_id
@@ -1004,6 +1129,17 @@ impl LocalRuntime {
         )
         .map_err(|_| RuntimeError::InvalidWorkspaceInviteResponse)
     }
+}
+
+fn is_contributory_x25519_public_key(public_key: &X25519PublicKey) -> bool {
+    let mut rng = UnwrapErr(SysRng);
+    let probe_secret = StaticSecret::random_from_rng(&mut rng);
+    probe_secret.diffie_hellman(public_key).was_contributory()
+}
+
+fn claim_payload_digest(claim: &WorkspaceInviteClaim) -> Result<String, RuntimeError> {
+    let bytes = serde_json::to_vec(&claim.payload)?;
+    Ok(blake3::hash(&bytes).to_hex().to_string())
 }
 
 #[cfg(test)]
