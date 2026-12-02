@@ -9,42 +9,61 @@ const { title, description } = Astro.props;
 ---
 
 <BaseLayout title={title} description={description}>
-  <article class="policy shell">
-    <header>
+  <div class="policy-head">
+    <div class="shell policy-head__inner">
       <p class="eyebrow">Project policy</p>
       <h1>{title}</h1>
       <p>Updated 18 October 2026</p>
-    </header>
+    </div>
+  </div>
+  <article class="policy shell">
     <div class="policy__body"><slot /></div>
   </article>
 </BaseLayout>
 
 <style>
+  .policy-head {
+    padding-block: clamp(3rem, 6vw, 5rem) clamp(2rem, 4vw, 3rem);
+    border-bottom: 1px solid var(--hairline);
+    background: linear-gradient(180deg, var(--alabaster) 0%, var(--paper) 100%);
+  }
+  .policy-head__inner,
   .policy {
     max-width: 54rem;
-    padding-block: clamp(3rem, 7vw, 6rem);
+  }
+  .policy {
+    padding-block: clamp(2.5rem, 5vw, 4.5rem) clamp(4rem, 7vw, 6rem);
   }
   h1 {
-    font-size: clamp(2.5rem, 6vw, 4rem);
-    line-height: 1.12;
+    margin-bottom: 0.75rem;
+    font-size: clamp(2.6rem, 5.8vw, 4.25rem);
+    line-height: 1.04;
     overflow-wrap: anywhere;
   }
-  header > p:last-child {
+  .policy-head__inner > p:last-child {
+    margin: 0;
     color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 0.76rem;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
   }
   .policy__body {
     color: var(--text-soft);
     overflow-wrap: anywhere;
   }
   .policy__body :global(h2) {
-    margin-block: 2.5rem 0.8rem;
-    color: var(--text-strong);
+    margin-block: 2.75rem 0.9rem;
+    padding-top: 1.25rem;
+    border-top: 1px solid var(--hairline);
+    color: var(--ink);
     font-size: 1.55rem;
   }
   .policy__body :global(li + li) {
     margin-top: 0.65rem;
   }
   .policy__body :global(a) {
+    color: var(--accent);
     text-underline-offset: 0.2em;
   }
 </style>

@@ -148,71 +148,78 @@ function packageLabel(assetCount: number): string {
   }
 
   .releases-hero {
-    padding-block: clamp(3.5rem, 7vw, 6rem);
-    border-bottom: 1px solid var(--border-subtle);
+    padding-block: clamp(3rem, 6vw, 5.25rem);
+    border-bottom: 1px solid var(--hairline);
+    background: linear-gradient(180deg, var(--alabaster) 0%, var(--paper) 100%);
   }
 
   .releases-hero__layout {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(18rem, 0.5fr);
+    grid-template-columns: minmax(0, 1fr) minmax(18rem, 0.52fr);
     gap: clamp(2.5rem, 8vw, 7rem);
     align-items: end;
   }
 
   .releases-hero h1 {
     margin-bottom: 1rem;
-    font-size: clamp(3rem, 7vw, 5.6rem);
+    font-size: clamp(3rem, 6.5vw, 5.4rem);
   }
 
   .current-release-link {
     display: grid;
-    gap: 0.25rem;
-    padding: 1.25rem;
-    border: 1px solid var(--accent);
-    border-radius: var(--radius-md);
-    background: var(--secure-surface);
-    color: var(--text-strong);
+    gap: 0.3rem;
+    padding: 1.45rem;
+    border: 1px solid var(--hairline-strong);
+    border-top: 3px solid var(--terracotta);
+    border-radius: 6px;
+    background: var(--paper);
+    box-shadow: var(--shadow-lift);
+    color: var(--ink);
     text-decoration: none;
     transition:
       box-shadow var(--motion-quick),
+      border-color var(--motion-quick),
       transform var(--motion-quick);
   }
 
   .current-release-link:hover {
     transform: translateY(-2px);
-    box-shadow: 0 12px 30px rgb(23 33 31 / 10%);
+    border-color: var(--terracotta);
   }
 
   .current-release-link > span:first-child {
-    color: var(--accent);
+    color: var(--terracotta-deep);
     font-family: var(--font-mono);
-    font-size: 0.72rem;
-    font-weight: 600;
+    font-size: 0.7rem;
+    font-weight: 500;
+    letter-spacing: 0.08em;
     text-transform: uppercase;
   }
 
   .current-release-link strong {
-    font-size: 1.35rem;
+    font-size: 1.4rem;
     font-weight: 500;
     overflow-wrap: anywhere;
   }
 
   .current-release-link small {
     color: var(--text-muted);
-    font-size: 0.78rem;
+    font-size: 0.8rem;
   }
 
   .current-release-link__action {
-    margin-top: 0.8rem;
-    padding-top: 0.8rem;
-    border-top: 1px solid var(--border-subtle);
-    color: var(--accent);
-    font-size: 0.84rem;
+    margin-top: 0.85rem;
+    padding-top: 0.85rem;
+    border-top: 1px solid var(--hairline);
+    color: var(--ink);
+    font-size: 0.86rem;
+    font-weight: 500;
     text-transform: none;
   }
 
   .release-history {
-    padding-block: clamp(3.5rem, 8vw, 6.5rem);
+    padding-block: clamp(3.5rem, 7vw, 6rem);
+    background: var(--paper);
   }
 
   .history-heading {
@@ -220,12 +227,12 @@ function packageLabel(assetCount: number): string {
     grid-template-columns: minmax(0, 1fr) minmax(18rem, 0.55fr);
     gap: 2rem;
     align-items: end;
-    margin-block: 1.5rem;
+    margin-block: 1.75rem 2rem;
   }
 
   .history-heading h2 {
     margin: 0;
-    font-size: clamp(2.2rem, 5vw, 3.5rem);
+    font-size: clamp(2.2rem, 4.5vw, 3.4rem);
   }
 
   .history-heading > p {
@@ -234,9 +241,10 @@ function packageLabel(assetCount: number): string {
 
   .release-table-wrap {
     overflow-x: auto;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-md);
-    background: var(--surface-raised);
+    border: 1px solid var(--hairline);
+    border-radius: 8px;
+    background: var(--paper);
+    box-shadow: 0 12px 32px rgb(17 17 19 / 4%);
   }
 
   .release-table {
@@ -247,17 +255,19 @@ function packageLabel(assetCount: number): string {
 
   .release-table th,
   .release-table td {
-    padding: 1rem;
-    border-bottom: 1px solid var(--border-subtle);
+    padding: 1.1rem 1.25rem;
+    border-bottom: 1px solid var(--hairline);
     text-align: left;
     vertical-align: middle;
   }
 
   .release-table thead th {
-    color: var(--text-faint);
+    background: var(--alabaster);
+    color: var(--text-muted);
     font-family: var(--font-mono);
     font-size: 0.68rem;
     font-weight: 500;
+    letter-spacing: 0.08em;
     text-transform: uppercase;
   }
 
@@ -266,8 +276,8 @@ function packageLabel(assetCount: number): string {
   }
 
   .release-table tbody tr[data-current="true"] {
-    box-shadow: inset 3px 0 0 var(--accent);
-    background: var(--secure-surface);
+    box-shadow: inset 3px 0 0 var(--terracotta);
+    background: var(--alabaster);
   }
 
   .release-table tbody th {
@@ -277,47 +287,56 @@ function packageLabel(assetCount: number): string {
 
   .release-table tbody th > a {
     display: block;
-    color: var(--text-strong);
+    color: var(--ink);
     font-weight: 500;
   }
 
   .release-table tbody th > span,
   .release-table td small {
     display: block;
-    color: var(--text-faint);
-    font-size: 0.72rem;
+    color: var(--text-muted);
+    font-size: 0.74rem;
   }
 
   .release-table tbody th > strong {
     display: inline-block;
-    margin-top: 0.35rem;
-    padding: 0.2rem 0.4rem;
+    margin-top: 0.4rem;
+    padding: 0.2rem 0.5rem;
     border-radius: 999px;
-    background: var(--accent);
-    color: var(--on-accent);
+    background: var(--ink);
+    color: var(--paper);
     font-family: var(--font-mono);
     font-size: 0.62rem;
     font-weight: 500;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
   }
 
   .release-table td {
     color: var(--text-soft);
-    font-size: 0.84rem;
+    font-size: 0.86rem;
   }
 
   .release-actions {
     display: flex;
     justify-content: flex-end;
-    gap: 0.75rem;
+    gap: 1rem;
   }
 
   .release-actions a {
-    color: var(--accent);
+    color: var(--ink);
     font-weight: 500;
   }
 
+  .release-actions a:hover {
+    color: var(--terracotta-deep);
+  }
+
   .records-note {
-    padding-block: clamp(3.5rem, 8vw, 6rem);
+    padding-block: clamp(4rem, 7.5vw, 6.25rem);
+    background:
+      radial-gradient(circle at 80% 25%, rgb(230 118 78 / 10%), transparent 45%),
+      var(--obsidian);
   }
 
   .records-note__layout {

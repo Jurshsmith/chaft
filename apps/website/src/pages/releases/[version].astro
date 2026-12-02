@@ -191,8 +191,9 @@ const releaseEvidenceLinks = release.releaseEvidence === null
 
 <style>
   .release-hero {
-    padding-block: clamp(3.5rem, 7vw, 6rem);
-    border-bottom: 1px solid var(--border-subtle);
+    padding-block: clamp(3rem, 6vw, 5.25rem);
+    border-bottom: 1px solid var(--hairline);
+    background: linear-gradient(180deg, var(--alabaster) 0%, var(--paper) 100%);
   }
 
   .release-hero__layout {
@@ -205,7 +206,7 @@ const releaseEvidenceLinks = release.releaseEvidence === null
   .release-hero h1 {
     max-width: 18ch;
     margin-bottom: 1rem;
-    font-size: clamp(2.8rem, 6.5vw, 5.2rem);
+    font-size: clamp(2.8rem, 6.2vw, 5rem);
     overflow-wrap: anywhere;
   }
 
@@ -214,9 +215,9 @@ const releaseEvidenceLinks = release.releaseEvidence === null
   }
 
   .summary-section {
-    padding-block: 1rem;
-    border-bottom: 1px solid var(--border-subtle);
-    background: var(--surface-raised);
+    padding-block: 1.15rem;
+    border-bottom: 1px solid var(--hairline);
+    background: var(--alabaster);
   }
 
   .release-summary {
@@ -292,9 +293,10 @@ const releaseEvidenceLinks = release.releaseEvidence === null
     display: grid;
     grid-template-columns: minmax(12rem, 0.32fr) minmax(0, 1fr);
     overflow: hidden;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-md);
-    background: var(--surface-raised);
+    border: 1px solid var(--hairline);
+    border-radius: 8px;
+    background: var(--paper);
+    box-shadow: 0 10px 28px rgb(17 17 19 / 4%);
   }
 
   .platform-release > header {
@@ -302,17 +304,19 @@ const releaseEvidenceLinks = release.releaseEvidence === null
     align-items: flex-start;
     justify-content: space-between;
     gap: 1rem;
-    padding: 1.4rem;
-    border-right: 1px solid var(--border-subtle);
+    padding: 1.5rem;
+    border-right: 1px solid var(--hairline);
+    background: var(--alabaster);
   }
 
   .platform-code {
     display: block;
     margin-bottom: 0.35rem;
-    color: var(--accent);
+    color: var(--terracotta-deep);
     font-family: var(--font-mono);
     font-size: 0.72rem;
-    font-weight: 600;
+    font-weight: 500;
+    letter-spacing: 0.08em;
     text-transform: uppercase;
   }
 
@@ -368,19 +372,26 @@ const releaseEvidenceLinks = release.releaseEvidence === null
     flex: 0 0 auto;
     align-items: center;
     justify-content: center;
-    gap: 0.4rem;
-    padding: 0.65rem 0.8rem;
-    border-radius: var(--radius-sm);
-    background: var(--accent);
-    color: var(--on-accent);
+    gap: 0.45rem;
+    padding: 0.65rem 1rem;
+    border: 1px solid var(--ink);
+    border-radius: 4px;
+    background: var(--ink);
+    color: var(--paper);
     font-size: 0.84rem;
     font-weight: 500;
     line-height: 1;
     text-decoration: none;
+    transition:
+      background-color var(--motion-quick),
+      border-color var(--motion-quick),
+      color var(--motion-quick);
   }
 
   .artifact-download:hover {
-    background: #09654f;
+    border-color: var(--terracotta);
+    background: var(--terracotta);
+    color: var(--ink);
   }
 
   .artifact-evidence {
