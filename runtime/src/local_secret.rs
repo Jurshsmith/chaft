@@ -5,7 +5,9 @@ use std::{
 };
 
 use argon2::{Algorithm, Argon2, Params, Version};
-use chaft_crypto::{ContentKey, SealedPayload, open_aes_256_gcm_siv, seal_aes_256_gcm_siv};
+use chaft_crypto::{
+    ContentKey, SealedPayload, open_aes_256_gcm_siv_with_aad, seal_aes_256_gcm_siv,
+};
 use getrandom::SysRng;
 use rand_core::{Rng, UnwrapErr};
 use serde::{Deserialize, Serialize};
@@ -160,7 +162,8 @@ fn open_local_secret(
     if encrypted.sealed_payload.aad != aad {
         return Err(RuntimeError::InvalidLocalSecretFile);
     }
-    open_aes_256_gcm_siv(&wrapping_key, &encrypted.sealed_payload).map_err(Into::into)
+    open_aes_256_gcm_siv_with_aad(&wrapping_key, &encrypted.sealed_payload, &aad)
+        .map_err(Into::into)
 }
 
 fn normalize_path_hint(hint: &str) -> String {

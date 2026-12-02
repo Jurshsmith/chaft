@@ -336,6 +336,8 @@ pub(crate) fn sync_error_response(error: NetError) -> WireSyncResponse {
         blob_availability: Vec::new(),
         event_envelopes: Vec::new(),
         inventory_total_count: None,
+        inventory_next_cursor: None,
+        rbsr_results: Vec::new(),
     }
 }
 
@@ -493,6 +495,8 @@ pub(crate) fn handle_request_with_join_request_inbox(
                 blob_availability: Vec::new(),
                 event_envelopes: Vec::new(),
                 inventory_total_count,
+                inventory_next_cursor: None,
+                rbsr_results: Vec::new(),
             })
         }
         WireSyncRequestKind::FetchEvents => {
@@ -533,6 +537,8 @@ pub(crate) fn handle_request_with_join_request_inbox(
                 blob_availability: Vec::new(),
                 event_envelopes: Vec::new(),
                 inventory_total_count: None,
+                inventory_next_cursor: None,
+                rbsr_results: Vec::new(),
             };
             for event in &events {
                 response.event_envelopes.push(encode_event_envelope(event));
@@ -626,6 +632,8 @@ pub(crate) fn handle_request_with_join_request_inbox(
                 blob_availability: Vec::new(),
                 event_envelopes: Vec::new(),
                 inventory_total_count: None,
+                inventory_next_cursor: None,
+                rbsr_results: Vec::new(),
             })
         }
         WireSyncRequestKind::SubmitJoinRequest => {
@@ -673,6 +681,8 @@ pub(crate) fn handle_request_with_join_request_inbox(
                 blob_availability: Vec::new(),
                 event_envelopes: Vec::new(),
                 inventory_total_count: None,
+                inventory_next_cursor: None,
+                rbsr_results: Vec::new(),
             })
         }
         WireSyncRequestKind::SubmitJoinResponse => {
@@ -720,6 +730,8 @@ pub(crate) fn handle_request_with_join_request_inbox(
                 blob_availability: Vec::new(),
                 event_envelopes: Vec::new(),
                 inventory_total_count: None,
+                inventory_next_cursor: None,
+                rbsr_results: Vec::new(),
             })
         }
         WireSyncRequestKind::FetchJoinRequests => {
@@ -784,6 +796,8 @@ pub(crate) fn handle_request_with_join_request_inbox(
                 blob_availability: Vec::new(),
                 event_envelopes: Vec::new(),
                 inventory_total_count: None,
+                inventory_next_cursor: None,
+                rbsr_results: Vec::new(),
             };
             validate_sync_response_frame_len("fetch-join-responses", &response)?;
             Ok(response)
@@ -839,6 +853,8 @@ pub(crate) fn handle_request_with_join_request_inbox(
                 blob_availability: Vec::new(),
                 event_envelopes: Vec::new(),
                 inventory_total_count: None,
+                inventory_next_cursor: None,
+                rbsr_results: Vec::new(),
             })
         }
         WireSyncRequestKind::FetchBlobs => {
@@ -869,6 +885,8 @@ pub(crate) fn handle_request_with_join_request_inbox(
                 blob_availability: Vec::new(),
                 event_envelopes: Vec::new(),
                 inventory_total_count: None,
+                inventory_next_cursor: None,
+                rbsr_results: Vec::new(),
             };
             for hash in request.blob_hashes {
                 if let Some(availability) = blob_store
@@ -942,6 +960,8 @@ pub(crate) fn handle_request_with_join_request_inbox(
                 blob_availability: Vec::new(),
                 event_envelopes: Vec::new(),
                 inventory_total_count: None,
+                inventory_next_cursor: None,
+                rbsr_results: Vec::new(),
             };
             for hash in request.blob_hashes {
                 if let Some(availability) = blob_store
@@ -956,6 +976,18 @@ pub(crate) fn handle_request_with_join_request_inbox(
             }
             Ok(response)
         }
+        WireSyncRequestKind::RbsrReconcile => Ok(WireSyncResponse {
+            event_ids: Vec::new(),
+            events: Vec::new(),
+            error: Some("rbsr reconcile not implemented yet".to_owned()),
+            blobs: Vec::new(),
+            blob_descriptors: Vec::new(),
+            blob_availability: Vec::new(),
+            event_envelopes: Vec::new(),
+            inventory_total_count: None,
+            inventory_next_cursor: None,
+            rbsr_results: Vec::new(),
+        }),
         WireSyncRequestKind::Unspecified => Ok(WireSyncResponse {
             event_ids: Vec::new(),
             events: Vec::new(),
@@ -965,6 +997,8 @@ pub(crate) fn handle_request_with_join_request_inbox(
             blob_availability: Vec::new(),
             event_envelopes: Vec::new(),
             inventory_total_count: None,
+            inventory_next_cursor: None,
+            rbsr_results: Vec::new(),
         }),
     }
 }

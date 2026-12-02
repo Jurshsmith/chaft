@@ -88,6 +88,8 @@ fn oversized_sync_response_is_encoded_as_bounded_error_frame() {
         blob_availability: Vec::new(),
         event_envelopes: Vec::new(),
         inventory_total_count: None,
+        inventory_next_cursor: None,
+        rbsr_results: Vec::new(),
     };
 
     let encoded = encode_sync_response_with_frame_limit(response);
@@ -155,6 +157,8 @@ async fn sync_peer_store_serves_protocol_over_generic_async_stream() {
             authorization_snapshot_envelopes: Vec::new(),
             inventory_start_index: None,
             inventory_limit: None,
+            inventory_after_rowid: None,
+            rbsr_ranges: Vec::new(),
         },
     )
     .await
@@ -304,6 +308,8 @@ async fn sync_peer_store_fetches_events_as_typed_envelopes() {
             authorization_snapshot_envelopes: Vec::new(),
             inventory_start_index: None,
             inventory_limit: None,
+            inventory_after_rowid: None,
+            rbsr_ranges: Vec::new(),
         },
     )
     .await
@@ -496,6 +502,8 @@ fn fetch_events_wire_response_rejects_more_events_than_requested() {
         blob_availability: Vec::new(),
         event_envelopes: Vec::new(),
         inventory_total_count: None,
+        inventory_next_cursor: None,
+        rbsr_results: Vec::new(),
     };
 
     let error = validate_fetch_events_wire_response(&response, 1)
@@ -594,6 +602,8 @@ async fn fetch_join_responses_for_requests_sends_unique_opaque_ids() {
             blob_availability: Vec::new(),
             event_envelopes: Vec::new(),
             inventory_total_count: None,
+            inventory_next_cursor: None,
+            rbsr_results: Vec::new(),
         };
         let response = encode_sync_response(&response);
         stream.write_u32(response.len() as u32).await.unwrap();
@@ -697,6 +707,8 @@ async fn put_blob_envelopes_split_large_blob_counts() {
                 blob_availability: Vec::new(),
                 event_envelopes: Vec::new(),
                 inventory_total_count: None,
+                inventory_next_cursor: None,
+                rbsr_results: Vec::new(),
             };
             let response = encode_sync_response(&response);
             stream.write_u32(response.len() as u32).await.unwrap();
@@ -761,6 +773,8 @@ async fn put_blob_envelopes_flushes_before_large_valid_next_frame() {
                 blob_availability: Vec::new(),
                 event_envelopes: Vec::new(),
                 inventory_total_count: None,
+                inventory_next_cursor: None,
+                rbsr_results: Vec::new(),
             };
             let response = encode_sync_response(&response);
             stream.write_u32(response.len() as u32).await.unwrap();
@@ -855,6 +869,8 @@ async fn put_blob_chunked_uploads_repeated_chunk_hash_once() {
                         blob_availability: Vec::new(),
                         event_envelopes: Vec::new(),
                         inventory_total_count: None,
+                        inventory_next_cursor: None,
+                        rbsr_results: Vec::new(),
                     }
                 }
                 1 => {
@@ -878,6 +894,8 @@ async fn put_blob_chunked_uploads_repeated_chunk_hash_once() {
                         }],
                         event_envelopes: Vec::new(),
                         inventory_total_count: None,
+                        inventory_next_cursor: None,
+                        rbsr_results: Vec::new(),
                     }
                 }
                 _ => {
@@ -896,6 +914,8 @@ async fn put_blob_chunked_uploads_repeated_chunk_hash_once() {
                         blob_availability: Vec::new(),
                         event_envelopes: Vec::new(),
                         inventory_total_count: None,
+                        inventory_next_cursor: None,
+                        rbsr_results: Vec::new(),
                     }
                 }
             };
@@ -958,6 +978,8 @@ async fn put_blob_chunked_ignores_available_chunks_from_mismatched_descriptor() 
                         blob_availability: Vec::new(),
                         event_envelopes: Vec::new(),
                         inventory_total_count: None,
+                        inventory_next_cursor: None,
+                        rbsr_results: Vec::new(),
                     }
                 }
                 1 => {
@@ -984,6 +1006,8 @@ async fn put_blob_chunked_ignores_available_chunks_from_mismatched_descriptor() 
                         }],
                         event_envelopes: Vec::new(),
                         inventory_total_count: None,
+                        inventory_next_cursor: None,
+                        rbsr_results: Vec::new(),
                     }
                 }
                 _ => {
@@ -1008,6 +1032,8 @@ async fn put_blob_chunked_ignores_available_chunks_from_mismatched_descriptor() 
                         blob_availability: Vec::new(),
                         event_envelopes: Vec::new(),
                         inventory_total_count: None,
+                        inventory_next_cursor: None,
+                        rbsr_results: Vec::new(),
                     }
                 }
             };
@@ -1073,6 +1099,8 @@ async fn fetch_events_splits_batch_after_closed_oversized_response() {
                 blob_availability: Vec::new(),
                 event_envelopes: response_events,
                 inventory_total_count: None,
+                inventory_next_cursor: None,
+                rbsr_results: Vec::new(),
             };
             let response = encode_sync_response(&response);
             stream.write_u32(response.len() as u32).await.unwrap();
@@ -1139,6 +1167,8 @@ async fn fetch_events_splits_batch_after_bounded_oversized_response_error() {
                     blob_availability: Vec::new(),
                     event_envelopes,
                     inventory_total_count: None,
+                    inventory_next_cursor: None,
+                    rbsr_results: Vec::new(),
                 }
             };
             let response = encode_sync_response(&response);
@@ -1209,6 +1239,8 @@ async fn fetch_blobs_splits_batch_after_closed_oversized_response() {
                 blob_availability: Vec::new(),
                 event_envelopes: Vec::new(),
                 inventory_total_count: None,
+                inventory_next_cursor: None,
+                rbsr_results: Vec::new(),
             };
             let response = encode_sync_response(&response);
             stream.write_u32(response.len() as u32).await.unwrap();

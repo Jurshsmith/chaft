@@ -291,6 +291,8 @@ pub(crate) fn put_blob_envelopes_request(blobs: Vec<WireBlobEnvelope>) -> WireSy
         authorization_snapshot_envelopes: Vec::new(),
         inventory_start_index: None,
         inventory_limit: None,
+        inventory_after_rowid: None,
+        rbsr_ranges: Vec::new(),
     }
 }
 
@@ -418,6 +420,8 @@ pub(crate) async fn fetch_blobs_response_once(
             blob_availability: Vec::new(),
             event_envelopes: Vec::new(),
             inventory_total_count: None,
+            inventory_next_cursor: None,
+            rbsr_results: Vec::new(),
         });
     }
 
@@ -443,6 +447,8 @@ pub(crate) async fn fetch_blob_availability_response_once(
             blob_availability: Vec::new(),
             event_envelopes: Vec::new(),
             inventory_total_count: None,
+            inventory_next_cursor: None,
+            rbsr_results: Vec::new(),
         });
     }
 
@@ -608,6 +614,8 @@ pub(crate) fn fetch_blobs_request(hashes: Vec<String>) -> WireSyncRequest {
         authorization_snapshot_envelopes: Vec::new(),
         inventory_start_index: None,
         inventory_limit: None,
+        inventory_after_rowid: None,
+        rbsr_ranges: Vec::new(),
     }
 }
 
@@ -627,6 +635,8 @@ pub(crate) fn fetch_blob_availability_request(hashes: Vec<String>) -> WireSyncRe
         authorization_snapshot_envelopes: Vec::new(),
         inventory_start_index: None,
         inventory_limit: None,
+        inventory_after_rowid: None,
+        rbsr_ranges: Vec::new(),
     }
 }
 
@@ -646,6 +656,8 @@ pub(crate) fn fetch_events_request(event_ids: Vec<EventId>) -> WireSyncRequest {
         authorization_snapshot_envelopes: Vec::new(),
         inventory_start_index: None,
         inventory_limit: None,
+        inventory_after_rowid: None,
+        rbsr_ranges: Vec::new(),
     }
 }
 

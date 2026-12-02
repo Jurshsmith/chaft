@@ -281,6 +281,13 @@ fn runtime_prunes_unreferenced_local_blob_cache() {
     let orphan = blob_store.put_bytes(b"orphan ciphertext").unwrap();
     let stale_temp_path = runtime.paths().blob_store.join(".orphan.tmp.999999.0");
     fs::write(&stale_temp_path, b"stale temp").unwrap();
+    let old_mtime = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 60 * 60);
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&stale_temp_path)
+        .unwrap()
+        .set_modified(old_mtime)
+        .unwrap();
 
     let pruned = runtime.prune_unreferenced_blobs().unwrap();
 

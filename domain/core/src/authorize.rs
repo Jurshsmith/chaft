@@ -100,6 +100,35 @@ pub fn authorize_event_with_trust_snapshot(
     index.authorize(event)
 }
 
+pub fn authorize_event_with_trust_snapshot_and_history(
+    snapshot: &TrustSnapshot,
+    extra_history: &[SignedEvent],
+    event: &SignedEvent,
+) -> Result<(), AuthorizationError> {
+    let mut index = WorkspaceAccessIndex::from_trust_snapshot(snapshot)?;
+    let candidates = canonicalize_candidates(extra_history.iter().filter(|historical| {
+        historical.event.workspace_id == snapshot.workspace_id
+            && historical.event_id != event.event_id
+    }));
+    let mut applied = vec![false; candidates.len()];
+    loop {
+        let mut progressed = false;
+        for (slot, candidate) in candidates.iter().enumerate() {
+            if applied[slot] {
+                continue;
+            }
+            if index.authorize_and_apply(candidate).is_ok() {
+                applied[slot] = true;
+                progressed = true;
+            }
+        }
+        if !progressed {
+            break;
+        }
+    }
+    index.authorize(event)
+}
+
 pub fn trust_snapshot_from_events(
     workspace_id: WorkspaceId,
     events: &[SignedEvent],
@@ -128,11 +157,117 @@ pub fn trust_snapshot_for_events_from_events(
     events: &[SignedEvent],
     target_events: &[SignedEvent],
 ) -> Result<(TrustSnapshot, SignedEvent), CoreError> {
-    let (snapshot, root_event) = trust_snapshot_from_events(workspace_id, events)?;
-    Ok((
-        trust_snapshot_for_events(snapshot, target_events),
-        root_event,
-    ))
+    let mut state = WorkspaceState::new(workspace_id);
+    let report = state.apply_batch(events)?;
+    let snapshot = state.access_index().to_trust_snapshot()?;
+    let root_event = events
+        .iter()
+        .find(|event| event.event_id == snapshot.root_event_id)
+        .cloned()
+        .ok_or(AuthorizationError::MissingWorkspaceRoot)?;
+    let mut scoped = trust_snapshot_for_events(snapshot, target_events);
+    let applied_ids = report.applied_events.iter().collect::<HashSet<_>>();
+    exclude_already_applied_targets_from_snapshot(&mut scoped, target_events, &applied_ids);
+    Ok((scoped, root_event))
+}
+
+fn exclude_already_applied_targets_from_snapshot(
+    snapshot: &mut TrustSnapshot,
+    target_events: &[SignedEvent],
+    applied_ids: &HashSet<&EventId>,
+) {
+    let mut excluded_messages = HashSet::<MessageId>::new();
+    let mut excluded_event_channels = HashSet::<EventId>::new();
+    let mut excluded_invites = HashSet::<String>::new();
+    let mut excluded_join_requests = HashSet::<String>::new();
+    let mut excluded_channels = HashSet::<ChannelId>::new();
+    let mut excluded_person_links = HashSet::<DeviceId>::new();
+    let mut excluded_invited_devices = HashSet::<DeviceId>::new();
+
+    for target in target_events {
+        if !applied_ids.contains(&target.event_id) {
+            continue;
+        }
+        match &target.event.body {
+            EventBody::MessageCreated { message_id, .. }
+            | EventBody::MessageCreatedEncrypted { message_id, .. }
+            | EventBody::MessageReplyCreated { message_id, .. }
+            | EventBody::MessageReplyCreatedEncrypted { message_id, .. } => {
+                excluded_messages.insert(message_id.clone());
+                excluded_event_channels.insert(target.event_id.clone());
+            }
+            EventBody::WorkspaceInviteRecorded { invite_id, .. }
+            | EventBody::WorkspaceInviteCapabilityCreated { invite_id, .. } => {
+                excluded_invites.insert(invite_id.clone());
+            }
+            EventBody::WorkspaceJoinRequestRecorded { request_id, .. } => {
+                excluded_join_requests.insert(request_id.clone());
+            }
+            EventBody::ChannelCreated { channel_id, .. }
+            | EventBody::DirectMessageChannelCreated { channel_id, .. } => {
+                excluded_channels.insert(channel_id.clone());
+            }
+            EventBody::PersonDeviceLinked { device_id, .. } => {
+                excluded_person_links.insert(device_id.clone());
+            }
+            EventBody::MemberInvited {
+                invitee_device_id, ..
+            } if invitee_device_id != &snapshot.root_author_device_id => {
+                excluded_invited_devices.insert(invitee_device_id.clone());
+            }
+            _ => {}
+        }
+    }
+
+    if !excluded_channels.is_empty() {
+        snapshot
+            .channels
+            .retain(|channel| !excluded_channels.contains(&channel.channel_id));
+        snapshot
+            .messages
+            .retain(|message| !excluded_channels.contains(&message.channel_id));
+        snapshot
+            .event_channels
+            .retain(|ec| !excluded_channels.contains(&ec.channel_id));
+    }
+    if !excluded_messages.is_empty() {
+        snapshot
+            .messages
+            .retain(|message| !excluded_messages.contains(&message.message_id));
+    }
+    if !excluded_event_channels.is_empty() {
+        snapshot
+            .event_channels
+            .retain(|ec| !excluded_event_channels.contains(&ec.event_id));
+    }
+    if !excluded_invites.is_empty() {
+        snapshot
+            .invites
+            .retain(|invite| !excluded_invites.contains(&invite.invite_id));
+    }
+    if !excluded_join_requests.is_empty() {
+        snapshot
+            .join_requests
+            .retain(|req| !excluded_join_requests.contains(&req.request_id));
+    }
+    if !excluded_person_links.is_empty() {
+        snapshot
+            .person_device_links
+            .retain(|link| !excluded_person_links.contains(&link.device_id));
+    }
+    if !excluded_invited_devices.is_empty() {
+        snapshot.roles.retain(|role| {
+            !excluded_invited_devices.contains(&role.device_id)
+                || snapshot
+                    .channels
+                    .iter()
+                    .any(|ch| ch.member_device_ids.contains(&role.device_id))
+                || snapshot
+                    .person_device_links
+                    .iter()
+                    .any(|link| link.device_id == role.device_id)
+        });
+    }
 }
 
 #[derive(Default)]

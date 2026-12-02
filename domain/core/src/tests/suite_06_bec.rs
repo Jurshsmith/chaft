@@ -684,3 +684,63 @@ fn fatal_errors_agree_between_apply_batch_and_authorize_event_with_history() {
         ))
     ));
 }
+
+#[test]
+fn trust_snapshot_excludes_already_materialized_targets_while_blocking_hijacks() {
+    let workspace_id = WorkspaceId::new();
+    let owner = DeviceId("dev_owner".to_owned());
+    let bob = DeviceId("dev_bob".to_owned());
+    let channel_id = ChannelId("chn_general".to_owned());
+    let message_id = MessageId("msg_backup_target".to_owned());
+
+    let root = workspace_root(&workspace_id, &owner);
+    let invite_bob = signed(SignableEvent::new(
+        workspace_id.clone(),
+        None,
+        owner.clone(),
+        EventBody::MemberInvited {
+            invitee_device_id: bob.clone(),
+            role: WorkspaceRole::Member,
+        },
+    ));
+    let channel = public_channel(&workspace_id, &owner, &channel_id);
+    let msg = plaintext_message(&workspace_id, &channel_id, &owner, &message_id);
+    let reaction = signed(SignableEvent::new(
+        workspace_id.clone(),
+        Some(channel_id.clone()),
+        owner.clone(),
+        EventBody::ReactionAdded {
+            message_id: message_id.clone(),
+            reaction: "+1".to_owned(),
+        },
+    ));
+    let history = vec![root, invite_bob, channel, msg.clone(), reaction.clone()];
+
+    // When `msg` and `reaction` are already in `events`, publishing them as a slice
+    // produces a pre-slice snapshot allowing `msg` first and `reaction` after `msg`.
+    let targets = vec![msg.clone(), reaction.clone()];
+    let (scoped, _) =
+        trust_snapshot_for_events_from_events(workspace_id.clone(), &history, &targets).unwrap();
+    assert!(scoped.messages.is_empty());
+    assert!(authorize_event_with_trust_snapshot_and_history(&scoped, &[], &msg).is_ok());
+    assert!(
+        authorize_event_with_trust_snapshot_and_history(
+            &scoped,
+            std::slice::from_ref(&msg),
+            &reaction
+        )
+        .is_ok()
+    );
+
+    // A hijacking duplicate message_id with a different event_id (in-batch or subsequent)
+    // must still be rejected as MessageAlreadyCreated.
+    let hijack = plaintext_message(&workspace_id, &channel_id, &owner, &message_id);
+    assert_eq!(
+        authorize_event_with_trust_snapshot_and_history(
+            &scoped,
+            std::slice::from_ref(&msg),
+            &hijack
+        ),
+        Err(AuthorizationError::MessageAlreadyCreated { message_id })
+    );
+}

@@ -433,19 +433,18 @@ message TrustSnapshotPersonDeviceLink {
 
 message TrustSnapshotInvite {
   string invite_id = 1;
-  string invitee_device_id = 2;
-  WorkspaceRole role = 3;
-  string status = 4;
-  optional string capability_public_key = 5;
-  optional uint32 max_claims = 6;
-  uint32 claim_count = 7;
+  uint32 max_claims = 2;
+  uint32 claim_count = 3;
+  bool revoked = 4;
+  optional string invitee_device_id = 5;
+  repeated string claimed_device_ids = 6;
+  repeated string claimed_request_ids = 7;
 }
 
 message TrustSnapshotJoinRequest {
   string request_id = 1;
   string requester_device_id = 2;
-  string status = 3;
-  optional string source_invite_id = 4;
+  optional WorkspaceJoinRequestResolution resolved = 3;
 }
 
 message TrustSnapshot {

@@ -54,6 +54,8 @@ async fn fetch_blobs_splits_batch_after_bounded_oversized_response_error() {
                     blob_availability: Vec::new(),
                     event_envelopes: Vec::new(),
                     inventory_total_count: None,
+                    inventory_next_cursor: None,
+                    rbsr_results: Vec::new(),
                 }
             };
             let response = encode_sync_response(&response);
@@ -1200,6 +1202,8 @@ fn fetch_blobs_response_rejects_noncanonical_descriptor_hash() {
         blob_availability: Vec::new(),
         event_envelopes: Vec::new(),
         inventory_total_count: None,
+        inventory_next_cursor: None,
+        rbsr_results: Vec::new(),
     };
 
     let error = validate_fetch_blobs_response(&response, &requested)
@@ -1232,6 +1236,8 @@ fn fetch_blobs_response_rejects_duplicate_blob_entries() {
         blob_availability: Vec::new(),
         event_envelopes: Vec::new(),
         inventory_total_count: None,
+        inventory_next_cursor: None,
+        rbsr_results: Vec::new(),
     };
 
     let error = validate_fetch_blobs_response(&response, &requested)

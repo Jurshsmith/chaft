@@ -903,6 +903,46 @@ def eventAllChannelIds (st : WorkspaceState) (ev : SignedEvent) : List ChannelId
   (match eventBodyChannelId ev.body with | some cid => [cid] | none => []) ++
   (match eventMessageChannelId st ev.body with | some cid => [cid] | none => [])
 
+def isUnmaterializedPublicChannelCreate
+    (st : WorkspaceState)
+    (ev : SignedEvent)
+    (cid : ChannelId) : Bool :=
+  match assocGet cid st.channels with
+  | some _ => false
+  | none =>
+      match ev.body with
+      | .ChannelCreated bcid _ false => bcid == cid
+      | _ => false
+
+def diagnosticChannelAccessibleTo
+    (st : WorkspaceState)
+    (ev : SignedEvent)
+    (cid : ChannelId)
+    (rdev : DeviceId) : Bool :=
+  match assocGet cid st.channels with
+  | some _ => DomainCoreAuth.CurrentModel.stateChannelAccessibleTo st cid rdev
+  | none => isUnmaterializedPublicChannelCreate st ev cid
+
+private theorem diagnosticChannelAccessibleTo_false_of_inacc
+    {st : WorkspaceState} {ev : SignedEvent} {ch : ChannelId} {reader : DeviceId}
+    (hInacc : DomainCoreAuth.CurrentModel.stateChannelAccessibleTo st ch reader = false)
+    (hNotPub : isUnmaterializedPublicChannelCreate st ev ch = false) :
+    diagnosticChannelAccessibleTo st ev ch reader = false := by
+  unfold diagnosticChannelAccessibleTo
+  cases hCh : assocGet ch st.channels with
+  | some _ => exact hInacc
+  | none => exact hNotPub
+
+private theorem diagnosticChannelAccessibleTo_false_of_known
+    {st : WorkspaceState} {ev : SignedEvent} {ch : ChannelId} {reader : DeviceId}
+    {chv : ChannelView}
+    (hKnown : assocGet ch st.channels = some chv)
+    (hInacc : DomainCoreAuth.CurrentModel.stateChannelAccessibleTo st ch reader = false) :
+    diagnosticChannelAccessibleTo st ev ch reader = false := by
+  unfold diagnosticChannelAccessibleTo
+  simp only [hKnown]
+  exact hInacc
+
 def gapAccessibleToReader
     (gap : MissingHistoryGap)
     (eventsById : List (EventId × SignedEvent))
@@ -915,7 +955,7 @@ def gapAccessibleToReader
       | none => false
       | some ev =>
           (eventAllChannelIds st ev).all (fun cid =>
-            DomainCoreAuth.CurrentModel.stateChannelAccessibleTo st cid rdev)
+            diagnosticChannelAccessibleTo st ev cid rdev)
 
 def invalidSignatureAccessibleToReader
     (inv : InvalidSignatureSnapshot)
@@ -925,14 +965,18 @@ def invalidSignatureAccessibleToReader
   match readerDeviceId with
   | none => true
   | some rdev =>
+      let evOpt := assocGet inv.eventId eventsById
       let outerOk := match inv.channelId with
         | none => true
-        | some cid => DomainCoreAuth.CurrentModel.stateChannelAccessibleTo st cid rdev
-      let bodyOk := match assocGet inv.eventId eventsById with
+        | some cid =>
+            match evOpt with
+            | some ev => diagnosticChannelAccessibleTo st ev cid rdev
+            | none => DomainCoreAuth.CurrentModel.stateChannelAccessibleTo st cid rdev
+      let bodyOk := match evOpt with
         | none => true
         | some ev =>
             (eventAllChannelIds st ev).all (fun cid =>
-              DomainCoreAuth.CurrentModel.stateChannelAccessibleTo st cid rdev)
+              diagnosticChannelAccessibleTo st ev cid rdev)
       outerOk && bodyOk
 
 def appliedEventHasTimelineItem
@@ -1112,10 +1156,14 @@ private theorem mem_filterMap_renderTimelineRowRef_message
     (hRender : CurrentModel.renderTimelineRowRef eventsById st row = some item) :
     ((item.kind = .Message ∨ item.kind = .EncryptedMessage) → item.channelId ≠ some ch) ∧
     (item.kind = .MissingHistoryGap →
-      ∀ ev, assocGet item.eventId eventsById = some ev → ch ∉ eventAllChannelIds st ev) ∧
+      ∀ ev, assocGet item.eventId eventsById = some ev →
+        isUnmaterializedPublicChannelCreate st ev ch = false →
+        ch ∉ eventAllChannelIds st ev) ∧
     (item.kind = .InvalidSignature →
-      item.channelId ≠ some ch ∧
-      (∀ ev, assocGet item.eventId eventsById = some ev → ch ∉ eventAllChannelIds st ev)) := by
+      (assocGet item.eventId eventsById = none → item.channelId ≠ some ch) ∧
+      (∀ ev, assocGet item.eventId eventsById = some ev →
+        isUnmaterializedPublicChannelCreate st ev ch = false →
+        item.channelId ≠ some ch ∧ ch ∉ eventAllChannelIds st ev)) := by
   unfold allTimelineRowRefs at hRow
   simp only [List.mem_append, List.mem_filterMap] at hRow
   rcases hRow with (⟨eid, _, hApp⟩ | ⟨g, _, hGap⟩) | ⟨inv, _, hInv⟩
@@ -1185,17 +1233,18 @@ private theorem mem_filterMap_renderTimelineRowRef_message
             have hAcc : (match assocGet g.eventId eventsById with
               | none => false
               | some ev => (eventAllChannelIds st ev).all
-                  (fun cid => DomainCoreAuth.CurrentModel.stateChannelAccessibleTo st cid reader)) = true := by
+                  (fun cid => diagnosticChannelAccessibleTo st ev cid reader)) = true := by
               cases hb : (match assocGet g.eventId eventsById with
                 | none => false
                 | some ev => (eventAllChannelIds st ev).all
-                    (fun cid => DomainCoreAuth.CurrentModel.stateChannelAccessibleTo st cid reader)) <;>
+                    (fun cid => diagnosticChannelAccessibleTo st ev cid reader)) <;>
                 simp_all
             refine ⟨(fun hK => by rcases hK with hK | hK <;> cases hK), ?_, (fun hK => by cases hK)⟩
-            intro _ ev hEv hMemCh
+            intro _ ev hEv hNotPub hMemCh
             simp only [hEv, List.all_eq_true] at hAcc
             have hTrue := hAcc ch hMemCh
-            rw [hInacc] at hTrue
+            have hFalse := diagnosticChannelAccessibleTo_false_of_inacc hInacc hNotPub
+            rw [hFalse] at hTrue
             contradiction
     · contradiction
   · split at hInv
@@ -1216,35 +1265,51 @@ private theorem mem_filterMap_renderTimelineRowRef_message
             have hAcc :
                 ((match inv.channelId with
                   | none => true
-                  | some cid => DomainCoreAuth.CurrentModel.stateChannelAccessibleTo st cid reader) &&
+                  | some cid =>
+                      match assocGet inv.eventId eventsById with
+                      | some ev => diagnosticChannelAccessibleTo st ev cid reader
+                      | none => DomainCoreAuth.CurrentModel.stateChannelAccessibleTo st cid reader) &&
                  (match assocGet inv.eventId eventsById with
                   | none => true
                   | some ev => (eventAllChannelIds st ev).all
-                      (fun cid => DomainCoreAuth.CurrentModel.stateChannelAccessibleTo st cid reader))) = true := by
+                      (fun cid => diagnosticChannelAccessibleTo st ev cid reader))) = true := by
               cases hb :
                   ((match inv.channelId with
                     | none => true
-                    | some cid => DomainCoreAuth.CurrentModel.stateChannelAccessibleTo st cid reader) &&
+                    | some cid =>
+                        match assocGet inv.eventId eventsById with
+                        | some ev => diagnosticChannelAccessibleTo st ev cid reader
+                        | none => DomainCoreAuth.CurrentModel.stateChannelAccessibleTo st cid reader) &&
                    (match assocGet inv.eventId eventsById with
                     | none => true
                     | some ev => (eventAllChannelIds st ev).all
-                        (fun cid => DomainCoreAuth.CurrentModel.stateChannelAccessibleTo st cid reader))) <;>
+                        (fun cid => diagnosticChannelAccessibleTo st ev cid reader))) <;>
                 simp_all
             rw [Bool.and_eq_true] at hAcc
             refine ⟨(fun hK => by rcases hK with hK | hK <;> cases hK), (fun hK => by cases hK), ?_⟩
             intro _
             constructor
-            · intro hEqCh
+            · intro hNone hEqCh
               simp only at hEqCh
-              rw [hEqCh] at hAcc
-              simp only [hInacc] at hAcc
-              cases hAcc.1
-            · intro ev hEv hMemCh
-              have hBody := hAcc.2
-              simp only [hEv, List.all_eq_true] at hBody
-              have hTrue := hBody ch hMemCh
-              rw [hInacc] at hTrue
+              have hOuter := hAcc.1
+              rw [hEqCh, hNone] at hOuter
+              simp only [hInacc] at hOuter
               contradiction
+            · intro ev hEv hNotPub
+              have hFalse := diagnosticChannelAccessibleTo_false_of_inacc hInacc hNotPub
+              constructor
+              · intro hEqCh
+                simp only at hEqCh
+                have hOuter := hAcc.1
+                rw [hEqCh, hEv] at hOuter
+                simp only [hFalse] at hOuter
+                contradiction
+              · intro hMemCh
+                have hBody := hAcc.2
+                simp only [hEv, List.all_eq_true] at hBody
+                have hTrue := hBody ch hMemCh
+                rw [hFalse] at hTrue
+                contradiction
     · contradiction
 
 private theorem annotateItem_preserves_fields
@@ -1289,17 +1354,25 @@ theorem green_reader_non_interference
     let snap := workspaceSnapshotFromStateReport wsId st report events (some reader) invalidSignatures options
     let eventsById := CurrentModel.buildEventsById events
     (∀ chSnap ∈ snap.channels, chSnap.channelId ≠ ch) ∧
-    (∀ g ∈ snap.gaps, ∀ ev, assocGet g.eventId eventsById = some ev → ch ∉ eventAllChannelIds st ev) ∧
+    (∀ g ∈ snap.gaps, ∀ ev, assocGet g.eventId eventsById = some ev →
+      isUnmaterializedPublicChannelCreate st ev ch = false →
+      ch ∉ eventAllChannelIds st ev) ∧
     (∀ inv ∈ snap.invalidSignatures,
-      inv.channelId ≠ some ch ∧
-      (∀ ev, assocGet inv.eventId eventsById = some ev → ch ∉ eventAllChannelIds st ev)) ∧
+      (assocGet inv.eventId eventsById = none → inv.channelId ≠ some ch) ∧
+      (∀ ev, assocGet inv.eventId eventsById = some ev →
+        isUnmaterializedPublicChannelCreate st ev ch = false →
+        inv.channelId ≠ some ch ∧ ch ∉ eventAllChannelIds st ev)) ∧
     (∀ item ∈ snap.timeline,
       ((item.kind = .Message ∨ item.kind = .EncryptedMessage) → item.channelId ≠ some ch) ∧
       (item.kind = .MissingHistoryGap →
-        ∀ ev, assocGet item.eventId eventsById = some ev → ch ∉ eventAllChannelIds st ev) ∧
+        ∀ ev, assocGet item.eventId eventsById = some ev →
+          isUnmaterializedPublicChannelCreate st ev ch = false →
+          ch ∉ eventAllChannelIds st ev) ∧
       (item.kind = .InvalidSignature →
-        item.channelId ≠ some ch ∧
-        (∀ ev, assocGet item.eventId eventsById = some ev → ch ∉ eventAllChannelIds st ev))) := by
+        (assocGet item.eventId eventsById = none → item.channelId ≠ some ch) ∧
+        (∀ ev, assocGet item.eventId eventsById = some ev →
+          isUnmaterializedPublicChannelCreate st ev ch = false →
+          item.channelId ≠ some ch ∧ ch ∉ eventAllChannelIds st ev))) := by
   intro snap eventsById
   refine ⟨?_, ?_, ?_, ?_⟩
   · -- 1. Channels
@@ -1317,7 +1390,7 @@ theorem green_reader_non_interference
       contradiction
     · contradiction
   · -- 2. Gaps
-    intro g hg ev hEv hMemCh
+    intro g hg ev hEv hNotPub hMemCh
     unfold snap workspaceSnapshotFromStateReport boundedGapSnapshots at hg
     simp only [List.mem_map] at hg
     rcases hg with ⟨gap, hTake, rfl⟩
@@ -1329,7 +1402,8 @@ theorem green_reader_non_interference
     dsimp only [eventsById] at hEv
     simp only [hEv, List.all_eq_true] at hAcc
     have hTrue := hAcc ch hMemCh
-    rw [hInacc] at hTrue
+    have hFalse := diagnosticChannelAccessibleTo_false_of_inacc hInacc hNotPub
+    rw [hFalse] at hTrue
     contradiction
   · -- 3. Invalid signatures
     intro inv hInv
@@ -1340,18 +1414,27 @@ theorem green_reader_non_interference
     unfold invalidSignatureAccessibleToReader at hAcc
     simp only [Bool.and_eq_true] at hAcc
     constructor
-    · intro hEqCh
+    · intro hNone hEqCh
       have hOuter := hAcc.1
-      rw [hEqCh] at hOuter
+      dsimp only [eventsById] at hNone
+      rw [hEqCh, hNone] at hOuter
       simp only [hInacc] at hOuter
       contradiction
-    · intro ev hEv hMemCh
-      have hBody := hAcc.2
+    · intro ev hEv hNotPub
       dsimp only [eventsById] at hEv
-      simp only [hEv, List.all_eq_true] at hBody
-      have hTrue := hBody ch hMemCh
-      rw [hInacc] at hTrue
-      contradiction
+      have hFalse := diagnosticChannelAccessibleTo_false_of_inacc hInacc hNotPub
+      constructor
+      · intro hEqCh
+        have hOuter := hAcc.1
+        rw [hEqCh, hEv] at hOuter
+        simp only [hFalse] at hOuter
+        contradiction
+      · intro hMemCh
+        have hBody := hAcc.2
+        simp only [hEv, List.all_eq_true] at hBody
+        have hTrue := hBody ch hMemCh
+        rw [hFalse] at hTrue
+        contradiction
   · -- 4. Timeline items
     intro item hItem
     unfold snap workspaceSnapshotFromStateReport renderTimeline at hItem

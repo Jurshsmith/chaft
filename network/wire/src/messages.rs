@@ -876,18 +876,18 @@ pub struct WireTrustSnapshotPersonDeviceLink {
 pub struct WireTrustSnapshotInvite {
     #[prost(string, tag = "1")]
     pub invite_id: String,
-    #[prost(string, tag = "2")]
-    pub invitee_device_id: String,
-    #[prost(enumeration = "WireWorkspaceRole", tag = "3")]
-    pub role: i32,
-    #[prost(string, tag = "4")]
-    pub status: String,
-    #[prost(string, optional, tag = "5")]
-    pub capability_public_key: Option<String>,
-    #[prost(uint32, optional, tag = "6")]
-    pub max_claims: Option<u32>,
-    #[prost(uint32, tag = "7")]
+    #[prost(uint32, tag = "2")]
+    pub max_claims: u32,
+    #[prost(uint32, tag = "3")]
     pub claim_count: u32,
+    #[prost(bool, tag = "4")]
+    pub revoked: bool,
+    #[prost(string, optional, tag = "5")]
+    pub invitee_device_id: Option<String>,
+    #[prost(string, repeated, tag = "6")]
+    pub claimed_device_ids: Vec<String>,
+    #[prost(string, repeated, tag = "7")]
+    pub claimed_request_ids: Vec<String>,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -896,10 +896,12 @@ pub struct WireTrustSnapshotJoinRequest {
     pub request_id: String,
     #[prost(string, tag = "2")]
     pub requester_device_id: String,
-    #[prost(string, tag = "3")]
-    pub status: String,
-    #[prost(string, optional, tag = "4")]
-    pub source_invite_id: Option<String>,
+    #[prost(
+        enumeration = "WireWorkspaceJoinRequestResolution",
+        optional,
+        tag = "3"
+    )]
+    pub resolved: Option<i32>,
 }
 
 #[derive(Clone, PartialEq, Message)]

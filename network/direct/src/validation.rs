@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 
-use chaft_core::{authorize_event_with_history, authorize_event_with_trust_snapshot};
+use chaft_core::authorize_event_with_history;
 use chaft_identity::{verify_self_contained_event, verify_self_contained_trust_snapshot};
 use chaft_media::{BlobAvailability, BlobDescriptor, blob_hash, validate_blob_descriptor};
 use chaft_net::NetError;
@@ -830,7 +830,13 @@ pub(crate) fn authorize_with_history_or_snapshot(
         Ok(()) => Ok(()),
         Err(history_error) => {
             for snapshot in trust_snapshots {
-                if authorize_event_with_trust_snapshot(&snapshot.snapshot, event).is_ok() {
+                if chaft_core::authorize_event_with_trust_snapshot_and_history(
+                    &snapshot.snapshot,
+                    history,
+                    event,
+                )
+                .is_ok()
+                {
                     return Ok(());
                 }
             }
@@ -964,6 +970,8 @@ pub(crate) fn publish_events_request_from_envelopes(
         authorization_snapshot_envelopes,
         inventory_start_index: None,
         inventory_limit: None,
+        inventory_after_rowid: None,
+        rbsr_ranges: Vec::new(),
     }
 }
 
@@ -999,6 +1007,8 @@ pub(crate) fn put_blob_chunks_request(
         authorization_snapshot_envelopes: Vec::new(),
         inventory_start_index: None,
         inventory_limit: None,
+        inventory_after_rowid: None,
+        rbsr_ranges: Vec::new(),
     }
 }
 

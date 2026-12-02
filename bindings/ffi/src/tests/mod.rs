@@ -34,10 +34,6 @@ use crate::{
     runtime_actions::DEVICE_KEY_PACKAGE_FILE_MAX_BYTES,
 };
 
-fn signed(event: SignableEvent) -> SignedEvent {
-    SignedEvent::from_signed_bytes(event, vec![1, 2, 3])
-}
-
 fn sealed_payload() -> SealedPayload {
     SealedPayload {
         mode: PayloadEncryption::Aes256GcmSiv,
@@ -268,8 +264,9 @@ fn sample_openmls_channel_update(index: usize) -> UpdatedOpenMlsChannelGroup {
 fn sample_events() -> (WorkspaceId, Vec<SignedEvent>) {
     let workspace_id = WorkspaceId::new();
     let channel_id = ChannelId("chn_general".to_owned());
-    let device_id = DeviceId("dev_test".to_owned());
-    let workspace = signed(SignableEvent::new(
+    let identity = DeviceIdentity::generate();
+    let device_id = identity.device_id().clone();
+    let workspace = identity.sign_event(SignableEvent::new(
         workspace_id.clone(),
         None,
         device_id.clone(),
@@ -277,7 +274,7 @@ fn sample_events() -> (WorkspaceId, Vec<SignedEvent>) {
             name: "Chaft FFI".to_owned(),
         },
     ));
-    let channel = signed(SignableEvent::new(
+    let channel = identity.sign_event(SignableEvent::new(
         workspace_id.clone(),
         None,
         device_id.clone(),
@@ -287,7 +284,7 @@ fn sample_events() -> (WorkspaceId, Vec<SignedEvent>) {
             is_private: false,
         },
     ));
-    let message = signed(SignableEvent::new(
+    let message = identity.sign_event(SignableEvent::new(
         workspace_id.clone(),
         Some(channel_id),
         device_id,

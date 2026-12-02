@@ -509,6 +509,9 @@ fn trust_snapshot_verification_rejects_oversized_signature_material() {
         messages: Vec::new(),
         event_channels: Vec::new(),
         person_device_links: Vec::new(),
+        invites: Vec::new(),
+        join_requests: Vec::new(),
+        removed_device_ids: Vec::new(),
     };
 
     let mut oversized_public_key = identity
@@ -784,6 +787,9 @@ fn v2_domain_separated_signatures_prevent_cross_domain_replay() {
         messages: Vec::new(),
         event_channels: Vec::new(),
         person_device_links: Vec::new(),
+        invites: Vec::new(),
+        join_requests: Vec::new(),
+        removed_device_ids: Vec::new(),
     };
     let signed_snapshot = identity
         .sign_trust_snapshot_v2(snapshot, root_event)

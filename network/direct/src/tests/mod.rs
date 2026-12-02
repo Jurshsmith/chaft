@@ -56,6 +56,8 @@ fn empty_sync_request(kind: WireSyncRequestKind) -> WireSyncRequest {
         authorization_snapshot_envelopes: Vec::new(),
         inventory_start_index: None,
         inventory_limit: None,
+        inventory_after_rowid: None,
+        rbsr_ranges: Vec::new(),
     }
 }
 
@@ -182,6 +184,9 @@ fn small_signed_trust_snapshot(
         messages: Vec::new(),
         event_channels: Vec::new(),
         person_device_links: Vec::new(),
+        invites: Vec::new(),
+        join_requests: Vec::new(),
+        removed_device_ids: Vec::new(),
     };
     identity.sign_trust_snapshot(snapshot, root_event).unwrap()
 }

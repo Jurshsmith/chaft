@@ -11,8 +11,8 @@ mod validation;
 pub use access_index::WorkspaceAccessIndex;
 pub use authorize::{
     authorize_event_with_history, authorize_event_with_trust_snapshot,
-    trust_snapshot_for_event_from_events, trust_snapshot_for_events_from_events,
-    trust_snapshot_from_events,
+    authorize_event_with_trust_snapshot_and_history, trust_snapshot_for_event_from_events,
+    trust_snapshot_for_events_from_events, trust_snapshot_from_events,
 };
 pub use state::WorkspaceState;
 pub use state_views::{

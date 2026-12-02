@@ -603,6 +603,8 @@ impl IrohTransport {
                 blob_availability: Vec::new(),
                 event_envelopes: Vec::new(),
                 inventory_total_count: None,
+                inventory_next_cursor: None,
+                rbsr_results: Vec::new(),
             });
         }
 
@@ -664,6 +666,8 @@ impl IrohTransport {
                 blob_availability: Vec::new(),
                 event_envelopes: Vec::new(),
                 inventory_total_count: None,
+                inventory_next_cursor: None,
+                rbsr_results: Vec::new(),
             });
         }
 

@@ -1,5 +1,7 @@
 use argon2::{Algorithm, Argon2, Params, Version};
-use chaft_crypto::{ContentKey, SealedPayload, open_aes_256_gcm_siv, seal_aes_256_gcm_siv};
+use chaft_crypto::{
+    ContentKey, SealedPayload, open_aes_256_gcm_siv_with_aad_zeroizing, seal_aes_256_gcm_siv,
+};
 use chaft_types::{DeviceId, WorkspaceId};
 use getrandom::SysRng;
 use rand_core::{Rng, UnwrapErr};
@@ -162,8 +164,11 @@ impl LocalRuntime {
             return Err(RuntimeError::InvalidWorkspaceRecoveryBundle);
         }
         let mut plaintext = {
-            let plaintext =
-                Zeroizing::new(open_aes_256_gcm_siv(&wrapping_key, &bundle.sealed_payload)?);
+            let plaintext = open_aes_256_gcm_siv_with_aad_zeroizing(
+                &wrapping_key,
+                &bundle.sealed_payload,
+                &aad,
+            )?;
             serde_json::from_slice::<WorkspaceRecoveryBundlePlaintext>(&plaintext)?
         };
         if plaintext.schema_version != RECOVERY_BUNDLE_SCHEMA_VERSION

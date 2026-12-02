@@ -39,8 +39,12 @@ pub fn encode_event_envelope_with_raw_signable_bytes(
         body: Some(encode_event_body(&event.event.body)),
         schema_version: (event.event.schema_version != 1).then_some(event.event.schema_version),
         raw_signable_bytes,
-        author_seq: None,
-        author_prev_event_id: None,
+        author_seq: event.event.author_seq,
+        author_prev_event_id: event
+            .event
+            .author_prev_event_id
+            .as_ref()
+            .map(|id| id.0.clone()),
     }
 }
 
@@ -89,6 +93,8 @@ pub fn decode_event_envelope(wire: WireEventEnvelope) -> Result<SignedEvent, Wir
             logical: wire.logical,
         },
         parents,
+        author_seq: wire.author_seq,
+        author_prev_event_id: wire.author_prev_event_id.map(EventId),
         body,
     };
 

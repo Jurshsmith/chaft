@@ -840,91 +840,86 @@ fn channel_snapshot_includes_private_access_history() {
         ),
         1_500,
     );
-    let secure_add = timestamped_event(
-        SignableEvent::new(
-            workspace_id.clone(),
-            Some(private_channel_id.clone()),
-            owner.clone(),
-            EventBody::OpenMlsChannelGroupMemberAdded {
+    let mut secure_add_signable = SignableEvent::new(
+        workspace_id.clone(),
+        Some(private_channel_id.clone()),
+        owner.clone(),
+        EventBody::OpenMlsChannelGroupMemberAdded {
+            channel_id: private_channel_id.clone(),
+            invitee_device_id: member.clone(),
+            invitee_key_package_id: DeviceKeyPackageId("dkp_member".to_owned()),
+            invitee_key_package_ref: "ref_member".to_owned(),
+            protocol: "openmls".to_owned(),
+            ciphersuite: "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519".to_owned(),
+            group_id: "grp_strategy".to_owned(),
+            epoch: 2,
+            commit: vec![1, 2, 3],
+            welcome: vec![4, 5, 6],
+            ratchet_tree: vec![7, 8, 9],
+        },
+    );
+    secure_add_signable.parents = vec![grant.event_id.clone()];
+    let secure_add = timestamped_event(secure_add_signable, 1_520);
+    let mut secure_self_signable = SignableEvent::new(
+        workspace_id.clone(),
+        Some(private_channel_id.clone()),
+        owner.clone(),
+        EventBody::OpenMlsChannelGroupSelfUpdated {
+            channel_id: private_channel_id.clone(),
+            protocol: "openmls".to_owned(),
+            ciphersuite: "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519".to_owned(),
+            group_id: "grp_strategy".to_owned(),
+            epoch: 3,
+            commit: vec![10, 11, 12],
+            ratchet_tree: vec![13, 14, 15],
+        },
+    );
+    secure_self_signable.parents = vec![secure_add.event_id.clone()];
+    let secure_self = timestamped_event(secure_self_signable, 1_540);
+    let mut secure_remove_signable = SignableEvent::new(
+        workspace_id.clone(),
+        Some(private_channel_id.clone()),
+        owner.clone(),
+        EventBody::OpenMlsChannelGroupMemberRemoved {
+            channel_id: private_channel_id.clone(),
+            removed_device_id: member.clone(),
+            protocol: "openmls".to_owned(),
+            ciphersuite: "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519".to_owned(),
+            group_id: "grp_strategy".to_owned(),
+            epoch: 4,
+            commit: vec![16, 17, 18],
+            ratchet_tree: vec![19, 20, 21],
+        },
+    );
+    secure_remove_signable.parents = vec![secure_self.event_id.clone()];
+    let secure_remove = timestamped_event(secure_remove_signable, 1_560);
+    let mut rotation_signable = SignableEvent::new(
+        workspace_id.clone(),
+        Some(private_channel_id.clone()),
+        owner.clone(),
+        EventBody::ContentKeyEpochPublished {
+            scope: ContentKeyScope::Channel {
                 channel_id: private_channel_id.clone(),
-                invitee_device_id: member.clone(),
-                invitee_key_package_id: DeviceKeyPackageId("dkp_member".to_owned()),
-                invitee_key_package_ref: "ref_member".to_owned(),
-                protocol: "openmls".to_owned(),
-                ciphersuite: "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519".to_owned(),
-                group_id: "grp_strategy".to_owned(),
-                epoch: 2,
-                commit: vec![1, 2, 3],
-                welcome: vec![4, 5, 6],
-                ratchet_tree: vec![7, 8, 9],
             },
-        ),
-        1_520,
+            epoch: 2,
+            key_id: "channel-key-2".to_owned(),
+            previous_key_id: Some("channel-key-1".to_owned()),
+            algorithm: "xchacha20poly1305".to_owned(),
+        },
     );
-    let secure_self = timestamped_event(
-        SignableEvent::new(
-            workspace_id.clone(),
-            Some(private_channel_id.clone()),
-            owner.clone(),
-            EventBody::OpenMlsChannelGroupSelfUpdated {
-                channel_id: private_channel_id.clone(),
-                protocol: "openmls".to_owned(),
-                ciphersuite: "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519".to_owned(),
-                group_id: "grp_strategy".to_owned(),
-                epoch: 3,
-                commit: vec![10, 11, 12],
-                ratchet_tree: vec![13, 14, 15],
-            },
-        ),
-        1_540,
+    rotation_signable.parents = vec![secure_remove.event_id.clone()];
+    let rotation = timestamped_event(rotation_signable, 1_600);
+    let mut removal_signable = SignableEvent::new(
+        workspace_id.clone(),
+        None,
+        owner.clone(),
+        EventBody::ChannelMemberRemoved {
+            channel_id: private_channel_id.clone(),
+            member_device_id: member,
+        },
     );
-    let secure_remove = timestamped_event(
-        SignableEvent::new(
-            workspace_id.clone(),
-            Some(private_channel_id.clone()),
-            owner.clone(),
-            EventBody::OpenMlsChannelGroupMemberRemoved {
-                channel_id: private_channel_id.clone(),
-                removed_device_id: member.clone(),
-                protocol: "openmls".to_owned(),
-                ciphersuite: "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519".to_owned(),
-                group_id: "grp_strategy".to_owned(),
-                epoch: 4,
-                commit: vec![16, 17, 18],
-                ratchet_tree: vec![19, 20, 21],
-            },
-        ),
-        1_560,
-    );
-    let rotation = timestamped_event(
-        SignableEvent::new(
-            workspace_id.clone(),
-            Some(private_channel_id.clone()),
-            owner.clone(),
-            EventBody::ContentKeyEpochPublished {
-                scope: ContentKeyScope::Channel {
-                    channel_id: private_channel_id.clone(),
-                },
-                epoch: 2,
-                key_id: "channel-key-2".to_owned(),
-                previous_key_id: Some("channel-key-1".to_owned()),
-                algorithm: "xchacha20poly1305".to_owned(),
-            },
-        ),
-        1_600,
-    );
-    let removal = timestamped_event(
-        SignableEvent::new(
-            workspace_id.clone(),
-            None,
-            owner.clone(),
-            EventBody::ChannelMemberRemoved {
-                channel_id: private_channel_id.clone(),
-                member_device_id: member,
-            },
-        ),
-        1_700,
-    );
+    removal_signable.parents = vec![rotation.event_id.clone()];
+    let removal = timestamped_event(removal_signable, 1_700);
 
     let snapshot = WorkspaceSnapshot::from_events(
         workspace_id,

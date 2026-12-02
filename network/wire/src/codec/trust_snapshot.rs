@@ -1,12 +1,15 @@
 use chaft_types::{
     ChannelId, DeviceId, EventId, MessageId, PersonId, SignedTrustSnapshot, TrustSnapshot,
-    TrustSnapshotChannel, TrustSnapshotEventChannel, TrustSnapshotMessage,
-    TrustSnapshotPersonDeviceLink, TrustSnapshotRole, WorkspaceId,
+    TrustSnapshotChannel, TrustSnapshotEventChannel, TrustSnapshotInvite, TrustSnapshotJoinRequest,
+    TrustSnapshotMessage, TrustSnapshotPersonDeviceLink, TrustSnapshotRole, WorkspaceId,
 };
 use prost::Message;
 
 use super::{
-    enums::{role_from_wire, role_to_wire},
+    enums::{
+        join_request_resolution_from_wire, join_request_resolution_to_wire, role_from_wire,
+        role_to_wire,
+    },
     envelope::{decode_event_envelope, encode_event_envelope, verify_signed_event_id},
     validate_sync_frame_len,
 };
@@ -107,6 +110,64 @@ fn decode_trust_snapshot_person_device_link(
     }
 }
 
+fn encode_trust_snapshot_invite(invite: &TrustSnapshotInvite) -> WireTrustSnapshotInvite {
+    WireTrustSnapshotInvite {
+        invite_id: invite.invite_id.clone(),
+        max_claims: invite.max_claims,
+        claim_count: invite.claim_count,
+        revoked: invite.revoked,
+        invitee_device_id: invite
+            .invitee_device_id
+            .as_ref()
+            .map(|device_id| device_id.0.clone()),
+        claimed_device_ids: invite
+            .claimed_device_ids
+            .iter()
+            .map(|device_id| device_id.0.clone())
+            .collect(),
+        claimed_request_ids: invite.claimed_request_ids.clone(),
+    }
+}
+
+fn decode_trust_snapshot_invite(invite: WireTrustSnapshotInvite) -> TrustSnapshotInvite {
+    TrustSnapshotInvite {
+        invite_id: invite.invite_id,
+        max_claims: invite.max_claims,
+        claim_count: invite.claim_count,
+        revoked: invite.revoked,
+        invitee_device_id: invite.invitee_device_id.map(DeviceId),
+        claimed_device_ids: invite
+            .claimed_device_ids
+            .into_iter()
+            .map(DeviceId)
+            .collect(),
+        claimed_request_ids: invite.claimed_request_ids,
+    }
+}
+
+fn encode_trust_snapshot_join_request(
+    request: &TrustSnapshotJoinRequest,
+) -> WireTrustSnapshotJoinRequest {
+    WireTrustSnapshotJoinRequest {
+        request_id: request.request_id.clone(),
+        requester_device_id: request.requester_device_id.0.clone(),
+        resolved: request.resolved.map(join_request_resolution_to_wire),
+    }
+}
+
+fn decode_trust_snapshot_join_request(
+    request: WireTrustSnapshotJoinRequest,
+) -> Result<TrustSnapshotJoinRequest, WireError> {
+    Ok(TrustSnapshotJoinRequest {
+        request_id: request.request_id,
+        requester_device_id: DeviceId(request.requester_device_id),
+        resolved: request
+            .resolved
+            .map(join_request_resolution_from_wire)
+            .transpose()?,
+    })
+}
+
 fn encode_trust_snapshot_inner(snapshot: &TrustSnapshot) -> WireTrustSnapshot {
     WireTrustSnapshot {
         schema_version: snapshot.schema_version,
@@ -138,9 +199,21 @@ fn encode_trust_snapshot_inner(snapshot: &TrustSnapshot) -> WireTrustSnapshot {
             .iter()
             .map(encode_trust_snapshot_person_device_link)
             .collect(),
-        invites: Vec::new(),
-        join_requests: Vec::new(),
-        removed_device_ids: Vec::new(),
+        invites: snapshot
+            .invites
+            .iter()
+            .map(encode_trust_snapshot_invite)
+            .collect(),
+        join_requests: snapshot
+            .join_requests
+            .iter()
+            .map(encode_trust_snapshot_join_request)
+            .collect(),
+        removed_device_ids: snapshot
+            .removed_device_ids
+            .iter()
+            .map(|device_id| device_id.0.clone())
+            .collect(),
     }
 }
 
@@ -174,6 +247,21 @@ fn decode_trust_snapshot_inner(snapshot: WireTrustSnapshot) -> Result<TrustSnaps
             .person_device_links
             .into_iter()
             .map(decode_trust_snapshot_person_device_link)
+            .collect(),
+        invites: snapshot
+            .invites
+            .into_iter()
+            .map(decode_trust_snapshot_invite)
+            .collect(),
+        join_requests: snapshot
+            .join_requests
+            .into_iter()
+            .map(decode_trust_snapshot_join_request)
+            .collect::<Result<Vec<_>, _>>()?,
+        removed_device_ids: snapshot
+            .removed_device_ids
+            .into_iter()
+            .map(DeviceId)
             .collect(),
     })
 }

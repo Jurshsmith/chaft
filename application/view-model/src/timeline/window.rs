@@ -25,6 +25,25 @@ pub(crate) struct TimelineRowsWindow<'a> {
     pub(crate) last_utc_day_before_window: Option<i64>,
 }
 
+fn channel_accessible_for_diagnostic_event(
+    channel_id: &ChannelId,
+    event: &SignedEvent,
+    state: &WorkspaceState,
+    reader_device_id: &DeviceId,
+) -> bool {
+    if state.channels.contains_key(channel_id) {
+        return state.channel_accessible_to(channel_id, reader_device_id);
+    }
+    matches!(
+        &event.event.body,
+        EventBody::ChannelCreated {
+            channel_id: body_channel_id,
+            is_private: false,
+            ..
+        } if body_channel_id == channel_id
+    )
+}
+
 pub(crate) fn gap_accessible_to_reader(
     gap: &MissingHistoryGap,
     all_events_by_id: &HashMap<&str, &SignedEvent>,
@@ -39,7 +58,9 @@ pub(crate) fn gap_accessible_to_reader(
     };
     event_all_channel_ids(event, state)
         .into_iter()
-        .all(|channel_id| state.channel_accessible_to(channel_id, reader_device_id))
+        .all(|channel_id| {
+            channel_accessible_for_diagnostic_event(channel_id, event, state, reader_device_id)
+        })
 }
 
 pub(crate) fn invalid_signature_accessible_to_reader(
@@ -51,15 +72,28 @@ pub(crate) fn invalid_signature_accessible_to_reader(
     let Some(reader_device_id) = reader_device_id else {
         return true;
     };
-    if let Some(channel_id) = invalid.channel_id.as_ref()
-        && !state.channel_accessible_to(&ChannelId(channel_id.clone()), reader_device_id)
-    {
-        return false;
+    let event = all_events_by_id.get(invalid.event_id.as_str()).copied();
+    if let Some(channel_id) = invalid.channel_id.as_ref() {
+        let outer_channel_id = ChannelId(channel_id.clone());
+        let allowed = match event {
+            Some(event) => channel_accessible_for_diagnostic_event(
+                &outer_channel_id,
+                event,
+                state,
+                reader_device_id,
+            ),
+            None => state.channel_accessible_to(&outer_channel_id, reader_device_id),
+        };
+        if !allowed {
+            return false;
+        }
     }
-    if let Some(event) = all_events_by_id.get(invalid.event_id.as_str()) {
+    if let Some(event) = event {
         return event_all_channel_ids(event, state)
             .into_iter()
-            .all(|channel_id| state.channel_accessible_to(channel_id, reader_device_id));
+            .all(|channel_id| {
+                channel_accessible_for_diagnostic_event(channel_id, event, state, reader_device_id)
+            });
     }
     true
 }

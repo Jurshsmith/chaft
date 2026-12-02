@@ -54,6 +54,8 @@ impl ChaftTransport for DirectTransport {
             authorization_snapshot_envelopes: Vec::new(),
             inventory_start_index: None,
             inventory_limit: None,
+            inventory_after_rowid: None,
+            rbsr_ranges: Vec::new(),
         };
         let mut response = request_peer(peer, request).await?;
         response_error(response.error.take())?;
@@ -214,6 +216,8 @@ pub(crate) fn access_envelope_wire_request(
         authorization_snapshot_envelopes: Vec::new(),
         inventory_start_index: None,
         inventory_limit: max_entries.map(|limit| limit as u64),
+        inventory_after_rowid: None,
+        rbsr_ranges: Vec::new(),
     }
 }
 
@@ -307,6 +311,8 @@ impl DirectTransport {
             authorization_snapshot_envelopes: Vec::new(),
             inventory_start_index: Some(start_index as u64),
             inventory_limit: Some(limit as u64),
+            inventory_after_rowid: None,
+            rbsr_ranges: Vec::new(),
         };
         let mut response = request_peer(peer, request).await?;
         response_error(response.error.take())?;
@@ -481,6 +487,8 @@ impl DirectTransport {
             authorization_snapshot_envelopes: Vec::new(),
             inventory_start_index: None,
             inventory_limit: None,
+            inventory_after_rowid: None,
+            rbsr_ranges: Vec::new(),
         };
         let mut manifest_response = request_peer(peer, manifest_request).await?;
         response_error(manifest_response.error.take())?;
@@ -580,6 +588,8 @@ impl DirectTransport {
                 authorization_snapshot_envelopes: Vec::new(),
                 inventory_start_index: None,
                 inventory_limit: None,
+                inventory_after_rowid: None,
+                rbsr_ranges: Vec::new(),
             },
         )
         .await?;

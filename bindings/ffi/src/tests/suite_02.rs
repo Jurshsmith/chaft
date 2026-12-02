@@ -1070,10 +1070,11 @@ fn snapshot_from_store_reads_only_requested_workspace() {
     let store = EventStore::open(&store_path).unwrap();
     let (workspace_id, events) = sample_events();
     let other_workspace_id = WorkspaceId::new();
-    let other_workspace = signed(SignableEvent::new(
+    let other_identity = DeviceIdentity::generate();
+    let other_workspace = other_identity.sign_event(SignableEvent::new(
         other_workspace_id,
         None,
-        DeviceId("dev_test".to_owned()),
+        other_identity.device_id().clone(),
         EventBody::WorkspaceCreated {
             name: "Other".to_owned(),
         },

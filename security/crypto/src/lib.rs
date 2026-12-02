@@ -104,17 +104,6 @@ pub fn seal_aes_256_gcm_siv(
     })
 }
 
-/// SECURITY WARNING: This helper trusts `payload.aad` without verifying it against a
-/// caller-supplied context. Prefer `open_aes_256_gcm_siv_with_aad` or
-/// `open_aes_256_gcm_siv_with_aad_zeroizing`.
-// TODO(wave2-merge): remove after migrating runtime/src/{local_secret,recovery_bundle}.rs
-pub fn open_aes_256_gcm_siv(
-    key: &ContentKey,
-    payload: &SealedPayload,
-) -> Result<Vec<u8>, CryptoError> {
-    open_aes_256_gcm_siv_with_aad(key, payload, &payload.aad)
-}
-
 pub fn open_aes_256_gcm_siv_with_aad_zeroizing(
     key: &ContentKey,
     payload: &SealedPayload,

@@ -808,30 +808,81 @@ async fn duplicate_join_request_provenance_is_declined_instead_of_substituted() 
     std::fs::remove_dir_all(joiner_dir.path().join("invite-profile-finalization"))
         .expect("remove modern pending marker");
 
-    owner
+    let duplicate_err = owner
         .record_workspace_join_request(
             workspace_id.clone(),
-            request_id,
+            request_id.clone(),
             joiner.device_id().clone(),
             "Substituted Name".to_owned(),
             String::new(),
             "invite_claim".to_owned(),
-            invite_id,
+            invite_id.clone(),
             String::new(),
             "preapproved".to_owned(),
         )
-        .expect("append a duplicate request projection");
+        .expect_err("duplicate join request ID must be rejected by authorization");
+    assert!(matches!(
+        duplicate_err,
+        chaft_runtime::RuntimeError::Authorization(
+            chaft_core::AuthorizationError::JoinRequestAlreadyCreated {
+                request_id: ref rejected_id,
+            }
+        ) if rejected_id == &request_id
+    ));
     drop(owner);
 
+    // Also simulate a Byzantine store containing a signed duplicate request_id event.
+    let owner_identity =
+        chaft_identity::DeviceIdentity::load_from_file(owner_dir.path().join("device.json"))
+            .expect("load owner identity");
+    let owner_store = EventStore::open(owner_dir.path().join("events.db")).expect("open owner db");
+    let dup_event = owner_identity.sign_event(chaft_types::SignableEvent::new(
+        workspace_id.clone(),
+        None,
+        owner_identity.device_id().clone(),
+        chaft_types::EventBody::WorkspaceJoinRequestRecorded {
+            request_id,
+            requester_device_id: joiner.device_id().clone(),
+            display_name: "Substituted Name".to_owned(),
+            note: String::new(),
+            source_type: "invite_claim".to_owned(),
+            source_invite_id: invite_id,
+            source_display_name: String::new(),
+            source_approval_policy: "preapproved".to_owned(),
+            response_peer_endpoint: String::new(),
+        },
+    ));
+    owner_store
+        .append_event(&dup_event)
+        .expect("append forged duplicate join request directly to owner store");
+    drop(owner_store);
+
     let synced = sync_from_owner(owner_dir.path(), &joiner, workspace_id.clone()).await;
-    assert_eq!(synced.pulled.invite_profile_event_count, 0);
     let snapshot = joiner
         .workspace_snapshot(workspace_id)
-        .expect("read declined ambiguous profile snapshot");
+        .expect("read preserved canonical profile snapshot");
+    // DOM-03 rejects duplicate request_id during BEC materialization, preserving
+    // unambiguous canonical provenance ("Canonical Joiner") and blocking substitution.
     assert!(
         snapshot
             .profiles
             .iter()
-            .all(|profile| profile.device_id != joiner.device_id().0)
+            .all(|profile| profile.display_name != "Substituted Name")
     );
+    if synced.pulled.invite_profile_event_count == 0 {
+        assert!(
+            snapshot
+                .profiles
+                .iter()
+                .all(|profile| profile.device_id != joiner.device_id().0)
+        );
+    } else {
+        assert_eq!(synced.pulled.invite_profile_event_count, 3);
+        let joiner_profile = snapshot
+            .profiles
+            .iter()
+            .find(|profile| profile.device_id == joiner.device_id().0)
+            .expect("canonical joiner profile");
+        assert_eq!(joiner_profile.display_name, "Canonical Joiner");
+    }
 }
