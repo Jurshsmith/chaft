@@ -57,68 +57,80 @@
 :root {
   color-scheme: light;
 
-  /* Editorial paper & ink surfaces */
-  --ink: #111113;
-  --obsidian: #0e0f12;
-  --obsidian-elevated: #17181c;
+  /* Architectural silver, paper & deep slate-ink surfaces */
+  --ink: #0e131d;
+  --obsidian: #0b0e14;
+  --obsidian-elevated: #131822;
   --paper: #ffffff;
-  --alabaster: #f7f6f2;
-  --stone: #efede6;
-  --stone-deep: #e6e3da;
+  --mist: #f3f5f8;
+  --mist-deep: #e8edf4;
+  --slate: #e8eff7;
+  --pewter: #eceff3;
+  --stone: #e9edf3;
+  --stone-deep: #dce2ec;
 
-  /* Printed editorial tonal accents (all WCAG AA+/AAA with #111113 ink) */
-  --terracotta: #e6764e;
-  --terracotta-hover: #ec8660;
-  --terracotta-deep: #b84a27;
-  --terracotta-soft: #f6e7e0;
-  --sage: #dce3dc;
-  --periwinkle: #dfdcf0;
-  --linen: #ede4d6;
+  /* Swiss Cobalt brand accents anchored in Chaft's mark (WCAG AAA with #FFFFFF) */
+  --cobalt: #1d4696;
+  --cobalt-hover: #163676;
+  --cobalt-bright: #2452b2;
+  --cobalt-sky: #78b7ec;
+  --cobalt-soft: #e9f0fb;
+  --cobalt-border: rgb(29 70 150 / 24%);
 
-  /* Restrained hairlines (no heavy black spreadsheet cages) */
-  --hairline: rgb(17 17 19 / 11%);
-  --hairline-strong: rgb(17 17 19 / 22%);
-  --hairline-dark: rgb(255 255 255 / 13%);
-  --hairline-dark-strong: rgb(255 255 255 / 26%);
+  /* Restrained cool-slate hairlines */
+  --hairline: rgb(14 19 29 / 10%);
+  --hairline-strong: rgb(14 19 29 / 21%);
+  --hairline-dark: rgb(255 255 255 / 12%);
+  --hairline-dark-strong: rgb(255 255 255 / 24%);
 
   /* Shared semantic tokens across /docs/, /security/, /releases/, /privacy/ */
-  --brand-ink: #111113;
-  --brand-night: #0e0f12;
-  --brand-blue: #2d3e4f;
-  --brand-sky: #e6764e;
-  --brand-coral: #b84a27;
-  --brand-violet: #524b73;
-  --surface-ink: #0e0f12;
-  --surface-ink-elevated: #17181c;
-  --surface-deep: #efede6;
-  --surface-sidebar: #f7f6f2;
+  --brand-ink: #0e131d;
+  --brand-night: #0b0e14;
+  --brand-blue: #1d4696;
+  --brand-sky: #66beeb;
+  --brand-coral: #2452b2;
+  --brand-violet: #414287;
+  --surface-ink: #0b0e14;
+  --surface-ink-elevated: #131822;
+  --surface-deep: #e9edf3;
+  --surface-sidebar: #f3f5f8;
   --surface-base: #ffffff;
-  --surface-raised: #f7f6f2;
-  --surface-active: #efede6;
-  --border-subtle: rgb(17 17 19 / 12%);
-  --border-strong: rgb(17 17 19 / 28%);
-  --border-ink: #111113;
-  --border-on-dark: rgb(255 255 255 / 13%);
-  --border-on-dark-strong: rgb(255 255 255 / 28%);
-  --text-strong: #111113;
-  --text-soft: #2e2e32;
-  --text-muted: #5a5a5e;
-  --text-faint: #626268;
-  --accent: #9c3b1c;
-  --accent-bright: #e6764e;
+  --surface-raised: #f3f5f8;
+  --surface-active: #e8edf4;
+  --border-subtle: rgb(14 19 29 / 11%);
+  --border-strong: rgb(14 19 29 / 26%);
+  --border-ink: #0e131d;
+  --border-on-dark: rgb(255 255 255 / 12%);
+  --border-on-dark-strong: rgb(255 255 255 / 26%);
+  --text-strong: #0e131d;
+  --text-soft: #263042;
+  --text-muted: #4b5669;
+  --text-faint: #5b667a;
+  --accent: #1d4696;
+  --accent-bright: #78b7ec;
   --on-accent: #ffffff;
-  --btn-bg: #111113;
+  --btn-bg: #0e131d;
   --btn-color: #ffffff;
-  --btn-border: #111113;
-  --btn-bg-hover: #e6764e;
-  --btn-color-hover: #111113;
-  --success: #1b4d42;
-  --secure: #9c3b1c;
-  --secure-surface: #f6e7e0;
-  --warning: #9c4226;
-  --warning-surface: #f4ece3;
-  --warning-text: #2e1d16;
-  --focus-ring: #b84a27;
+  --btn-border: #0e131d;
+  --btn-bg-hover: #1d4696;
+  --btn-color-hover: #ffffff;
+  --success: #1a5c4b;
+  --secure: #1d4696;
+  --secure-surface: #e9f0fb;
+  --warning: #1d4696;
+  --warning-surface: #eef2f8;
+  --warning-text: #162033;
+  --focus-ring: #2452b2;
+
+  /* Compatibility surface aliases for archival preview slots */
+  --alabaster: var(--mist);
+  --sage: var(--mist);
+  --periwinkle: var(--slate);
+  --linen: var(--pewter);
+  --terracotta: var(--cobalt-bright);
+  --terracotta-hover: var(--cobalt-hover);
+  --terracotta-deep: var(--cobalt);
+  --terracotta-soft: var(--cobalt-soft);
 
   /* Typography */
   --font-ui: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -126,12 +138,12 @@
   --font-editorial: var(--font-ui);
   --font-mono: "Geist Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
 
-  /* Subtle elevation & editorial geometry */
-  --radius-xs: 2px;
+  /* Subtle elevation & architectural geometry */
+  --radius-xs: 3px;
   --radius-sm: 4px;
   --radius-md: 8px;
-  --shadow-lift: 0 20px 50px rgb(17 17 19 / 8%), 0 2px 8px rgb(17 17 19 / 4%);
-  --shadow-window: 0 32px 80px rgb(17 17 19 / 16%), 0 4px 16px rgb(17 17 19 / 8%);
+  --shadow-lift: 0 20px 50px rgb(11 14 20 / 8%), 0 2px 8px rgb(11 14 20 / 4%);
+  --shadow-window: 0 32px 80px rgb(11 14 20 / 15%), 0 4px 16px rgb(11 14 20 / 8%);
 
   /* Rhythm & container */
   --header-height: 3.6rem;
@@ -140,7 +152,7 @@
   --content-width: 1320px;
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
   --motion-quick: 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
-  --motion-editorial: 420ms cubic-bezier(0.16, 1, 0.3, 1);
+  --motion-editorial: 320ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 *,
@@ -194,8 +206,8 @@ button {
 }
 
 ::selection {
-  background: var(--terracotta);
-  color: var(--ink);
+  background: var(--cobalt);
+  color: var(--paper);
 }
 
 h1,
@@ -252,9 +264,10 @@ p {
   z-index: 120;
   padding: 0.65rem 1rem;
   transform: translateY(-160%);
-  border: 1px solid var(--ink);
-  background: var(--terracotta);
-  color: var(--ink);
+  border: 1px solid var(--cobalt);
+  border-radius: 4px;
+  background: var(--cobalt);
+  color: var(--paper);
   font-family: var(--font-mono);
   font-size: 0.76rem;
   font-weight: 500;
@@ -283,25 +296,25 @@ p {
 }
 
 .section--deep {
-  --accent: #e6764e;
-  --on-accent: #111113;
-  --btn-bg: #e6764e;
-  --btn-color: #111113;
-  --btn-border: #e6764e;
+  --accent: #78b7ec;
+  --on-accent: #0b0e14;
+  --btn-bg: #2452b2;
+  --btn-color: #ffffff;
+  --btn-border: #3a69cc;
   --btn-bg-hover: #ffffff;
-  --btn-color-hover: #111113;
-  --border-strong: rgb(255 255 255 / 28%);
-  --border-subtle: rgb(255 255 255 / 13%);
-  --secure-surface: #1b2421;
-  --surface-active: #202228;
-  --surface-base: #121317;
-  --surface-deep: #090a0c;
-  --surface-raised: #17181d;
-  --text-faint: #9e9fa6;
-  --text-muted: #b8b9c0;
-  --text-soft: #e6e6ea;
+  --btn-color-hover: #0b0e14;
+  --border-strong: rgb(255 255 255 / 26%);
+  --border-subtle: rgb(255 255 255 / 12%);
+  --secure-surface: #14223a;
+  --surface-active: #1a2232;
+  --surface-base: #0e131d;
+  --surface-deep: #070a0f;
+  --surface-raised: #131822;
+  --text-faint: #96a2b6;
+  --text-muted: #b6c0d1;
+  --text-soft: #e2e8f2;
   --text-strong: #ffffff;
-  --focus-ring: #e6764e;
+  --focus-ring: #78b7ec;
   background: var(--obsidian);
   color: var(--text-strong);
 }
@@ -346,9 +359,10 @@ p {
   gap: 0.65rem;
   padding: 0.85rem 1.5rem;
   border: 1px solid var(--btn-border);
-  border-radius: 2px;
+  border-radius: 4px;
   background: var(--btn-bg);
   color: var(--btn-color);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 14%);
   cursor: pointer;
   font-size: 0.92rem;
   font-weight: 500;
@@ -371,9 +385,9 @@ p {
 }
 
 .button--warm {
-  border-color: var(--terracotta);
-  background: var(--terracotta);
-  color: var(--ink);
+  border-color: var(--cobalt);
+  background: var(--cobalt);
+  color: var(--paper);
 }
 
 .button--warm:hover {

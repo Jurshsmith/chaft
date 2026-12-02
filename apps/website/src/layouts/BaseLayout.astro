@@ -134,7 +134,7 @@ const robotsPolicy = deployment.isPreview
           targets.forEach((el) => {
             if (el.classList.contains("is-revealed")) return;
             const rect = el.getBoundingClientRect();
-            if (rect.top < window.innerHeight + 220) {
+            if (rect.top < window.innerHeight + 320) {
               el.classList.add("is-revealed");
             }
           });
@@ -148,12 +148,12 @@ const robotsPolicy = deployment.isPreview
               observer.unobserve(entry.target);
             });
           },
-          { rootMargin: "220px 0px 220px 0px", threshold: 0 },
+          { rootMargin: "320px 0px 320px 0px", threshold: 0 },
         );
 
         targets.forEach((el) => {
           const rect = el.getBoundingClientRect();
-          if (rect.top < window.innerHeight + 220) {
+          if (rect.top < window.innerHeight + 320) {
             el.classList.add("is-revealed");
           } else {
             observer.observe(el);

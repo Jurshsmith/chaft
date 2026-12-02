@@ -146,22 +146,25 @@ const groups = [
     gap: 0.65rem;
     margin-top: 0.4rem;
     padding: 0.78rem 1.35rem;
-    border: 1px solid var(--terracotta);
-    border-radius: 2px;
-    background: var(--terracotta);
-    color: var(--ink);
+    border: 1px solid #3a69cc;
+    border-radius: 4px;
+    background: var(--cobalt-bright);
+    color: var(--paper);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 18%);
     font-size: 0.88rem;
     font-weight: 500;
     text-decoration: none;
     transition:
       background-color var(--motion-quick),
       border-color var(--motion-quick),
+      color var(--motion-quick),
       transform var(--motion-quick);
   }
 
   .site-footer__cta:hover {
     border-color: var(--paper);
     background: var(--paper);
+    color: var(--obsidian);
     transform: translateY(-1px);
   }
 
@@ -173,7 +176,7 @@ const groups = [
 
   .footer-nav__group > p {
     margin: 0 0 0.95rem;
-    color: var(--terracotta);
+    color: var(--cobalt-sky);
     font-family: var(--font-mono);
     font-size: 0.72rem;
     font-weight: 500;
@@ -264,13 +267,13 @@ const groups = [
     height: 0.45rem;
     flex: 0 0 auto;
     border-radius: 50%;
-    background: var(--terracotta);
+    background: var(--cobalt-sky);
   }
 
   .footer-brand:focus-visible,
   .footer-nav a:focus-visible,
   .site-footer__cta:focus-visible {
-    outline-color: var(--terracotta);
+    outline-color: var(--cobalt-sky);
   }
 
   @media (max-width: 960px) {
