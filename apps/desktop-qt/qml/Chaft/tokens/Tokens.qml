@@ -45,6 +45,7 @@ QtObject {
     readonly property color warningSurface: activeTheme.warningSurface
     readonly property color warningText: activeTheme.warningText
     readonly property bool isDark: activeTheme.dark === true
+    readonly property color modalScrim: isDark ? Qt.rgba(0, 0, 0, 0.72) : Qt.rgba(0, 0, 0, 0.48)
     readonly property color hairlineBorder: Qt.rgba(borderSubtle.r, borderSubtle.g, borderSubtle.b, isDark ? 0.52 : 0.72)
     readonly property color cardBorder: Qt.rgba(borderSubtle.r, borderSubtle.g, borderSubtle.b, isDark ? 0.68 : 0.86)
     readonly property color hoverWash: Qt.rgba(textStrong.r, textStrong.g, textStrong.b, isDark ? 0.06 : 0.05)

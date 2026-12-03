@@ -852,30 +852,56 @@ QtObject {
         root.lastNotificationUnreadCount = count
     }
 
+    function screenAvailableWidthLimit() {
+        var available = root.Screen && root.Screen.desktopAvailableWidth > 0
+            ? Number(root.Screen.desktopAvailableWidth)
+            : 1440
+        return Math.max(root.minimumWidth, Math.round(available))
+    }
+
+    function screenAvailableHeightLimit() {
+        var available = root.Screen && root.Screen.desktopAvailableHeight > 0
+            ? Number(root.Screen.desktopAvailableHeight)
+            : 820
+        return Math.max(root.minimumHeight, Math.round(available))
+    }
+
     function restoredWindowDimension(key, fallback, minimum, maximum) {
+        var boundedFallback = Math.max(minimum, Math.min(maximum, Math.round(fallback)))
         var geometry = chaftController.windowGeometry || {}
-        var value = Number(geometry[key] || fallback)
-        if (!isFinite(value)) {
-            return fallback
+        var rawValue = geometry[key]
+        if (rawValue === undefined || rawValue === null) {
+            return boundedFallback
+        }
+        var value = Number(rawValue)
+        if (!isFinite(value) || value <= 0) {
+            return boundedFallback
         }
         return Math.max(minimum, Math.min(maximum, Math.round(value)))
     }
 
     function restoredWindowWidth() {
-        return root.restoredWindowDimension("width", 1440, root.minimumWidth, 7680)
+        var screenMax = Math.min(7680, root.screenAvailableWidthLimit())
+        return root.restoredWindowDimension("width", Math.min(1440, screenMax), root.minimumWidth, screenMax)
     }
 
     function restoredWindowHeight() {
-        return root.restoredWindowDimension("height", 820, root.minimumHeight, 4320)
+        var screenMax = Math.min(4320, root.screenAvailableHeightLimit())
+        return root.restoredWindowDimension("height", Math.min(820, screenMax), root.minimumHeight, screenMax)
     }
 
     function persistWindowGeometry() {
         if (root.width < root.minimumWidth || root.height < root.minimumHeight) {
             return
         }
+        if (root.visibility === Window.Maximized || root.visibility === Window.FullScreen) {
+            return
+        }
         chaftController.windowGeometry = ({
             width: Math.round(root.width),
-            height: Math.round(root.height)
+            height: Math.round(root.height),
+            x: Math.round(root.x),
+            y: Math.round(root.y)
         })
     }
 
@@ -1089,7 +1115,7 @@ QtObject {
         {
             id: "focus-composer",
             label: "Focus composer",
-            shortcut: statusLogicRoot.primaryKeyLabel + "M",
+            shortcut: statusLogicRoot.primaryKeyLabel + statusLogicRoot.shiftKeyLabel + "M",
             enabled: function () { return root.runtimeWorkReady },
             run: function () { root.focusComposer() }
         },
@@ -1198,7 +1224,10 @@ QtObject {
     readonly property var shortcutRows: [
         { label: "Open command palette", keys: statusLogicRoot.primaryKeyLabel + "K" },
         { label: "Focus search", keys: statusLogicRoot.primaryKeyLabel + "F" },
-        { label: "Focus composer", keys: statusLogicRoot.primaryKeyLabel + "M" },
+        {
+            label: "Focus composer",
+            keys: statusLogicRoot.primaryKeyLabel + statusLogicRoot.shiftKeyLabel + "M"
+        },
         { label: "Attach file to draft", keys: statusLogicRoot.primaryKeyLabel + "O" },
         {
             label: "Copy selected message text",
@@ -1206,11 +1235,13 @@ QtObject {
         },
         {
             label: "Previous or next conversation",
-            keys: statusLogicRoot.altKeyLabel + "↑ " + statusLogicRoot.altKeyLabel + "↓"
+            keys: statusLogicRoot.primaryKeyLabel + statusLogicRoot.altKeyLabel + "↑ "
+                + statusLogicRoot.primaryKeyLabel + statusLogicRoot.altKeyLabel + "↓"
         },
         {
             label: "Previous or next workspace",
-            keys: statusLogicRoot.altKeyLabel + "← " + statusLogicRoot.altKeyLabel + "→"
+            keys: statusLogicRoot.primaryKeyLabel + statusLogicRoot.shiftKeyLabel + "[ "
+                + statusLogicRoot.primaryKeyLabel + statusLogicRoot.shiftKeyLabel + "]"
         },
         { label: "Jump to oldest messages", keys: statusLogicRoot.altKeyLabel + "Home" },
         { label: "Jump to latest messages", keys: statusLogicRoot.altKeyLabel + "End" },

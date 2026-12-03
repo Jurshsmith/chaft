@@ -124,6 +124,29 @@ int main(int argc, char *argv[]) {
 
   addDesktopQmlImportPaths(&engine);
   loadDesktopQml(&engine);
+  for (auto *rootObject : engine.rootObjects()) {
+    if (auto *window = qobject_cast<QQuickWindow *>(rootObject)) {
+      if (auto *screen = window->screen() ? window->screen()
+                                          : QGuiApplication::primaryScreen()) {
+        const auto avail = screen->availableGeometry();
+        if (avail.width() > 0 && avail.height() > 0) {
+          const int clampedW = qMin(window->width(), avail.width());
+          const int clampedH = qMin(window->height(), avail.height());
+          window->setMinimumWidth(qMin(window->minimumWidth(), avail.width()));
+          window->setMinimumHeight(qMin(window->minimumHeight(), avail.height()));
+          if (clampedW != window->width() || clampedH != window->height()) {
+            window->resize(clampedW, clampedH);
+          }
+          const int maxX = avail.x() + qMax(0, avail.width() - window->width());
+          const int maxY =
+              avail.y() + qMax(0, avail.height() - window->height());
+          window->setX(qBound(avail.x(), window->x(), maxX));
+          window->setY(qBound(avail.y(), window->y(), maxY));
+        }
+      }
+      break;
+    }
+  }
   configureDesktopSmoke(&app, &chaftController, &engine);
   chaftController.refreshStorageFormatStatus();
 

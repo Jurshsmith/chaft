@@ -561,17 +561,21 @@ ScrollView {
         closePolicy: Popup.CloseOnEscape
 
         onOpened: {
+            setupScroll.accessRequestImportError = ""
             pastedJoinRequestArea.text = ""
             pastedJoinRequestArea.forceActiveFocus()
         }
-        onClosed: pastedJoinRequestArea.text = ""
+        onClosed: {
+            setupScroll.accessRequestImportError = ""
+            pastedJoinRequestArea.text = ""
+        }
 
         contentItem: ColumnLayout {
             spacing: Tokens.space3
 
             Text {
                 Layout.fillWidth: true
-                text: "Paste access handoff"
+                text: "Paste join request"
                 color: Tokens.textStrong
                 font.pixelSize: Tokens.fontSizeLg
                 font.weight: Font.Bold
@@ -593,6 +597,18 @@ ScrollView {
                 Accessible.name: "Join request"
                 wrapMode: TextEdit.WrapAnywhere
                 selectByMouse: true
+                onTextChanged: setupScroll.accessRequestImportError = ""
+            }
+
+            Text {
+                Layout.fillWidth: true
+                visible: setupScroll.accessRequestImportError.length > 0
+                text: setupScroll.accessRequestImportError
+                color: Tokens.warningText
+                font.pixelSize: Tokens.fontSizeXs
+                wrapMode: Text.WordWrap
+                Accessible.role: Accessible.AlertMessage
+                Accessible.name: text
             }
 
             RowLayout {

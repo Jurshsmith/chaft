@@ -20,7 +20,9 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QMetaObject>
+#include <QMutex>
 #include <QPointer>
+#include <QProcess>
 #include <QSaveFile>
 #include <QScopeGuard>
 #include <QUrl>
@@ -649,6 +651,45 @@ bool ChaftController::openContainingFolder(const QString &filePath) {
       setSyncStatus(QStringLiteral("folder could not be opened"));
       return false;
     }
+    return true;
+  }
+
+bool ChaftController::switchRuntimeDirAndRestart(const QString &targetDir) {
+    const auto normalizedDir = normalizedDesktopPath(targetDir);
+    if (normalizedDir.isEmpty() || !QDir(normalizedDir).exists()) {
+      setSyncStatus(QStringLiteral("Chosen workspace folder is no longer available."));
+      return false;
+    }
+    const auto pointerPath = activeRuntimeDirPointerPath();
+    if (pointerPath.isEmpty()) {
+      setSyncStatus(QStringLiteral("Could not determine settings location to switch workspace folders."));
+      return false;
+    }
+    const QFileInfo pointerInfo(pointerPath);
+    if (!QDir().mkpath(pointerInfo.absolutePath())) {
+      setSyncStatus(QStringLiteral("Could not create application settings folder."));
+      return false;
+    }
+    QSaveFile pointerFile(pointerPath);
+    if (!pointerFile.open(QIODevice::WriteOnly)) {
+      setSyncStatus(QStringLiteral("Could not save workspace folder selection."));
+      return false;
+    }
+    const QJsonObject payload{{QStringLiteral("runtimeDir"), normalizedDir}};
+    const auto bytes = QJsonDocument(payload).toJson(QJsonDocument::Compact) + '\n';
+    if (pointerFile.write(bytes) != static_cast<qint64>(bytes.size()) ||
+        !pointerFile.commit()) {
+      setSyncStatus(QStringLiteral("Could not save workspace folder selection."));
+      return false;
+    }
+
+    const auto exePath = QCoreApplication::applicationFilePath();
+    const QStringList args{QStringLiteral("--runtime-dir"), normalizedDir};
+    if (!QProcess::startDetached(exePath, args)) {
+      setSyncStatus(QStringLiteral("Workspace folder saved, but Chaft could not reopen automatically."));
+      return false;
+    }
+    QTimer::singleShot(150, QCoreApplication::instance(), &QCoreApplication::quit);
     return true;
   }
 

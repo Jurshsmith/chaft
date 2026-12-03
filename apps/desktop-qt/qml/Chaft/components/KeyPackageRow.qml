@@ -50,7 +50,7 @@ Rectangle {
     }
 
     width: parent ? parent.width : 360
-    height: privateChannelSelected ? 96 : 76
+    implicitHeight: Math.max(76, keyPackageColumn.implicitHeight + 16)
     radius: Tokens.radiusSm
     color: Tokens.surfaceBase
     border.color: Tokens.borderSubtle
@@ -60,7 +60,10 @@ Rectangle {
     Accessible.description: accessUpdateStatusText + " " + supportDetailText
 
     ColumnLayout {
-        anchors.fill: parent
+        id: keyPackageColumn
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
         anchors.margins: 8
         spacing: 5
 
@@ -108,12 +111,11 @@ Rectangle {
             }
         }
 
-        RowLayout {
+        Flow {
             Layout.fillWidth: true
             spacing: 6
 
             Button {
-                Layout.fillWidth: true
                 text: "Grant workspace access"
                 enabled: root.runtimeReady && root.canManageAccess && root.openMls && root.hasKeyPackage
                 Accessible.name: "Grant workspace access"
@@ -129,7 +131,6 @@ Rectangle {
             }
 
             Button {
-                Layout.fillWidth: true
                 visible: root.privateChannelSelected
                 text: "Grant room access"
                 enabled: root.runtimeReady && root.canManageAccess && root.openMls

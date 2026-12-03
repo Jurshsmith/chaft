@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Regression contracts for Chaft's invite and workspace-entry forms.
 
-The desktop app does not currently ship a QML unit-test target. These checks
-therefore protect the cross-file UI contracts that are otherwise easy to
-break while the Rust integration tests cover the cryptographic behavior.
+These checks protect the cross-file QML/C++/Rust UI contracts (alongside
+ChaftTimelineMessageUx QML unit tests and ChaftDesktopCoreTests) while Rust
+integration tests cover the underlying cryptographic behavior.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 APP_QML = REPO_ROOT / "apps/desktop-qt/qml/Chaft/App.qml"
 MAIN_CPP = REPO_ROOT / "apps/desktop-qt/src/main.cpp"
-TYPES_RS = REPO_ROOT / "domain/types/src/lib.rs"
+TYPES_RS = REPO_ROOT / "domain/types/src/ids.rs"
 ENTRY_QML = (
     REPO_ROOT
     / "apps/desktop-qt/qml/Chaft/features/onboarding/WorkspaceEntryDialog.qml"

@@ -13,7 +13,7 @@ Rectangle {
         : "No backup address"
 
     width: parent ? parent.width : 320
-    height: 72
+    implicitHeight: Math.max(68, statusRowColumn.implicitHeight + 16)
     radius: Tokens.radiusSm
     color: Tokens.surfaceBase
     border.color: Tokens.borderSubtle
@@ -24,7 +24,10 @@ Rectangle {
         + statusText + ". " + supportDetailText
 
     ColumnLayout {
-        anchors.fill: parent
+        id: statusRowColumn
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
         anchors.margins: 8
         spacing: 2
 

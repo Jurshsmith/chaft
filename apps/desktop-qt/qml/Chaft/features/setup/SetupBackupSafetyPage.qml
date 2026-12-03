@@ -483,7 +483,7 @@ ColumnLayout {
 
                 Text {
                     Layout.fillWidth: true
-                    text: "Next step: launch Chaft using the restored directory"
+                    text: "Restored workspaces ready"
                     color: Tokens.textStrong
                     font.pixelSize: Tokens.fontSizeXs
                     font.weight: Font.DemiBold
@@ -492,19 +492,31 @@ ColumnLayout {
 
                 Text {
                     Layout.fillWidth: true
-                    text: "Close Chaft, then start it with --runtime-dir \""
+                    text: "Chaft restored your backup to \""
                         + restoreEncryptedBackupSection.restoredTargetDir
-                        + "\" (or set CHAFT_RUNTIME_DIR) to open your restored workspaces."
+                        + "\". Reopen Chaft in that folder to access your workspaces."
                     color: Tokens.textMuted
                     font.pixelSize: Tokens.fontSizeXs
                     wrapMode: Text.WordWrap
                 }
 
-                Button {
-                    Layout.alignment: Qt.AlignRight
-                    text: "Open restored folder"
-                    onClicked: chaftController.openContainingFolder(
-                        restoreEncryptedBackupSection.restoredTargetDir)
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: Tokens.space2
+
+                    Button {
+                        highlighted: true
+                        text: "Open restored workspace"
+                        Accessible.name: "Open restored workspace and restart Chaft"
+                        onClicked: chaftController.switchRuntimeDirAndRestart(
+                            restoreEncryptedBackupSection.restoredTargetDir)
+                    }
+
+                    Button {
+                        text: "Open folder"
+                        onClicked: chaftController.openContainingFolder(
+                            restoreEncryptedBackupSection.restoredTargetDir)
+                    }
                 }
             }
         }

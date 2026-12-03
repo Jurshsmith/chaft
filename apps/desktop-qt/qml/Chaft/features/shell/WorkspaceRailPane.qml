@@ -8,7 +8,11 @@ Rectangle {
     property alias addWorkspacePopup: addWorkspacePopup
 
     Layout.fillHeight: true
+    Layout.minimumWidth: root.workspaceRailWidth
     Layout.preferredWidth: root.workspaceRailWidth
+    Layout.maximumWidth: root.workspaceRailWidth
+    Layout.minimumHeight: 0
+    clip: true
     color: Tokens.rail
 
     Rectangle {
@@ -79,6 +83,7 @@ Rectangle {
 
     Button {
         id: addWorkspaceButton
+        objectName: "addWorkspaceButton"
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 14
@@ -126,8 +131,13 @@ Rectangle {
         id: addWorkspacePopup
         parent: addWorkspaceButton
         x: addWorkspaceButton.width + Tokens.space2
-        y: Math.min(0, addWorkspaceButton.height - implicitHeight)
+        y: Math.max(
+            -addWorkspaceButton.y + Tokens.space2,
+            Math.min(0, addWorkspaceButton.height - height))
         width: 252
+        height: Math.min(
+            addWorkspaceColumn.implicitHeight + topPadding + bottomPadding,
+            Math.max(180, root.height - Tokens.space4 * 2))
         padding: Tokens.space2
         modal: true
         focus: true
@@ -140,7 +150,16 @@ Rectangle {
             border.color: Tokens.borderSubtle
         }
 
-        contentItem: ColumnLayout {
+        contentItem: ScrollView {
+            id: addWorkspaceScroll
+            clip: true
+            contentWidth: availableWidth
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            ScrollBar.vertical.policy: ScrollBar.AsNeeded
+
+        ColumnLayout {
+            id: addWorkspaceColumn
+            width: addWorkspaceScroll.availableWidth
             spacing: Tokens.space2
 
             Text {
@@ -377,6 +396,7 @@ Rectangle {
                     }
                 }
             }
+        }
         }
     }
 }

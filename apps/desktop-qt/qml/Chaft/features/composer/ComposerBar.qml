@@ -80,8 +80,9 @@ Rectangle {
         return true
     }
 
-    height: ((root.editMode || root.replyMode) ? 74 : 56) + root.inputHeight
-        + (root.blocked ? 34 : 0)
+    implicitHeight: composerCardColumn.implicitHeight + 34
+    height: implicitHeight
+    clip: true
     color: Tokens.surfaceBase
 
     Rectangle {
@@ -97,8 +98,9 @@ Rectangle {
         anchors.fill: parent
         anchors.topMargin: 12
         anchors.bottomMargin: 14
-        anchors.leftMargin: 18
-        anchors.rightMargin: 18
+        anchors.leftMargin: 14
+        anchors.rightMargin: 14
+        clip: true
         radius: Tokens.radiusLg
         color: Tokens.surfaceRaised
         border.width: messageField.activeFocus ? 2 : 1
@@ -112,17 +114,18 @@ Rectangle {
         }
 
         ColumnLayout {
-            anchors.fill: parent
-            anchors.leftMargin: 14
+            id: composerCardColumn
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.leftMargin: 12
             anchors.rightMargin: 10
             anchors.topMargin: 4
-            anchors.bottomMargin: 4
             spacing: 4
 
             RowLayout {
                 visible: root.blocked
                 Layout.fillWidth: true
-                Layout.preferredHeight: visible ? 30 : 0
                 spacing: 8
 
                 Text {
@@ -142,7 +145,8 @@ Rectangle {
                     objectName: "composerBlockedAction"
                     visible: root.blockedActionLabel.length > 0
                     text: root.blockedActionLabel
-                    implicitWidth: 108
+                    implicitWidth: Math.max(88, implicitContentWidth + leftPadding + rightPadding)
+                    Layout.minimumWidth: implicitWidth
                     enabled: root.enabled && !root.operationPending
                     onClicked: root.blockedActionRequested()
                 }
@@ -188,10 +192,12 @@ Rectangle {
 
             RowLayout {
                 Layout.fillWidth: true
+                spacing: 6
 
                 ScrollView {
                     id: messageScroll
                     Layout.fillWidth: true
+                    Layout.minimumWidth: 0
                     Layout.preferredHeight: root.inputHeight
                     clip: true
                     contentWidth: availableWidth
@@ -243,9 +249,10 @@ Rectangle {
                 Button {
                     visible: root.editMode
                     text: "Cancel"
-                    implicitWidth: 76
+                    Layout.minimumWidth: implicitWidth
                     enabled: !root.operationPending
                     Layout.alignment: Qt.AlignBottom
+                    Layout.bottomMargin: 3
                     onClicked: root.cancelEdit()
                 }
 
@@ -254,7 +261,7 @@ Rectangle {
                     flat: true
                     visible: !root.editMode
                     text: "Attach"
-                    implicitWidth: 68
+                    Layout.minimumWidth: implicitWidth
                     enabled: root.enabled && !root.blocked && !root.operationPending
                     Layout.alignment: Qt.AlignBottom
                     Layout.bottomMargin: 3
@@ -271,7 +278,7 @@ Rectangle {
                     text: root.operationPending
                         ? (root.editMode ? "Saving..." : "Sending...")
                         : (root.editMode ? "Save" : "Send")
-                    implicitWidth: root.operationPending ? 92 : 76
+                    Layout.minimumWidth: implicitWidth
                     enabled: root.enabled && !root.blocked && !root.operationPending
                         && messageField.text.trim().length > 0
                     Layout.alignment: Qt.AlignBottom

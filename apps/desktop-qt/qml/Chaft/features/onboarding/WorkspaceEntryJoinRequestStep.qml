@@ -128,12 +128,13 @@ ColumnLayout {
 
         Text {
             Layout.fillWidth: true
-            visible: !root.joinRequestPrepared
-                && root.joinRequestDirectSubmitError.length > 0
+            visible: root.joinRequestDirectSubmitError.length > 0
             text: root.joinRequestDirectSubmitError
             color: Tokens.warningText
             font.pixelSize: Tokens.fontSizeXs
             wrapMode: Text.WordWrap
+            Accessible.role: Accessible.AlertMessage
+            Accessible.name: text
         }
     }
 

@@ -73,8 +73,8 @@ ApplicationWindow {
     property int keyTransferFileSaveSequence: 0
     width: root.restoredWindowWidth()
     height: root.restoredWindowHeight()
-    minimumWidth: 1040
-    minimumHeight: 640
+    minimumWidth: Math.min(860, Screen.desktopAvailableWidth > 0 ? Math.round(Screen.desktopAvailableWidth) : 860)
+    minimumHeight: Math.min(560, Screen.desktopAvailableHeight > 0 ? Math.round(Screen.desktopAvailableHeight) : 560)
     visible: true
     readonly property string windowBaseTitle: chaftController.instanceLabel.length > 0
         ? "Chaft — " + chaftController.instanceLabel
@@ -261,13 +261,16 @@ ApplicationWindow {
     property string pendingDraftRestoreWorkspaceId: ""
     property string mainDestination: "conversation"
     property string settingsCategory: "profile"
-    readonly property bool compactAppChrome: root.width < 1200
+    readonly property bool compactAppChrome: root.width < 1120
     readonly property bool pinnedInspectorAvailable: root.width >= 1280
-    readonly property int workspaceRailWidth: compactAppChrome ? 64 : 72
-    readonly property int navigationSidebarWidth: compactAppChrome ? 228 : 268
+    property bool compactInspectorOpen: false
+    readonly property int workspaceRailWidth: compactAppChrome ? 62 : 68
+    readonly property int navigationSidebarWidth: root.width < 980
+        ? 208
+        : (compactAppChrome ? 228 : 252)
     readonly property int inspectorPanelWidth: root.width >= 1500
         ? 312
-        : (root.width >= 1200 ? 280 : 248)
+        : (root.width >= 1280 ? 280 : 264)
     readonly property bool conversationDestination: mainDestination === "conversation"
     readonly property bool settingsDestination: mainDestination === "settings"
     readonly property bool peopleAccessDestination: mainDestination === "peopleAccess"
@@ -506,11 +509,11 @@ ApplicationWindow {
     ToastHost {
         id: toastHost
         parent: Overlay.overlay
+        anchors.top: parent ? parent.top : undefined
+        anchors.topMargin: 60
         anchors.right: parent ? parent.right : undefined
-        anchors.bottom: parent ? parent.bottom : undefined
-        anchors.margins: Tokens.space4
-        width: 340
-        z: 1000
+        anchors.rightMargin: Tokens.space4
+        width: Math.min(340, parent ? Math.max(220, parent.width - Tokens.space4 * 2) : 340)
         onActionTriggered: function (actionId) {
             var id = String(actionId || "")
             if (id.indexOf("undo-delete:") === 0) {
@@ -946,6 +949,8 @@ ApplicationWindow {
     function unreadNotificationPreviewMessage(count) { return statusLogic.unreadNotificationPreviewMessage(count) }
     function updateUnreadNotificationBaseline() { return statusLogic.updateUnreadNotificationBaseline() }
     function handleUnreadNotificationCountChanged() { return statusLogic.handleUnreadNotificationCountChanged() }
+    function screenAvailableWidthLimit() { return statusLogic.screenAvailableWidthLimit() }
+    function screenAvailableHeightLimit() { return statusLogic.screenAvailableHeightLimit() }
     function restoredWindowDimension(key, fallback, minimum, maximum) { return statusLogic.restoredWindowDimension(key, fallback, minimum, maximum) }
     function restoredWindowWidth() { return statusLogic.restoredWindowWidth() }
     function restoredWindowHeight() { return statusLogic.restoredWindowHeight() }

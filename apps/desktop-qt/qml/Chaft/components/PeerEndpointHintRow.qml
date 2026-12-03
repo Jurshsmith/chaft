@@ -23,7 +23,7 @@ Rectangle {
     signal saveRequested(string endpoint)
 
     width: parent ? parent.width : 360
-    height: 98
+    implicitHeight: Math.max(88, peerHintColumn.implicitHeight + 16)
     radius: Tokens.radiusSm
     color: backupPeer ? Tokens.secureSurface : Tokens.surfaceBase
     border.color: Tokens.borderSubtle
@@ -34,7 +34,10 @@ Rectangle {
         + supportDetailText
 
     ColumnLayout {
-        anchors.fill: parent
+        id: peerHintColumn
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
         anchors.margins: 8
         spacing: 4
 
@@ -61,12 +64,13 @@ Rectangle {
             elide: Text.ElideMiddle
         }
 
-        RowLayout {
+        Flow {
+            id: hintFlow
             Layout.fillWidth: true
             spacing: 6
 
             Text {
-                Layout.fillWidth: true
+                width: Math.min(implicitWidth, hintFlow.width)
                 text: root.detailLabel
                 color: Tokens.textMuted
                 font.pixelSize: Tokens.fontSizeXs
@@ -75,7 +79,7 @@ Rectangle {
 
             Button {
                 text: "Use"
-                Layout.preferredWidth: 48
+                Layout.minimumWidth: implicitWidth
                 enabled: !root.expired && root.hasEndpoint
                 Accessible.name: "Use teammate address"
                 Accessible.description: enabled
@@ -86,7 +90,7 @@ Rectangle {
 
             Button {
                 text: "Fetch"
-                Layout.preferredWidth: 54
+                Layout.minimumWidth: implicitWidth
                 enabled: root.runtimeReady && !root.syncInFlight && !root.expired && root.hasEndpoint
                 Accessible.name: "Fetch from teammate address"
                 Accessible.description: enabled
@@ -97,7 +101,7 @@ Rectangle {
 
             Button {
                 text: root.savedAsBackup ? "Saved" : "Save"
-                Layout.preferredWidth: 60
+                Layout.minimumWidth: implicitWidth
                 enabled: !root.savedAsBackup && !root.expired && root.hasEndpoint
                 Accessible.name: root.savedAsBackup ? "Backup address saved" : "Save as backup address"
                 Accessible.description: enabled

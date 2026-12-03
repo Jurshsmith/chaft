@@ -2,44 +2,93 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 import Chaft
 
 Item {
     id: root
     property int maxVisible: 4
     property var entries: []
+    property bool syncingModel: false
 
     implicitWidth: 320
     implicitHeight: toastColumn.implicitHeight
+
+    ListModel {
+        id: toastModel
+    }
+
+    onEntriesChanged: {
+        if (root.syncingModel) {
+            return
+        }
+        toastModel.clear()
+        var list = root.entries || []
+        for (var i = 0; i < list.length; ++i) {
+            var item = list[i] || ({})
+            toastModel.append({
+                toastId: Number(item.toastId || root.nextToastId++),
+                severity: String(item.severity || "info"),
+                message: String(item.message || ""),
+                actionLabel: String(item.actionLabel || ""),
+                actionId: String(item.actionId || ""),
+                timeoutMs: Number(item.timeoutMs || 4500)
+            })
+        }
+    }
+
+    function syncEntriesSnapshot() {
+        root.syncingModel = true
+        var snapshot = []
+        for (var i = 0; i < toastModel.count; ++i) {
+            var item = toastModel.get(i)
+            snapshot.push({
+                toastId: item.toastId,
+                severity: item.severity,
+                message: item.message,
+                actionLabel: item.actionLabel,
+                actionId: item.actionId,
+                timeoutMs: item.timeoutMs
+            })
+        }
+        root.entries = snapshot
+        root.syncingModel = false
+    }
 
     function show(severity, message, actionLabel, actionId, timeoutMs) {
         var normalizedMessage = String(message || "").slice(0, 400)
         if (normalizedMessage.length === 0) {
             return
         }
-        var next = root.entries.slice()
-        if (next.length >= root.maxVisible) {
-            next.shift()
+        while (toastModel.count >= root.maxVisible) {
+            toastModel.remove(0)
         }
-        next.push({
+        var normalizedSeverity = String(severity || "info")
+        toastModel.append({
             toastId: root.nextToastId++,
-            severity: String(severity || "info"),
+            severity: normalizedSeverity,
             message: normalizedMessage,
             actionLabel: String(actionLabel || ""),
             actionId: String(actionId || ""),
             timeoutMs: Math.max(1500, Number(timeoutMs) > 0 ? Number(timeoutMs) : 4500)
         })
-        root.entries = next
+        root.syncEntriesSnapshot()
+        if (root.visible) {
+            Accessible.announce(
+                normalizedMessage,
+                (normalizedSeverity === "warning" || normalizedSeverity === "error")
+                    ? Accessible.Assertive
+                    : Accessible.Polite)
+        }
     }
 
     function dismiss(toastId) {
-        var next = []
-        for (var i = 0; i < root.entries.length; ++i) {
-            if (root.entries[i].toastId !== toastId) {
-                next.push(root.entries[i])
+        for (var i = toastModel.count - 1; i >= 0; --i) {
+            if (toastModel.get(i).toastId === toastId) {
+                toastModel.remove(i)
             }
         }
-        root.entries = next
+        root.syncEntriesSnapshot()
     }
 
     property int nextToastId: 1
@@ -52,17 +101,22 @@ Item {
         spacing: Tokens.space2
 
         Repeater {
-            model: root.entries
+            model: toastModel
 
             delegate: Rectangle {
                 id: toastDelegate
-                required property var modelData
+                required property int toastId
+                required property string severity
+                required property string message
+                required property string actionLabel
+                required property string actionId
+                required property int timeoutMs
 
-                readonly property bool warningLike: toastDelegate.modelData.severity === "warning"
-                    || toastDelegate.modelData.severity === "error"
+                readonly property bool warningLike: toastDelegate.severity === "warning"
+                    || toastDelegate.severity === "error"
 
                 width: toastColumn.width
-                implicitHeight: toastRow.implicitHeight + Tokens.space3 * 2
+                implicitHeight: toastLayout.implicitHeight + Tokens.space3 * 2
                 radius: Tokens.radiusLg
                 color: warningLike ? Tokens.warningSurface : Tokens.surfaceRaised
                 border.width: 1
@@ -86,56 +140,75 @@ Item {
                 }
 
                 Accessible.role: Accessible.AlertMessage
-                Accessible.name: toastDelegate.modelData.message
+                Accessible.name: toastDelegate.message
 
-                Timer {
-                    interval: toastDelegate.modelData.timeoutMs
-                    running: true
-                    onTriggered: root.dismiss(toastDelegate.modelData.toastId)
+                HoverHandler {
+                    id: toastHover
                 }
 
-                Row {
-                    id: toastRow
+                Timer {
+                    interval: toastDelegate.timeoutMs
+                    running: !toastHover.hovered
+                    repeat: false
+                    onTriggered: root.dismiss(toastDelegate.toastId)
+                }
+
+                ColumnLayout {
+                    id: toastLayout
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.verticalCenter: parent.verticalCenter
-                    anchors.leftMargin: Tokens.space3
+                    anchors.leftMargin: Tokens.space3 + 2
                     anchors.rightMargin: Tokens.space2
                     spacing: Tokens.space2
 
-                    Text {
-                        width: parent.width
-                            - (toastAction.visible ? toastAction.width + Tokens.space2 : 0)
-                            - toastClose.width - Tokens.space2
-                        text: toastDelegate.modelData.message
-                        color: toastDelegate.warningLike ? Tokens.warningText : Tokens.textStrong
-                        font.pixelSize: Tokens.fontSizeSm
-                        wrapMode: Text.Wrap
-                        maximumLineCount: 3
-                        elide: Text.ElideRight
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: Tokens.space2
 
-                    Button {
-                        id: toastAction
-                        objectName: "toastActionButton"
-                        visible: toastDelegate.modelData.actionLabel.length > 0
-                        text: toastDelegate.modelData.actionLabel
-                        anchors.verticalCenter: parent.verticalCenter
-                        onClicked: {
-                            root.actionTriggered(toastDelegate.modelData.actionId)
-                            root.dismiss(toastDelegate.modelData.toastId)
+                        Text {
+                            Layout.fillWidth: true
+                            text: toastDelegate.message
+                            color: toastDelegate.warningLike ? Tokens.warningText : Tokens.textStrong
+                            font.pixelSize: Tokens.fontSizeSm
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 4
+                            elide: Text.ElideRight
+                        }
+
+                        Button {
+                            id: toastClose
+                            flat: true
+                            text: "✕"
+                            padding: 0
+                            horizontalPadding: 0
+                            implicitWidth: 32
+                            implicitHeight: 32
+                            Layout.alignment: Qt.AlignTop
+                            Accessible.name: "Dismiss notification"
+                            onClicked: root.dismiss(toastDelegate.toastId)
                         }
                     }
 
-                    Button {
-                        id: toastClose
-                        flat: true
-                        text: "✕"
-                        width: 28
-                        anchors.verticalCenter: parent.verticalCenter
-                        Accessible.name: "Dismiss notification"
-                        onClicked: root.dismiss(toastDelegate.modelData.toastId)
+                    RowLayout {
+                        Layout.fillWidth: true
+                        visible: toastDelegate.actionLabel.length > 0
+
+                        Button {
+                            id: toastAction
+                            objectName: "toastActionButton"
+                            text: toastDelegate.actionLabel
+                            onClicked: {
+                                var aid = toastDelegate.actionId
+                                var tid = toastDelegate.toastId
+                                root.actionTriggered(aid)
+                                root.dismiss(tid)
+                            }
+                        }
+
+                        Item {
+                            Layout.fillWidth: true
+                        }
                     }
                 }
             }

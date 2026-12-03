@@ -150,8 +150,9 @@ Dialog {
 
     modal: true
     width: Math.min(root.app.width - 48, 560)
+    height: Math.min(implicitHeight, Math.max(280, root.app.height - 32))
     x: Math.round((root.app.width - width) / 2)
-    y: Math.round((root.app.height - height) / 2)
+    y: Math.max(16, Math.round((root.app.height - height) / 2))
     padding: Tokens.space4
     closePolicy: root.handoffOperationPending
         ? Popup.NoAutoClose
@@ -699,8 +700,20 @@ Dialog {
             }
         }
 
-        StackLayout {
+        ScrollView {
+            id: entryBodyScroll
             Layout.fillWidth: true
+            Layout.preferredHeight: Math.min(
+                entryBodyStack.implicitHeight,
+                Math.max(180, root.app.height - 220))
+            clip: true
+            contentWidth: availableWidth
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            ScrollBar.vertical.policy: ScrollBar.AsNeeded
+
+        StackLayout {
+            id: entryBodyStack
+            width: entryBodyScroll.availableWidth
             currentIndex: root.createMode ? 1 : 0
 
             ColumnLayout {
@@ -1304,6 +1317,7 @@ Dialog {
                     }
                 }
             }
+        }
         }
     }
 

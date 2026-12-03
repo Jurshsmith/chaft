@@ -67,6 +67,7 @@ Dialog {
     parent: Overlay.overlay
     modal: true
     width: Math.min(480, Math.max(0, (parent ? parent.width : 528) - 32))
+    height: Math.min(implicitHeight, parent ? Math.max(280, parent.height - 32) : implicitHeight)
     x: parent ? Math.round((parent.width - width) / 2) : 0
     y: parent ? Math.max(16, Math.round((parent.height - height) / 2)) : 0
     padding: Tokens.space4
@@ -231,6 +232,21 @@ Dialog {
             font.pixelSize: Tokens.fontSizeSm
             wrapMode: Text.WordWrap
         }
+
+        ScrollView {
+            id: inviteFormScroll
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.preferredHeight: inviteFormColumn.implicitHeight
+            clip: true
+            contentWidth: availableWidth
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            ScrollBar.vertical.policy: ScrollBar.AsNeeded
+
+            ColumnLayout {
+                id: inviteFormColumn
+                width: inviteFormScroll.availableWidth
+                spacing: Tokens.space3
 
         ColumnLayout {
             Layout.fillWidth: true
@@ -521,6 +537,8 @@ Dialog {
             enabled: root.formEditable
             wrapText: true
             Accessible.name: text
+        }
+            }
         }
 
         RowLayout {

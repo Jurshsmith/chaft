@@ -2,9 +2,11 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QStandardPaths>
 #include <QUrl>
 
@@ -818,11 +820,37 @@ void loadDesktopQml(QQmlApplicationEngine *engine) {
   std::_Exit(code);
 }
 
+QString activeRuntimeDirPointerPath() {
+  const auto appDataDir =
+      QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+  if (!desktopPathWithinLimit(appDataDir)) {
+    return {};
+  }
+  const auto pointerPath =
+      QDir(appDataDir).filePath(QStringLiteral("active-runtime-dir.json"));
+  return desktopPathWithinLimit(pointerPath) ? pointerPath : QString();
+}
+
 QString defaultRuntimeDir() {
   const auto configuredRuntimeDir =
       normalizedEnvironmentPath(qEnvironmentVariable("CHAFT_RUNTIME_DIR"));
   if (!configuredRuntimeDir.isEmpty()) {
     return configuredRuntimeDir;
+  }
+
+  const auto pointerPath = activeRuntimeDirPointerPath();
+  if (!pointerPath.isEmpty() && QFileInfo::exists(pointerPath)) {
+    QFile pointerFile(pointerPath);
+    if (pointerFile.open(QIODevice::ReadOnly) && pointerFile.size() <= 8192) {
+      const auto doc = QJsonDocument::fromJson(pointerFile.readAll());
+      if (doc.isObject()) {
+        const auto pointedDir = normalizedDesktopPath(
+            doc.object().value(QStringLiteral("runtimeDir")).toString());
+        if (!pointedDir.isEmpty() && QDir(pointedDir).exists()) {
+          return pointedDir;
+        }
+      }
+    }
   }
 
   const auto appDataDir =

@@ -173,7 +173,7 @@ SetupSection {
                 }
 
                 Button {
-                    Layout.preferredWidth: 72
+                    Layout.minimumWidth: implicitWidth
                     text: "Cancel"
                     onClicked: {
                         addDeviceRecoveryPassphraseField.text = ""
@@ -396,7 +396,7 @@ SetupSection {
         }
     }
 
-    RowLayout {
+    Flow {
         Layout.fillWidth: true
         visible: !setupScroll.addAnotherDeviceGuideVisible
             && setupScroll.advancedAccessToolsOpen
@@ -404,21 +404,18 @@ SetupSection {
         spacing: Tokens.space2
 
         Button {
-            Layout.fillWidth: true
             text: "Copy " + setupScroll.keyTransferDisplayLabel()
             onClicked: app.copyKeyTransferArtifact(
                 setupScroll.keyTransferDisplayLabel())
         }
 
         Button {
-            Layout.fillWidth: true
             text: "Save " + setupScroll.keyTransferDisplayLabel()
             onClicked: app.openSaveKeyTransferDialog(
                 setupScroll.keyTransferCopyLabel())
         }
 
         Button {
-            Layout.fillWidth: true
             visible: setupScroll.keyTransferIsWorkspaceKey()
             text: "Prepare invite"
             enabled: app.runtimeWorkReady

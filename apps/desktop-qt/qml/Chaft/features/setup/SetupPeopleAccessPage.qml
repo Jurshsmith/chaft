@@ -714,6 +714,17 @@ SetupSection {
             anchors.top: parent.top
             spacing: Tokens.space2
 
+            Text {
+                Layout.fillWidth: true
+                visible: setupScroll.accessRequestImportError.length > 0
+                text: setupScroll.accessRequestImportError
+                color: Tokens.warningText
+                font.pixelSize: Tokens.fontSizeXs
+                wrapMode: Text.WordWrap
+                Accessible.role: Accessible.AlertMessage
+                Accessible.name: text
+            }
+
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: Tokens.space2

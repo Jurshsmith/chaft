@@ -13,6 +13,9 @@ Rectangle {
 
     Layout.fillWidth: true
     Layout.fillHeight: true
+    Layout.minimumWidth: 0
+    Layout.minimumHeight: 0
+    clip: true
     color: Tokens.surfaceBase
 
     ColumnLayout {
@@ -31,27 +34,46 @@ Rectangle {
         Rectangle {
             visible: root.demoTourActive
             Layout.fillWidth: true
-            Layout.preferredHeight: visible ? 34 : 0
-            color: Qt.rgba(
-                Tokens.accent.r,
-                Tokens.accent.g,
-                Tokens.accent.b,
-                0.08)
-            border.color: Tokens.accent
+            Layout.preferredHeight: visible
+                ? Math.max(44, demoBannerRow.implicitHeight + Tokens.space2 * 2)
+                : 0
+            clip: true
+            color: Tokens.accentSoft
+
+            Rectangle {
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: 1
+                color: Tokens.accentBorder
+            }
 
             RowLayout {
+                id: demoBannerRow
                 anchors.fill: parent
-                anchors.leftMargin: 18
-                anchors.rightMargin: 12
+                anchors.leftMargin: Tokens.space4
+                anchors.rightMargin: Tokens.space3
+                anchors.topMargin: Tokens.space1
+                anchors.bottomMargin: Tokens.space1
                 spacing: Tokens.space2
 
                 Text {
                     Layout.fillWidth: true
-                    text: "Demo workspace preview - nothing here is saved or shared."
+                    text: "Read-only demo preview — nothing here is saved or shared."
                     color: Tokens.textStrong
                     font.pixelSize: Tokens.fontSizeSm
                     font.weight: Font.Medium
-                    elide: Text.ElideRight
+                    wrapMode: Text.WordWrap
+                }
+
+                Button {
+                    text: "Create workspace"
+                    highlighted: true
+                    Accessible.name: "Create workspace from demo"
+                    onClicked: {
+                        root.exitDemoTour()
+                        root.openWorkspaceEntry("create")
+                    }
                 }
 
                 Button {
@@ -76,6 +98,7 @@ Rectangle {
                         ? channelHeaderPanel.syncControlsExpandedHeight
                         : 0)
                 : 0
+            clip: true
             color: Tokens.surfaceBase
 
             Rectangle {
@@ -140,7 +163,7 @@ Rectangle {
                         visible: root.runtimeWorkReady
                             && root.selectedChannelKey.length > 0
                         text: root.selectedChannelDirectMessage ? "Chat" : "Room"
-                        Layout.preferredWidth: 64
+                        Layout.minimumWidth: implicitWidth
                         Accessible.name: root.selectedChannelDirectMessage
                             ? "Conversation actions"
                             : "Room actions"
@@ -172,7 +195,9 @@ Rectangle {
                     Rectangle {
                         visible: root.channelCryptoExceptionCount > 0
                         implicitHeight: 24
-                        implicitWidth: cryptoExceptionLabel.implicitWidth + 16
+                        implicitWidth: Math.min(200, cryptoExceptionLabel.implicitWidth + 16)
+                        Layout.maximumWidth: 200
+                        clip: true
                         radius: Tokens.radiusSm
                         color: Tokens.warningSurface
                         border.width: 1
@@ -183,7 +208,13 @@ Rectangle {
 
                         Text {
                             id: cryptoExceptionLabel
-                            anchors.centerIn: parent
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.leftMargin: 8
+                            anchors.rightMargin: 8
+                            anchors.verticalCenter: parent.verticalCenter
+                            elide: Text.ElideRight
+                            horizontalAlignment: Text.AlignHCenter
                             text: String(root.channelCryptoExceptionCount)
                                 + " message security notice"
                                 + (root.channelCryptoExceptionCount === 1 ? "" : "s")
@@ -194,12 +225,36 @@ Rectangle {
                     }
 
                     SyncStatusPill {
+                        objectName: "syncStatusPill"
                         visible: chaftController.hasRuntimeWorkspace || chaftController.rawEventStoreMode
+                        Layout.minimumWidth: Math.min(implicitWidth, 110)
+                        Layout.maximumWidth: 200
                         label: root.syncPillLabel
                         tone: root.syncPillTone
                         detail: root.syncPillDetail
                         expanded: root.syncDrawerOpen
                         onToggled: root.syncDrawerOpen = !root.syncDrawerOpen
+                    }
+
+                    Button {
+                        id: inspectorToggleButton
+                        flat: true
+                        visible: root.hasWorkspaceContent && !root.pinnedInspectorAvailable
+                        checkable: true
+                        checked: root.compactInspectorOpen || root.inspectorItemKey.length > 0
+                        text: "Info"
+                        Layout.minimumWidth: implicitWidth
+                        Accessible.name: checked ? "Hide details panel" : "Show details panel"
+                        onClicked: {
+                            if (root.inspectorItemKey.length > 0) {
+                                root.inspectorItemKey = ""
+                                root.compactInspectorOpen = false
+                            } else {
+                                root.compactInspectorOpen = !root.compactInspectorOpen
+                            }
+                        }
+                        ToolTip.visible: hovered
+                        ToolTip.text: checked ? "Hide room & media details" : "Show room & media details"
                     }
                 }
 
@@ -212,7 +267,7 @@ Rectangle {
                     width: Math.min(380, root.width - 48)
                     height: Math.min(
                         channelDetailsContent.implicitHeight + topPadding + bottomPadding,
-                        root.height - 48)
+                        Math.max(240, root.height - 96))
                     padding: Tokens.space3
                     modal: true
                     focus: true

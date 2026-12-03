@@ -155,14 +155,15 @@ Item {
                                 spacing: Tokens.space2
 
                                 Rectangle {
-                                    Layout.preferredWidth: 66
-                                    Layout.preferredHeight: 26
+                                    Layout.preferredWidth: Math.max(66, statusBadgeText.implicitWidth + Tokens.space3 * 2)
+                                    Layout.preferredHeight: Math.max(26, statusBadgeText.implicitHeight + Tokens.space1 * 2)
                                     radius: Tokens.radiusSm
                                     color: Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.18)
                                     border.width: 1
                                     border.color: Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.5)
 
                                     Text {
+                                        id: statusBadgeText
                                         anchors.centerIn: parent
                                         text: pendingRequestCard.modelData.statusBadgeLabel
                                         color: Tokens.textStrong
@@ -268,7 +269,6 @@ Item {
                                 spacing: Tokens.space2
 
                                 Button {
-                                    Layout.fillWidth: true
                                     visible: pendingRequestCard.modelData.canOpenInvite
                                         || pendingRequestCard.modelData.canCheckResponse
                                         || pendingRequestCard.modelData.canSendDirect

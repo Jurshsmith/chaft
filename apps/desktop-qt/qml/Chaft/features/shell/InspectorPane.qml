@@ -13,6 +13,7 @@ Rectangle {
     visible: root.conversationDestination
         && root.hasWorkspaceContent
         && ((root.pinnedInspectorAvailable && chaftController.inspectorPinned)
+            || (!root.pinnedInspectorAvailable && root.compactInspectorOpen)
             || root.inspectorItemKey.length > 0)
     color: Tokens.surfaceRaised
     border.color: Tokens.borderSubtle
@@ -100,14 +101,23 @@ Rectangle {
 
                         Button {
                             visible: root.inspectorItemKey.length > 0
+                                || (!root.pinnedInspectorAvailable && root.compactInspectorOpen)
                             text: "Close"
-                            Layout.preferredWidth: 64
-                            Accessible.name: "Close message details"
-                            onClicked: root.inspectorItemKey = ""
+                            Layout.minimumWidth: implicitWidth
+                            Accessible.name: root.inspectorItemKey.length > 0
+                                ? "Close message details"
+                                : "Close inspector"
+                            onClicked: {
+                                if (root.inspectorItemKey.length > 0) {
+                                    root.inspectorItemKey = ""
+                                } else {
+                                    root.compactInspectorOpen = false
+                                }
+                            }
                         }
                     }
 
-                    RowLayout {
+                    Flow {
                         Layout.fillWidth: true
                         spacing: Tokens.space2
 
@@ -116,7 +126,6 @@ Rectangle {
                                 && root.selectedChannelKey.length > 0
                                 && !root.selectedChannelDirectMessage
                             text: "Edit"
-                            Layout.fillWidth: true
                             Accessible.name: "Edit room details"
                             onClicked: root.channelDetailsPopup.open()
                             ToolTip.visible: hovered
@@ -127,7 +136,6 @@ Rectangle {
                             visible: root.runtimeWorkReady
                                 && root.selectedChannelKey.length > 0
                             text: root.selectedChannelMuted ? "Unmute" : "Mute"
-                            Layout.fillWidth: true
                             Accessible.name: root.selectedMuteAccessibleName()
                             onClicked: root.toggleSelectedChannelMuted()
                             ToolTip.visible: hovered
@@ -135,8 +143,8 @@ Rectangle {
                         }
 
                         Rectangle {
-                            Layout.preferredWidth: Math.max(72, channelKindText.implicitWidth + 18)
-                            Layout.preferredHeight: 32
+                            width: Math.max(72, channelKindText.implicitWidth + 18)
+                            height: 32
                             radius: Tokens.radiusSm
                             color: root.selectedChannelArchived
                                 ? Tokens.surfaceRaised
@@ -330,9 +338,9 @@ Rectangle {
                             wrapMode: Text.WordWrap
                         }
 
-                        RowLayout {
+                        Flow {
                             visible: root.privateRoomHistoryRepairActionVisible()
-                            Layout.alignment: Qt.AlignRight
+                            Layout.fillWidth: true
                             Layout.topMargin: Tokens.space1
                             spacing: Tokens.space2
 
@@ -364,9 +372,9 @@ Rectangle {
                             wrapMode: Text.WordWrap
                         }
 
-                        RowLayout {
+                        Flow {
                             visible: root.privateRoomHistoryRepairFailedVisible()
-                            Layout.alignment: Qt.AlignRight
+                            Layout.fillWidth: true
                             spacing: Tokens.space2
 
                             Button {
@@ -768,6 +776,7 @@ Rectangle {
                             Button {
                                 text: "Copy support ID"
                                 Layout.fillWidth: true
+                                Layout.columnSpan: 2
                                 visible: root.inspectorDetailsOpen
                                 enabled: String(root.inspectorItem.eventId || "").length > 0
                                 onClicked: root.copyInspectorEventId()
@@ -776,6 +785,7 @@ Rectangle {
                             Button {
                                 text: "Copy message support ID"
                                 Layout.fillWidth: true
+                                Layout.columnSpan: 2
                                 visible: root.inspectorDetailsOpen
                                     && String(root.inspectorItem.messageId || "").length > 0
                                 enabled: String(root.inspectorItem.messageId || "").length > 0

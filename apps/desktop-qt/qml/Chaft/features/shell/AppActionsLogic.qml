@@ -357,10 +357,27 @@ QtObject {
     }
 
     function dismissFocusedState() {
+        if (root.commandPalette && root.commandPalette.opened) {
+            root.commandPalette.close()
+            return true
+        }
+        if (root.shortcutOverlay && root.shortcutOverlay.opened) {
+            root.shortcutOverlay.close()
+            return true
+        }
+        if (root.syncDrawerOpen) {
+            root.syncDrawerOpen = false
+            return true
+        }
+        if (!root.pinnedInspectorAvailable && root.compactInspectorOpen) {
+            root.compactInspectorOpen = false
+            return true
+        }
         if (!root.conversationDestination) {
             return root.closeMainDestination(true)
         }
         if (root.composer.cancelEdit()) {
+            root.focusComposer()
             return true
         }
         if (root.cancelReplyMessage()) {

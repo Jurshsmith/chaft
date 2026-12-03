@@ -9,7 +9,11 @@ Rectangle {
     property alias searchField: searchField
 
     Layout.fillHeight: true
+    Layout.minimumWidth: root.navigationSidebarWidth
     Layout.preferredWidth: root.navigationSidebarWidth
+    Layout.maximumWidth: root.navigationSidebarWidth
+    Layout.minimumHeight: 0
+    clip: true
     color: Tokens.sidebar
 
     Rectangle {
@@ -23,8 +27,11 @@ Rectangle {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: 14
-        spacing: 10
+        anchors.topMargin: 14
+        anchors.leftMargin: 14
+        anchors.rightMargin: 14
+        anchors.bottomMargin: 10
+        spacing: 8
 
         ColumnLayout {
             Layout.fillWidth: true
@@ -244,8 +251,8 @@ Rectangle {
             id: channelListScroll
             Layout.fillWidth: true
             Layout.fillHeight: true
+            Layout.minimumHeight: 0
             visible: root.hasWorkspaceContent
-            Layout.preferredHeight: 1
             clip: true
             contentWidth: availableWidth
             contentHeight: channelListColumn.implicitHeight
@@ -381,19 +388,27 @@ Rectangle {
             visible: !root.hasWorkspaceContent
         }
 
-        Rectangle {
+        ColumnLayout {
             Layout.fillWidth: true
-            Layout.preferredHeight: 1
+            Layout.topMargin: 2
+            spacing: Tokens.space1
             visible: chaftController.hasRuntimeWorkspace || chaftController.deviceId.length > 0
-            color: Tokens.sidebarDivider
-        }
 
-        Button {
-            id: peopleAccessButton
-            Layout.fillWidth: true
-            implicitHeight: 36
-            visible: chaftController.hasRuntimeWorkspace
-            text: "People & Access"
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 1
+                Layout.bottomMargin: 2
+                color: Tokens.sidebarDivider
+            }
+
+            Button {
+                id: peopleAccessButton
+                objectName: "peopleAccessButton"
+                Layout.fillWidth: true
+                Layout.preferredHeight: 32
+                implicitHeight: 32
+                visible: chaftController.hasRuntimeWorkspace
+                text: "People & Access"
             checkable: true
             checked: root.peopleAccessDestination
             Accessible.name: "People & Access"
@@ -468,55 +483,58 @@ Rectangle {
             }
         }
 
-        Button {
-            id: settingsNavButton
-            Layout.fillWidth: true
-            implicitHeight: 36
-            visible: chaftController.deviceId.length > 0
-                || chaftController.hasRuntimeWorkspace
-            text: "Settings"
-            checkable: true
-            checked: root.settingsDestination
-            Accessible.name: "Settings"
-            Accessible.description: "Open personal and workspace settings"
-            onClicked: root.openSettings(root.settingsCategory)
+            Button {
+                id: settingsNavButton
+                objectName: "settingsNavButton"
+                Layout.fillWidth: true
+                Layout.preferredHeight: 32
+                implicitHeight: 32
+                visible: chaftController.deviceId.length > 0
+                    || chaftController.hasRuntimeWorkspace
+                text: "Settings"
+                checkable: true
+                checked: root.settingsDestination
+                Accessible.name: "Settings"
+                Accessible.description: "Open personal and workspace settings"
+                onClicked: root.openSettings(root.settingsCategory)
 
-            background: Rectangle {
-                radius: Tokens.radiusMd
-                color: settingsNavButton.checked
-                    ? Tokens.sidebarActive
-                    : settingsNavButton.hovered
-                        ? Qt.rgba(Tokens.sidebarActive.r, Tokens.sidebarActive.g, Tokens.sidebarActive.b, 0.55)
-                        : "transparent"
-                border.width: settingsNavButton.visualFocus ? 2 : 0
-                border.color: Tokens.accent
+                background: Rectangle {
+                    radius: Tokens.radiusMd
+                    color: settingsNavButton.checked
+                        ? Tokens.sidebarActive
+                        : settingsNavButton.hovered
+                            ? Qt.rgba(Tokens.sidebarActive.r, Tokens.sidebarActive.g, Tokens.sidebarActive.b, 0.55)
+                            : "transparent"
+                    border.width: settingsNavButton.visualFocus ? 2 : 0
+                    border.color: Tokens.accent
 
-                Behavior on color {
-                    enabled: Tokens.motionEnabled
-                    ColorAnimation { duration: Tokens.motionQuickMs; easing.type: Easing.OutCubic }
+                    Behavior on color {
+                        enabled: Tokens.motionEnabled
+                        ColorAnimation { duration: Tokens.motionQuickMs; easing.type: Easing.OutCubic }
+                    }
+
+                    Rectangle {
+                        visible: settingsNavButton.checked
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 3
+                        height: 18
+                        radius: 2
+                        color: Tokens.accent
+                    }
                 }
 
-                Rectangle {
-                    visible: settingsNavButton.checked
-                    anchors.left: parent.left
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: 3
-                    height: 18
-                    radius: 2
-                    color: Tokens.accent
+                contentItem: Text {
+                    text: settingsNavButton.text
+                    color: settingsNavButton.checked
+                        ? Tokens.sidebarTextStrong
+                        : (settingsNavButton.enabled ? Tokens.sidebarText : Tokens.sidebarTextMuted)
+                    font.pixelSize: Tokens.fontSizeSm
+                    font.weight: settingsNavButton.checked ? Font.DemiBold : Font.Medium
+                    horizontalAlignment: Text.AlignLeft
+                    verticalAlignment: Text.AlignVCenter
+                    elide: Text.ElideRight
                 }
-            }
-
-            contentItem: Text {
-                text: settingsNavButton.text
-                color: settingsNavButton.checked
-                    ? Tokens.sidebarTextStrong
-                    : (settingsNavButton.enabled ? Tokens.sidebarText : Tokens.sidebarTextMuted)
-                font.pixelSize: Tokens.fontSizeSm
-                font.weight: settingsNavButton.checked ? Font.DemiBold : Font.Medium
-                horizontalAlignment: Text.AlignLeft
-                verticalAlignment: Text.AlignVCenter
-                elide: Text.ElideRight
             }
         }
     }

@@ -622,6 +622,17 @@ QVariantMap sanitizedWindowGeometry(const QVariantMap &geometry) {
   if (height >= kMinDesktopWindowHeight && height <= kMaxDesktopWindowHeight) {
     sanitized.insert(QStringLiteral("height"), height);
   }
+  if (geometry.contains(QStringLiteral("x")) &&
+      geometry.contains(QStringLiteral("y"))) {
+    bool xOk = false;
+    bool yOk = false;
+    const auto x = geometry.value(QStringLiteral("x")).toInt(&xOk);
+    const auto y = geometry.value(QStringLiteral("y")).toInt(&yOk);
+    if (xOk && yOk && x >= -16384 && x <= 16384 && y >= -16384 && y <= 16384) {
+      sanitized.insert(QStringLiteral("x"), x);
+      sanitized.insert(QStringLiteral("y"), y);
+    }
+  }
   return sanitized;
 }
 

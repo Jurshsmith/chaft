@@ -25,23 +25,43 @@ Item {
         parent: Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(440, parent ? parent.width - Tokens.space4 * 2 : 440)
+        height: Math.min(implicitHeight, parent ? Math.max(180, parent.height - Tokens.space6) : implicitHeight)
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+        onOpened: {
+            Qt.callLater(function() {
+                infoOkButton.forceActiveFocus()
+            })
+        }
 
         ColumnLayout {
             anchors.left: parent.left
             anchors.right: parent.right
             spacing: Tokens.space3
 
-            Text {
+            ScrollView {
                 Layout.fillWidth: true
-                text: infoDialog.message
-                color: Tokens.textStrong
-                font.pixelSize: Tokens.fontSizeSm
-                wrapMode: Text.WordWrap
+                Layout.fillHeight: true
+                Layout.preferredHeight: infoMessageText.implicitHeight
+                clip: true
+                contentWidth: availableWidth
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                ScrollBar.vertical.policy: ScrollBar.AsNeeded
+
+                Text {
+                    id: infoMessageText
+                    width: parent.width
+                    text: infoDialog.message
+                    color: Tokens.textStrong
+                    font.pixelSize: Tokens.fontSizeSm
+                    wrapMode: Text.WordWrap
+                }
             }
 
             Button {
+                id: infoOkButton
                 Layout.alignment: Qt.AlignRight
+                highlighted: true
                 text: "OK"
                 onClicked: infoDialog.close()
             }
@@ -56,6 +76,7 @@ Item {
         anchors.centerIn: parent
         title: "Open link?"
         width: Math.min(500, parent ? parent.width - Tokens.space4 * 2 : 500)
+        height: Math.min(implicitHeight, parent ? Math.max(220, parent.height - Tokens.space6) : implicitHeight)
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
         ColumnLayout {
@@ -71,25 +92,35 @@ Item {
                 wrapMode: Text.WordWrap
             }
 
-            Rectangle {
+            ScrollView {
                 Layout.fillWidth: true
-                implicitHeight: Math.max(44, externalLinkText.implicitHeight + Tokens.space3)
-                radius: Tokens.radiusSm
-                color: Tokens.surfaceRaised
-                border.color: Tokens.borderSubtle
+                Layout.fillHeight: true
+                Layout.preferredHeight: Math.max(44, externalLinkText.implicitHeight + Tokens.space3)
+                clip: true
+                contentWidth: availableWidth
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                ScrollBar.vertical.policy: ScrollBar.AsNeeded
 
-                Text {
-                    id: externalLinkText
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.leftMargin: Tokens.space2
-                    anchors.rightMargin: Tokens.space2
-                    text: root.compactExternalLink(root.pendingExternalLink)
-                    color: Tokens.textMuted
-                    font.family: Tokens.fontMono
-                    font.pixelSize: Tokens.fontSizeXs
-                    wrapMode: Text.WrapAnywhere
+                Rectangle {
+                    width: parent.width
+                    implicitHeight: Math.max(44, externalLinkText.implicitHeight + Tokens.space3)
+                    radius: Tokens.radiusSm
+                    color: Tokens.surfaceRaised
+                    border.color: Tokens.borderSubtle
+
+                    Text {
+                        id: externalLinkText
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: Tokens.space2
+                        anchors.rightMargin: Tokens.space2
+                        text: root.compactExternalLink(root.pendingExternalLink)
+                        color: Tokens.textMuted
+                        font.family: Tokens.fontMono
+                        font.pixelSize: Tokens.fontSizeXs
+                        wrapMode: Text.WrapAnywhere
+                    }
                 }
             }
 
@@ -109,6 +140,7 @@ Item {
                 }
 
                 Button {
+                    highlighted: true
                     text: "Open link"
                     enabled: root.pendingExternalLink.length > 0
                     onClicked: root.openPendingExternalLink()
@@ -134,14 +166,29 @@ Item {
 
         modal: true
         parent: Overlay.overlay
+        anchors.centerIn: parent
         width: Math.min(root.width - 48, 560)
-        x: Math.round((root.width - width) / 2)
-        y: Math.round((root.height - height) / 2)
-        closePolicy: Popup.NoAutoClose
+        height: Math.min(implicitHeight, Math.max(260, root.height - Tokens.space6))
+        closePolicy: Popup.CloseOnEscape
         title: "Save current decryption keys"
 
+        ScrollView {
+            id: postCreateBodyScroll
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: Math.min(
+                postCreateBodyColumn.implicitHeight,
+                postCreateExportDialog.availableHeight > 0
+                    ? postCreateExportDialog.availableHeight
+                    : Math.max(200, root.height - 140))
+            clip: true
+            contentWidth: availableWidth
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            ScrollBar.vertical.policy: ScrollBar.AsNeeded
+
         ColumnLayout {
-            anchors.fill: parent
+            id: postCreateBodyColumn
+            width: postCreateBodyScroll.availableWidth
             spacing: Tokens.space3
 
             Text {
@@ -420,6 +467,7 @@ Item {
                 }
             }
         }
+        }
 
         Connections {
             target: root
@@ -478,16 +526,17 @@ Item {
         id: runtimeUnlockDialog
         modal: true
         parent: Overlay.overlay
+        anchors.centerIn: parent
         width: Math.min(root.width - 48, 420)
-        x: Math.round((root.width - width) / 2)
-        y: Math.round((root.height - height) / 2)
+        height: Math.min(implicitHeight, Math.max(200, root.height - Tokens.space6))
         visible: chaftController.runtimeUnlockRequired && !root.runtimeUnlockDismissed
-        closePolicy: Popup.NoAutoClose
+        closePolicy: Popup.CloseOnEscape
         title: "Unlock workspace"
 
         ColumnLayout {
-            anchors.fill: parent
-            spacing: 10
+            anchors.left: parent.left
+            anchors.right: parent.right
+            spacing: Tokens.space3
 
             Text {
                 Layout.fillWidth: true

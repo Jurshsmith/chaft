@@ -5,7 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Chaft
 
-ListView {
+Item {
     id: root
     property var timelineModel: []
     property string emptyText: "No messages yet"
@@ -23,6 +23,14 @@ ListView {
     property bool preservingPrepend: false
     property real preservedContentHeight: 0
     property real preservedContentY: 0
+    readonly property alias count: timelineList.count
+    readonly property alias contentHeight: timelineList.contentHeight
+    property alias contentY: timelineList.contentY
+    function forceLayout() { return timelineList.forceLayout() }
+    function itemAtIndex(index) { return timelineList.itemAtIndex(index) }
+    function positionViewAtIndex(index, mode) { return timelineList.positionViewAtIndex(index, mode) }
+    function positionViewAtBeginning() { return timelineList.positionViewAtBeginning() }
+    function positionViewAtEnd() { return timelineList.positionViewAtEnd() }
     property var quickReactions: ["👍", "🚀", "👀", "✅"]
     property var expandedMessageIds: ({})
     readonly property real readingWidth: Math.min(920, Math.max(0, root.width - 36))
@@ -144,6 +152,21 @@ ListView {
             return Qt.formatDateTime(date, "HH:mm")
         }
         return Qt.formatDateTime(date, "MMM d HH:mm")
+    }
+
+    function shortTimeLabel(physicalMs) {
+        if (physicalMs === undefined || physicalMs === null) {
+            return ""
+        }
+        var value = Number(physicalMs || 0)
+        if (!isFinite(value) || value <= 0) {
+            return ""
+        }
+        var date = new Date(value)
+        if (isNaN(date.getTime())) {
+            return ""
+        }
+        return Qt.formatDateTime(date, "HH:mm")
     }
 
     function channelLabel(channelName, channelId) {
@@ -409,22 +432,6 @@ ListView {
         root.preservingPrepend = false
     }
 
-    clip: true
-    boundsBehavior: Flickable.StopAtBounds
-    spacing: 0
-    model: root.timelineModel
-    ScrollBar.vertical: ScrollBar {
-        policy: ScrollBar.AsNeeded
-    }
-
-    Component.onCompleted: {
-        if (root.autoFollowLatest) {
-            Qt.callLater(function() {
-                root.scrollToLatest()
-            })
-        }
-    }
-
     onAutoFollowLatestChanged: {
         if (autoFollowLatest) {
             root.resetToLatestOnNextModel()
@@ -433,47 +440,9 @@ ListView {
         }
     }
 
-    onCountChanged: {
-        if (root.pendingUnreadScroll) {
-            Qt.callLater(function() {
-                root.scrollToUnreadStartOrLatest()
-            })
-        } else if (root.count > 0 && root.autoFollowLatest
-                && !root.preservingPrepend
-                && (root.pendingInitialScroll || root.followLatest)) {
-            Qt.callLater(function() {
-                root.scrollToLatest()
-            })
-        }
-    }
-
-    onContentHeightChanged: {
-        if (root.preservingPrepend) {
-            var delta = root.contentHeight - root.preservedContentHeight
-            if (delta > 0) {
-                root.contentY = root.preservedContentY + delta
-            }
-            root.preservingPrepend = false
-        } else if (root.pendingUnreadScroll) {
-            Qt.callLater(function() {
-                root.scrollToUnreadStartOrLatest()
-            })
-        } else if (root.count > 0 && root.autoFollowLatest
-                && (root.pendingInitialScroll || root.followLatest)) {
-            Qt.callLater(function() {
-                root.scrollToLatest()
-            })
-        }
-    }
-
-    onContentYChanged: root.updateFollowLatestFromPosition()
-
-    onMovementEnded: {
-        root.updateFollowLatestFromPosition()
-    }
-
     Column {
         anchors.centerIn: parent
+        z: 10
         visible: root.timelineModel.length === 0
         width: Math.min(420, Math.max(0, root.width - 48))
         spacing: Tokens.space2
@@ -500,13 +469,15 @@ ListView {
         }
     }
 
-    Button {
+    AbstractButton {
         id: latestJump
         objectName: "jumpToLatestButton"
         visible: root.showJumpToLatest
         z: 20
-        x: Math.max(18, root.width - width - 22)
-        y: root.contentY + root.height - height - 18
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.rightMargin: 22
+        anchors.bottomMargin: 18
         width: Math.max(132, latestJumpLabel.implicitWidth + 32)
         height: 34
         text: "Jump to latest"
@@ -544,7 +515,65 @@ ListView {
         ToolTip.text: "Scroll to newest messages"
     }
 
-    delegate: Rectangle {
+    ListView {
+        id: timelineList
+        anchors.fill: parent
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        spacing: 0
+        model: root.timelineModel
+        ScrollBar.vertical: ScrollBar {
+            policy: ScrollBar.AsNeeded
+        }
+
+        Component.onCompleted: {
+            if (root.autoFollowLatest) {
+                Qt.callLater(function() {
+                    root.scrollToLatest()
+                })
+            }
+        }
+
+        onCountChanged: {
+            if (root.pendingUnreadScroll) {
+                Qt.callLater(function() {
+                    root.scrollToUnreadStartOrLatest()
+                })
+            } else if (root.count > 0 && root.autoFollowLatest
+                    && !root.preservingPrepend
+                    && (root.pendingInitialScroll || root.followLatest)) {
+                Qt.callLater(function() {
+                    root.scrollToLatest()
+                })
+            }
+        }
+
+        onContentHeightChanged: {
+            if (root.preservingPrepend) {
+                var delta = root.contentHeight - root.preservedContentHeight
+                if (delta > 0) {
+                    root.contentY = root.preservedContentY + delta
+                }
+                root.preservingPrepend = false
+            } else if (root.pendingUnreadScroll) {
+                Qt.callLater(function() {
+                    root.scrollToUnreadStartOrLatest()
+                })
+            } else if (root.count > 0 && root.autoFollowLatest
+                    && (root.pendingInitialScroll || root.followLatest)) {
+                Qt.callLater(function() {
+                    root.scrollToLatest()
+                })
+            }
+        }
+
+        onContentYChanged: root.updateFollowLatestFromPosition()
+
+        onMovementEnded: {
+            root.updateFollowLatestFromPosition()
+        }
+
+        delegate: Rectangle {
         id: row
         objectName: "timelineMessageRow"
         required property int index
@@ -569,13 +598,13 @@ ListView {
         readonly property bool rowHovered: rowHover.hovered
         readonly property int dayOffset: row.dayBoundary ? 34 : 0
         readonly property int unreadOffset: (row.unreadDividerBefore ? 34 : 0) + row.dayOffset
-        readonly property int bodyLineLimit: row.warningRow ? 1 : 8
+        readonly property int bodyLineLimit: row.warningRow ? 4 : 8
         readonly property real bodyCollapsedMaxHeight: Math.ceil(
             Tokens.fontSizeMd * 1.35 * row.bodyLineLimit
         )
         readonly property bool bodyExpanded: root.expandedMessageIds[row.rowItemKey] === true
-        readonly property bool bodyOverflowing: !row.warningRow
-            && bodyText.contentHeight > row.bodyCollapsedMaxHeight + 1
+        readonly property bool bodyOverflowing:
+            bodyText.contentHeight > row.bodyCollapsedMaxHeight + 1
         readonly property real contentAreaHeight: Math.max(
             row.warningRow ? 52 : (row.grouped ? 38 : 66),
             contentColumn.implicitHeight + 22
@@ -795,12 +824,17 @@ ListView {
                 }
 
                 Text {
-                    anchors.centerIn: parent
+                    width: parent.width
+                    anchors.verticalCenter: parent.verticalCenter
                     visible: row.grouped && row.rowHovered
-                    text: root.timeLabel(row.modelData.physicalMs)
+                    text: root.shortTimeLabel(row.modelData.physicalMs)
                     color: Tokens.textMuted
                     font.family: Tokens.fontMono
                     font.pixelSize: Tokens.fontSizeXs
+                    horizontalAlignment: Text.AlignHCenter
+                    elide: Text.ElideRight
+                    ToolTip.visible: row.grouped && row.rowHovered
+                    ToolTip.text: root.timeLabel(row.modelData.physicalMs)
                 }
             }
 
@@ -1181,5 +1215,6 @@ ListView {
                 onTriggered: root.deleteRequested(row.modelData.messageId || "")
             }
         }
+    }
     }
 }

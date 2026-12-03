@@ -228,6 +228,7 @@ public:
                                 const QString &label = QString());
   Q_INVOKABLE bool exportWorkspaceArchive(const QString &outputPath);
   Q_INVOKABLE bool openContainingFolder(const QString &filePath);
+  Q_INVOKABLE bool switchRuntimeDirAndRestart(const QString &targetDir);
   Q_INVOKABLE bool updateWorkspaceInvitePeerEndpoint(
       const QString &peerEndpoint);
   Q_INVOKABLE void clearKeyTransferJson();

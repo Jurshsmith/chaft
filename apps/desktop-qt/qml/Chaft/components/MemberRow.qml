@@ -54,7 +54,7 @@ Rectangle {
                 return i
             }
         }
-        return root.roleOptions.length > 0 ? 0 : -1
+        return -1
     }
 
     width: parent ? parent.width : 320
@@ -133,7 +133,7 @@ Rectangle {
         }
 
         ComboBox {
-            visible: root.showRoleEditor
+            visible: root.showRoleEditor && root.canChangeRole
             enabled: root.canChangeRole
             Layout.preferredWidth: 104
             Layout.preferredHeight: 30
@@ -154,6 +154,39 @@ Rectangle {
             }
             ToolTip.visible: hovered && !enabled
             ToolTip.text: root.roleUnavailableReason
+        }
+
+        Rectangle {
+            visible: (!root.showRoleEditor || !root.canChangeRole)
+                && String(root.roleLabel || "").trim().length > 0
+            Layout.preferredWidth: Math.max(64, rolePillText.implicitWidth + 16)
+            Layout.preferredHeight: 26
+            radius: Tokens.radiusSm
+            color: root.owner ? Tokens.accentSoft : Tokens.surfaceRaised
+            border.width: 1
+            border.color: root.owner ? Tokens.accentBorder : Tokens.borderSubtle
+
+            Accessible.role: Accessible.StaticText
+            Accessible.name: root.roleLabel
+            Accessible.description: root.showRoleEditor && !root.canChangeRole
+                ? root.roleUnavailableReason
+                : root.roleLabel
+
+            HoverHandler {
+                id: rolePillHover
+            }
+
+            ToolTip.visible: rolePillHover.hovered && root.showRoleEditor && !root.canChangeRole
+            ToolTip.text: root.roleUnavailableReason
+
+            Text {
+                id: rolePillText
+                anchors.centerIn: parent
+                text: String(root.roleLabel || "").trim()
+                color: root.owner ? Tokens.accent : Tokens.textMuted
+                font.pixelSize: Tokens.fontSizeXs
+                font.weight: Font.DemiBold
+            }
         }
 
         Button {
@@ -191,6 +224,11 @@ Rectangle {
                     text: "Remove from workspace"
                     visible: root.showRemoveAction
                     enabled: root.canRemove
+                    Accessible.description: root.canRemove
+                        ? "Remove " + root.friendlyDisplayLabel + " from this workspace"
+                        : root.removeUnavailableReason
+                    ToolTip.visible: hovered && !enabled && root.removeUnavailableReason.length > 0
+                    ToolTip.text: root.removeUnavailableReason
                     onTriggered: root.removeRequested(root.deviceId, root.displayLabel)
                 }
             }
