@@ -56,6 +56,7 @@ ApplicationWindow {
     property alias peerEndpointField: conversationPane.peerEndpointField
     property alias setupPanel: conversationPane.setupPanel
     property alias timelineView: conversationPane.timelineView
+    property alias inspectorColumn: inspectorPane.inspectorColumn
     property alias inspectorPeopleSectionHeader: inspectorPane.inspectorPeopleSectionHeader
     readonly property alias paletteActions: statusLogic.paletteActions
     readonly property alias shortcutRows: statusLogic.shortcutRows
@@ -71,6 +72,7 @@ ApplicationWindow {
     signal keyTransferFileSaveFinished(bool success, string label,
                                        string artifactKind, string operationToken)
     property int keyTransferFileSaveSequence: 0
+    readonly property bool hasSavedWindowPosition: root.hasRestoredWindowPosition()
     width: root.restoredWindowWidth()
     height: root.restoredWindowHeight()
     minimumWidth: Math.min(860, Screen.desktopAvailableWidth > 0 ? Math.round(Screen.desktopAvailableWidth) : 860)
@@ -599,6 +601,8 @@ ApplicationWindow {
 
     onWidthChanged: root.scheduleWindowGeometryPersist()
     onHeightChanged: root.scheduleWindowGeometryPersist()
+    onXChanged: root.scheduleWindowGeometryPersist()
+    onYChanged: root.scheduleWindowGeometryPersist()
     onActiveChanged: {
         if (root.active) {
             root.updateUnreadNotificationBaseline()
@@ -966,6 +970,9 @@ ApplicationWindow {
     function restoredWindowDimension(key, fallback, minimum, maximum) { return statusLogic.restoredWindowDimension(key, fallback, minimum, maximum) }
     function restoredWindowWidth() { return statusLogic.restoredWindowWidth() }
     function restoredWindowHeight() { return statusLogic.restoredWindowHeight() }
+    function hasRestoredWindowPosition() { return statusLogic.hasRestoredWindowPosition() }
+    function restoredWindowX() { return statusLogic.restoredWindowX() }
+    function restoredWindowY() { return statusLogic.restoredWindowY() }
     function persistWindowGeometry() { return statusLogic.persistWindowGeometry() }
     function scheduleWindowGeometryPersist() { return statusLogic.scheduleWindowGeometryPersist() }
     function loadPersistedComposerDrafts() { return statusLogic.loadPersistedComposerDrafts() }
@@ -1309,6 +1316,10 @@ ApplicationWindow {
         root.applyPendingSmokePrivateChannelInspectorSelection()
     }
     Component.onCompleted: {
+        if (root.hasSavedWindowPosition) {
+            root.x = root.restoredWindowX()
+            root.y = root.restoredWindowY()
+        }
         root.loadPersistedComposerDrafts()
         root.updateUnreadNotificationBaseline()
         root.ensureSelectedChannelInSnapshot()

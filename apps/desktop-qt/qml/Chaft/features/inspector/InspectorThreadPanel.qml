@@ -11,14 +11,33 @@ ColumnLayout {
     property var replyPreviews: []
     property bool runtimeReady: false
     property bool operationPending: false
+    property bool replyBlocked: false
+    property var sendThreadReplyHandler: null
     property string workspaceId: ""
     property string messageId: ""
     property bool messageDeleted: false
     readonly property bool hasReplies: replyCount > 0
-    signal replyRequested
     signal replySelected(string messageId)
     signal sendThreadReplyRequested(string messageId, string text)
     signal loadOlderRepliesRequested
+
+    function submitInlineReply() {
+        var rawText = inlineReplyField.text
+        if (rawText.trim().length === 0 || !root.runtimeReady || root.operationPending
+                || root.replyBlocked || root.messageId.length === 0 || root.messageDeleted) {
+            return false
+        }
+        root.sendThreadReplyRequested(root.messageId, rawText)
+        if (typeof root.sendThreadReplyHandler === "function") {
+            if (Boolean(root.sendThreadReplyHandler(root.messageId, rawText))) {
+                inlineReplyField.text = ""
+                return true
+            }
+            return false
+        }
+        inlineReplyField.text = ""
+        return true
+    }
 
     Layout.fillWidth: true
     visible: messageId.length > 0 && !messageDeleted
@@ -206,33 +225,25 @@ ColumnLayout {
 
         TextField {
             id: inlineReplyField
+            objectName: "inspectorInlineReplyField"
             Layout.fillWidth: true
-            enabled: root.runtimeReady && !root.operationPending
+            enabled: root.runtimeReady && !root.operationPending && !root.replyBlocked
                 && root.messageId.length > 0 && !root.messageDeleted
-            placeholderText: "Reply in thread..."
+            placeholderText: root.replyBlocked
+                ? "Preparing private-room access..."
+                : "Reply in thread..."
             Accessible.name: "Reply in thread"
-            onAccepted: {
-                var trimmed = text.trim()
-                if (trimmed.length > 0 && enabled) {
-                    root.sendThreadReplyRequested(root.messageId, text)
-                    text = ""
-                }
-            }
+            onAccepted: root.submitInlineReply()
         }
 
         Button {
             highlighted: true
             text: "Reply"
-            enabled: root.runtimeReady && !root.operationPending
+            enabled: root.runtimeReady && !root.operationPending && !root.replyBlocked
                 && root.messageId.length > 0 && !root.messageDeleted
                 && inlineReplyField.text.trim().length > 0
             Accessible.name: "Send thread reply"
-            onClicked: {
-                if (inlineReplyField.text.trim().length > 0) {
-                    root.sendThreadReplyRequested(root.messageId, inlineReplyField.text)
-                    inlineReplyField.text = ""
-                }
-            }
+            onClicked: root.submitInlineReply()
         }
     }
 }

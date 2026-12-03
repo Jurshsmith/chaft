@@ -72,7 +72,7 @@ Rectangle {
             Accessible.name: "Search workspace"
             onClicked: headerBar.root.focusSearch()
             ToolTip.visible: hovered
-            ToolTip.text: "Search messages and rooms (⌘F)"
+            ToolTip.text: "Search messages and rooms (" + (Qt.platform.os === "osx" ? "⌘" : "Ctrl+") + "F)"
         }
 
         Button {

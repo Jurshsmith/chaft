@@ -145,6 +145,15 @@ UpdateController::UpdateController(QObject *parent)
                           : QStringLiteral(CHAFT_RELEASE_TARGET)),
       m_gitCommit(QStringLiteral(CHAFT_GIT_COMMIT)) {}
 
+UpdateController::~UpdateController() {
+  if (!m_activeReply.isNull()) {
+    m_activeReply->disconnect(this);
+    m_activeReply->abort();
+    m_activeReply->deleteLater();
+    m_activeReply.clear();
+  }
+}
+
 QString UpdateController::detectPlatformTarget() {
   const auto arch = QSysInfo::currentCpuArchitecture().toLower();
   const bool isArm64 =
@@ -249,11 +258,14 @@ void UpdateController::checkForUpdates() {
   }
   const QUrl url(configuredFeedUrl());
   if (!isAllowedUpdateFeedUrl(url)) {
+    clearLatestReleaseMetadata();
     m_statusMessage = QStringLiteral("Invalid or untrusted update feed URL.");
     emit stateChanged();
     return;
   }
   m_checking = true;
+  m_responseBuffer.clear();
+  m_responseTooLarge = false;
   m_statusMessage = QStringLiteral("Checking for updates...");
   emit stateChanged();
 
@@ -265,15 +277,59 @@ void UpdateController::checkForUpdates() {
                     QStringLiteral("ChaftDesktop/%1 (%2)")
                         .arg(m_currentVersion, m_releaseTarget));
 
+  constexpr qint64 kMaxUpdateFeedBytes = 256 * 1024;
   auto *reply = m_network.get(request);
+  m_activeReply = reply;
+
+  connect(reply, &QNetworkReply::metaDataChanged, this, [this, reply]() {
+    const auto contentLengthHeader =
+        reply->header(QNetworkRequest::ContentLengthHeader);
+    if (contentLengthHeader.isValid() &&
+        contentLengthHeader.toLongLong() > kMaxUpdateFeedBytes) {
+      m_responseTooLarge = true;
+      reply->abort();
+    }
+  });
+
+  connect(reply, &QNetworkReply::readyRead, this, [this, reply]() {
+    if (m_responseTooLarge) {
+      return;
+    }
+    const qint64 remaining =
+        (kMaxUpdateFeedBytes + 1) - m_responseBuffer.size();
+    if (remaining <= 0) {
+      m_responseTooLarge = true;
+      reply->abort();
+      return;
+    }
+    m_responseBuffer.append(reply->read(remaining));
+    if (m_responseBuffer.size() > kMaxUpdateFeedBytes) {
+      m_responseTooLarge = true;
+      reply->abort();
+    }
+  });
+
   connect(reply, &QNetworkReply::finished, this, [this, reply]() {
+    if (m_activeReply == reply) {
+      m_activeReply.clear();
+    }
     reply->deleteLater();
     m_checking = false;
+    if (m_responseTooLarge) {
+      m_responseBuffer.clear();
+      clearLatestReleaseMetadata();
+      m_statusMessage =
+          QStringLiteral("Update feed response exceeded the 256 KB safety limit.");
+      emit stateChanged();
+      return;
+    }
     if (reply->error() != QNetworkReply::NoError) {
+      m_responseBuffer.clear();
       clearLatestReleaseMetadata();
       QString friendlyError;
       switch (reply->error()) {
       case QNetworkReply::TimeoutError:
+      case QNetworkReply::OperationCanceledError:
         friendlyError = QStringLiteral("the update server timed out.");
         break;
       case QNetworkReply::HostNotFoundError:
@@ -298,24 +354,31 @@ void UpdateController::checkForUpdates() {
     const int statusCode =
         reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     if (statusCode >= 300 && statusCode < 400) {
+      m_responseBuffer.clear();
       clearLatestReleaseMetadata();
       m_statusMessage =
           QStringLiteral("Could not check for updates: unexpected redirect.");
       emit stateChanged();
       return;
     }
-    constexpr qint64 kMaxUpdateFeedBytes = 256 * 1024;
     const auto contentLengthHeader =
         reply->header(QNetworkRequest::ContentLengthHeader);
     if (contentLengthHeader.isValid() &&
         contentLengthHeader.toLongLong() > kMaxUpdateFeedBytes) {
+      m_responseBuffer.clear();
       clearLatestReleaseMetadata();
       m_statusMessage =
           QStringLiteral("Update feed response exceeded the 256 KB safety limit.");
       emit stateChanged();
       return;
     }
-    const QByteArray payload = reply->read(kMaxUpdateFeedBytes + 1);
+    const qint64 remaining =
+        (kMaxUpdateFeedBytes + 1) - m_responseBuffer.size();
+    if (remaining > 0 && reply->bytesAvailable() > 0) {
+      m_responseBuffer.append(reply->read(remaining));
+    }
+    const QByteArray payload = std::move(m_responseBuffer);
+    m_responseBuffer.clear();
     if (payload.size() > kMaxUpdateFeedBytes) {
       clearLatestReleaseMetadata();
       m_statusMessage =

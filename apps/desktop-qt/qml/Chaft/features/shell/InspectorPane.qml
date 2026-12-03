@@ -6,7 +6,8 @@ import Chaft
 Rectangle {
     id: inspectorRoot
     required property var root
-    property alias inspectorPeopleSectionHeader: inspectorPeopleSectionHeader
+    property alias inspectorColumn: inspectorColumn
+    property alias inspectorPeopleSectionHeader: roomInfoPanel.peopleActionsSection
     property string activeSection: "room"
 
     readonly property bool hasSelectedMessage:
@@ -168,6 +169,7 @@ Rectangle {
                 }
 
                 RoomInfoPanel {
+                    id: roomInfoPanel
                     visible: inspectorRoot.activeSection === "room"
                     root: inspectorRoot.root
                 }

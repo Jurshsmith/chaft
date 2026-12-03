@@ -17,7 +17,7 @@ Rectangle {
     border.width: active ? 2 : 1
     border.color: active
         ? Tokens.accent
-        : (swatchMouse.containsMouse ? Tokens.borderStrong : Tokens.borderSubtle)
+        : (swatchMouse.containsMouse ? Tokens.accentBorder : Tokens.borderSubtle)
     activeFocusOnTab: true
 
     Accessible.role: Accessible.Button

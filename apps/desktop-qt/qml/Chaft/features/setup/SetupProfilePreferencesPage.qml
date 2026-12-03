@@ -277,7 +277,13 @@ ColumnLayout {
                 ? "Open a workspace before changing access."
                 : (app ? app.workspaceAccessUnavailableReason()
                        : "Workspace access unavailable.")
-            onActivated: setupScroll.updateWorkspaceAccessPolicy(currentValue)
+            onActivated: {
+                var nextValue = currentValue
+                currentIndex = Qt.binding(function () {
+                    return setupScroll.workspaceAccessPolicyIndex(app ? app.accessPolicy : "")
+                })
+                setupScroll.updateWorkspaceAccessPolicy(nextValue)
+            }
         }
 
         Text {

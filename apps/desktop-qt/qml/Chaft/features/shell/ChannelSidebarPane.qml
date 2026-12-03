@@ -106,7 +106,11 @@ Rectangle {
 
                     MenuItem {
                         text: "Add or switch workspace"
-                        onTriggered: root.addWorkspacePopup.open()
+                        onTriggered: {
+                            if (!root.composerContextChangeBlocked()) {
+                                root.addWorkspacePopup.open()
+                            }
+                        }
                     }
                 }
             }

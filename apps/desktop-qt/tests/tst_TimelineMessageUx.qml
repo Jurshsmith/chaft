@@ -257,4 +257,35 @@ TestCase {
         compare(reactionRemoveSpy.count, 1)
         compare(reactionAddSpy.count, 1)
     }
+
+    function test_inline_thread_reply_preserves_draft_on_failure_and_blocked_state() {
+        inspectorPanel.messageId = "parent-msg-2"
+        inspectorPanel.messageDeleted = false
+        inspectorPanel.runtimeReady = true
+        inspectorPanel.operationPending = false
+        inspectorPanel.replyBlocked = false
+        var allowSend = false
+        inspectorPanel.sendThreadReplyHandler = function(_messageId, _text) {
+            return allowSend
+        }
+        wait(0)
+
+        var replyField = findChild(inspectorPanel, "inspectorInlineReplyField")
+        verify(replyField !== null)
+
+        replyField.text = "Keep my draft"
+        compare(inspectorPanel.submitInlineReply(), false)
+        compare(replyField.text, "Keep my draft")
+
+        inspectorPanel.replyBlocked = true
+        compare(replyField.enabled, false)
+        compare(inspectorPanel.submitInlineReply(), false)
+        compare(replyField.text, "Keep my draft")
+
+        inspectorPanel.replyBlocked = false
+        allowSend = true
+        compare(inspectorPanel.submitInlineReply(), true)
+        compare(replyField.text, "")
+        inspectorPanel.sendThreadReplyHandler = null
+    }
 }

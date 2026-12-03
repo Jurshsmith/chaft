@@ -243,11 +243,12 @@ QtObject {
     }
 
     function scrollInspectorToPeople() {
-        var targetY = Math.max(
-            root.smokeMemberRolesFallbackOffset(),
-            root.inspectorPeopleSectionHeader.y - Tokens.space2)
-        var contentY = Math.max(0, targetY)
-        root.inspectorSmokeScrollOffsetY = contentY
+        var mapped = root.inspectorPeopleSectionHeader && root.inspectorColumn
+            ? root.inspectorPeopleSectionHeader.mapToItem(root.inspectorColumn, 0, 0)
+            : null
+        var mappedY = mapped ? Math.round(mapped.y - Tokens.space2) : 0
+        var targetY = mappedY > 0 ? mappedY : root.smokeMemberRolesFallbackOffset()
+        root.inspectorSmokeScrollOffsetY = Math.max(0, targetY)
     }
 
     function queueMessageDelete(messageId) {

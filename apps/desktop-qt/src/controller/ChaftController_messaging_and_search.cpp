@@ -732,11 +732,16 @@ void ChaftController::runWorkspaceArchiveExport(const QString &outputPath,
           const auto runtimeDirBytes = runtimeDir.toUtf8();
           const auto identityFileBytes = identityFile.toUtf8();
           const auto workspaceIdBytes = workspaceId.toUtf8();
-          const auto existingTarget = QFileInfo::exists(outputPath);
-          const auto suffix = QUuid::createUuid().toString(QUuid::Id128);
+          const QFileInfo targetInfo(outputPath);
+          const bool existingTarget =
+              targetInfo.exists() || targetInfo.isSymLink();
+          const auto shortSuffix =
+              QUuid::createUuid().toString(QUuid::Id128).left(8);
           const auto stagedPath =
               existingTarget
-                  ? QStringLiteral("%1.pending-%2").arg(outputPath, suffix)
+                  ? targetInfo.dir().filePath(
+                        QStringLiteral(".chaft-export-%1.tmp")
+                            .arg(shortSuffix))
                   : QString();
           const auto exportPath = stagedPath.isEmpty() ? outputPath : stagedPath;
           const auto exportPathBytes = exportPath.toUtf8();
@@ -757,7 +762,7 @@ void ChaftController::runWorkspaceArchiveExport(const QString &outputPath,
             QFile::remove(stagedPath);
           } else if (!value.isEmpty() && !stagedPath.isEmpty() &&
                      !replaceTargetWithStagedFile(stagedPath, outputPath,
-                                                  suffix, &error)) {
+                                                  shortSuffix, &error)) {
             value = QJsonObject();
           }
           if (guard.isNull()) {
@@ -867,7 +872,12 @@ void ChaftController::runTimelinePageLoad(qulonglong timelineStart, qulonglong t
             if (guard.isNull()) {
               return;
             }
-            guard->finishTimelineLoad(operationId);
+            [[maybe_unused]] const auto operationCompletion =
+                qScopeGuard([guard, operationId]() {
+                  if (!guard.isNull()) {
+                    guard->finishTimelineLoad(operationId);
+                  }
+                });
             if (guard->m_timelinePageGeneration != generation ||
                 guard->m_runtimeWriteGeneration != runtimeWriteGeneration) {
               return;
@@ -934,7 +944,12 @@ void ChaftController::runChannelTimelineLatestLoad(const QString &channelId,
             if (guard.isNull()) {
               return;
             }
-            guard->finishTimelineLoad(operationId);
+            [[maybe_unused]] const auto operationCompletion =
+                qScopeGuard([guard, operationId]() {
+                  if (!guard.isNull()) {
+                    guard->finishTimelineLoad(operationId);
+                  }
+                });
             if (guard->m_timelinePageGeneration != generation ||
                 guard->m_runtimeWriteGeneration != runtimeWriteGeneration) {
               return;
@@ -1011,7 +1026,12 @@ void ChaftController::runChannelTimelinePageLoad(const QString &channelId,
             if (guard.isNull()) {
               return;
             }
-            guard->finishTimelineLoad(operationId);
+            [[maybe_unused]] const auto operationCompletion =
+                qScopeGuard([guard, operationId]() {
+                  if (!guard.isNull()) {
+                    guard->finishTimelineLoad(operationId);
+                  }
+                });
             if (guard->m_timelinePageGeneration != generation ||
                 guard->m_runtimeWriteGeneration != runtimeWriteGeneration) {
               return;
@@ -1281,6 +1301,14 @@ void ChaftController::setKeyTransferInFlight(bool keyTransferInFlight) {
     if (workspaceOperationWasInFlight != workspaceOperationInFlight()) {
       emit workspaceOperationInFlightChanged();
     }
+  }
+
+void ChaftController::setSearchReindexInFlight(bool searchReindexInFlight) {
+    if (m_searchReindexInFlight == searchReindexInFlight) {
+      return;
+    }
+    m_searchReindexInFlight = searchReindexInFlight;
+    emit searchReindexInFlightChanged();
   }
 
 void ChaftController::setJoinRequestSubmitInFlight(bool joinRequestSubmitInFlight) {

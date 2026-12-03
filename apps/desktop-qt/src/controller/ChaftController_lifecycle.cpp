@@ -84,7 +84,9 @@ ChaftController::ChaftController(QVariantMap fallbackSnapshot,
                      .trimmed()
                : QString());
     }
-    if (m_defaultPeerEndpoint.isEmpty()) {
+    if (m_defaultPeerEndpoint.isEmpty() &&
+        (m_workspaceId.isEmpty() ||
+         m_workspaceId == loadedConfig.workspaceId)) {
       m_defaultPeerEndpoint = loadedConfig.defaultPeerEndpoint.trimmed();
     }
     QString startupPeerEndpointError;
@@ -365,6 +367,8 @@ bool ChaftController::keyTransferFromJoinResponseInbox() const {
   }
 
 bool ChaftController::keyTransferInFlight() const { return m_keyTransferInFlight; }
+
+bool ChaftController::searchReindexInFlight() const { return m_searchReindexInFlight; }
 
 bool ChaftController::joinRequestSubmitInFlight() const { return m_joinRequestSubmitInFlight; }
 
@@ -670,8 +674,16 @@ bool ChaftController::openContainingFolder(const QString &filePath) {
 
 bool ChaftController::switchRuntimeDirAndRestart(const QString &targetDir) {
     const auto normalizedDir = normalizedDesktopPath(targetDir);
-    if (normalizedDir.isEmpty() || !QDir(normalizedDir).exists()) {
+    const QFileInfo targetInfo(normalizedDir);
+    const auto canonicalTarget = targetInfo.canonicalFilePath();
+    if (normalizedDir.isEmpty() || canonicalTarget.isEmpty() ||
+        !QFileInfo(canonicalTarget).isDir()) {
       setSyncStatus(QStringLiteral("Chosen workspace folder is no longer available."));
+      return false;
+    }
+    const auto canonicalCurrent = QFileInfo(m_runtimeDir).canonicalFilePath();
+    if (!canonicalCurrent.isEmpty() && canonicalTarget == canonicalCurrent) {
+      setSyncStatus(QStringLiteral("Chaft is already using that workspace folder."));
       return false;
     }
     const auto pointerPath = activeRuntimeDirPointerPath();
@@ -689,7 +701,7 @@ bool ChaftController::switchRuntimeDirAndRestart(const QString &targetDir) {
       setSyncStatus(QStringLiteral("Could not save workspace folder selection."));
       return false;
     }
-    const QJsonObject payload{{QStringLiteral("runtimeDir"), normalizedDir}};
+    const QJsonObject payload{{QStringLiteral("runtimeDir"), canonicalTarget}};
     const auto bytes = QJsonDocument(payload).toJson(QJsonDocument::Compact) + '\n';
     if (pointerFile.write(bytes) != static_cast<qint64>(bytes.size()) ||
         !pointerFile.commit()) {
@@ -698,7 +710,7 @@ bool ChaftController::switchRuntimeDirAndRestart(const QString &targetDir) {
     }
 
     const auto exePath = QCoreApplication::applicationFilePath();
-    const QStringList args{QStringLiteral("--runtime-dir"), normalizedDir};
+    const QStringList args{QStringLiteral("--runtime-dir"), canonicalTarget};
     if (!QProcess::startDetached(exePath, args)) {
       setSyncStatus(QStringLiteral("Workspace folder saved, but Chaft could not reopen automatically."));
       return false;

@@ -684,7 +684,9 @@ QtObject {
         }
         if (normalized.indexOf("synced") !== -1 || normalized.indexOf("published") !== -1
                 || normalized.indexOf("backed up") !== -1 || normalized.indexOf("complete") !== -1
-                || normalized.indexOf("verified") !== -1) {
+                || normalized.indexOf("verified") !== -1 || normalized.indexOf("fetched") !== -1
+                || normalized.indexOf("up to date") !== -1
+                || normalized.indexOf("shared ") === 0) {
             return Tokens.success
         }
         return Tokens.textMuted
@@ -888,6 +890,29 @@ QtObject {
     function restoredWindowHeight() {
         var screenMax = Math.min(4320, root.screenAvailableHeightLimit())
         return root.restoredWindowDimension("height", Math.min(820, screenMax), root.minimumHeight, screenMax)
+    }
+
+    function hasRestoredWindowPosition() {
+        var geometry = chaftController.windowGeometry || {}
+        var rawX = geometry.x
+        var rawY = geometry.y
+        return rawX !== undefined && rawX !== null
+            && rawY !== undefined && rawY !== null
+            && isFinite(Number(rawX)) && isFinite(Number(rawY))
+    }
+
+    function restoredWindowCoordinate(key) {
+        var geometry = chaftController.windowGeometry || {}
+        var value = Number(geometry[key])
+        return isFinite(value) ? Math.round(value) : 0
+    }
+
+    function restoredWindowX() {
+        return root.restoredWindowCoordinate("x")
+    }
+
+    function restoredWindowY() {
+        return root.restoredWindowCoordinate("y")
     }
 
     function persistWindowGeometry() {
@@ -1130,7 +1155,11 @@ QtObject {
             keywords: "workspace create join switch",
             shortcut: "",
             enabled: function () { return true },
-            run: function () { root.addWorkspacePopup.open() }
+            run: function () {
+                if (!root.composerContextChangeBlocked()) {
+                    root.addWorkspacePopup.open()
+                }
+            }
         },
         {
             id: "focus-composer",
@@ -1179,11 +1208,7 @@ QtObject {
             label: "Open settings",
             keywords: "preferences profile account",
             shortcut: "",
-            enabled: function () {
-                return chaftController.deviceId.length > 0
-                    || chaftController.hasRuntimeWorkspace
-                    || !chaftController.hasRuntimeWorkspace
-            },
+            enabled: function () { return true },
             run: function () { root.openSettings(root.settingsCategory) }
         },
         {
@@ -1306,7 +1331,7 @@ QtObject {
             keywords: "rebuild index search",
             shortcut: "",
             enabled: function () {
-                return root.runtimeWorkReady && !chaftController.keyTransferInFlight
+                return root.runtimeWorkReady && !chaftController.searchReindexInFlight
             },
             run: function () { chaftController.reindexWorkspaceSearch() }
         }

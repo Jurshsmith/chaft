@@ -500,6 +500,15 @@ Popup {
                             }
                         }
                     }
+
+                    Button {
+                        flat: true
+                        visible: popup.root.channelAccessHistoryToggleText(
+                            3, popup.root.channelAccessHistoryExpanded).length > 0
+                        text: popup.root.channelAccessHistoryToggleText(
+                            3, popup.root.channelAccessHistoryExpanded)
+                        onClicked: popup.root.channelAccessHistoryExpanded = !popup.root.channelAccessHistoryExpanded
+                    }
                 }
             }
 

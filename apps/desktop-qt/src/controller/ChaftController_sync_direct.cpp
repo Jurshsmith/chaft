@@ -1197,6 +1197,7 @@ void ChaftController::runRuntimeHydration(quint64 generation, quint64 summariesG
               guard->persistDesktopConfig();
               emit guard->selectedWorkspaceChanged();
               emit guard->runtimeWorkspaceChanged();
+              guard->syncDefaultPeerEndpointForWorkspace(selectedWorkspaceId);
             }
 
             if (!snapshotValue.isEmpty()) {

@@ -1192,7 +1192,7 @@ Dialog {
                                         recoveryPassphraseField.text)))
                         onClicked: {
                             if (root.requestAccessContext) {
-                                joinRequestColumn.startWorkspaceAccess()
+                                root.startWorkspaceAccess()
                             } else if (root.joinRequestPrepared) {
                                 if (root.joinRequestPreparedAction === "sent"
                                         || root.joinRequestPreparedAction === "copied"
@@ -1204,7 +1204,7 @@ Dialog {
                                         || root.joinRequestCanSendDirect()) {
                                     root.sendPreparedJoinRequest()
                                 } else {
-                                    joinRequestColumn.copyPreparedJoinRequest()
+                                    root.copyPreparedJoinRequest()
                                 }
                             } else {
                                 root.app.submitWorkspaceJoin()

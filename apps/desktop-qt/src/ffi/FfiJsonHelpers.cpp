@@ -9,6 +9,7 @@
 #include <QJsonObject>
 #include <QStandardPaths>
 #include <QUrl>
+#include <QUuid>
 
 #include <algorithm>
 #include <cstdio>
@@ -939,17 +940,61 @@ QString friendlyRuntimeStatusText(const QString &status) {
 bool replaceTargetWithStagedFile(const QString &stagedPath,
                                  const QString &targetPath,
                                  const QString &suffix, QString *error) {
-  const auto backupPath =
-      QStringLiteral("%1.backup-%2").arg(targetPath, suffix);
-  if (QFileInfo::exists(targetPath) && !QFile::rename(targetPath, backupPath)) {
-    QFile::remove(stagedPath);
+  if (QDir::cleanPath(stagedPath) == QDir::cleanPath(targetPath)) {
+    const QFileInfo targetInfo(targetPath);
+    if (targetInfo.exists() || targetInfo.isSymLink()) {
+      return true;
+    }
     if (error != nullptr) {
-      *error = QStringLiteral("could not replace the existing export file");
+      *error = QStringLiteral("could not save the updated export file");
     }
     return false;
   }
+
+  const QFileInfo targetInfo(targetPath);
+  const bool targetExists = targetInfo.exists() || targetInfo.isSymLink();
+  const auto targetDir = targetInfo.dir();
+  QString backupPath;
+  if (targetExists) {
+    QString candidateToken = suffix.trimmed().left(8);
+    for (int attempt = 0; attempt < 8; ++attempt) {
+      if (candidateToken.isEmpty()) {
+        candidateToken = QUuid::createUuid().toString(QUuid::Id128).left(8);
+      }
+      const auto candidate = targetDir.filePath(
+          QStringLiteral(".chaft-export-%1.bak").arg(candidateToken));
+      const QFileInfo candidateInfo(candidate);
+      if (!candidateInfo.exists() && !candidateInfo.isSymLink() &&
+          QDir::cleanPath(candidate) != QDir::cleanPath(stagedPath) &&
+          QDir::cleanPath(candidate) != QDir::cleanPath(targetPath)) {
+        backupPath = candidate;
+        break;
+      }
+      candidateToken.clear();
+    }
+    if (backupPath.isEmpty()) {
+      QFile::remove(stagedPath);
+      if (error != nullptr) {
+        *error = QStringLiteral("could not replace the existing export file");
+      }
+      return false;
+    }
+  }
+
+  bool movedTargetToBackup = false;
+  if (targetExists) {
+    if (!QFile::rename(targetPath, backupPath)) {
+      QFile::remove(stagedPath);
+      if (error != nullptr) {
+        *error = QStringLiteral("could not replace the existing export file");
+      }
+      return false;
+    }
+    movedTargetToBackup = true;
+  }
+
   if (!QFile::rename(stagedPath, targetPath)) {
-    if (QFileInfo::exists(backupPath)) {
+    if (movedTargetToBackup) {
       QFile::rename(backupPath, targetPath);
     }
     QFile::remove(stagedPath);
@@ -958,7 +1003,8 @@ bool replaceTargetWithStagedFile(const QString &stagedPath,
     }
     return false;
   }
-  if (QFileInfo::exists(backupPath)) {
+
+  if (movedTargetToBackup) {
     QFile::remove(backupPath);
   }
   return true;

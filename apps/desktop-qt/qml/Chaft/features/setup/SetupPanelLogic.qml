@@ -1000,4 +1000,12 @@ QtObject {
         return ""
     }
 
+    function inviteExpiryDays() {
+        return 7
+    }
+
+    function inviteExpiryChoiceLabel() {
+        return "7 days"
+    }
+
 }

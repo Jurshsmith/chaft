@@ -3,9 +3,12 @@
 #include <QByteArray>
 #include <QNetworkAccessManager>
 #include <QObject>
+#include <QPointer>
 #include <QString>
 #include <QStringList>
 #include <QVariantMap>
+
+class QNetworkReply;
 
 namespace chaft::desktop {
 
@@ -31,6 +34,7 @@ class UpdateController : public QObject {
 
 public:
   explicit UpdateController(QObject *parent = nullptr);
+  ~UpdateController() override;
 
   QString currentVersion() const { return m_currentVersion; }
   QString releaseChannel() const { return m_releaseChannel; }
@@ -67,19 +71,22 @@ signals:
 private:
   QString configuredFeedUrl() const;
 
-  QNetworkAccessManager m_network;
   QString m_currentVersion;
   QString m_releaseChannel;
   QString m_releaseTarget;
   QString m_gitCommit;
   bool m_checking = false;
   bool m_updateAvailable = false;
+  bool m_responseTooLarge = false;
+  QByteArray m_responseBuffer;
   QString m_latestVersion;
   QString m_latestSigningStatus;
   QString m_latestDownloadUrl;
   QString m_latestReleasePageUrl;
   QString m_latestSha256;
   QString m_statusMessage;
+  QPointer<QNetworkReply> m_activeReply;
+  QNetworkAccessManager m_network;
 };
 
 } // namespace chaft::desktop

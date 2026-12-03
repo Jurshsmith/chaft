@@ -232,6 +232,17 @@ Item {
                 keyNavigationWraps: true
                 Accessible.role: Accessible.List
                 Accessible.name: "Avatar palettes"
+                Keys.onPressed: function (event) {
+                    if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+                            || event.key === Qt.Key_Space) {
+                        var idx = paletteGrid.currentIndex
+                        if (idx >= 0 && idx < AvatarCatalog.palettes.length) {
+                            root.selectedPaletteIndex = idx
+                            root.selectAvatar(AvatarCatalog.withPalette(root.pickerAvatarId, idx))
+                        }
+                        event.accepted = true
+                    }
+                }
 
                 delegate: Button {
                     id: paletteButton
@@ -256,8 +267,12 @@ Item {
                     background: Rectangle {
                         radius: Tokens.radiusSm
                         color: paletteButton.modelData.background
-                        border.width: paletteButton.checked || paletteButton.visualFocus ? 2 : 1
+                        border.width: paletteButton.checked
+                            || (paletteGrid.activeFocus && paletteGrid.currentIndex === paletteButton.index)
+                            ? 2
+                            : 1
                         border.color: paletteButton.checked
+                            || (paletteGrid.activeFocus && paletteGrid.currentIndex === paletteButton.index)
                             ? Tokens.accent
                             : paletteButton.modelData.route
                     }

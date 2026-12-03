@@ -129,7 +129,7 @@ Popup {
         Text {
             Layout.fillWidth: true
             Layout.topMargin: Tokens.space1
-            text: "Press Esc, ?, or ⌘/ to close"
+            text: "Press Esc, ?, or " + (Qt.platform.os === "osx" ? "⌘" : "Ctrl+") + "/ to close"
             color: Tokens.textMuted
             font.pixelSize: Tokens.fontSizeXs
             elide: Text.ElideRight

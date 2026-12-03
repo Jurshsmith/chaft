@@ -147,6 +147,9 @@ Rectangle {
                 if (nextRole.length > 0 && nextRole !== String(root.roleValue || "").trim().toLowerCase()) {
                     root.roleChangeRequested(root.deviceId, nextRole)
                 }
+                currentIndex = Qt.binding(function () {
+                    return root.roleOptionIndex(root.roleValue)
+                })
             }
             ToolTip.visible: hovered && !enabled
             ToolTip.text: root.roleUnavailableReason
@@ -190,7 +193,9 @@ Rectangle {
             text: root.localDevice ? "Notes" : "Message"
             flat: true
             Layout.preferredHeight: 30
-            Accessible.name: (root.localDevice ? "Message yourself" : "Message ") + root.friendlyDisplayLabel
+            Accessible.name: root.localDevice
+                ? "Message yourself (" + root.friendlyDisplayLabel + ")"
+                : "Message " + root.friendlyDisplayLabel
             onClicked: root.messageRequested(root.deviceId, root.displayLabel)
         }
 

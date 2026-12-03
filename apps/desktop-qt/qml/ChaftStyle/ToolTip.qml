@@ -5,17 +5,31 @@ import Chaft
 T.ToolTip {
     id: control
 
-    readonly property real desiredX: parent ? (parent.width - implicitWidth) / 2 : 0
-    readonly property real mappedParentX: parent ? parent.mapToItem(null, 0, 0).x : 0
-    readonly property real minX: parent ? Tokens.space2 - mappedParentX : 0
-    readonly property real maxX: parent && Window.window
-        ? Window.window.width - Tokens.space2 - implicitWidth - mappedParentX
-        : desiredX
-    readonly property real mappedParentY: parent ? parent.mapToItem(null, 0, 0).y : 0
-    readonly property bool flipBelow: parent ? (mappedParentY - implicitHeight - 8 < Tokens.space2) : false
+    property real anchorX: 0
+    property real anchorY: 0
 
-    x: parent ? Math.max(minX, Math.min(maxX, desiredX)) : 0
-    y: flipBelow && parent ? (parent.height + 6) : (-implicitHeight - 6)
+    function reposition() {
+        if (!parent) {
+            anchorX = 0
+            anchorY = 0
+            return
+        }
+        var pt = parent.mapToItem(null, 0, 0)
+        var desiredX = (parent.width - implicitWidth) / 2
+        var minX = Tokens.space2 - pt.x
+        var maxX = Window.window
+            ? Window.window.width - Tokens.space2 - implicitWidth - pt.x
+            : desiredX
+        if (maxX < minX) {
+            maxX = minX
+        }
+        anchorX = Math.max(minX, Math.min(maxX, desiredX))
+        var flipBelow = (pt.y - implicitHeight - 8) < Tokens.space2
+        anchorY = flipBelow ? (parent.height + 6) : (-implicitHeight - 6)
+    }
+
+    x: anchorX
+    y: anchorY
 
     implicitWidth: Math.min(320, implicitContentWidth + leftPadding + rightPadding)
     implicitHeight: implicitContentHeight + topPadding + bottomPadding
@@ -24,14 +38,36 @@ T.ToolTip {
     horizontalPadding: 10
     delay: 400
     timeout: 7000
-    Accessible.role: Accessible.ToolTip
-    Accessible.name: control.text
+
+    onAboutToShow: control.reposition()
+    onVisibleChanged: {
+        if (visible) {
+            control.reposition()
+        }
+    }
+    onImplicitWidthChanged: {
+        if (visible) {
+            control.reposition()
+        }
+    }
+    onImplicitHeightChanged: {
+        if (visible) {
+            control.reposition()
+        }
+    }
+    onTextChanged: {
+        if (visible) {
+            control.reposition()
+        }
+    }
 
     contentItem: Text {
         text: control.text
         font.pixelSize: Tokens.fontSizeXs
         color: Tokens.textStrong
         wrapMode: Text.Wrap
+        Accessible.role: Accessible.ToolTip
+        Accessible.name: control.text
     }
 
     background: Rectangle {

@@ -30,9 +30,17 @@ QtObject {
     }
 
     function normalizedSettingsCategory(categoryId) {
-        var value = String(categoryId || "profile")
-        if (value === "profile" || value === "preferences" || value === "backup") {
+        var value = String(categoryId || "").trim()
+        var noWorkspaceIdentity = chaftController.deviceId.length === 0
+            && !chaftController.hasRuntimeWorkspace
+        if (value.length === 0) {
+            value = noWorkspaceIdentity ? "preferences" : "profile"
+        }
+        if (value === "preferences" || value === "backup") {
             return value
+        }
+        if (value === "profile") {
+            return noWorkspaceIdentity ? "preferences" : "profile"
         }
         if (chaftController.hasRuntimeWorkspace
                 && (value === "workspace"
@@ -41,14 +49,18 @@ QtObject {
                     || value === "advanced")) {
             return value
         }
-        return "profile"
+        return noWorkspaceIdentity ? "preferences" : "profile"
     }
 
     function openSettings(categoryId) {
-        var requestedCategory = String(categoryId || root.settingsCategory || "")
-        if (chaftController.deviceId.length === 0
-                && !chaftController.hasRuntimeWorkspace
-                && requestedCategory !== "backup") {
+        var requestedCategory = String(categoryId || "").trim()
+        var noWorkspaceIdentity = chaftController.deviceId.length === 0
+            && !chaftController.hasRuntimeWorkspace
+        if (noWorkspaceIdentity
+                && requestedCategory.length > 0
+                && requestedCategory !== "preferences"
+                && requestedCategory !== "backup"
+                && requestedCategory !== "profile") {
             return false
         }
         if (root.conversationDestination
@@ -57,7 +69,7 @@ QtObject {
         }
         root.saveCurrentDraft()
         root.settingsCategory = root.normalizedSettingsCategory(
-            categoryId || root.settingsCategory)
+            requestedCategory.length > 0 ? requestedCategory : root.settingsCategory)
         root.mainDestination = "settings"
         return true
     }

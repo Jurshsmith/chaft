@@ -232,25 +232,31 @@ ColumnLayout {
         replyPreviews: panel.root.inspectorThreadReplyPreviews
         runtimeReady: panel.root.runtimeWorkReady
         operationPending: panel.root.composerOperationPending
+        replyBlocked: panel.root.selectedChannelKeyPending
         messageId: String(panel.root.inspectorItem.messageId || "")
         messageDeleted: Boolean(panel.root.inspectorItem.deleted)
-        onReplyRequested: panel.root.beginReplyMessage(panel.root.inspectorItem)
         onReplySelected: function(messageId) {
             panel.root.openTimelineMessageById(messageId)
         }
         onLoadOlderRepliesRequested: {
-            if (panel.root.selectedChannelTimelineReady) {
-                chaftController.loadOlderChannelTimeline(panel.root.selectedChannel.channelId)
-            } else {
-                chaftController.loadOlderTimeline()
+            panel.root.timelineView.prepareForPrepend()
+            var started = panel.root.selectedChannelTimelineReady
+                ? chaftController.loadOlderChannelTimeline(panel.root.selectedChannel.channelId)
+                : chaftController.loadOlderTimeline()
+            if (!started) {
+                panel.root.timelineView.cancelPrepend()
             }
         }
-        onSendThreadReplyRequested: function(messageId, text) {
-            if (panel.root.composerOperationPending) {
-                return
+        sendThreadReplyHandler: function(messageId, text) {
+            if (panel.root.composerOperationPending || panel.root.selectedChannelKeyPending) {
+                return false
             }
             var workspaceId = panel.root.currentWorkspaceId()
-            var channelId = panel.root.selectedChannelKey
+            var channelId = String(
+                panel.root.inspectorItem.channelId || panel.root.selectedChannelKey || "")
+            if (channelId.length === 0) {
+                return false
+            }
             if (chaftController.sendMessageReply(channelId, messageId, text)) {
                 panel.root.beginComposerOperation(
                     "message",
@@ -260,7 +266,9 @@ ColumnLayout {
                     "",
                     text,
                     "")
+                return true
             }
+            return false
         }
     }
 }

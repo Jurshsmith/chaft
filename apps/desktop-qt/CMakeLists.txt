@@ -327,12 +327,9 @@ qt_add_qml_module(ChaftDesktop
         qml/Chaft/components/AvatarMark.qml
         qml/Chaft/components/AvatarPicker.qml
         qml/Chaft/components/AttachmentRow.qml
-        qml/Chaft/components/BackupPeerStatusRow.qml
         qml/Chaft/components/BrandMark.qml
-        qml/Chaft/components/KeyPackageRow.qml
         qml/Chaft/components/MemberRow.qml
         qml/Chaft/components/OnboardingActionCard.qml
-        qml/Chaft/components/PeerEndpointHintRow.qml
         qml/Chaft/components/PeerMeshBackdrop.qml
         qml/Chaft/components/PeerRouteChip.qml
         qml/Chaft/components/ReactionPicker.qml
@@ -417,6 +414,7 @@ qt_add_qml_module(ChaftStyleModule
         qml/ChaftStyle/Dialog.qml
         qml/ChaftStyle/Menu.qml
         qml/ChaftStyle/MenuItem.qml
+        qml/ChaftStyle/MenuSeparator.qml
         qml/ChaftStyle/ScrollBar.qml
         qml/ChaftStyle/TextField.qml
         qml/ChaftStyle/ToolTip.qml

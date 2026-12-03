@@ -789,7 +789,7 @@ void ChaftController::runRecoveryBundleImport(const QString &bundleJson,
   }
 
 void ChaftController::runWorkspaceSearchReindex() {
-    m_searchReindexInFlight = true;
+    setSearchReindexInFlight(true);
     const QPointer<ChaftController> guard(this);
     const auto reindexFn = m_reindexWorkspaceSearchJson;
     const auto freeString = m_freeString;
@@ -821,7 +821,7 @@ void ChaftController::runWorkspaceSearchReindex() {
             if (guard.isNull()) {
               return;
             }
-            guard->m_searchReindexInFlight = false;
+            guard->setSearchReindexInFlight(false);
             if (guard->m_workspaceId != workspaceId) {
               guard->setSyncStatus(QStringLiteral(
                   "search refreshed after switching workspaces"));

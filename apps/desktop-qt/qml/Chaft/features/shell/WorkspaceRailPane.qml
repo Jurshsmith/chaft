@@ -36,7 +36,15 @@ Rectangle {
         Accessible.name: "Chaft workspace home"
         Accessible.onPressAction: {
             workspaceRailFlick.contentY = 0
-            root.openWorkspaceChatView()
+            root.closeMainDestination(true)
+        }
+        Keys.onPressed: function (event) {
+            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+                    || event.key === Qt.Key_Space) {
+                workspaceRailFlick.contentY = 0
+                root.closeMainDestination(true)
+                event.accepted = true
+            }
         }
 
         Rectangle {
@@ -58,7 +66,7 @@ Rectangle {
             cursorShape: Qt.PointingHandCursor
             onClicked: {
                 workspaceRailFlick.contentY = 0
-                root.openWorkspaceChatView()
+                root.closeMainDestination(true)
             }
         }
 

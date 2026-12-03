@@ -213,7 +213,7 @@ ColumnLayout {
                             Accessible.name: "Create new invite for "
                                 + setupScroll.workspaceInviteLabel(modelData)
                             ToolTip.visible: hovered && !enabled
-                            ToolTip.text: setupScroll.replaceLostWorkspaceInviteUnavailableReason(modelData)
+                            ToolTip.text: setupScroll.replacementWorkspaceInviteUnavailableReason(modelData)
                             onClicked: setupScroll.createReplacementWorkspaceInvite(modelData)
                         }
 

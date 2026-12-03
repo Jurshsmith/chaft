@@ -6,6 +6,7 @@ import Chaft
 ColumnLayout {
     id: panel
     required property var root
+    property alias peopleActionsSection: peopleActionsSection
 
     Layout.fillWidth: true
     spacing: Tokens.space3
@@ -240,6 +241,7 @@ ColumnLayout {
     }
 
     ColumnLayout {
+        id: peopleActionsSection
         Layout.fillWidth: true
         spacing: Tokens.space2
 

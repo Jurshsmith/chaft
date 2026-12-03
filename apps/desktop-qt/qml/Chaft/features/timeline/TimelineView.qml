@@ -1000,8 +1000,8 @@ Item {
                     }
 
                     TimelineEncryptedBadge {
-                        Layout.preferredHeight: visible ? 22 : 0
-                        Layout.preferredWidth: visible ? 74 : 0
+                        Layout.preferredHeight: visible ? implicitHeight : 0
+                        Layout.preferredWidth: visible ? implicitWidth : 0
                         encrypted: row.modelData.encrypted
                         kind: String(row.modelData.kind || "")
                         warningRow: row.warningRow
@@ -1014,8 +1014,8 @@ Item {
 
                     TimelineRepairChip {
                         visible: row.historyGapRow
-                        Layout.preferredHeight: 24
-                        Layout.preferredWidth: 108
+                        Layout.preferredHeight: visible ? implicitHeight : 0
+                        Layout.preferredWidth: visible ? implicitWidth : 0
                         repairEnabled: root.historyRepairEnabled
                         addressAvailable: root.historyRepairHasAddress
                         busy: root.historyRepairBusy

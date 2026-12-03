@@ -139,6 +139,8 @@ class ChaftController : public QObject {
                  keyTransferFromJoinResponseInbox NOTIFY keyTransferJsonChanged)
   Q_PROPERTY(bool keyTransferInFlight READ keyTransferInFlight NOTIFY
                  keyTransferInFlightChanged)
+  Q_PROPERTY(bool searchReindexInFlight READ searchReindexInFlight NOTIFY
+                 searchReindexInFlightChanged)
   Q_PROPERTY(bool joinRequestSubmitInFlight READ joinRequestSubmitInFlight
                  NOTIFY joinRequestSubmitInFlightChanged)
   Q_PROPERTY(bool joinRequestInboxInFlight READ joinRequestInboxInFlight
@@ -212,6 +214,7 @@ public:
   QString keyTransferJson() const;
   bool keyTransferFromJoinResponseInbox() const;
   bool keyTransferInFlight() const;
+  bool searchReindexInFlight() const;
   bool joinRequestSubmitInFlight() const;
   bool joinRequestInboxInFlight() const;
   bool accessEnvelopePullInFlight() const;
@@ -511,6 +514,7 @@ signals:
   void runtimeUnlockChanged();
   void keyTransferJsonChanged();
   void keyTransferInFlightChanged();
+  void searchReindexInFlightChanged();
   void joinRequestSubmitInFlightChanged();
   void joinRequestInboxInFlightChanged();
   void accessEnvelopePullInFlightChanged();
@@ -891,6 +895,7 @@ private:
   void setMemberPageInFlight(bool memberPageInFlight);
   void setPeerHostingInFlight(bool peerHostingInFlight);
   void setKeyTransferInFlight(bool keyTransferInFlight);
+  void setSearchReindexInFlight(bool searchReindexInFlight);
   void setJoinRequestSubmitInFlight(bool joinRequestSubmitInFlight);
   void setJoinRequestOutboxInFlight(bool joinRequestOutboxInFlight);
   void setJoinRequestInboxInFlight(bool joinRequestInboxInFlight);
