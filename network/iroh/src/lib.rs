@@ -5,9 +5,10 @@ use iroh::Endpoint;
 use tokio::sync::Mutex;
 
 mod client;
+mod pool;
 mod server;
 
-use client::NativeConnectionCache;
+use pool::NativeConnectionCache;
 pub use server::IrohSyncPeer;
 
 pub const CHAFT_SYNC_ALPN: &[u8] = b"dev.chaft.sync.v1";

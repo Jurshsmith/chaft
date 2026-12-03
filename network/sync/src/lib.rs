@@ -4,7 +4,9 @@ use chaft_core::{CoreError, MaterializationReport, WorkspaceState};
 use chaft_identity::{IdentityError, verify_self_contained_event};
 use chaft_net::{ChaftTransport, NetError, PeerAddress};
 use chaft_store::{EventStore, StoreError};
-use chaft_types::{DeviceId, EventId, SignedEvent, WorkspaceId, is_canonical_event_id_str};
+use chaft_types::{
+    DeviceId, EventBody, EventId, SignedEvent, WorkspaceId, is_canonical_event_id_str,
+};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -116,6 +118,29 @@ impl WorkspaceSyncPlan {
 
     pub fn is_no_change(&self) -> bool {
         self.publish_event_ids.is_empty() && self.request_event_ids.is_empty()
+    }
+
+    pub fn from_rbsr_diff(
+        workspace_id: WorkspaceId,
+        local_event_ids: Vec<EventId>,
+        remote_only_event_ids: Vec<EventId>,
+        local_only_event_ids: Vec<EventId>,
+    ) -> Result<Self, SyncError> {
+        validate_remote_inventory_event_ids(&remote_only_event_ids)?;
+        let local_only_set = local_only_event_ids.iter().collect::<HashSet<_>>();
+        let mut remote_set = local_event_ids
+            .iter()
+            .filter(|id| !local_only_set.contains(id))
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        remote_set.extend(remote_only_event_ids.iter().cloned());
+        Ok(Self {
+            workspace_id,
+            local_event_ids,
+            remote_event_ids: remote_set.into_iter().collect(),
+            publish_event_ids: local_only_event_ids,
+            request_event_ids: remote_only_event_ids,
+        })
     }
 }
 
@@ -229,9 +254,18 @@ where
             &local_events,
             &workspace_events,
         )?;
-        let AppendedWorkspaceEvents { event_ids, events } = appended_events;
-        local_events.extend(events);
-        (local_events, event_ids)
+        let AppendedWorkspaceEvents {
+            event_ids,
+            events,
+            rejected_event_ids,
+        } = appended_events;
+        ignored_event_ids.extend(rejected_event_ids);
+        if events.is_empty() {
+            (Vec::new(), Vec::new())
+        } else {
+            local_events.extend(events);
+            (local_events, event_ids)
+        }
     };
 
     let (materialization, materialized_member_device_ids) = if materialization_events.is_empty() {
@@ -257,6 +291,7 @@ where
 struct AppendedWorkspaceEvents {
     event_ids: Vec<EventId>,
     events: Vec<SignedEvent>,
+    rejected_event_ids: Vec<EventId>,
 }
 
 #[cfg(test)]
@@ -350,6 +385,7 @@ fn append_workspace_events_in_materialized_order(
 
     let mut preview_state = WorkspaceState::new(workspace_id.clone());
     let preview = preview_state.apply_batch(&preview_events)?;
+    let root_seen = preview_state.access_index().root_event_id().is_some();
 
     let mut fetched_by_id = HashMap::with_capacity(fetched_events.len());
     let mut fetched_order = Vec::with_capacity(fetched_events.len());
@@ -362,9 +398,72 @@ fn append_workspace_events_in_materialized_order(
         }
     }
 
+    let applied_ids = preview.applied_events.iter().collect::<HashSet<_>>();
+    let gap_by_id = preview
+        .gaps
+        .iter()
+        .map(|gap| (&gap.event_id, gap))
+        .collect::<HashMap<_, _>>();
+
+    let mut rejected_set = HashSet::new();
+    let mut candidate_gap_ids = Vec::new();
+
+    for event_id in &fetched_order {
+        if applied_ids.contains(event_id) {
+            continue;
+        }
+        let Some(event) = fetched_by_id.get(event_id) else {
+            continue;
+        };
+        let Some(gap) = gap_by_id.get(event_id) else {
+            rejected_set.insert(event_id.clone());
+            continue;
+        };
+        if gap.missing_parent_ids.is_empty()
+            || preview_state
+                .access_index()
+                .is_removed_device(&event.event.author_device_id)
+            || (root_seen && matches!(event.event.body, EventBody::WorkspaceCreated { .. }))
+        {
+            rejected_set.insert(event_id.clone());
+        } else {
+            candidate_gap_ids.push(event_id.clone());
+        }
+    }
+
+    // Transitively reject any gap event whose missing parent was in the fetched
+    // batch and rejected as unauthorized.
+    loop {
+        let mut changed = false;
+        let mut remaining_gaps = Vec::with_capacity(candidate_gap_ids.len());
+        for gap_id in candidate_gap_ids {
+            if let Some(gap) = gap_by_id.get(&gap_id)
+                && gap
+                    .missing_parent_ids
+                    .iter()
+                    .any(|parent_id| rejected_set.contains(parent_id))
+            {
+                rejected_set.insert(gap_id);
+                changed = true;
+            } else {
+                remaining_gaps.push(gap_id);
+            }
+        }
+        candidate_gap_ids = remaining_gaps;
+        if !changed {
+            break;
+        }
+    }
+
+    let valid_gap_set = candidate_gap_ids.into_iter().collect::<HashSet<_>>();
     let mut appended_events = AppendedWorkspaceEvents {
         event_ids: Vec::with_capacity(fetched_by_id.len()),
         events: Vec::with_capacity(fetched_by_id.len()),
+        rejected_event_ids: fetched_order
+            .iter()
+            .filter(|id| rejected_set.contains(*id))
+            .cloned()
+            .collect(),
     };
     let mut appended = HashSet::with_capacity(fetched_by_id.len());
 
@@ -373,23 +472,14 @@ fn append_workspace_events_in_materialized_order(
         .iter()
         .chain(preview.gaps.iter().map(|gap| &gap.event_id))
     {
+        if !applied_ids.contains(event_id) && !valid_gap_set.contains(event_id) {
+            continue;
+        }
         if let Some(event) = fetched_by_id.get(event_id)
             && appended.insert(event_id.clone())
         {
             local_store.append_event(event)?;
             appended_events.event_ids.push(event_id.clone());
-            appended_events.events.push((*event).clone());
-        }
-    }
-
-    for event_id in fetched_order {
-        if appended.contains(&event_id) {
-            continue;
-        }
-        if let Some(event) = fetched_by_id.get(&event_id) {
-            local_store.append_event(event)?;
-            appended.insert(event_id.clone());
-            appended_events.event_ids.push(event_id);
             appended_events.events.push((*event).clone());
         }
     }

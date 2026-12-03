@@ -17,6 +17,7 @@ OptConnIds == 0..MaxConnId
 OptEndpoints == Endpoints \cup {"NONE"}
 OptTasks == Tasks \cup {"NONE"}
 TaskPcs == {"idle", "wait_gate", "connecting", "streaming", "stream_failed"}
+MaxStreamsPerConn == IF MODE = "RED" THEN Cardinality(Tasks) ELSE 1
 
 VARIABLES
     cache,                \* [Endpoints -> OptConnIds], 0 = absent
@@ -28,14 +29,15 @@ VARIABLES
     taskEp,               \* [Tasks -> OptEndpoints]
     taskGateRef,          \* [Tasks -> OptEndpoints] (Arc strong ref held by task)
     taskConn,             \* [Tasks -> OptConnIds]
+    streamPermitsHeld,    \* [ConnIds -> 0..Cardinality(Tasks)]
     nextConnId,           \* 1..(MaxConnId + 1)
     killedByEviction,     \* Ghost flag: LRU eviction closed a conn with active stream
     toctouClosedMismatch  \* Ghost flag: error removal closed a different conn ID
 
 vars == <<
     cache, lruOrder, connClosed, gates, gateOwner,
-    taskPc, taskEp, taskGateRef, taskConn, nextConnId,
-    killedByEviction, toctouClosedMismatch
+    taskPc, taskEp, taskGateRef, taskConn, streamPermitsHeld,
+    nextConnId, killedByEviction, toctouClosedMismatch
 >>
 
 \* Remove an endpoint from a sequence (preserving order of remaining elements)
@@ -68,6 +70,7 @@ TypeOK ==
     /\ taskEp \in [Tasks -> OptEndpoints]
     /\ taskGateRef \in [Tasks -> OptEndpoints]
     /\ taskConn \in [Tasks -> OptConnIds]
+    /\ streamPermitsHeld \in [ConnIds -> 0..Cardinality(Tasks)]
     /\ nextConnId \in 1..(MaxConnId + 1)
     /\ killedByEviction \in BOOLEAN
     /\ toctouClosedMismatch \in BOOLEAN
@@ -82,6 +85,7 @@ Init ==
     /\ taskEp = [t \in Tasks |-> "NONE"]
     /\ taskGateRef = [t \in Tasks |-> "NONE"]
     /\ taskConn = [t \in Tasks |-> 0]
+    /\ streamPermitsHeld = [c \in ConnIds |-> 0]
     /\ nextConnId = 1
     /\ killedByEviction = FALSE
     /\ toctouClosedMismatch = FALSE
@@ -93,26 +97,26 @@ Init ==
 StartRequest(t, ep) ==
     /\ taskPc[t] = "idle"
     /\ IF cache[ep] /= 0 /\ ~connClosed[cache[ep]]
-       THEN \* Cache hit on live connection -> touch LRU and open stream
+       THEN \* Cache hit on live connection -> acquire stream permit, touch LRU, open stream
+            /\ (MODE = "RED" \/ streamPermitsHeld[cache[ep]] < MaxStreamsPerConn)
             /\ lruOrder' = TouchLru(lruOrder, ep)
             /\ taskPc' = [taskPc EXCEPT ![t] = "streaming"]
             /\ taskEp' = [taskEp EXCEPT ![t] = ep]
             /\ taskConn' = [taskConn EXCEPT ![t] = cache[ep]]
+            /\ streamPermitsHeld' = [streamPermitsHeld EXCEPT ![cache[ep]] = @ + 1]
             /\ UNCHANGED <<cache, connClosed, gates, gateOwner, taskGateRef,
                            nextConnId, killedByEviction, toctouClosedMismatch>>
        ELSE \* Cache miss or stale closed connection -> clean stale entry & acquire gate
             /\ IF cache[ep] /= 0 /\ connClosed[cache[ep]]
                THEN /\ cache' = [cache EXCEPT ![ep] = 0]
                     /\ lruOrder' = RemoveSeq(lruOrder, ep)
-                    /\ IF ~GateRefHeldByAny(ep)
-                       THEN gates' = [gates EXCEPT ![ep] = TRUE]
-                       ELSE gates' = [gates EXCEPT ![ep] = TRUE]
+                    /\ gates' = [gates EXCEPT ![ep] = TRUE]
                ELSE /\ gates' = [gates EXCEPT ![ep] = TRUE]
                     /\ UNCHANGED <<cache, lruOrder>>
             /\ taskGateRef' = [taskGateRef EXCEPT ![t] = ep]
             /\ taskPc' = [taskPc EXCEPT ![t] = "wait_gate"]
             /\ taskEp' = [taskEp EXCEPT ![t] = ep]
-            /\ UNCHANGED <<connClosed, gateOwner, taskConn, nextConnId,
+            /\ UNCHANGED <<connClosed, gateOwner, taskConn, streamPermitsHeld, nextConnId,
                            killedByEviction, toctouClosedMismatch>>
 
 (*
@@ -123,9 +127,11 @@ AcquireGate(t) ==
     /\ LET ep == taskEp[t] IN
        /\ gateOwner[ep] = "NONE"
        /\ IF cache[ep] /= 0 /\ ~connClosed[cache[ep]]
-          THEN \* Double-checked cache hit: release lock & drop gate ref
+          THEN \* Double-checked cache hit: acquire stream permit, release lock & drop gate ref
+               /\ (MODE = "RED" \/ streamPermitsHeld[cache[ep]] < MaxStreamsPerConn)
                /\ lruOrder' = TouchLru(lruOrder, ep)
                /\ taskConn' = [taskConn EXCEPT ![t] = cache[ep]]
+               /\ streamPermitsHeld' = [streamPermitsHeld EXCEPT ![cache[ep]] = @ + 1]
                /\ taskPc' = [taskPc EXCEPT ![t] = "streaming"]
                /\ taskGateRef' = [taskGateRef EXCEPT ![t] = "NONE"]
                /\ IF MODE = "GREEN" /\ ~GateRefHeldByOther(ep, t) /\ cache[ep] = 0
@@ -141,7 +147,8 @@ AcquireGate(t) ==
                        /\ lruOrder' = RemoveSeq(lruOrder, ep)
                   ELSE UNCHANGED <<cache, lruOrder>>
                /\ UNCHANGED <<connClosed, gates, taskEp, taskGateRef, taskConn,
-                              nextConnId, killedByEviction, toctouClosedMismatch>>
+                              streamPermitsHeld, nextConnId, killedByEviction,
+                              toctouClosedMismatch>>
 
 (*
  * local.connect(...) succeeds -> NativeConnectionCache::insert(ep, cid, MaxCache)
@@ -182,6 +189,7 @@ ConnectSuccess(t) ==
        /\ gateOwner' = [gateOwner EXCEPT ![ep] = "NONE"]
        /\ taskGateRef' = [taskGateRef EXCEPT ![t] = "NONE"]
        /\ taskConn' = [taskConn EXCEPT ![t] = cid]
+       /\ streamPermitsHeld' = [streamPermitsHeld EXCEPT ![cid] = @ + 1]
        /\ taskPc' = [taskPc EXCEPT ![t] = "streaming"]
        /\ nextConnId' = nextConnId + 1
        /\ IF MODE = "RED"
@@ -209,17 +217,21 @@ ConnectFail(t) ==
        /\ IF ~GateRefHeldByOther(ep, t)
           THEN gates' = [gates EXCEPT ![ep] = FALSE]
           ELSE UNCHANGED gates
-       /\ UNCHANGED <<cache, lruOrder, connClosed, taskConn, nextConnId,
+       /\ UNCHANGED <<cache, lruOrder, connClosed, taskConn, streamPermitsHeld, nextConnId,
                       killedByEviction, toctouClosedMismatch>>
 
 (*
  * Async cancellation (Tokio select! / timeout / dropped future) while waiting on
- * gate.lock().await or local.connect().await.
- * Rust Drop releases the Arc<Mutex<()>> ref synchronously without .await gate cleanup.
+ * gate.lock().await, local.connect().await, or active streaming.
+ * In GREEN mode, RAII ConnectionGateGuard and OwnedSemaphorePermit clean both gates
+ * and stream permits automatically on Drop.
  *)
 AsyncCancel(t) ==
-    /\ taskPc[t] \in {"wait_gate", "connecting"}
-    /\ LET ep == taskEp[t] IN
+    /\ taskPc[t] \in {"wait_gate", "connecting", "streaming"}
+    /\ LET ep == taskEp[t]
+           wasStreaming == taskPc[t] = "streaming"
+           oldCid == taskConn[t]
+       IN
        /\ IF gateOwner[ep] = t
           THEN gateOwner' = [gateOwner EXCEPT ![ep] = "NONE"]
           ELSE UNCHANGED gateOwner
@@ -227,6 +239,9 @@ AsyncCancel(t) ==
        /\ taskPc' = [taskPc EXCEPT ![t] = "idle"]
        /\ taskEp' = [taskEp EXCEPT ![t] = "NONE"]
        /\ taskConn' = [taskConn EXCEPT ![t] = 0]
+       /\ streamPermitsHeld' = IF wasStreaming /\ oldCid /= 0
+                               THEN [streamPermitsHeld EXCEPT ![oldCid] = @ - 1]
+                               ELSE streamPermitsHeld
        /\ IF MODE = "GREEN" /\ ~GateRefHeldByOther(ep, t) /\ cache[ep] = 0
           THEN gates' = [gates EXCEPT ![ep] = FALSE]
           ELSE UNCHANGED gates
@@ -239,6 +254,7 @@ AsyncCancel(t) ==
 StreamSucceed(t) ==
     /\ taskPc[t] = "streaming"
     /\ ~connClosed[taskConn[t]]
+    /\ streamPermitsHeld' = [streamPermitsHeld EXCEPT ![taskConn[t]] = @ - 1]
     /\ taskPc' = [taskPc EXCEPT ![t] = "idle"]
     /\ taskEp' = [taskEp EXCEPT ![t] = "NONE"]
     /\ taskConn' = [taskConn EXCEPT ![t] = 0]
@@ -247,20 +263,19 @@ StreamSucceed(t) ==
 
 (*
  * Stream fails (either network/stream error or connection was closed underneath).
- * Leaves task at client.rs:260 (`if response.is_err()`) before remove_native_connection.
+ * Leaves task at request_native_endpoint error handler after RAII stream permit drops.
  *)
 StreamFail(t) ==
     /\ taskPc[t] = "streaming"
+    /\ streamPermitsHeld' = [streamPermitsHeld EXCEPT ![taskConn[t]] = @ - 1]
     /\ taskPc' = [taskPc EXCEPT ![t] = "stream_failed"]
     /\ UNCHANGED <<cache, lruOrder, connClosed, gates, gateOwner,
                    taskEp, taskGateRef, taskConn, nextConnId,
                    killedByEviction, toctouClosedMismatch>>
 
 (*
- * client.rs:261 `self.remove_native_connection(&endpoint_key).await`.
- * In RED mode: removes and closes whatever connection is currently cached under
- * `endpoint_key` without comparing stable_id (`taskConn[t]`).
- * In GREEN mode: CAS on stable_id (`cache[ep] = taskConn[t]`).
+ * Stream error cache cleanup: in RED mode removes & closes whatever is cached;
+ * in GREEN mode does CAS on stable_id without closing active streams.
  *)
 RemoveAfterStreamError(t) ==
     /\ taskPc[t] = "stream_failed"
@@ -290,7 +305,7 @@ RemoveAfterStreamError(t) ==
        /\ taskPc' = [taskPc EXCEPT ![t] = "idle"]
        /\ taskEp' = [taskEp EXCEPT ![t] = "NONE"]
        /\ taskConn' = [taskConn EXCEPT ![t] = 0]
-       /\ UNCHANGED <<gateOwner, taskGateRef, nextConnId, killedByEviction>>
+       /\ UNCHANGED <<gateOwner, taskGateRef, streamPermitsHeld, nextConnId, killedByEviction>>
 
 Next ==
     \/ \E t \in Tasks :
@@ -320,5 +335,14 @@ NoToctouReplacementClose == ~toctouClosedMismatch
 NoOrphanedConnectionGate ==
     \A ep \in Endpoints :
         (gates[ep] /\ cache[ep] = 0) => GateRefHeldByAny(ep)
+
+\* 4. Concurrent streams per connection must remain bounded.
+BoundedStreamsPerConnection ==
+    \A c \in ConnIds : (MODE = "GREEN" => streamPermitsHeld[c] <= MaxStreamsPerConn)
+
+\* 5. Stream permits held must always equal active streaming tasks (zero permit leak).
+ZeroStreamPermitLeak ==
+    \A c \in ConnIds :
+        streamPermitsHeld[c] = Cardinality({t \in Tasks : taskPc[t] = "streaming" /\ taskConn[t] = c})
 
 =============================================================================
