@@ -961,7 +961,11 @@ pub(crate) fn channel_access_history_row_parts(
         | EventBody::MessageDeleted { .. }
         | EventBody::ReactionAdded { .. }
         | EventBody::ReactionRemoved { .. }
-        | EventBody::ReadMarkerUpdated { .. } => None,
+        | EventBody::ReadMarkerUpdated { .. }
+        | EventBody::ThresholdGovernancePolicyConfigured { .. }
+        | EventBody::ThresholdGovernanceProposalCreated { .. }
+        | EventBody::ThresholdGovernanceShareSubmitted { .. }
+        | EventBody::ThresholdGovernanceFinalized { .. } => None,
     }
 }
 

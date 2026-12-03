@@ -10,6 +10,16 @@ use std::string::FromUtf8Error;
 use thiserror::Error;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
+pub mod threshold;
+pub use threshold::{
+    FROST_ED25519_DOMAIN, FrostCommitmentAndShare, FrostKeyPackage, FrostNonceCommitment,
+    FrostParticipantShare, FrostSignatureShare, FrostSigningNonces, THRESHOLD_GOVERNANCE_DOMAIN,
+    frost_aggregate, frost_commit, frost_keygen_dealer, frost_sign_share, frost_verify_share,
+    frost_verify_vss_share, threshold_governance_proposal_digest,
+    threshold_governance_proposal_signing_bytes, validate_ed25519_verifying_key,
+    verify_threshold_aggregate_signature,
+};
+
 const AES_256_GCM_SIV_KEY_LEN: usize = 32;
 const AES_256_GCM_SIV_NONCE_LEN: usize = 12;
 const AES_256_GCM_SIV_TAG_LEN: usize = 16;
@@ -35,6 +45,22 @@ pub enum CryptoError {
     OpenFailed,
     #[error("decrypted payload is not valid UTF-8: {0}")]
     InvalidUtf8(#[from] FromUtf8Error),
+    #[error("threshold parameters are invalid: {0}")]
+    InvalidThresholdParameters(&'static str),
+    #[error("invalid threshold participant index {0}")]
+    InvalidThresholdParticipant(u16),
+    #[error("invalid threshold public key or group commitment")]
+    InvalidThresholdPoint,
+    #[error("invalid threshold scalar or signature share")]
+    InvalidThresholdScalar,
+    #[error("insufficient threshold signature shares: got {actual}, need {required}")]
+    InsufficientThresholdShares { actual: usize, required: usize },
+    #[error("threshold signature share verification failed for participant {0}")]
+    ThresholdShareVerificationFailed(u16),
+    #[error("threshold aggregate signature verification failed")]
+    ThresholdAggregateVerificationFailed,
+    #[error("invalid encoded threshold commitment and share payload")]
+    InvalidThresholdShareEncoding,
 }
 
 #[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]

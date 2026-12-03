@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use chaft_types::{
     ChannelId, ContentKeyScope, DeviceId, EventBody, EventId, MessageId, PersonId, SignedEvent,
-    TrustSnapshot, WorkspaceId,
+    ThresholdGovernanceAction, TrustSnapshot, WorkspaceId,
 };
 
 use crate::{
@@ -528,6 +528,32 @@ fn collect_trust_snapshot_dependencies(event: &SignedEvent, deps: &mut SnapshotD
         } => {
             deps.needed_channels.insert(channel_id.clone());
             deps.needed_event_channels.insert(event_id.clone());
+        }
+        EventBody::ThresholdGovernancePolicyConfigured {
+            guardian_device_ids,
+            ..
+        } => {
+            for guardian_device_id in guardian_device_ids {
+                deps.needed_devices.insert(guardian_device_id.clone());
+            }
+        }
+        EventBody::ThresholdGovernanceProposalCreated { action, .. }
+        | EventBody::ThresholdGovernanceFinalized { action, .. } => match action {
+            ThresholdGovernanceAction::TransferRootOwnership {
+                new_owner_device_id,
+            } => {
+                deps.needed_devices.insert(new_owner_device_id.clone());
+            }
+            ThresholdGovernanceAction::EmergencyGuardianRecovery {
+                target_device_id, ..
+            } => {
+                deps.needed_devices.insert(target_device_id.clone());
+            }
+        },
+        EventBody::ThresholdGovernanceShareSubmitted {
+            guardian_device_id, ..
+        } => {
+            deps.needed_devices.insert(guardian_device_id.clone());
         }
     }
 }

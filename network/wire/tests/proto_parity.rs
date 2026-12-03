@@ -8,9 +8,9 @@ use std::{
 
 use chaft_types::{
     ChannelId, DeviceId, EventBody, EventId, HybridTimestamp, PersonId, ReplicaStorageClass,
-    SignableEvent, SignedEvent, SignedTrustSnapshot, TrustSnapshot, TrustSnapshotChannel,
-    TrustSnapshotEventChannel, TrustSnapshotMessage, TrustSnapshotPersonDeviceLink,
-    TrustSnapshotRole, WorkspaceId, WorkspaceRole,
+    SignableEvent, SignedEvent, SignedTrustSnapshot, ThresholdGovernanceAction, TrustSnapshot,
+    TrustSnapshotChannel, TrustSnapshotEventChannel, TrustSnapshotMessage,
+    TrustSnapshotPersonDeviceLink, TrustSnapshotRole, WorkspaceId, WorkspaceRole,
 };
 use chaft_wire::{
     TRUST_SNAPSHOT_WIRE_MAGIC, WireRbsrBound, WireRbsrRange, WireRbsrRangeResult, WireSyncRequest,
@@ -386,4 +386,78 @@ fn protoc_sync_request_and_response_rbsr_byte_parity() {
         decode_sync_response(&protoc_resp).expect("decode protoc resp"),
         response
     );
+}
+
+#[test]
+fn protoc_threshold_governance_events_byte_parity() {
+    let Some(protoc) = require_or_skip_protoc() else {
+        return;
+    };
+
+    let bodies = [
+        EventBody::ThresholdGovernancePolicyConfigured {
+            policy_id: "pol_1".to_owned(),
+            threshold: 2,
+            guardian_device_ids: vec![
+                DeviceId("dev_g1".to_owned()),
+                DeviceId("dev_g2".to_owned()),
+                DeviceId("dev_g3".to_owned()),
+            ],
+            group_verifying_key: vec![0x11; 32],
+            guardian_public_shares: vec![vec![0x21; 32], vec![0x22; 32], vec![0x23; 32]],
+            governance_epoch: 1,
+        },
+        EventBody::ThresholdGovernanceProposalCreated {
+            proposal_id: "prop_transfer".to_owned(),
+            action: ThresholdGovernanceAction::TransferRootOwnership {
+                new_owner_device_id: DeviceId("dev_g1".to_owned()),
+            },
+            governance_epoch: 1,
+            expires_at_ms: 1_800_000_000_000,
+        },
+        EventBody::ThresholdGovernanceShareSubmitted {
+            proposal_id: "prop_transfer".to_owned(),
+            guardian_device_id: DeviceId("dev_g1".to_owned()),
+            commitment_and_share: vec![0xAA; 128],
+            governance_epoch: 1,
+        },
+        EventBody::ThresholdGovernanceFinalized {
+            proposal_id: "prop_recovery".to_owned(),
+            action: ThresholdGovernanceAction::EmergencyGuardianRecovery {
+                target_device_id: DeviceId("dev_owner".to_owned()),
+                recovery_public_key: vec![0x33; 32],
+            },
+            aggregate_signature: vec![0x44; 64],
+            governance_epoch: 1,
+        },
+    ];
+
+    for (idx, body) in bodies.into_iter().enumerate() {
+        let signed = SignedEvent::from_author_signature(
+            SignableEvent {
+                schema_version: 2,
+                workspace_id: WorkspaceId("wrk_gov_parity".to_owned()),
+                channel_id: None,
+                author_device_id: DeviceId("dev_gov_author".to_owned()),
+                timestamp: HybridTimestamp {
+                    physical_ms: 1_700_000_200_000 + idx as i64,
+                    logical: idx as u32,
+                },
+                parents: vec![EventId("evt_parent".to_owned())],
+                author_seq: Some((idx + 1) as u64),
+                author_prev_event_id: None,
+                body,
+            },
+            vec![0x55; 32],
+            vec![0x66; 64],
+        );
+
+        let wire_bytes = encode_event(&signed);
+        let protoc_reencoded = protoc_roundtrip(&protoc, "chaft.v1.EventEnvelope", &wire_bytes);
+        assert_eq!(protoc_reencoded, wire_bytes);
+        assert_eq!(
+            decode_event(&protoc_reencoded).expect("decode protoc threshold gov event"),
+            signed
+        );
+    }
 }

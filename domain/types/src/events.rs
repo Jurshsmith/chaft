@@ -10,9 +10,10 @@ use crate::endpoints::ReplicaStorageClass;
 use crate::ids::{
     CHANNEL_ID_MAX_BYTES, ChannelId, DEVICE_ID_MAX_BYTES, DEVICE_KEY_PACKAGE_ID_MAX_BYTES,
     DeviceId, DeviceKeyPackageId, EVENT_ID_MAX_BYTES, EventId, MESSAGE_ID_MAX_BYTES, MessageId,
-    PERSON_ID_MAX_BYTES, PersonId, StrictIdValidationError, WORKSPACE_ID_MAX_BYTES,
-    WORKSPACE_INVITE_ID_MAX_BYTES, WORKSPACE_JOIN_REQUEST_ID_MAX_BYTES, WorkspaceId,
-    validate_strict_id_str,
+    PERSON_ID_MAX_BYTES, PersonId, StrictIdValidationError,
+    THRESHOLD_GOVERNANCE_POLICY_ID_MAX_BYTES, THRESHOLD_GOVERNANCE_PROPOSAL_ID_MAX_BYTES,
+    WORKSPACE_ID_MAX_BYTES, WORKSPACE_INVITE_ID_MAX_BYTES, WORKSPACE_JOIN_REQUEST_ID_MAX_BYTES,
+    WorkspaceId, validate_strict_id_str,
 };
 
 pub const SIGNABLE_EVENT_SCHEMA_VERSION_V2: u32 = 2;
@@ -69,6 +70,18 @@ pub struct SealedPayload {
     pub nonce: Vec<u8>,
     pub aad: Vec<u8>,
     pub bytes: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum ThresholdGovernanceAction {
+    TransferRootOwnership {
+        new_owner_device_id: DeviceId,
+    },
+    EmergencyGuardianRecovery {
+        target_device_id: DeviceId,
+        recovery_public_key: Vec<u8>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -309,6 +322,32 @@ pub enum EventBody {
     ReadMarkerUpdated {
         channel_id: ChannelId,
         event_id: EventId,
+    },
+    ThresholdGovernancePolicyConfigured {
+        policy_id: String,
+        threshold: u32,
+        guardian_device_ids: Vec<DeviceId>,
+        group_verifying_key: Vec<u8>,
+        guardian_public_shares: Vec<Vec<u8>>,
+        governance_epoch: u64,
+    },
+    ThresholdGovernanceProposalCreated {
+        proposal_id: String,
+        action: ThresholdGovernanceAction,
+        governance_epoch: u64,
+        expires_at_ms: i64,
+    },
+    ThresholdGovernanceShareSubmitted {
+        proposal_id: String,
+        guardian_device_id: DeviceId,
+        commitment_and_share: Vec<u8>,
+        governance_epoch: u64,
+    },
+    ThresholdGovernanceFinalized {
+        proposal_id: String,
+        action: ThresholdGovernanceAction,
+        aggregate_signature: Vec<u8>,
+        governance_epoch: u64,
     },
 }
 
@@ -911,6 +950,73 @@ fn validate_strict_event_body_ids(body: &EventBody) -> Result<(), StrictIdValida
                 "read marker target event ID",
                 &event_id.0,
                 EVENT_ID_MAX_BYTES,
+            )
+        }
+        EventBody::ThresholdGovernancePolicyConfigured {
+            policy_id,
+            guardian_device_ids,
+            ..
+        } => {
+            validate_strict_id_str(
+                "threshold governance policy ID",
+                policy_id,
+                THRESHOLD_GOVERNANCE_POLICY_ID_MAX_BYTES,
+            )?;
+            for guardian_device_id in guardian_device_ids {
+                validate_strict_id_str(
+                    "guardian device ID",
+                    &guardian_device_id.0,
+                    DEVICE_ID_MAX_BYTES,
+                )?;
+            }
+            Ok(())
+        }
+        EventBody::ThresholdGovernanceProposalCreated {
+            proposal_id,
+            action,
+            ..
+        }
+        | EventBody::ThresholdGovernanceFinalized {
+            proposal_id,
+            action,
+            ..
+        } => {
+            validate_strict_id_str(
+                "threshold governance proposal ID",
+                proposal_id,
+                THRESHOLD_GOVERNANCE_PROPOSAL_ID_MAX_BYTES,
+            )?;
+            match action {
+                ThresholdGovernanceAction::TransferRootOwnership {
+                    new_owner_device_id,
+                } => validate_strict_id_str(
+                    "new owner device ID",
+                    &new_owner_device_id.0,
+                    DEVICE_ID_MAX_BYTES,
+                ),
+                ThresholdGovernanceAction::EmergencyGuardianRecovery {
+                    target_device_id, ..
+                } => validate_strict_id_str(
+                    "recovery target device ID",
+                    &target_device_id.0,
+                    DEVICE_ID_MAX_BYTES,
+                ),
+            }
+        }
+        EventBody::ThresholdGovernanceShareSubmitted {
+            proposal_id,
+            guardian_device_id,
+            ..
+        } => {
+            validate_strict_id_str(
+                "threshold governance proposal ID",
+                proposal_id,
+                THRESHOLD_GOVERNANCE_PROPOSAL_ID_MAX_BYTES,
+            )?;
+            validate_strict_id_str(
+                "guardian device ID",
+                &guardian_device_id.0,
+                DEVICE_ID_MAX_BYTES,
             )
         }
     }

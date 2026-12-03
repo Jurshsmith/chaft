@@ -967,7 +967,11 @@ fn bec_priority_class(body: &EventBody) -> u8 {
         | EventBody::WorkspaceAccessPolicyUpdated { .. }
         | EventBody::WorkspaceInviteResolved { .. }
         | EventBody::WorkspaceJoinRequestResolved { .. }
-        | EventBody::ChannelMemberRemoved { .. } => 2,
+        | EventBody::ChannelMemberRemoved { .. }
+        | EventBody::ThresholdGovernancePolicyConfigured { .. }
+        | EventBody::ThresholdGovernanceProposalCreated { .. }
+        | EventBody::ThresholdGovernanceShareSubmitted { .. }
+        | EventBody::ThresholdGovernanceFinalized { .. } => 2,
         EventBody::MemberInvited { .. }
         | EventBody::WorkspaceInviteRecorded { .. }
         | EventBody::WorkspaceInviteCapabilityCreated { .. }
@@ -1356,7 +1360,11 @@ pub(crate) fn validate_replica_event_privacy_policy(event: &SignedEvent) -> Resu
         | EventBody::MessageDeleted { .. }
         | EventBody::ReactionAdded { .. }
         | EventBody::ReactionRemoved { .. }
-        | EventBody::ReadMarkerUpdated { .. } => Ok(()),
+        | EventBody::ReadMarkerUpdated { .. }
+        | EventBody::ThresholdGovernancePolicyConfigured { .. }
+        | EventBody::ThresholdGovernanceProposalCreated { .. }
+        | EventBody::ThresholdGovernanceShareSubmitted { .. }
+        | EventBody::ThresholdGovernanceFinalized { .. } => Ok(()),
     }
 }
 

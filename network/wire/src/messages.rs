@@ -608,10 +608,94 @@ pub struct WireReadMarkerUpdated {
 }
 
 #[derive(Clone, PartialEq, Message)]
+pub struct WireTransferRootOwnershipAction {
+    #[prost(string, tag = "1")]
+    pub new_owner_device_id: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct WireEmergencyGuardianRecoveryAction {
+    #[prost(string, tag = "1")]
+    pub target_device_id: String,
+    #[prost(bytes, tag = "2")]
+    pub recovery_public_key: Vec<u8>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct WireThresholdGovernanceAction {
+    #[prost(oneof = "wire_threshold_governance_action::Kind", tags = "1, 2")]
+    pub kind: Option<wire_threshold_governance_action::Kind>,
+}
+
+pub mod wire_threshold_governance_action {
+    use super::*;
+
+    #[derive(Clone, PartialEq, Oneof)]
+    pub enum Kind {
+        #[prost(message, tag = "1")]
+        TransferRootOwnership(WireTransferRootOwnershipAction),
+        #[prost(message, tag = "2")]
+        EmergencyGuardianRecovery(WireEmergencyGuardianRecoveryAction),
+    }
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct WireThresholdGovernancePolicyConfigured {
+    #[prost(string, tag = "1")]
+    pub policy_id: String,
+    #[prost(uint32, tag = "2")]
+    pub threshold: u32,
+    #[prost(string, repeated, tag = "3")]
+    pub guardian_device_ids: Vec<String>,
+    #[prost(bytes, tag = "4")]
+    pub group_verifying_key: Vec<u8>,
+    #[prost(bytes, repeated, tag = "5")]
+    pub guardian_public_shares: Vec<Vec<u8>>,
+    #[prost(uint64, tag = "6")]
+    pub governance_epoch: u64,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct WireThresholdGovernanceProposalCreated {
+    #[prost(string, tag = "1")]
+    pub proposal_id: String,
+    #[prost(message, optional, tag = "2")]
+    pub action: Option<WireThresholdGovernanceAction>,
+    #[prost(uint64, tag = "3")]
+    pub governance_epoch: u64,
+    #[prost(int64, tag = "4")]
+    pub expires_at_ms: i64,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct WireThresholdGovernanceShareSubmitted {
+    #[prost(string, tag = "1")]
+    pub proposal_id: String,
+    #[prost(string, tag = "2")]
+    pub guardian_device_id: String,
+    #[prost(bytes, tag = "3")]
+    pub commitment_and_share: Vec<u8>,
+    #[prost(uint64, tag = "4")]
+    pub governance_epoch: u64,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct WireThresholdGovernanceFinalized {
+    #[prost(string, tag = "1")]
+    pub proposal_id: String,
+    #[prost(message, optional, tag = "2")]
+    pub action: Option<WireThresholdGovernanceAction>,
+    #[prost(bytes, tag = "3")]
+    pub aggregate_signature: Vec<u8>,
+    #[prost(uint64, tag = "4")]
+    pub governance_epoch: u64,
+}
+
+#[derive(Clone, PartialEq, Message)]
 pub struct WireEventBody {
     #[prost(
         oneof = "wire_event_body::Kind",
-        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38"
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42"
     )]
     pub kind: Option<wire_event_body::Kind>,
 }
@@ -698,6 +782,14 @@ pub mod wire_event_body {
         WorkspaceInviteCapabilityCreated(WireWorkspaceInviteCapabilityCreated),
         #[prost(message, tag = "38")]
         WorkspaceInviteClaimed(WireWorkspaceInviteClaimed),
+        #[prost(message, tag = "39")]
+        ThresholdGovernancePolicyConfigured(WireThresholdGovernancePolicyConfigured),
+        #[prost(message, tag = "40")]
+        ThresholdGovernanceProposalCreated(WireThresholdGovernanceProposalCreated),
+        #[prost(message, tag = "41")]
+        ThresholdGovernanceShareSubmitted(WireThresholdGovernanceShareSubmitted),
+        #[prost(message, tag = "42")]
+        ThresholdGovernanceFinalized(WireThresholdGovernanceFinalized),
     }
 }
 

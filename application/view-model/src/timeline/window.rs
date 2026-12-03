@@ -348,7 +348,11 @@ pub(crate) fn applied_event_has_timeline_item(
         | EventBody::MessageDeleted { .. }
         | EventBody::ReactionAdded { .. }
         | EventBody::ReactionRemoved { .. }
-        | EventBody::ReadMarkerUpdated { .. } => return false,
+        | EventBody::ReadMarkerUpdated { .. }
+        | EventBody::ThresholdGovernancePolicyConfigured { .. }
+        | EventBody::ThresholdGovernanceProposalCreated { .. }
+        | EventBody::ThresholdGovernanceShareSubmitted { .. }
+        | EventBody::ThresholdGovernanceFinalized { .. } => return false,
     };
     let Some(message) = state.messages.get(message_id) else {
         return false;

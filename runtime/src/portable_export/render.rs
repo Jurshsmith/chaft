@@ -673,7 +673,11 @@ pub(crate) fn portable_event_body_scope(
         | EventBody::PeerEndpointPublished { .. }
         | EventBody::OpenMlsWorkspaceGroupMemberAdded { .. }
         | EventBody::OpenMlsWorkspaceGroupMemberRemoved { .. }
-        | EventBody::OpenMlsWorkspaceGroupSelfUpdated { .. } => PortableEventScope::Workspace,
+        | EventBody::OpenMlsWorkspaceGroupSelfUpdated { .. }
+        | EventBody::ThresholdGovernancePolicyConfigured { .. }
+        | EventBody::ThresholdGovernanceProposalCreated { .. }
+        | EventBody::ThresholdGovernanceShareSubmitted { .. }
+        | EventBody::ThresholdGovernanceFinalized { .. } => PortableEventScope::Workspace,
     }
 }
 

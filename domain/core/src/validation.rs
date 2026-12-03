@@ -17,10 +17,13 @@ use chaft_types::{
     REACTION_TEXT_MAX_BYTES, REPLICA_RETENTION_HINT_MAX_BYTES, SEALED_MESSAGE_MARKDOWN_MAX_BYTES,
     SEALED_PAYLOAD_AAD_MAX_BYTES, SEALED_PAYLOAD_KEY_ID_MAX_BYTES, SEALED_PAYLOAD_NONCE_MAX_BYTES,
     SIGNABLE_EVENT_SCHEMA_VERSION_V2, SealedPayload, SignedEvent, StrictIdValidationError,
-    TrustSnapshot, WORKSPACE_ACCESS_POLICY_MAX_BYTES, WORKSPACE_ID_MAX_BYTES,
-    WORKSPACE_INVITE_APPROVAL_POLICY_MAX_BYTES, WORKSPACE_INVITE_CAPABILITY_PUBLIC_KEY_MAX_BYTES,
-    WORKSPACE_INVITE_EXPIRES_AT_MAX_BYTES, WORKSPACE_INVITE_ID_MAX_BYTES,
-    WORKSPACE_INVITE_LABEL_MAX_BYTES, WORKSPACE_INVITE_MAX_CLAIMS,
+    THRESHOLD_GOVERNANCE_COMMITMENT_AND_SHARE_MAX_BYTES, THRESHOLD_GOVERNANCE_MAX_GUARDIANS,
+    THRESHOLD_GOVERNANCE_POLICY_ID_MAX_BYTES, THRESHOLD_GOVERNANCE_PROPOSAL_ID_MAX_BYTES,
+    THRESHOLD_GOVERNANCE_PUBLIC_KEY_BYTES, THRESHOLD_GOVERNANCE_SIGNATURE_BYTES,
+    ThresholdGovernanceAction, TrustSnapshot, WORKSPACE_ACCESS_POLICY_MAX_BYTES,
+    WORKSPACE_ID_MAX_BYTES, WORKSPACE_INVITE_APPROVAL_POLICY_MAX_BYTES,
+    WORKSPACE_INVITE_CAPABILITY_PUBLIC_KEY_MAX_BYTES, WORKSPACE_INVITE_EXPIRES_AT_MAX_BYTES,
+    WORKSPACE_INVITE_ID_MAX_BYTES, WORKSPACE_INVITE_LABEL_MAX_BYTES, WORKSPACE_INVITE_MAX_CLAIMS,
     WORKSPACE_INVITE_SYNC_EXPECTATION_MAX_BYTES, WORKSPACE_JOIN_REQUEST_ID_MAX_BYTES,
     WORKSPACE_JOIN_REQUEST_NOTE_MAX_BYTES, WORKSPACE_NAME_MAX_BYTES, WorkspaceId, WorkspaceRole,
     effective_workspace_invite_max_claims, peer_endpoint_hint_is_supported,
@@ -256,6 +259,27 @@ pub(crate) fn validate_event_body_ids(body: &EventBody) -> Result<(), Authorizat
             validate_channel_id_size("channel ID", channel_id)?;
             validate_event_id_size("read marker target event ID", event_id)
         }
+        EventBody::ThresholdGovernancePolicyConfigured {
+            guardian_device_ids,
+            ..
+        } => {
+            for guardian_device_id in guardian_device_ids {
+                validate_device_id_size("guardian device ID", guardian_device_id)?;
+            }
+            Ok(())
+        }
+        EventBody::ThresholdGovernanceProposalCreated { action, .. }
+        | EventBody::ThresholdGovernanceFinalized { action, .. } => match action {
+            ThresholdGovernanceAction::TransferRootOwnership {
+                new_owner_device_id,
+            } => validate_device_id_size("new owner device ID", new_owner_device_id),
+            ThresholdGovernanceAction::EmergencyGuardianRecovery {
+                target_device_id, ..
+            } => validate_device_id_size("recovery target device ID", target_device_id),
+        },
+        EventBody::ThresholdGovernanceShareSubmitted {
+            guardian_device_id, ..
+        } => validate_device_id_size("guardian device ID", guardian_device_id),
     }
 }
 
@@ -800,6 +824,122 @@ pub(crate) fn validate_event_body_payload_sizes(
                 "OpenMLS ratchet tree",
                 ratchet_tree,
                 OPENMLS_RATCHET_TREE_MAX_BYTES,
+            )
+        }
+        EventBody::ThresholdGovernancePolicyConfigured {
+            policy_id,
+            guardian_device_ids,
+            group_verifying_key,
+            guardian_public_shares,
+            ..
+        } => {
+            validate_event_text_required("threshold governance policy ID", policy_id)?;
+            validate_event_text_size(
+                "threshold governance policy ID",
+                policy_id,
+                THRESHOLD_GOVERNANCE_POLICY_ID_MAX_BYTES,
+            )?;
+            if guardian_device_ids.len() > THRESHOLD_GOVERNANCE_MAX_GUARDIANS {
+                return Err(AuthorizationError::EventItemCountTooLarge {
+                    label: "threshold governance guardians",
+                    actual_count: guardian_device_ids.len(),
+                    max_count: THRESHOLD_GOVERNANCE_MAX_GUARDIANS,
+                });
+            }
+            if guardian_public_shares.len() > THRESHOLD_GOVERNANCE_MAX_GUARDIANS {
+                return Err(AuthorizationError::EventItemCountTooLarge {
+                    label: "threshold governance guardian public shares",
+                    actual_count: guardian_public_shares.len(),
+                    max_count: THRESHOLD_GOVERNANCE_MAX_GUARDIANS,
+                });
+            }
+            validate_event_payload_size(
+                "threshold governance group verifying key",
+                group_verifying_key,
+                THRESHOLD_GOVERNANCE_PUBLIC_KEY_BYTES,
+            )?;
+            for share_pk in guardian_public_shares {
+                validate_event_payload_size(
+                    "threshold governance guardian public share",
+                    share_pk,
+                    THRESHOLD_GOVERNANCE_PUBLIC_KEY_BYTES,
+                )?;
+            }
+            Ok(())
+        }
+        EventBody::ThresholdGovernanceProposalCreated {
+            proposal_id,
+            action,
+            ..
+        } => {
+            validate_event_text_required("threshold governance proposal ID", proposal_id)?;
+            validate_event_text_size(
+                "threshold governance proposal ID",
+                proposal_id,
+                THRESHOLD_GOVERNANCE_PROPOSAL_ID_MAX_BYTES,
+            )?;
+            if let ThresholdGovernanceAction::EmergencyGuardianRecovery {
+                recovery_public_key,
+                ..
+            } = action
+            {
+                validate_event_payload_size(
+                    "threshold governance recovery public key",
+                    recovery_public_key,
+                    THRESHOLD_GOVERNANCE_PUBLIC_KEY_BYTES,
+                )?;
+            }
+            Ok(())
+        }
+        EventBody::ThresholdGovernanceShareSubmitted {
+            proposal_id,
+            commitment_and_share,
+            ..
+        } => {
+            validate_event_text_required("threshold governance proposal ID", proposal_id)?;
+            validate_event_text_size(
+                "threshold governance proposal ID",
+                proposal_id,
+                THRESHOLD_GOVERNANCE_PROPOSAL_ID_MAX_BYTES,
+            )?;
+            if commitment_and_share.is_empty() {
+                return Err(AuthorizationError::EventPayloadRequired {
+                    label: "threshold governance commitment_and_share",
+                });
+            }
+            validate_event_payload_size(
+                "threshold governance commitment_and_share",
+                commitment_and_share,
+                THRESHOLD_GOVERNANCE_COMMITMENT_AND_SHARE_MAX_BYTES,
+            )
+        }
+        EventBody::ThresholdGovernanceFinalized {
+            proposal_id,
+            action,
+            aggregate_signature,
+            ..
+        } => {
+            validate_event_text_required("threshold governance proposal ID", proposal_id)?;
+            validate_event_text_size(
+                "threshold governance proposal ID",
+                proposal_id,
+                THRESHOLD_GOVERNANCE_PROPOSAL_ID_MAX_BYTES,
+            )?;
+            if let ThresholdGovernanceAction::EmergencyGuardianRecovery {
+                recovery_public_key,
+                ..
+            } = action
+            {
+                validate_event_payload_size(
+                    "threshold governance recovery public key",
+                    recovery_public_key,
+                    THRESHOLD_GOVERNANCE_PUBLIC_KEY_BYTES,
+                )?;
+            }
+            validate_event_payload_size(
+                "threshold governance aggregate signature",
+                aggregate_signature,
+                THRESHOLD_GOVERNANCE_SIGNATURE_BYTES,
             )
         }
         _ => Ok(()),

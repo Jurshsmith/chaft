@@ -24,7 +24,11 @@ pub(crate) fn action_priority_class(body: &EventBody) -> u8 {
         | EventBody::WorkspaceAccessPolicyUpdated { .. }
         | EventBody::WorkspaceInviteResolved { .. }
         | EventBody::WorkspaceJoinRequestResolved { .. }
-        | EventBody::ChannelMemberRemoved { .. } => 2,
+        | EventBody::ChannelMemberRemoved { .. }
+        | EventBody::ThresholdGovernancePolicyConfigured { .. }
+        | EventBody::ThresholdGovernanceProposalCreated { .. }
+        | EventBody::ThresholdGovernanceShareSubmitted { .. }
+        | EventBody::ThresholdGovernanceFinalized { .. } => 2,
         EventBody::MemberInvited { .. }
         | EventBody::WorkspaceInviteRecorded { .. }
         | EventBody::WorkspaceInviteCapabilityCreated { .. }

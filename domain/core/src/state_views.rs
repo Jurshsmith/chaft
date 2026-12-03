@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chaft_types::{
     AttachmentRef, ChannelId, DeviceId, DeviceKeyPackageId, EventId, MessageId, PersonId,
-    ReplicaStorageClass, SealedPayload, WorkspaceJoinRequestResolution, WorkspaceRole,
+    ReplicaStorageClass, SealedPayload, ThresholdGovernanceAction, WorkspaceJoinRequestResolution,
+    WorkspaceRole,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -259,4 +260,33 @@ pub struct MissingHistoryGap {
 pub struct MaterializationReport {
     pub applied_events: Vec<EventId>,
     pub gaps: Vec<MissingHistoryGap>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThresholdGovernancePolicyView {
+    pub policy_id: String,
+    pub threshold: u32,
+    pub guardian_device_ids: Vec<DeviceId>,
+    pub group_verifying_key: Vec<u8>,
+    pub guardian_public_shares: Vec<Vec<u8>>,
+    pub governance_epoch: u64,
+    pub configured_event_id: EventId,
+    pub configured_by_device_id: DeviceId,
+    pub configured_physical_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThresholdGovernanceProposalView {
+    pub proposal_id: String,
+    pub action: ThresholdGovernanceAction,
+    pub governance_epoch: u64,
+    pub expires_at_ms: i64,
+    pub created_event_id: EventId,
+    pub created_by_device_id: DeviceId,
+    pub created_physical_ms: i64,
+    pub submitted_guardian_device_ids: Vec<DeviceId>,
+    pub finalized: bool,
+    pub finalized_event_id: Option<EventId>,
+    pub finalized_by_device_id: Option<DeviceId>,
+    pub finalized_physical_ms: Option<i64>,
 }
