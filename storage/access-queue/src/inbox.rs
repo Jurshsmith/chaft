@@ -219,6 +219,17 @@ impl AccessInbox {
             source,
         })?;
         validate(&entry)?;
+        if let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+            && entry.entry_id() != stem
+        {
+            return Err(AccessQueueError::InvalidEntry {
+                code: "access_queue_entry_id_mismatch",
+                message: format!(
+                    "access inbox entry ID '{}' does not match filename stem '{stem}'",
+                    entry.entry_id()
+                ),
+            });
+        }
         Ok(Some(entry))
     }
 

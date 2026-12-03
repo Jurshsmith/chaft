@@ -221,6 +221,13 @@ impl BlobStore {
         };
         let total_len =
             usize::try_from(descriptor.byte_len).map_err(|_| MediaError::InvalidDescriptor)?;
+        // Verify all chunk files exist on disk before reserving the full reassembled buffer
+        // (up to 128 MiB) so an unpopulated stub manifest cannot cause upfront OOM pre-allocation.
+        for chunk_hash in &descriptor.chunk_hashes {
+            if !self.has_chunk(chunk_hash)? {
+                return Ok(None);
+            }
+        }
         let mut bytes = Vec::with_capacity(total_len);
 
         for (chunk_index, chunk_hash) in descriptor.chunk_hashes.iter().enumerate() {
@@ -1278,7 +1285,11 @@ fn remove_empty_directories_under(
 
     let mut is_empty = true;
     for entry in entries {
-        let entry = entry?;
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
         let file_type = match entry.file_type() {
             Ok(file_type) => file_type,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,

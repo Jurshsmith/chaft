@@ -1,7 +1,7 @@
 use std::{
     fs,
     io::{ErrorKind, Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -189,12 +189,33 @@ pub(crate) fn atomic_write_private_file(
 ) -> Result<(), AccessQueueError> {
     let _ = reject_symlink_or_non_file(final_path, context)?;
 
-    let seq = TEMP_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    let temp_path = dir.join(format!(".{temp_prefix}.{}.{seq}.tmp", std::process::id()));
-    let _ = reject_symlink_or_non_file(&temp_path, context)?;
+    let mut opened: Option<(PathBuf, fs::File)> = None;
+    for _ in 0..64 {
+        let seq = TEMP_FILE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let candidate = dir.join(format!(".{temp_prefix}.{}.{seq}.tmp", std::process::id()));
+        let _ = reject_symlink_or_non_file(&candidate, context)?;
+        match create_private_new_file(&candidate, context) {
+            Ok(file) => {
+                opened = Some((candidate, file));
+                break;
+            }
+            Err(AccessQueueError::Io { source, .. })
+                if source.kind() == ErrorKind::AlreadyExists =>
+            {
+                continue;
+            }
+            Err(err) => return Err(err),
+        }
+    }
+    let (temp_path, mut file) = opened.ok_or_else(|| AccessQueueError::Io {
+        context,
+        source: std::io::Error::new(
+            ErrorKind::AlreadyExists,
+            "could not allocate unique access queue temporary file",
+        ),
+    })?;
 
     let write_res = (|| -> Result<(), AccessQueueError> {
-        let mut file = create_private_new_file(&temp_path, context)?;
         file.write_all(bytes)
             .map_err(|source| AccessQueueError::Io { context, source })?;
         file.sync_all()
@@ -202,9 +223,11 @@ pub(crate) fn atomic_write_private_file(
         Ok(())
     })();
     if let Err(err) = write_res {
+        drop(file);
         let _ = fs::remove_file(&temp_path);
         return Err(err);
     }
+    drop(file);
 
     if let Err(source) = fs::rename(&temp_path, final_path) {
         let _ = fs::remove_file(&temp_path);

@@ -1,13 +1,16 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
+    fs::{self, OpenOptions},
     path::{Path, PathBuf},
     process,
     sync::{
-        Mutex, OnceLock, RwLock,
+        Mutex, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard,
         atomic::{AtomicU64, Ordering},
     },
 };
+
+#[cfg(unix)]
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
 use chaft_net::PeerAddress;
 use serde::{Deserialize, Serialize};
@@ -22,6 +25,8 @@ use crate::{
 };
 
 const BLOB_GC_PINS_FILE: &str = "blob-gc-pins.json";
+const BLOB_GC_LOCK_FILE: &str = ".blob-gc.lock";
+const BLOB_GC_PIN_LOCK_FILE: &str = ".blob-gc-pins.lock";
 const BLOB_GC_PINS_SCHEMA_VERSION: u32 = 1;
 const BLOB_GC_PINS_MAX_BYTES: usize = 1024 * 1024;
 const BLOB_GC_PINS_MAX_ENTRIES: usize = 4_096;
@@ -31,6 +36,79 @@ static BLOB_TRANSFER_LEDGER_LOCK: Mutex<()> = Mutex::new(());
 static BLOB_GC_PIN_FILE_LOCK: Mutex<()> = Mutex::new(());
 static BLOB_GC_LEASE_SEQ: AtomicU64 = AtomicU64::new(0);
 pub(crate) static BLOB_GC_COORDINATION_LOCK: RwLock<()> = RwLock::new(());
+
+struct CrossProcessLockFile {
+    file: fs::File,
+}
+
+impl CrossProcessLockFile {
+    fn open(dir: &Path, name: &str) -> Result<fs::File, RuntimeError> {
+        fs::create_dir_all(dir)?;
+        let path = dir.join(name);
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let file = options.open(&path)?;
+        #[cfg(unix)]
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        Ok(file)
+    }
+
+    fn acquire_shared(dir: &Path, name: &str) -> Result<Self, RuntimeError> {
+        let file = Self::open(dir, name)?;
+        file.lock_shared()?;
+        Ok(Self { file })
+    }
+
+    fn acquire_exclusive(dir: &Path, name: &str) -> Result<Self, RuntimeError> {
+        let file = Self::open(dir, name)?;
+        file.lock()?;
+        Ok(Self { file })
+    }
+}
+
+impl Drop for CrossProcessLockFile {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
+}
+
+pub(crate) struct BlobGcReadGuard {
+    _cross_process: CrossProcessLockFile,
+    _in_process: RwLockReadGuard<'static, ()>,
+}
+
+impl BlobGcReadGuard {
+    pub(crate) fn acquire(data_dir: &Path) -> Result<Self, RuntimeError> {
+        let in_process = BLOB_GC_COORDINATION_LOCK
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let cross_process = CrossProcessLockFile::acquire_shared(data_dir, BLOB_GC_LOCK_FILE)?;
+        Ok(Self {
+            _cross_process: cross_process,
+            _in_process: in_process,
+        })
+    }
+}
+
+pub(crate) struct BlobGcWriteGuard {
+    _cross_process: CrossProcessLockFile,
+    _in_process: RwLockWriteGuard<'static, ()>,
+}
+
+impl BlobGcWriteGuard {
+    pub(crate) fn acquire(data_dir: &Path) -> Result<Self, RuntimeError> {
+        let in_process = BLOB_GC_COORDINATION_LOCK
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let cross_process = CrossProcessLockFile::acquire_exclusive(data_dir, BLOB_GC_LOCK_FILE)?;
+        Ok(Self {
+            _cross_process: cross_process,
+            _in_process: in_process,
+        })
+    }
+}
 
 type ActiveBlobPinsMap = Mutex<BTreeMap<(PathBuf, String), usize>>;
 static ACTIVE_BLOB_GC_PINS: OnceLock<ActiveBlobPinsMap> = OnceLock::new();
@@ -89,6 +167,10 @@ impl Drop for BlobGcPinGuard {
         let _file_guard = BLOB_GC_PIN_FILE_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _cross_pin_lock = self
+            .pins_file_path
+            .parent()
+            .and_then(|dir| CrossProcessLockFile::acquire_exclusive(dir, BLOB_GC_PIN_LOCK_FILE).ok());
         if let Ok(mut persisted) = read_persisted_blob_gc_pins(&self.pins_file_path) {
             let before = persisted.entries.len();
             let now = now_unix_ms();
@@ -333,6 +415,10 @@ impl LocalRuntime {
             let _file_guard = BLOB_GC_PIN_FILE_LOCK
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let _cross_pin_lock = CrossProcessLockFile::acquire_exclusive(
+                &self.paths.data_dir,
+                BLOB_GC_PIN_LOCK_FILE,
+            )?;
             let now = now_unix_ms();
             let mut persisted = read_persisted_blob_gc_pins(&pins_file_path).unwrap_or_default();
             persisted
@@ -389,6 +475,8 @@ impl LocalRuntime {
         let _file_guard = BLOB_GC_PIN_FILE_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _cross_pin_lock =
+            CrossProcessLockFile::acquire_exclusive(&self.paths.data_dir, BLOB_GC_PIN_LOCK_FILE)?;
         let now = now_unix_ms();
         let persisted = read_persisted_blob_gc_pins(&pins_file_path)?;
         for entry in persisted.entries {

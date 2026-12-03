@@ -118,8 +118,17 @@ impl FileLockGuard {
 
     /// Unlinks the lock file while holding the lock, then releases the file descriptor and mutex.
     pub(crate) fn remove_and_release(self) {
-        let _ = fs::remove_file(&self.lock_path);
-        drop(self);
+        #[cfg(not(unix))]
+        let mut guard = self;
+        #[cfg(not(unix))]
+        {
+            // Release the OS file handle before unlinking on Windows so open-handle delete succeeds.
+            drop(guard.file.take());
+        }
+        #[cfg(unix)]
+        let guard = self;
+        let _ = fs::remove_file(&guard.lock_path);
+        drop(guard);
     }
 }
 
@@ -186,8 +195,18 @@ fn flock_exclusive(file: &File) -> Result<(), AccessQueueError> {
     }
     #[cfg(not(unix))]
     {
-        let _ = file;
-        Ok(())
+        loop {
+            match file.lock() {
+                Ok(()) => return Ok(()),
+                Err(source) if source.kind() == ErrorKind::Interrupted => continue,
+                Err(source) => {
+                    return Err(AccessQueueError::Io {
+                        context: "acquire cross-process lock",
+                        source,
+                    });
+                }
+            }
+        }
     }
 }
 

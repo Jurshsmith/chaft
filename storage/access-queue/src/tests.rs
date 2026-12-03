@@ -384,7 +384,16 @@ fn validates_paths_identifiers_and_rejects_symlinks() {
         validate_entry_id("", DEFAULT_MAX_ENTRY_ID_BYTES),
         Err(AccessQueueError::EmptyEntryId)
     ));
-    for bad in ["..", ".", "../escape", "a/b", "a\\b", "bad\0id", "bad id"] {
+    for bad in [
+        "..",
+        ".",
+        "../escape",
+        "a/b",
+        "a\\b",
+        "bad\0id",
+        "bad id",
+        "_queue",
+    ] {
         assert!(
             matches!(
                 validate_entry_id(bad, DEFAULT_MAX_ENTRY_ID_BYTES),

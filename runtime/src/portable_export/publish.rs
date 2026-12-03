@@ -2,7 +2,7 @@ use std::{
     ffi::OsString,
     fs,
     io::{Read, Seek, SeekFrom},
-    path::{Path, PathBuf},
+    path::Path,
     process,
     sync::atomic::Ordering,
 };
@@ -16,56 +16,9 @@ use std::fs::OpenOptions;
 use sha2::{Digest, Sha256};
 
 use crate::RuntimeError;
+pub(crate) use crate::local_file_io::resolve_path_from_existing_ancestor;
 
 use super::*;
-
-pub(crate) fn resolve_path_from_existing_ancestor(path: &Path) -> Result<PathBuf, RuntimeError> {
-    let absolute = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        std::env::current_dir()?.join(path)
-    };
-    let mut normalized = PathBuf::new();
-    for component in absolute.components() {
-        match component {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                normalized.pop();
-            }
-            component => normalized.push(component.as_os_str()),
-        }
-    }
-
-    let mut existing = normalized.as_path();
-    let mut missing_components = Vec::<OsString>::new();
-    loop {
-        match fs::symlink_metadata(existing) {
-            Ok(_) => break,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                let name = existing.file_name().ok_or_else(|| {
-                    RuntimeError::Io(std::io::Error::new(
-                        std::io::ErrorKind::InvalidInput,
-                        "portable export path has no existing ancestor",
-                    ))
-                })?;
-                missing_components.push(name.to_os_string());
-                existing = existing.parent().ok_or_else(|| {
-                    RuntimeError::Io(std::io::Error::new(
-                        std::io::ErrorKind::InvalidInput,
-                        "portable export path has no parent",
-                    ))
-                })?;
-            }
-            Err(error) => return Err(error.into()),
-        }
-    }
-
-    let mut resolved = fs::canonicalize(existing)?;
-    for component in missing_components.iter().rev() {
-        resolved.push(component);
-    }
-    Ok(resolved)
-}
 
 pub(crate) fn portable_export_temp_name(file_name: &std::ffi::OsStr, counter: u64) -> OsString {
     let mut temp_name = OsString::from(".");
@@ -225,31 +178,32 @@ impl PortableExportPublication {
         self.ensure_parent_identity()?;
         self.ensure_temp_identity(completed_file)?;
         #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
-        rustix::fs::renameat_with(
+        match rustix::fs::renameat_with(
             &self.parent_dir,
             &self.temp_name,
             &self.parent_dir,
             &self.output_name,
             rustix::fs::RenameFlags::NOREPLACE,
+        ) {
+            Ok(()) => return Ok(()),
+            Err(rustix::io::Errno::NOSYS | rustix::io::Errno::NOTSUP | rustix::io::Errno::INVAL) => {
+            }
+            Err(errno) => return Err(std::io::Error::from(errno).into()),
+        }
+        rustix::fs::linkat(
+            &self.parent_dir,
+            &self.temp_name,
+            &self.parent_dir,
+            &self.output_name,
+            rustix::fs::AtFlags::empty(),
         )
         .map_err(std::io::Error::from)?;
-        #[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
-        {
-            rustix::fs::linkat(
-                &self.parent_dir,
-                &self.temp_name,
-                &self.parent_dir,
-                &self.output_name,
-                rustix::fs::AtFlags::empty(),
-            )
-            .map_err(std::io::Error::from)?;
-            rustix::fs::unlinkat(
-                &self.parent_dir,
-                &self.temp_name,
-                rustix::fs::AtFlags::empty(),
-            )
-            .map_err(std::io::Error::from)?;
-        }
+        rustix::fs::unlinkat(
+            &self.parent_dir,
+            &self.temp_name,
+            rustix::fs::AtFlags::empty(),
+        )
+        .map_err(std::io::Error::from)?;
         Ok(())
     }
 

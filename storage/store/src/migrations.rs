@@ -443,7 +443,15 @@ fn is_readonly_recovery_error(error: &rusqlite::Error) -> bool {
     matches!(
         error,
         rusqlite::Error::SqliteFailure(ffi_err, _)
-            if ffi_err.extended_code == rusqlite::ffi::SQLITE_READONLY_RECOVERY
+            if matches!(
+                ffi_err.extended_code,
+                rusqlite::ffi::SQLITE_READONLY_RECOVERY
+                    | rusqlite::ffi::SQLITE_READONLY_CANTINIT
+                    | rusqlite::ffi::SQLITE_CANTOPEN
+            ) || matches!(
+                ffi_err.code,
+                rusqlite::ErrorCode::CannotOpen | rusqlite::ErrorCode::ReadOnly
+            )
     )
 }
 
@@ -578,6 +586,13 @@ pub(crate) fn snapshot_sqlite_file_read_only(
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
         connection.pragma_update(None, "busy_timeout", 10_000)?;
+        let version = read_user_version(&connection)?;
+        if version > EVENT_STORE_SCHEMA_VERSION {
+            return Err(StoreError::UnsupportedNewerSchema {
+                found: version,
+                max_supported: EVENT_STORE_SCHEMA_VERSION,
+            });
+        }
         snapshot_connection_vacuum_into(&connection, destination)
     })();
 

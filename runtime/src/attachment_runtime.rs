@@ -21,7 +21,7 @@ use chaft_types::{
 use crate::{
     LocalRuntime, PrunedBlobCache, ResolvedContentKey, RuntimeError, SavedAttachment,
     attachment_blob_hashes,
-    blob_transfer_runtime::{BLOB_GC_COORDINATION_LOCK, BlobGcPinGuard},
+    blob_transfer_runtime::{BlobGcPinGuard, BlobGcWriteGuard},
     validate_message_id_reference, validate_message_markdown_size, validate_runtime_path,
     validate_workspace_id_reference,
 };
@@ -313,9 +313,7 @@ impl LocalRuntime {
     }
 
     pub fn prune_unreferenced_blobs(&self) -> Result<PrunedBlobCache, RuntimeError> {
-        let _gc_write_guard = BLOB_GC_COORDINATION_LOCK
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _gc_write_guard = BlobGcWriteGuard::acquire(&self.paths.data_dir)?;
         let workspace_ids = self
             .store
             .list_workspace_ids()?

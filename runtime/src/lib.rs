@@ -1044,13 +1044,89 @@ impl LocalRuntime {
     where
         F: FnOnce(&Self, &EventId) -> Result<(), RuntimeError>,
     {
+        self.sign_authorize_save_key_with_optional_lock(
+            None,
+            event,
+            history,
+            target_key_path,
+            save_key,
+        )
+    }
+
+    fn sign_authorize_save_key_locked_and_append_with_history<F>(
+        &self,
+        commit_lock: &pending_commit::WorkspaceCommitLock,
+        event: SignableEvent,
+        history: &[SignedEvent],
+        target_key_path: &Path,
+        save_key: F,
+    ) -> Result<SignedEvent, RuntimeError>
+    where
+        F: FnOnce(&Self) -> Result<(), RuntimeError>,
+    {
+        self.sign_authorize_save_key_with_optional_lock(
+            Some(commit_lock),
+            event,
+            history,
+            target_key_path,
+            |runtime, _| save_key(runtime),
+        )
+    }
+
+    fn sign_authorize_save_key_with_optional_lock<F>(
+        &self,
+        commit_lock: Option<&pending_commit::WorkspaceCommitLock>,
+        event: SignableEvent,
+        history: &[SignedEvent],
+        target_key_path: &Path,
+        save_key: F,
+    ) -> Result<SignedEvent, RuntimeError>
+    where
+        F: FnOnce(&Self, &EventId) -> Result<(), RuntimeError>,
+    {
         let signed = self.identity.sign_event(event);
         authorize_event_with_history(history, &signed)?;
-        let guard = pending_commit::PendingKeyCommitGuard::begin(
-            &self.paths,
-            &signed.event_id,
-            target_key_path,
-        )?;
+        enum Guard<'a> {
+            Owned(pending_commit::PendingKeyCommitGuard),
+            Locked(pending_commit::LockedPendingKeyCommitGuard<'a>),
+        }
+        impl Guard<'_> {
+            fn rollback(self) {
+                match self {
+                    Self::Owned(g) => g.rollback(),
+                    Self::Locked(g) => g.rollback(),
+                }
+            }
+            fn rollback_if_uncommitted(self, store: &chaft_store::EventStore) {
+                match self {
+                    Self::Owned(g) => g.rollback_if_uncommitted(store),
+                    Self::Locked(g) => g.rollback_if_uncommitted(store),
+                }
+            }
+            fn commit(self) {
+                match self {
+                    Self::Owned(g) => g.commit(),
+                    Self::Locked(g) => g.commit(),
+                }
+            }
+            #[cfg(feature = "formal-trace")]
+            fn trace_context(&self) -> (&str, u64) {
+                match self {
+                    Self::Owned(g) => g.trace_context(),
+                    Self::Locked(g) => g.trace_context(),
+                }
+            }
+        }
+        let guard = match commit_lock {
+            Some(lock) => {
+                Guard::Locked(lock.begin_key_commit(&self.paths, &signed.event_id, target_key_path)?)
+            }
+            None => Guard::Owned(pending_commit::PendingKeyCommitGuard::begin(
+                &self.paths,
+                &signed.event_id,
+                target_key_path,
+            )?),
+        };
         if let Err(error) = save_key(self, &signed.event_id) {
             guard.rollback();
             return Err(error);

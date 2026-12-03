@@ -87,9 +87,7 @@ impl LocalRuntime {
         &self,
         workspace_id: &WorkspaceId,
     ) -> Result<Vec<EventId>, RuntimeError> {
-        let mut event_ids = self
-            .store
-            .list_servable_event_ids_for_workspace(&workspace_id.0)?;
+        let mut event_ids = self.store.list_event_ids_for_workspace(&workspace_id.0)?;
         event_ids.sort_unstable();
         Ok(event_ids)
     }

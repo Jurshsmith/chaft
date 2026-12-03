@@ -1,5 +1,4 @@
 use std::{
-    ffi::OsString,
     fs::{self, DirBuilder, OpenOptions},
     io::Write,
     path::{Component, Path, PathBuf},
@@ -212,19 +211,32 @@ pub(super) fn write_private_new_file(path: &Path, bytes: &[u8]) -> Result<(), Ru
 fn fallback_swap_empty_target_with_staging(
     staging_path: &Path,
     target_data_dir: &Path,
+    canonical_parent: &Path,
 ) -> Result<(), RuntimeError> {
-    let parent = target_data_dir
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .ok_or_else(|| {
-            RuntimeError::Io(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "backup restore target directory must have a parent directory",
-            ))
-        })?;
-    let seq = RESTORE_STAGING_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let empty_backup = parent.join(format!(".chaft-restore-empty-{}-{seq}", process::id()));
+    let mut empty_backup = None;
+    for _ in 0..64 {
+        let seq = RESTORE_STAGING_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let candidate = canonical_parent.join(format!(".chaft-restore-empty-{}-{seq}", process::id()));
+        if fs::symlink_metadata(&candidate).is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
+        {
+            empty_backup = Some(candidate);
+            break;
+        }
+    }
+    let empty_backup = empty_backup.ok_or_else(|| {
+        RuntimeError::Io(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "could not allocate unique backup swap path",
+        ))
+    })?;
     fs::rename(target_data_dir, &empty_backup)?;
+    let empty_confirmed = fs::read_dir(&empty_backup)
+        .map(|mut iter| iter.next().is_none())
+        .unwrap_or(false);
+    if !empty_confirmed {
+        let _ = fs::rename(&empty_backup, target_data_dir);
+        return Err(RuntimeError::BackupRestoreTargetNotEmpty);
+    }
     if let Err(rename_error) = fs::rename(staging_path, target_data_dir) {
         let _ = fs::rename(&empty_backup, target_data_dir);
         return Err(rename_error.into());
@@ -251,6 +263,7 @@ pub(super) fn finalize_restore_staging_dir(
                 "backup restore target directory must have a parent directory",
             ))
         })?;
+    let canonical_parent = fs::canonicalize(parent)?;
 
     if target_existed {
         match fs::symlink_metadata(target_data_dir) {
@@ -267,7 +280,7 @@ pub(super) fn finalize_restore_staging_dir(
                     staging_guard,
                     &staging_path,
                     target_data_dir,
-                    parent,
+                    &canonical_parent,
                 );
             }
             Err(error) => return Err(error.into()),
@@ -288,7 +301,7 @@ pub(super) fn finalize_restore_staging_dir(
                 ))
             })?;
             let parent_fd = rustix::fs::open(
-                parent,
+                &canonical_parent,
                 rustix::fs::OFlags::RDONLY
                     | rustix::fs::OFlags::DIRECTORY
                     | rustix::fs::OFlags::CLOEXEC
@@ -305,39 +318,59 @@ pub(super) fn finalize_restore_staging_dir(
             ) {
                 Ok(()) => {
                     // Verify nothing raced into `target_data_dir` before the atomic exchange.
-                    if fs::read_dir(&staging_path)?.next().is_some() {
-                        let _ = rustix::fs::renameat_with(
+                    let empty_ok = fs::read_dir(&staging_path)
+                        .map(|mut iter| iter.next().is_none())
+                        .unwrap_or(false);
+                    if !empty_ok {
+                        let rollback = rustix::fs::renameat_with(
                             &parent_fd,
                             staging_name,
                             &parent_fd,
                             target_name,
                             rustix::fs::RenameFlags::EXCHANGE,
                         );
+                        if rollback.is_err() {
+                            // Never let staging_guard::drop delete swapped user files if rollback failed.
+                            staging_guard.disarm();
+                        }
                         return Err(RuntimeError::BackupRestoreTargetNotEmpty);
                     }
                     let _ = fs::remove_dir(&staging_path);
-                    sync_secret_parent_directory(parent)?;
+                    sync_secret_parent_directory(&canonical_parent)?;
                     staging_guard.disarm();
                     return Ok(());
                 }
                 Err(
                     rustix::io::Errno::NOSYS | rustix::io::Errno::NOTSUP | rustix::io::Errno::INVAL,
                 ) => {
-                    fallback_swap_empty_target_with_staging(&staging_path, target_data_dir)?;
+                    fallback_swap_empty_target_with_staging(
+                        &staging_path,
+                        target_data_dir,
+                        &canonical_parent,
+                    )?;
                 }
                 Err(errno) => return Err(std::io::Error::from(errno).into()),
             }
         }
         #[cfg(not(unix))]
         {
-            fallback_swap_empty_target_with_staging(&staging_path, target_data_dir)?;
+            fallback_swap_empty_target_with_staging(
+                &staging_path,
+                target_data_dir,
+                &canonical_parent,
+            )?;
         }
 
-        sync_secret_parent_directory(parent)?;
+        sync_secret_parent_directory(&canonical_parent)?;
         staging_guard.disarm();
         Ok(())
     } else {
-        finalize_into_nonexistent_target(staging_guard, &staging_path, target_data_dir, parent)
+        finalize_into_nonexistent_target(
+            staging_guard,
+            &staging_path,
+            target_data_dir,
+            &canonical_parent,
+        )
     }
 }
 
@@ -345,7 +378,7 @@ fn finalize_into_nonexistent_target(
     staging_guard: &mut RestoreStagingGuard,
     staging_path: &Path,
     target_data_dir: &Path,
-    parent: &Path,
+    canonical_parent: &Path,
 ) -> Result<(), RuntimeError> {
     #[cfg(unix)]
     {
@@ -362,7 +395,7 @@ fn finalize_into_nonexistent_target(
             ))
         })?;
         let parent_fd = rustix::fs::open(
-            parent,
+            canonical_parent,
             rustix::fs::OFlags::RDONLY
                 | rustix::fs::OFlags::DIRECTORY
                 | rustix::fs::OFlags::CLOEXEC
@@ -378,7 +411,7 @@ fn finalize_into_nonexistent_target(
             rustix::fs::RenameFlags::NOREPLACE,
         ) {
             Ok(()) => {
-                sync_secret_parent_directory(parent)?;
+                sync_secret_parent_directory(canonical_parent)?;
                 staging_guard.disarm();
                 return Ok(());
             }
@@ -398,7 +431,7 @@ fn finalize_into_nonexistent_target(
         Err(error) => return Err(error.into()),
     }
     fs::rename(staging_path, target_data_dir)?;
-    sync_secret_parent_directory(parent)?;
+    sync_secret_parent_directory(canonical_parent)?;
     staging_guard.disarm();
     Ok(())
 }
@@ -454,33 +487,5 @@ pub(super) fn normalize_restore_target_path(
 }
 
 pub(super) fn resolve_path_from_existing_ancestor(path: &Path) -> Result<PathBuf, RuntimeError> {
-    let normalized = if path.is_absolute() {
-        normalize_path_with_base(path, Path::new(""))
-    } else {
-        normalize_path_with_base(path, &std::env::current_dir()?)
-    };
-
-    let mut existing = normalized.as_path();
-    let mut missing_components = Vec::<OsString>::new();
-    loop {
-        match fs::symlink_metadata(existing) {
-            Ok(_) => break,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                let name = existing
-                    .file_name()
-                    .ok_or(RuntimeError::BackupDestinationUnsafe)?;
-                missing_components.push(name.to_os_string());
-                existing = existing
-                    .parent()
-                    .ok_or(RuntimeError::BackupDestinationUnsafe)?;
-            }
-            Err(error) => return Err(error.into()),
-        }
-    }
-
-    let mut resolved = fs::canonicalize(existing)?;
-    for component in missing_components.iter().rev() {
-        resolved.push(component);
-    }
-    Ok(resolved)
+    crate::local_file_io::resolve_path_from_existing_ancestor(path)
 }

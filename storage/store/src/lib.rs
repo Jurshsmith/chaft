@@ -1013,7 +1013,7 @@ impl EventStore {
         Ok(event_ids)
     }
 
-    /// Computes a deterministic RBSR range count and BLAKE3 fingerprint over sorted servable
+    /// Computes a deterministic RBSR range count and SHA-256 fingerprint over sorted servable
     /// `event_id`s in `workspace_id` within `[lower_inclusive, upper_exclusive)`.
     pub fn fingerprint_servable_event_id_range(
         &self,
@@ -1115,7 +1115,7 @@ impl EventStore {
         Ok(bounds)
     }
 
-    /// Computes a deterministic RBSR range count and BLAKE3 fingerprint over servable events in
+    /// Computes a deterministic RBSR range count and SHA-256 fingerprint over servable events in
     /// `workspace_id` ordered by `(physical_ms ASC, event_id ASC)` within
     /// `[lower_inclusive, upper_exclusive)`.
     pub fn fingerprint_servable_rbsr_range(

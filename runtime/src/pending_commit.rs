@@ -148,7 +148,147 @@ struct PendingKeyCommitRecord {
     schema_version: u32,
     event_id: String,
     target_relative_path: String,
+    #[serde(default, with = "previous_bytes_codec")]
     previous_bytes: Option<Vec<u8>>,
+}
+
+mod previous_bytes_codec {
+    use serde::{Deserializer, Serializer, de};
+
+    const BASE64_TABLE: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+    pub(super) fn serialize<S>(value: &Option<Vec<u8>>, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        match value {
+            Some(bytes) => serializer.serialize_some(&encode_base64(bytes)),
+            None => serializer.serialize_none(),
+        }
+    }
+
+    pub(super) fn deserialize<'de, D>(deserializer: D) -> Result<Option<Vec<u8>>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct OptVisitor;
+        impl<'de> de::Visitor<'de> for OptVisitor {
+            type Value = Option<Vec<u8>>;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("null, base64 string, or legacy byte array")
+            }
+
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+
+            fn visit_some<D2: Deserializer<'de>>(
+                self,
+                deserializer: D2,
+            ) -> Result<Self::Value, D2::Error> {
+                deserializer.deserialize_any(BytesVisitor).map(Some)
+            }
+        }
+
+        struct BytesVisitor;
+        impl<'de> de::Visitor<'de> for BytesVisitor {
+            type Value = Vec<u8>;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("base64 string or byte sequence")
+            }
+
+            fn visit_str<E: de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                decode_base64(value).map_err(E::custom)
+            }
+
+            fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut out = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+                while let Some(byte) = seq.next_element::<u8>()? {
+                    out.push(byte);
+                }
+                Ok(out)
+            }
+        }
+
+        deserializer.deserialize_option(OptVisitor)
+    }
+
+    fn encode_base64(input: &[u8]) -> String {
+        let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+        for chunk in input.chunks(3) {
+            let b0 = chunk[0] as u32;
+            let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
+            let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
+            let triple = (b0 << 16) | (b1 << 8) | b2;
+            out.push(BASE64_TABLE[((triple >> 18) & 0x3F) as usize] as char);
+            out.push(BASE64_TABLE[((triple >> 12) & 0x3F) as usize] as char);
+            if chunk.len() > 1 {
+                out.push(BASE64_TABLE[((triple >> 6) & 0x3F) as usize] as char);
+            } else {
+                out.push('=');
+            }
+            if chunk.len() > 2 {
+                out.push(BASE64_TABLE[(triple & 0x3F) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+        out
+    }
+
+    fn decode_base64(input: &str) -> Result<Vec<u8>, &'static str> {
+        let bytes = input.as_bytes();
+        if !bytes.len().is_multiple_of(4) {
+            return Err("invalid base64 length in pending commit record");
+        }
+        let mut out = Vec::with_capacity((bytes.len() / 4) * 3);
+        for chunk in bytes.chunks_exact(4) {
+            let a = decode_sextet(chunk[0]).ok_or("invalid base64 byte")?;
+            let b = decode_sextet(chunk[1]).ok_or("invalid base64 byte")?;
+            let c_pad = chunk[2] == b'=';
+            let d_pad = chunk[3] == b'=';
+            if c_pad && !d_pad {
+                return Err("invalid base64 padding in pending commit record");
+            }
+            let c = if c_pad {
+                0
+            } else {
+                decode_sextet(chunk[2]).ok_or("invalid base64 byte")?
+            };
+            let d = if d_pad {
+                0
+            } else {
+                decode_sextet(chunk[3]).ok_or("invalid base64 byte")?
+            };
+            let triple = ((a as u32) << 18) | ((b as u32) << 12) | ((c as u32) << 6) | (d as u32);
+            out.push(((triple >> 16) & 0xFF) as u8);
+            if !c_pad {
+                out.push(((triple >> 8) & 0xFF) as u8);
+            }
+            if !d_pad {
+                out.push((triple & 0xFF) as u8);
+            }
+        }
+        Ok(out)
+    }
+
+    fn decode_sextet(byte: u8) -> Option<u8> {
+        match byte {
+            b'A'..=b'Z' => Some(byte - b'A'),
+            b'a'..=b'z' => Some(byte - b'a' + 26),
+            b'0'..=b'9' => Some(byte - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
 }
 
 impl std::fmt::Debug for PendingKeyCommitRecord {
@@ -184,12 +324,10 @@ impl Drop for PendingKeyCommitRecord {
 /// Exclusive workspace/data-dir commit lock (in-process Condvar + cross-process advisory file
 /// lock on `.pending-commits.lock`). Callers MUST acquire this lock BEFORE reading workspace heads,
 /// key state, or event history when performing a dual-store (key/MLS + SQLite) mutation.
-#[allow(dead_code)]
 pub(crate) struct WorkspaceCommitLock {
     _lock: PendingCommitLockGuard,
 }
 
-#[allow(dead_code)]
 impl WorkspaceCommitLock {
     pub(crate) fn acquire(data_dir: &Path) -> Result<Self, RuntimeError> {
         Ok(Self {
@@ -337,14 +475,12 @@ impl PendingKeyCommitState {
 }
 
 /// Pending key commit guard tied to an already-acquired [`WorkspaceCommitLock`].
-#[allow(dead_code)]
 pub(crate) struct LockedPendingKeyCommitGuard<'a> {
     state: PendingKeyCommitState,
     committed: bool,
     _lock: &'a WorkspaceCommitLock,
 }
 
-#[allow(dead_code)]
 impl LockedPendingKeyCommitGuard<'_> {
     pub(crate) fn commit(mut self) {
         self.committed = true;
@@ -356,12 +492,17 @@ impl LockedPendingKeyCommitGuard<'_> {
         self.state.rollback();
     }
 
-    #[allow(dead_code)]
     pub(crate) fn rollback_if_uncommitted(mut self, store: &EventStore) {
         self.committed = true;
         self.state.rollback_if_uncommitted(store);
     }
 
+    #[cfg(feature = "formal-trace")]
+    pub(crate) fn trace_context(&self) -> (&str, u64) {
+        (&self.state.trace_writer, self.state.trace_op_id)
+    }
+
+    #[allow(dead_code)]
     pub(crate) fn append_events_cas_and_finalize(
         mut self,
         store: &EventStore,
@@ -480,8 +621,17 @@ pub(crate) fn reconcile_pending_key_commits(
     }
     let mut reconciled = 0;
     for entry in fs::read_dir(&dir)? {
-        let entry = entry?;
-        if !entry.file_type()?.is_file() {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        let is_file = match entry.file_type() {
+            Ok(ft) => ft.is_file(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        if !is_file {
             continue;
         }
         let path = entry.path();
@@ -730,5 +880,27 @@ mod tests {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .contains_key(&canonical)
         );
+    }
+
+    #[test]
+    fn previous_bytes_codec_uses_compact_base64_and_reads_legacy_arrays() {
+        let payload = b"compact-base64-payload-012345".to_vec();
+        let record = PendingKeyCommitRecord {
+            schema_version: PENDING_COMMIT_SCHEMA_VERSION,
+            event_id: "evt_codec".to_owned(),
+            target_relative_path: "keys/test.json".to_owned(),
+            previous_bytes: Some(payload.clone()),
+        };
+        let encoded = serde_json::to_string(&record).unwrap();
+        assert!(
+            encoded.contains("\"previousBytes\":\""),
+            "expected base64 string encoding, got: {encoded}"
+        );
+        let decoded: PendingKeyCommitRecord = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded.previous_bytes.as_deref(), Some(payload.as_slice()));
+
+        let legacy_json = r#"{"schemaVersion":1,"eventId":"evt_legacy","targetRelativePath":"keys/test.json","previousBytes":[1,2,3,255]}"#;
+        let legacy: PendingKeyCommitRecord = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(legacy.previous_bytes.as_deref(), Some(&[1u8, 2, 3, 255][..]));
     }
 }

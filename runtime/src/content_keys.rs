@@ -10,7 +10,10 @@ use serde::{
 };
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::{CONTENT_KEY_ALGORITHM_AES_256_GCM_SIV, LocalRuntime, RuntimeError};
+use crate::{
+    CONTENT_KEY_ALGORITHM_AES_256_GCM_SIV, LocalRuntime, RuntimeError,
+    pending_commit::WorkspaceCommitLock,
+};
 
 pub(crate) const WORKSPACE_KEY_LEN: usize = 32;
 pub(crate) const CONTENT_KEY_EXPORT_SCHEMA_VERSION: u32 = 2;
@@ -744,6 +747,15 @@ impl LocalRuntime {
         &self,
         workspace_id: WorkspaceId,
     ) -> Result<RotatedWorkspaceKey, RuntimeError> {
+        let commit_lock = WorkspaceCommitLock::acquire(&self.paths.data_dir)?;
+        self.rotate_workspace_key_locked(&commit_lock, workspace_id)
+    }
+
+    fn rotate_workspace_key_locked(
+        &self,
+        commit_lock: &WorkspaceCommitLock,
+        workspace_id: WorkspaceId,
+    ) -> Result<RotatedWorkspaceKey, RuntimeError> {
         let context = self.materialized_workspace_write_context(&workspace_id)?;
         let mut workspace_key = self
             .load_workspace_key(&workspace_id)?
@@ -765,7 +777,8 @@ impl LocalRuntime {
         );
         event.parents = context.head_event_ids.clone();
         let key_path = self.workspace_key_path(&workspace_id);
-        let event = self.sign_authorize_save_key_and_append_with_history(
+        let event = self.sign_authorize_save_key_locked_and_append_with_history(
+            commit_lock,
             event,
             &context.events,
             &key_path,
@@ -783,6 +796,16 @@ impl LocalRuntime {
 
     pub fn rotate_channel_key(
         &self,
+        workspace_id: WorkspaceId,
+        channel_id: ChannelId,
+    ) -> Result<RotatedChannelKey, RuntimeError> {
+        let commit_lock = WorkspaceCommitLock::acquire(&self.paths.data_dir)?;
+        self.rotate_channel_key_locked(&commit_lock, workspace_id, channel_id)
+    }
+
+    fn rotate_channel_key_locked(
+        &self,
+        commit_lock: &WorkspaceCommitLock,
         workspace_id: WorkspaceId,
         channel_id: ChannelId,
     ) -> Result<RotatedChannelKey, RuntimeError> {
@@ -812,7 +835,8 @@ impl LocalRuntime {
         );
         event.parents = context.head_event_ids.clone();
         let key_path = self.channel_key_path(&workspace_id, &channel_id);
-        let event = self.sign_authorize_save_key_and_append_with_history(
+        let event = self.sign_authorize_save_key_locked_and_append_with_history(
+            commit_lock,
             event,
             &context.events,
             &key_path,
@@ -833,10 +857,16 @@ impl LocalRuntime {
         &self,
         workspace_id: WorkspaceId,
     ) -> Result<RotatedWorkspaceManualKeys, RuntimeError> {
-        let workspace_key_rotation = self.rotate_workspace_key(workspace_id.clone())?;
+        let commit_lock = WorkspaceCommitLock::acquire(&self.paths.data_dir)?;
+        let workspace_key_rotation =
+            self.rotate_workspace_key_locked(&commit_lock, workspace_id.clone())?;
         let mut channel_key_rotations = Vec::new();
         for channel_id in self.local_private_channel_key_ids(&workspace_id)? {
-            channel_key_rotations.push(self.rotate_channel_key(workspace_id.clone(), channel_id)?);
+            channel_key_rotations.push(self.rotate_channel_key_locked(
+                &commit_lock,
+                workspace_id.clone(),
+                channel_id,
+            )?);
         }
         let mut rotated_event_ids = Vec::with_capacity(1 + channel_key_rotations.len());
         rotated_event_ids.push(workspace_key_rotation.event_id.clone());

@@ -71,6 +71,7 @@ impl SearchIndex {
         validate_search_index_path(path)?;
         let connection = Connection::open(path)?;
         let index = Self { connection };
+        index.preflight_schema_header()?;
         index.configure()?;
         index.migrate()?;
         Ok(index)
@@ -109,9 +110,37 @@ impl SearchIndex {
     pub fn open_in_memory() -> Result<Self, SearchError> {
         let connection = Connection::open_in_memory()?;
         let index = Self { connection };
+        index.preflight_schema_header()?;
         index.configure()?;
         index.migrate()?;
         Ok(index)
+    }
+
+    fn preflight_schema_header(&self) -> Result<(), SearchError> {
+        self.connection
+            .pragma_update(None, "busy_timeout", 10_000)?;
+        let user_version: i64 =
+            self.connection
+                .pragma_query_value(None, "user_version", |row| row.get(0))?;
+        if user_version < 0 || user_version > i64::from(SEARCH_INDEX_SCHEMA_VERSION) {
+            let found = u32::try_from(user_version).unwrap_or(u32::MAX);
+            return Err(SearchError::UnsupportedNewerSchema {
+                found,
+                max_supported: SEARCH_INDEX_SCHEMA_VERSION,
+            });
+        }
+        if user_version > 0 {
+            let app_id: i64 =
+                self.connection
+                    .pragma_query_value(None, "application_id", |row| row.get(0))?;
+            if app_id != 0 && app_id != i64::from(SEARCH_INDEX_APPLICATION_ID) {
+                return Err(SearchError::Sqlite(rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT),
+                    Some(format!("unexpected search index application_id {app_id}")),
+                )));
+            }
+        }
+        Ok(())
     }
 
     fn configure(&self) -> Result<(), SearchError> {
@@ -160,10 +189,12 @@ impl SearchIndex {
         Ok(exists != 0)
     }
 
-    fn table_has_column(&self, table: &str, expected_column: &str) -> Result<bool, SearchError> {
-        let mut statement = self
-            .connection
-            .prepare(&format!("PRAGMA table_info({table})"))?;
+    fn table_has_column_in_tx(
+        tx: &Transaction<'_>,
+        table: &str,
+        expected_column: &str,
+    ) -> Result<bool, SearchError> {
+        let mut statement = tx.prepare(&format!("PRAGMA table_info({table})"))?;
         let columns = statement.query_map([], |row| row.get::<_, String>(1))?;
         for column in columns {
             if column? == expected_column {
@@ -175,11 +206,9 @@ impl SearchIndex {
 
     fn migrate(&self) -> Result<(), SearchError> {
         self.verify_integrity()?;
-        let user_version: i64 =
-            self.connection
-                .pragma_query_value(None, "user_version", |row| row.get(0))?;
+        let tx = Transaction::new_unchecked(&self.connection, TransactionBehavior::Immediate)?;
+        let user_version: i64 = tx.pragma_query_value(None, "user_version", |row| row.get(0))?;
         if user_version < 0 || user_version > i64::from(SEARCH_INDEX_SCHEMA_VERSION) {
-            // Search index is a derived cache; callers using open_or_rebuild recreate it safely.
             let found = u32::try_from(user_version).unwrap_or(u32::MAX);
             return Err(SearchError::UnsupportedNewerSchema {
                 found,
@@ -187,9 +216,7 @@ impl SearchIndex {
             });
         }
         if user_version > 0 {
-            let app_id: i64 =
-                self.connection
-                    .pragma_query_value(None, "application_id", |row| row.get(0))?;
+            let app_id: i64 = tx.pragma_query_value(None, "application_id", |row| row.get(0))?;
             if app_id != 0 && app_id != i64::from(SEARCH_INDEX_APPLICATION_ID) {
                 return Err(SearchError::Sqlite(rusqlite::Error::SqliteFailure(
                     rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT),
@@ -197,27 +224,25 @@ impl SearchIndex {
                 )));
             }
         }
-        if !self.messages_table_is_current()? {
-            self.migrate_legacy_messages_table()?;
+        if !Self::messages_table_is_current_in_tx(&tx)? {
+            Self::migrate_legacy_messages_table_in_tx(&tx)?;
         } else {
-            self.create_messages_table()?;
+            Self::create_messages_table_in_tx(&tx)?;
         }
-        self.create_indexed_workspaces_table()?;
-        self.verify_fts_integrity()?;
+        Self::create_indexed_workspaces_table_in_tx(&tx)?;
+        tx.execute(
+            "INSERT INTO messages_fts(messages_fts) VALUES('integrity-check')",
+            [],
+        )?;
         if user_version < i64::from(SEARCH_INDEX_SCHEMA_VERSION) {
-            self.connection
-                .pragma_update(None, "application_id", SEARCH_INDEX_APPLICATION_ID)?;
-            self.connection.pragma_update(
-                None,
-                "user_version",
-                i64::from(SEARCH_INDEX_SCHEMA_VERSION),
-            )?;
+            tx.pragma_update(None, "application_id", SEARCH_INDEX_APPLICATION_ID)?;
+            tx.pragma_update(None, "user_version", i64::from(SEARCH_INDEX_SCHEMA_VERSION))?;
         }
+        tx.commit()?;
         Ok(())
     }
 
-    fn create_indexed_workspaces_table(&self) -> Result<(), SearchError> {
-        let tx = Transaction::new_unchecked(&self.connection, TransactionBehavior::Immediate)?;
+    fn create_indexed_workspaces_table_in_tx(tx: &Transaction<'_>) -> Result<(), SearchError> {
         tx.execute_batch(
             "
             CREATE TABLE IF NOT EXISTS search_indexed_workspaces (
@@ -227,22 +252,21 @@ impl SearchIndex {
             );
             ",
         )?;
-        tx.commit()?;
-        if !self.table_has_column("search_indexed_workspaces", "event_count")? {
-            self.connection.execute_batch(
+        if !Self::table_has_column_in_tx(tx, "search_indexed_workspaces", "event_count")? {
+            tx.execute_batch(
                 "ALTER TABLE search_indexed_workspaces ADD COLUMN event_count INTEGER NOT NULL DEFAULT 0;",
             )?;
         }
-        if !self.table_has_column("search_indexed_workspaces", "fingerprint")? {
-            self.connection.execute_batch(
+        if !Self::table_has_column_in_tx(tx, "search_indexed_workspaces", "fingerprint")? {
+            tx.execute_batch(
                 "ALTER TABLE search_indexed_workspaces ADD COLUMN fingerprint TEXT NOT NULL DEFAULT '';",
             )?;
         }
         Ok(())
     }
 
-    fn create_messages_table(&self) -> Result<(), SearchError> {
-        self.connection.execute_batch(
+    fn create_messages_table_in_tx(tx: &Transaction<'_>) -> Result<(), SearchError> {
+        tx.execute_batch(
             "
             CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
                 event_id UNINDEXED,
@@ -257,8 +281,7 @@ impl SearchIndex {
         Ok(())
     }
 
-    fn migrate_legacy_messages_table(&self) -> Result<(), SearchError> {
-        let tx = Transaction::new_unchecked(&self.connection, TransactionBehavior::Immediate)?;
+    fn migrate_legacy_messages_table_in_tx(tx: &Transaction<'_>) -> Result<(), SearchError> {
         tx.execute_batch(
             "
             DROP TABLE IF EXISTS temp.legacy_messages_fts;
@@ -287,14 +310,11 @@ impl SearchIndex {
             DROP TABLE temp.legacy_messages_fts;
             ",
         )?;
-        tx.commit()?;
         Ok(())
     }
 
-    fn messages_table_is_current(&self) -> Result<bool, SearchError> {
-        let mut statement = self
-            .connection
-            .prepare("PRAGMA table_xinfo(messages_fts)")?;
+    fn messages_table_is_current_in_tx(tx: &Transaction<'_>) -> Result<bool, SearchError> {
+        let mut statement = tx.prepare("PRAGMA table_xinfo(messages_fts)")?;
         let rows = statement.query_map([], |row| row.get::<_, String>(1))?;
         let mut saw_table = false;
         for row in rows {
@@ -500,6 +520,113 @@ impl SearchIndex {
         Ok(())
     }
 
+    /// Atomically applies a mutation and advances the workspace watermark iff the persisted
+    /// watermark in `search_indexed_workspaces` matches `expected_prior_*`; otherwise clears any
+    /// stale watermark so the next query triggers a deterministic reindex.
+    pub fn apply_mutation_checking_watermark(
+        &self,
+        workspace_id: &WorkspaceId,
+        mutation: &SearchIndexMutation,
+        expected_prior_event_count: u64,
+        expected_prior_fingerprint: &str,
+        new_event_count: u64,
+        new_fingerprint: &str,
+    ) -> Result<(), SearchError> {
+        use rusqlite::OptionalExtension;
+        let tx = Transaction::new_unchecked(&self.connection, TransactionBehavior::Immediate)?;
+        let prior_row: Option<(i64, String)> = tx
+            .query_row(
+                "
+                SELECT event_count, fingerprint
+                FROM search_indexed_workspaces
+                WHERE workspace_id = ?1
+                ",
+                params![workspace_id.0],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let prior_matches = prior_row.is_some_and(|(count, fp)| {
+            count.max(0) as u64 == expected_prior_event_count && fp == expected_prior_fingerprint
+        });
+        Self::apply_mutation_in_tx(&tx, workspace_id, mutation)?;
+        if prior_matches {
+            tx.execute(
+                "
+                INSERT INTO search_indexed_workspaces (workspace_id, event_count, fingerprint)
+                VALUES (?1, ?2, ?3)
+                ON CONFLICT(workspace_id) DO UPDATE SET
+                    event_count = excluded.event_count,
+                    fingerprint = excluded.fingerprint
+                ",
+                params![
+                    workspace_id.0,
+                    i64::try_from(new_event_count).unwrap_or(i64::MAX),
+                    new_fingerprint
+                ],
+            )?;
+        } else {
+            tx.execute(
+                "DELETE FROM search_indexed_workspaces WHERE workspace_id = ?1",
+                params![workspace_id.0],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn clear_workspace_watermark(&self, workspace_id: &WorkspaceId) -> Result<(), SearchError> {
+        self.connection.execute(
+            "DELETE FROM search_indexed_workspaces WHERE workspace_id = ?1",
+            params![workspace_id.0],
+        )?;
+        Ok(())
+    }
+
+    fn apply_mutation_in_tx(
+        tx: &Transaction<'_>,
+        workspace_id: &WorkspaceId,
+        mutation: &SearchIndexMutation,
+    ) -> Result<(), SearchError> {
+        match mutation {
+            SearchIndexMutation::Upsert(entry) => {
+                tx.execute(
+                    "DELETE FROM messages_fts WHERE event_id = ?1 OR (workspace_id = ?2 AND message_id = ?3)",
+                    params![entry.event_id.0, workspace_id.0, entry.message_id.0],
+                )?;
+                if !entry.markdown.trim().is_empty() {
+                    tx.execute(
+                        "
+                        INSERT INTO messages_fts(
+                            event_id,
+                            message_id,
+                            workspace_id,
+                            channel_id,
+                            physical_ms,
+                            markdown
+                        )
+                        VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                        ",
+                        params![
+                            entry.event_id.0,
+                            entry.message_id.0,
+                            workspace_id.0,
+                            entry.channel_id.0,
+                            entry.physical_ms,
+                            entry.markdown,
+                        ],
+                    )?;
+                }
+            }
+            SearchIndexMutation::Remove { message_id } => {
+                tx.execute(
+                    "DELETE FROM messages_fts WHERE workspace_id = ?1 AND message_id = ?2",
+                    params![workspace_id.0, message_id.0],
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     /// Incrementally applies edits/deletes/inserts for `workspace_id` and advances its persisted
     /// watermark in one immediate SQLite transaction.
     pub fn reconcile_workspace_mutations(
@@ -511,43 +638,7 @@ impl SearchIndex {
     ) -> Result<(), SearchError> {
         let tx = Transaction::new_unchecked(&self.connection, TransactionBehavior::Immediate)?;
         for mutation in mutations {
-            match mutation {
-                SearchIndexMutation::Upsert(entry) => {
-                    tx.execute(
-                        "DELETE FROM messages_fts WHERE event_id = ?1 OR (workspace_id = ?2 AND message_id = ?3)",
-                        params![entry.event_id.0, workspace_id.0, entry.message_id.0],
-                    )?;
-                    if !entry.markdown.trim().is_empty() {
-                        tx.execute(
-                            "
-                            INSERT INTO messages_fts(
-                                event_id,
-                                message_id,
-                                workspace_id,
-                                channel_id,
-                                physical_ms,
-                                markdown
-                            )
-                            VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-                            ",
-                            params![
-                                entry.event_id.0,
-                                entry.message_id.0,
-                                workspace_id.0,
-                                entry.channel_id.0,
-                                entry.physical_ms,
-                                entry.markdown,
-                            ],
-                        )?;
-                    }
-                }
-                SearchIndexMutation::Remove { message_id } => {
-                    tx.execute(
-                        "DELETE FROM messages_fts WHERE workspace_id = ?1 AND message_id = ?2",
-                        params![workspace_id.0, message_id.0],
-                    )?;
-                }
-            }
+            Self::apply_mutation_in_tx(&tx, workspace_id, mutation)?;
         }
         tx.execute(
             "

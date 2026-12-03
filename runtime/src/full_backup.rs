@@ -29,6 +29,7 @@ use crate::{
     LocalRuntime, RuntimeError, RuntimePaths,
     local_file_io::write_secret_bytes_exact,
     paths::{RUNTIME_PASSPHRASE_MAX_BYTES, validate_runtime_path},
+    pending_commit::WorkspaceCommitLock,
     storage_format::{
         CURRENT_STORAGE_FORMAT_VERSION, EXTRA_STATE_DIRS, read_storage_format_envelope,
     },
@@ -167,57 +168,60 @@ impl LocalRuntime {
 
         let staging_dir = tempfile::tempdir()?;
         let snapshot_db = staging_dir.path().join("events.db");
-        self.store.snapshot_vacuum_into(&snapshot_db)?;
+        let (payload_files, storage_format_version) = {
+            let _commit_lock = WorkspaceCommitLock::acquire(&self.paths.data_dir)?;
+            self.store.snapshot_vacuum_into(&snapshot_db)?;
 
-        let mut payload_plan = BackupPayloadPlan::new(
-            FULL_BACKUP_MAX_ARCHIVE_BYTES,
-            FULL_BACKUP_MAX_EXTRACTED_BYTES,
-            FULL_BACKUP_MAX_ENTRIES - 1,
-        );
-        payload_plan.add_file("events.db".to_owned(), snapshot_db)?;
+            let mut payload_plan = BackupPayloadPlan::new(
+                FULL_BACKUP_MAX_ARCHIVE_BYTES,
+                FULL_BACKUP_MAX_EXTRACTED_BYTES,
+                FULL_BACKUP_MAX_ENTRIES - 1,
+            );
+            payload_plan.add_file("events.db".to_owned(), snapshot_db)?;
 
-        let single_files: &[(&Path, &str)] = &[
-            (&self.paths.identity_file, "device.json"),
-            (&self.paths.storage_format_file(), "storage-format.json"),
-            (
-                &self.paths.blob_transfer_ledger,
-                "blob-transfer-ledger.json",
-            ),
-            (
-                &self.paths.compromise_response_ledger,
-                "compromise-response-ledger.json",
-            ),
-        ];
-        for (src, rel) in single_files {
-            if is_regular_file_no_follow(src) {
-                payload_plan.add_file((*rel).to_owned(), src.to_path_buf())?;
+            let single_files: &[(&Path, &str)] = &[
+                (&self.paths.identity_file, "device.json"),
+                (&self.paths.storage_format_file(), "storage-format.json"),
+                (
+                    &self.paths.blob_transfer_ledger,
+                    "blob-transfer-ledger.json",
+                ),
+                (
+                    &self.paths.compromise_response_ledger,
+                    "compromise-response-ledger.json",
+                ),
+            ];
+            for (src, rel) in single_files {
+                if is_regular_file_no_follow(src) {
+                    payload_plan.add_file((*rel).to_owned(), src.to_path_buf())?;
+                }
             }
-        }
-        for optional_name in ["desktop.json", "workspace-invite-artifacts.json"] {
-            let src = self.paths.data_dir.join(optional_name);
-            if is_regular_file_no_follow(&src) {
-                payload_plan.add_file(optional_name.to_owned(), src)?;
+            for optional_name in ["desktop.json", "workspace-invite-artifacts.json"] {
+                let src = self.paths.data_dir.join(optional_name);
+                if is_regular_file_no_follow(&src) {
+                    payload_plan.add_file(optional_name.to_owned(), src)?;
+                }
             }
-        }
-        if is_directory_no_follow(&self.paths.workspace_keys_dir) {
-            payload_plan.add_dir_recursively(&self.paths.workspace_keys_dir, "keys")?;
-        }
-        for dir_name in EXTRA_STATE_DIRS {
-            let src_dir = self.paths.data_dir.join(dir_name);
-            if is_directory_no_follow(&src_dir) {
-                payload_plan.add_dir_recursively(&src_dir, dir_name)?;
+            if is_directory_no_follow(&self.paths.workspace_keys_dir) {
+                payload_plan.add_dir_recursively(&self.paths.workspace_keys_dir, "keys")?;
             }
-        }
-        if include_blobs && is_directory_no_follow(&self.paths.blob_store) {
-            payload_plan.add_dir_recursively(&self.paths.blob_store, "blobs")?;
-        }
+            for dir_name in EXTRA_STATE_DIRS {
+                let src_dir = self.paths.data_dir.join(dir_name);
+                if is_directory_no_follow(&src_dir) {
+                    payload_plan.add_dir_recursively(&src_dir, dir_name)?;
+                }
+            }
+            if include_blobs && is_directory_no_follow(&self.paths.blob_store) {
+                payload_plan.add_dir_recursively(&self.paths.blob_store, "blobs")?;
+            }
 
-        let payload_files = payload_plan.read_all_bounded()?;
-
-        let storage_format_version = read_storage_format_envelope(&self.paths)?
-            .map_or(CURRENT_STORAGE_FORMAT_VERSION, |env| {
-                env.storage_format_version
-            });
+            let payload_files = payload_plan.read_all_bounded()?;
+            let storage_format_version = read_storage_format_envelope(&self.paths)?
+                .map_or(CURRENT_STORAGE_FORMAT_VERSION, |env| {
+                    env.storage_format_version
+                });
+            (payload_files, storage_format_version)
+        };
 
         let manifest = FullBackupInnerManifest {
             schema_version: FULL_BACKUP_SCHEMA_VERSION,
@@ -734,15 +738,38 @@ impl BackupPayloadPlan {
     }
 
     fn add_dir_recursively(&mut self, dir: &Path, prefix: &str) -> Result<(), RuntimeError> {
-        for entry in fs::read_dir(dir)? {
-            let entry = entry?;
-            let file_type = entry.file_type()?;
+        let entries = match fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error.into()),
+        };
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error.into()),
+            };
+            let file_type = match entry.file_type() {
+                Ok(ft) => ft,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error.into()),
+            };
             let name = entry.file_name();
-            let rel = format!("{prefix}/{}", name.to_string_lossy());
+            let name_str = name.to_string_lossy();
+            if name_str.ends_with(".lock") || name_str.contains(".tmp.") || name_str.ends_with(".tmp")
+            {
+                continue;
+            }
+            let rel = format!("{prefix}/{name_str}");
             if file_type.is_dir() {
                 self.add_dir_recursively(&entry.path(), &rel)?;
             } else if file_type.is_file() {
-                self.add_file(rel, entry.path())?;
+                match self.add_file(rel, entry.path()) {
+                    Ok(()) => {}
+                    Err(RuntimeError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+                    }
+                    Err(error) => return Err(error),
+                }
             }
         }
         Ok(())
@@ -752,13 +779,21 @@ impl BackupPayloadPlan {
         let mut out = BTreeMap::new();
         let mut cumulative_bytes = 0u64;
         for (relative_path, source_path) in self.sources {
-            let metadata = fs::symlink_metadata(&source_path)?;
+            let metadata = match fs::symlink_metadata(&source_path) {
+                Ok(metadata) => metadata,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error.into()),
+            };
             if !metadata.file_type().is_file() {
                 continue;
             }
             let remaining_cumulative = self.max_extracted_bytes.saturating_sub(cumulative_bytes);
             let read_limit = (self.max_entry_bytes as u64).min(remaining_cumulative);
-            let file = fs::File::open(&source_path)?;
+            let file = match fs::File::open(&source_path) {
+                Ok(file) => file,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error.into()),
+            };
             let mut limited = file.take(read_limit.saturating_add(1));
             let mut bytes = Zeroizing::new(Vec::with_capacity(
                 metadata

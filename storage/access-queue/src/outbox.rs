@@ -450,7 +450,7 @@ impl AccessOutbox {
                 ) => return Err(err),
                 Err(err) => {
                     if self.config.quarantine_invalid {
-                        self.quarantine_invalid_file(&path, holding_queue_lock);
+                        self.quarantine_invalid_file(&path, holding_queue_lock, validate);
                     } else {
                         return Err(err);
                     }
@@ -460,32 +460,40 @@ impl AccessOutbox {
         Ok(entries)
     }
 
-    fn quarantine_invalid_file(&self, path: &Path, holding_queue_lock: bool) {
+    fn quarantine_invalid_file<T, V>(&self, path: &Path, holding_queue_lock: bool, validate: &V)
+    where
+        T: OutboxRecord,
+        V: Fn(&T) -> Result<(), AccessQueueError>,
+    {
         let stem = path.file_stem().and_then(|s| s.to_str());
+        let quarantine_if_still_invalid = || {
+            let quarantine_path = path.with_extension("invalid");
+            if reject_symlink_or_non_file(&quarantine_path, "inspect quarantine target")
+                .is_err()
+            {
+                return;
+            }
+            if reject_symlink_or_non_file(path, "quarantine invalid outbox entry")
+                .ok()
+                .flatten()
+                .is_some()
+                && !matches!(self.read_disk_entry::<T, _>(path, validate), Ok(Some(_)))
+            {
+                let _ = fs::rename(path, quarantine_path);
+                let _ = sync_dir(&self.queue_dir, "sync outbox dir after quarantine");
+            }
+        };
         if let Some(stem) = stem
             && validate_entry_id(stem, self.config.max_entry_id_bytes).is_ok()
         {
             if let Ok(entry_lock) = FileLockGuard::acquire(&self.locks_dir, stem) {
-                if reject_symlink_or_non_file(path, "quarantine invalid outbox entry")
-                    .ok()
-                    .flatten()
-                    .is_some()
-                {
-                    let _ = fs::rename(path, path.with_extension("invalid"));
-                    let _ = sync_dir(&self.queue_dir, "sync outbox dir after quarantine");
-                }
+                quarantine_if_still_invalid();
                 entry_lock.remove_and_release();
             }
             return;
         }
-        if holding_queue_lock
-            && reject_symlink_or_non_file(path, "quarantine invalid outbox entry")
-                .ok()
-                .flatten()
-                .is_some()
-        {
-            let _ = fs::rename(path, path.with_extension("invalid"));
-            let _ = sync_dir(&self.queue_dir, "sync outbox dir after quarantine");
+        if holding_queue_lock {
+            quarantine_if_still_invalid();
         }
     }
 
@@ -512,6 +520,17 @@ impl AccessOutbox {
                 source,
             })?;
         validate(&disk.inner)?;
+        if let Some(stem) = path.file_stem().and_then(|s| s.to_str())
+            && disk.inner.entry_id() != stem
+        {
+            return Err(AccessQueueError::InvalidEntry {
+                code: "access_queue_entry_id_mismatch",
+                message: format!(
+                    "access outbox entry ID '{}' does not match filename stem '{stem}'",
+                    disk.inner.entry_id()
+                ),
+            });
+        }
         Ok(Some(disk))
     }
 

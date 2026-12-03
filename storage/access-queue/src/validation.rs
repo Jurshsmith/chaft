@@ -12,7 +12,9 @@ pub fn validate_entry_id(entry_id: &str, max_bytes: usize) -> Result<(), AccessQ
     if entry_id.is_empty() {
         return Err(AccessQueueError::EmptyEntryId);
     }
-    if entry_id.len() > max_bytes
+    // `_queue` is reserved for the directory-level coordination lock (`_queue.lock`).
+    if entry_id == "_queue"
+        || entry_id.len() > max_bytes
         || !entry_id
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
