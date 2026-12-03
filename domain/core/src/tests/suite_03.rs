@@ -585,7 +585,17 @@ fn channel_conflicts_do_not_block_unrelated_history_authorization() {
     let conflicted_channel_id = ChannelId::new();
     let unrelated_channel_id = ChannelId::new();
     let owner = DeviceId("dev_owner".to_owned());
+    let peer = DeviceId("dev_peer".to_owned());
     let root = workspace_root(&workspace_id, &owner);
+    let invite_peer = signed(SignableEvent::new(
+        workspace_id.clone(),
+        None,
+        owner.clone(),
+        EventBody::MemberInvited {
+            invitee_device_id: peer.clone(),
+            role: WorkspaceRole::Member,
+        },
+    ));
     let standard = public_channel(&workspace_id, &owner, &conflicted_channel_id);
     let direct = signed(SignableEvent::new(
         workspace_id.clone(),
@@ -594,7 +604,7 @@ fn channel_conflicts_do_not_block_unrelated_history_authorization() {
         EventBody::DirectMessageChannelCreated {
             channel_id: conflicted_channel_id.clone(),
             name: "conflicting direct message".to_owned(),
-            participant_device_ids: vec![owner.clone(), DeviceId("dev_peer".to_owned())],
+            participant_device_ids: vec![owner.clone(), peer],
         },
     ));
     let unrelated_channel = public_channel(&workspace_id, &owner, &unrelated_channel_id);
@@ -613,7 +623,13 @@ fn channel_conflicts_do_not_block_unrelated_history_authorization() {
             avatar_id: String::new(),
         },
     ));
-    let history = vec![direct, unrelated_channel, standard.clone(), root];
+    let history = vec![
+        direct,
+        unrelated_channel,
+        standard.clone(),
+        invite_peer,
+        root,
+    ];
 
     assert!(authorize_event_with_history(&history, &unrelated_message).is_ok());
     assert!(authorize_event_with_history(&history, &unrelated_profile).is_ok());

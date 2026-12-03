@@ -1,19 +1,22 @@
 use std::collections::{HashMap, HashSet};
 
+use chaft_crypto::validate_ed25519_verifying_key;
 use chaft_types::{
     ChannelId, ContentKeyScope, DeviceId, EventBody, EventId, MessageId, PersonId, SignedEvent,
-    TrustSnapshot, TrustSnapshotChannel, TrustSnapshotEventChannel, TrustSnapshotInvite,
-    TrustSnapshotJoinRequest, TrustSnapshotMessage, TrustSnapshotPersonDeviceLink,
-    TrustSnapshotRole, WORKSPACE_INVITE_MAX_CLAIMS, WorkspaceId, WorkspaceJoinRequestResolution,
-    WorkspaceRole, effective_workspace_invite_max_claims,
+    THRESHOLD_GOVERNANCE_MAX_GUARDIANS, TrustSnapshot, TrustSnapshotChannel,
+    TrustSnapshotEventChannel, TrustSnapshotInvite, TrustSnapshotJoinRequest,
+    TrustSnapshotMessage, TrustSnapshotPersonDeviceLink, TrustSnapshotRole,
+    TrustSnapshotThresholdPolicy, TrustSnapshotThresholdProposal, TrustSnapshotThresholdRecovery,
+    TrustSnapshotThresholdShare, WORKSPACE_INVITE_MAX_CLAIMS, WorkspaceId,
+    WorkspaceJoinRequestResolution, WorkspaceRole, effective_workspace_invite_max_claims,
 };
 
 use crate::{
     AuthorizationError,
     threshold_governance::{
-        GovernanceValidationContext, ThresholdGovernanceIndex,
-        apply_authorized_threshold_governance, apply_member_removed_to_governance,
-        authorize_threshold_governance_event,
+        GovernanceValidationContext, ThresholdGovernanceIndex, ThresholdGovernancePolicyState,
+        ThresholdGovernanceProposalState, apply_authorized_threshold_governance,
+        apply_member_removed_to_governance, authorize_threshold_governance_event,
     },
     validation::*,
 };
@@ -32,6 +35,7 @@ pub struct WorkspaceAccessIndex {
     root_device_id: Option<DeviceId>,
     root_event_id: Option<EventId>,
     root_seen: bool,
+    snapshot_sequence: u64,
     threshold_governance: ThresholdGovernanceIndex,
 }
 
@@ -56,6 +60,7 @@ pub(crate) struct WorkspaceInviteAccess {
     invitee_device_id: Option<DeviceId>,
     claimed_device_ids: HashSet<DeviceId>,
     claimed_request_ids: HashSet<String>,
+    approved_device_request_pairs: HashSet<(DeviceId, String)>,
 }
 
 #[derive(Debug, Clone)]
@@ -79,6 +84,7 @@ impl WorkspaceAccessIndex {
             root_device_id: None,
             root_event_id: None,
             root_seen: false,
+            snapshot_sequence: 0,
             threshold_governance: ThresholdGovernanceIndex::default(),
         }
     }
@@ -94,10 +100,17 @@ impl WorkspaceAccessIndex {
             .clone()
             .ok_or(AuthorizationError::MissingWorkspaceRoot)?;
 
+        let effective_root = self
+            .effective_root_owner_device_id()
+            .cloned()
+            .unwrap_or_else(|| root_author_device_id.clone());
+        let omit_legacy_root_role = effective_root == root_author_device_id
+            && self.roles.get(&root_author_device_id) == Some(&WorkspaceRole::Owner);
+
         let mut roles = self
             .roles
             .iter()
-            .filter(|(device_id, _)| *device_id != &root_author_device_id)
+            .filter(|(device_id, _)| !omit_legacy_root_role || *device_id != &root_author_device_id)
             .map(|(device_id, role)| TrustSnapshotRole {
                 device_id: device_id.clone(),
                 role: *role,
@@ -195,6 +208,69 @@ impl WorkspaceAccessIndex {
         let mut removed_device_ids = self.removed_device_ids.iter().cloned().collect::<Vec<_>>();
         removed_device_ids.sort_by(|left, right| left.0.cmp(&right.0));
 
+        let effective_root_owner_device_id =
+            (effective_root != root_author_device_id).then_some(effective_root);
+        let threshold_governance_epoch = (self.threshold_governance.active_epoch > 0)
+            .then_some(self.threshold_governance.active_epoch);
+        let threshold_governance_policy =
+            self.threshold_governance.policy.as_ref().map(|policy| {
+                let guardian_public_shares = policy
+                    .guardian_device_ids
+                    .iter()
+                    .map(|guardian_id| {
+                        policy
+                            .guardian_public_shares
+                            .get(guardian_id)
+                            .map(|(_, share)| share.to_vec())
+                            .unwrap_or_default()
+                    })
+                    .collect();
+                TrustSnapshotThresholdPolicy {
+                    policy_id: policy.policy_id.clone(),
+                    threshold: policy.threshold,
+                    guardian_device_ids: policy.guardian_device_ids.clone(),
+                    group_verifying_key: policy.group_verifying_key.to_vec(),
+                    guardian_public_shares,
+                }
+            });
+        let mut threshold_governance_proposals = self
+            .threshold_governance
+            .proposals
+            .iter()
+            .map(|(proposal_id, proposal)| {
+                let mut submitted_shares = proposal
+                    .submitted_shares
+                    .iter()
+                    .map(|(guardian_device_id, commitment_and_share)| TrustSnapshotThresholdShare {
+                        guardian_device_id: guardian_device_id.clone(),
+                        commitment_and_share: commitment_and_share.clone(),
+                    })
+                    .collect::<Vec<_>>();
+                submitted_shares.sort_by(|l, r| l.guardian_device_id.0.cmp(&r.guardian_device_id.0));
+                TrustSnapshotThresholdProposal {
+                    proposal_id: proposal_id.clone(),
+                    action: proposal.action.clone(),
+                    governance_epoch: proposal.governance_epoch,
+                    expires_at_ms: proposal.expires_at_ms,
+                    submitted_shares,
+                    finalized: proposal.finalized,
+                }
+            })
+            .collect::<Vec<_>>();
+        threshold_governance_proposals.sort_by(|l, r| l.proposal_id.cmp(&r.proposal_id));
+
+        let mut threshold_recovery_authorizations = self
+            .threshold_governance
+            .recovery_authorizations
+            .iter()
+            .map(|(target_device_id, recovery_public_key)| TrustSnapshotThresholdRecovery {
+                target_device_id: target_device_id.clone(),
+                recovery_public_key: recovery_public_key.clone(),
+            })
+            .collect::<Vec<_>>();
+        threshold_recovery_authorizations
+            .sort_by(|l, r| l.target_device_id.0.cmp(&r.target_device_id.0));
+
         Ok(TrustSnapshot {
             schema_version: 1,
             workspace_id: self.workspace_id.clone(),
@@ -208,6 +284,12 @@ impl WorkspaceAccessIndex {
             invites,
             join_requests,
             removed_device_ids,
+            effective_root_owner_device_id,
+            snapshot_sequence: (self.snapshot_sequence > 0).then_some(self.snapshot_sequence),
+            threshold_governance_epoch,
+            threshold_governance_policy,
+            threshold_governance_proposals,
+            threshold_recovery_authorizations,
         })
     }
 
@@ -221,16 +303,31 @@ impl WorkspaceAccessIndex {
         index.root_seen = true;
         index.root_device_id = Some(snapshot.root_author_device_id.clone());
         index.root_event_id = Some(snapshot.root_event_id.clone());
-        index.threshold_governance.effective_root_owner_device_id =
-            Some(snapshot.root_author_device_id.clone());
-        index
-            .roles
-            .insert(snapshot.root_author_device_id.clone(), WorkspaceRole::Owner);
+        index.snapshot_sequence = snapshot.snapshot_sequence.unwrap_or(0);
+        let effective_root = snapshot
+            .effective_root_owner_device_id
+            .clone()
+            .unwrap_or_else(|| snapshot.root_author_device_id.clone());
+        index.threshold_governance.effective_root_owner_device_id = Some(effective_root.clone());
+
         for role in &snapshot.roles {
             if index.roles.contains_key(&role.device_id) {
                 return Err(AuthorizationError::InvalidTrustSnapshot);
             }
             index.roles.insert(role.device_id.clone(), role.role);
+        }
+        if effective_root == snapshot.root_author_device_id
+            && !snapshot
+                .removed_device_ids
+                .contains(&snapshot.root_author_device_id)
+            && !index.roles.contains_key(&snapshot.root_author_device_id)
+        {
+            index
+                .roles
+                .insert(snapshot.root_author_device_id.clone(), WorkspaceRole::Owner);
+        }
+        if index.roles.get(&effective_root) != Some(&WorkspaceRole::Owner) {
+            return Err(AuthorizationError::InvalidTrustSnapshot);
         }
         for channel in &snapshot.channels {
             if index.channels.contains_key(&channel.channel_id) {
@@ -303,8 +400,22 @@ impl WorkspaceAccessIndex {
             {
                 return Err(AuthorizationError::InvalidTrustSnapshot);
             }
-            let claimed_device_ids = invite.claimed_device_ids.iter().cloned().collect();
-            let claimed_request_ids = invite.claimed_request_ids.iter().cloned().collect();
+            let claimed_device_ids: HashSet<DeviceId> =
+                invite.claimed_device_ids.iter().cloned().collect();
+            let claimed_request_ids: HashSet<String> =
+                invite.claimed_request_ids.iter().cloned().collect();
+            let mut approved_device_request_pairs = HashSet::new();
+            if let Some(invitee) = &invite.invitee_device_id {
+                for req_id in &claimed_request_ids {
+                    approved_device_request_pairs.insert((invitee.clone(), req_id.clone()));
+                }
+            } else if claimed_device_ids.len() == 1
+                && let Some(only_device) = claimed_device_ids.iter().next()
+            {
+                for req_id in &claimed_request_ids {
+                    approved_device_request_pairs.insert((only_device.clone(), req_id.clone()));
+                }
+            }
             index.invites.insert(
                 invite.invite_id.clone(),
                 WorkspaceInviteAccess {
@@ -314,6 +425,7 @@ impl WorkspaceAccessIndex {
                     invitee_device_id: invite.invitee_device_id.clone(),
                     claimed_device_ids,
                     claimed_request_ids,
+                    approved_device_request_pairs,
                 },
             );
         }
@@ -336,7 +448,91 @@ impl WorkspaceAccessIndex {
                 return Err(AuthorizationError::InvalidTrustSnapshot);
             }
         }
+        if let Some(policy) = &snapshot.threshold_governance_policy {
+            let threshold_usize = usize::try_from(policy.threshold).unwrap_or(usize::MAX);
+            if policy.guardian_device_ids.is_empty()
+                || policy.threshold == 0
+                || threshold_usize > policy.guardian_device_ids.len()
+                || policy.guardian_device_ids.len() > THRESHOLD_GOVERNANCE_MAX_GUARDIANS
+                || policy.guardian_public_shares.len() != policy.guardian_device_ids.len()
+            {
+                return Err(AuthorizationError::InvalidTrustSnapshot);
+            }
+            let group_vk = validate_ed25519_verifying_key(&policy.group_verifying_key)
+                .map_err(|_| AuthorizationError::InvalidTrustSnapshot)?;
+            let mut guardian_set = HashSet::with_capacity(policy.guardian_device_ids.len());
+            let mut share_map = HashMap::with_capacity(policy.guardian_device_ids.len());
+            for (pos, (guardian_id, raw_share)) in policy
+                .guardian_device_ids
+                .iter()
+                .zip(policy.guardian_public_shares.iter())
+                .enumerate()
+            {
+                if !guardian_set.insert(guardian_id.clone()) {
+                    return Err(AuthorizationError::InvalidTrustSnapshot);
+                }
+                let share_vk = validate_ed25519_verifying_key(raw_share)
+                    .map_err(|_| AuthorizationError::InvalidTrustSnapshot)?;
+                let guardian_index = u16::try_from(pos + 1)
+                    .map_err(|_| AuthorizationError::InvalidTrustSnapshot)?;
+                share_map.insert(guardian_id.clone(), (guardian_index, share_vk));
+            }
+            index.threshold_governance.policy = Some(ThresholdGovernancePolicyState {
+                policy_id: policy.policy_id.clone(),
+                threshold: policy.threshold,
+                guardian_device_ids: policy.guardian_device_ids.clone(),
+                guardian_set,
+                group_verifying_key: group_vk,
+                guardian_public_shares: share_map,
+            });
+        }
+        let max_prop_epoch = snapshot
+            .threshold_governance_proposals
+            .iter()
+            .map(|p| p.governance_epoch)
+            .max()
+            .unwrap_or(0);
+        index.threshold_governance.active_epoch = snapshot
+            .threshold_governance_epoch
+            .unwrap_or(0)
+            .max(max_prop_epoch);
+        for proposal in &snapshot.threshold_governance_proposals {
+            if index
+                .threshold_governance
+                .proposals
+                .contains_key(&proposal.proposal_id)
+            {
+                return Err(AuthorizationError::InvalidTrustSnapshot);
+            }
+            let mut shares = HashMap::with_capacity(proposal.submitted_shares.len());
+            for share in &proposal.submitted_shares {
+                shares.insert(
+                    share.guardian_device_id.clone(),
+                    share.commitment_and_share.clone(),
+                );
+            }
+            index.threshold_governance.proposals.insert(
+                proposal.proposal_id.clone(),
+                ThresholdGovernanceProposalState {
+                    action: proposal.action.clone(),
+                    governance_epoch: proposal.governance_epoch,
+                    expires_at_ms: proposal.expires_at_ms,
+                    submitted_shares: shares,
+                    finalized: proposal.finalized,
+                },
+            );
+        }
+        for recovery in &snapshot.threshold_recovery_authorizations {
+            index.threshold_governance.recovery_authorizations.insert(
+                recovery.target_device_id.clone(),
+                recovery.recovery_public_key.clone(),
+            );
+        }
         Ok(index)
+    }
+
+    pub fn snapshot_sequence(&self) -> u64 {
+        self.snapshot_sequence
     }
 
     pub fn role_for(&self, device_id: &DeviceId) -> Option<WorkspaceRole> {
@@ -611,7 +807,6 @@ impl WorkspaceAccessIndex {
             } => {
                 let author_role = self.require_rooted_member(&event.event.author_device_id)?;
                 require_role(author_role, Action::CreateChannel)?;
-                self.require_new_channel_id(channel_id)?;
                 if participant_device_ids.len() != 2 {
                     return Err(AuthorizationError::EventItemCountTooLarge {
                         label: "direct message participants",
@@ -627,7 +822,7 @@ impl WorkspaceAccessIndex {
                 for participant_device_id in participant_device_ids {
                     self.require_rooted_member(participant_device_id)?;
                 }
-                Ok(())
+                self.require_new_channel_id(channel_id)
             }
             EventBody::ChannelDetailsUpdated { channel_id, .. } => {
                 let author_role = self.require_rooted_member(&event.event.author_device_id)?;
@@ -932,6 +1127,7 @@ impl WorkspaceAccessIndex {
     }
 
     fn apply_authorized(&mut self, event: &SignedEvent) {
+        self.snapshot_sequence = self.snapshot_sequence.saturating_add(1);
         match &event.event.body {
             EventBody::WorkspaceCreated { .. } => {
                 self.root_seen = true;
@@ -967,6 +1163,11 @@ impl WorkspaceAccessIndex {
                 request_id,
                 ..
             } => {
+                let mut approved_device_request_pairs = HashSet::new();
+                if let Some(req_id) = request_id {
+                    approved_device_request_pairs
+                        .insert((invitee_device_id.clone(), req_id.clone()));
+                }
                 self.invites.insert(
                     invite_id.clone(),
                     WorkspaceInviteAccess {
@@ -976,6 +1177,7 @@ impl WorkspaceAccessIndex {
                         invitee_device_id: Some(invitee_device_id.clone()),
                         claimed_device_ids: HashSet::new(),
                         claimed_request_ids: HashSet::new(),
+                        approved_device_request_pairs,
                     },
                 );
                 if let Some(req_id) = request_id
@@ -1000,6 +1202,7 @@ impl WorkspaceAccessIndex {
                         invitee_device_id: None,
                         claimed_device_ids: HashSet::new(),
                         claimed_request_ids: HashSet::new(),
+                        approved_device_request_pairs: HashSet::new(),
                     },
                 );
             }
@@ -1012,6 +1215,9 @@ impl WorkspaceAccessIndex {
                     invite.claim_count = invite.claim_count.saturating_add(1);
                     invite.claimed_device_ids.insert(invitee_device_id.clone());
                     invite.claimed_request_ids.insert(request_id.clone());
+                    invite
+                        .approved_device_request_pairs
+                        .insert((invitee_device_id.clone(), request_id.clone()));
                 }
                 if let Some(req) = self.join_requests.get_mut(request_id)
                     && req.requester_device_id == *invitee_device_id
@@ -1035,8 +1241,9 @@ impl WorkspaceAccessIndex {
             } => {
                 let already_approved = self.roles.contains_key(requester_device_id)
                     || self.invites.values().any(|invite| {
-                        invite.invitee_device_id.as_ref() == Some(requester_device_id)
-                            && invite.claimed_request_ids.contains(request_id)
+                        invite
+                            .approved_device_request_pairs
+                            .contains(&(requester_device_id.clone(), request_id.clone()))
                     });
                 self.join_requests.insert(
                     request_id.clone(),
@@ -1220,19 +1427,6 @@ impl WorkspaceAccessIndex {
                     invite.claim_count = invite.max_claims;
                 }
             }
-        }
-    }
-
-    pub(crate) fn mark_join_request_approved_from_state(
-        &mut self,
-        request_id: &str,
-        invitee_device_id: &DeviceId,
-    ) {
-        if let Some(req) = self.join_requests.get_mut(request_id)
-            && req.requester_device_id == *invitee_device_id
-            && req.resolved.is_none()
-        {
-            req.resolved = Some(WorkspaceJoinRequestResolution::Approved);
         }
     }
 

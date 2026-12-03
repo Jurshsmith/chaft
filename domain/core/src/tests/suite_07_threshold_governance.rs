@@ -572,3 +572,295 @@ fn concurrent_member_removal_dominates_threshold_share_in_bec() {
     );
     assert!(!state_a.members.contains_key(&guardians[1]));
 }
+
+#[test]
+fn revoked_guardian_commitment_forged_share_epoch_max_v1_downgrade_and_snapshot_round_trip() {
+    let (workspace_id, owner, guardians, mut history, pkg) = setup_workspace_with_guardians();
+
+    // schema_version == 0 and v1 downgrade on ThresholdGovernancePolicyConfigured must fail.
+    let mut bad_zero = configure_policy_event(&workspace_id, &owner, 1_100, &guardians, &pkg, 1);
+    bad_zero.event.schema_version = 0;
+    assert_eq!(
+        WorkspaceState::new(workspace_id.clone())
+            .apply_batch(&[history[0].clone(), bad_zero]),
+        Err(CoreError::Authorization(
+            AuthorizationError::InvalidSchemaVersion { version: 0 }
+        ))
+    );
+
+    let mut bad_v1 = configure_policy_event(&workspace_id, &owner, 1_100, &guardians, &pkg, 1);
+    bad_v1.event.schema_version = 1;
+    assert_eq!(
+        WorkspaceState::new(workspace_id.clone())
+            .apply_batch(&[history[0].clone(), bad_v1]),
+        Err(CoreError::Authorization(
+            AuthorizationError::InvalidSchemaVersion { version: 1 }
+        ))
+    );
+
+    // governance_epoch == u64::MAX must be rejected.
+    let bad_max_epoch = configure_policy_event(
+        &workspace_id,
+        &owner,
+        1_100,
+        &guardians,
+        &pkg,
+        u64::MAX,
+    );
+    assert!(matches!(
+        authorize_event_with_history(&history, &bad_max_epoch),
+        Err(AuthorizationError::ThresholdGovernanceEpochStaleOrInvalid { .. })
+    ));
+    let mut max_test_history = history.clone();
+    max_test_history.push(bad_max_epoch.clone());
+    let mut max_state = WorkspaceState::new(workspace_id.clone());
+    let max_report = max_state.apply_batch(&max_test_history).unwrap();
+    assert!(!max_report.applied_events.contains(&bad_max_epoch.event_id));
+
+    // Configure real 2-of-3 policy at epoch 1.
+    let policy_ev = configure_policy_event(&workspace_id, &owner, 1_100, &guardians, &pkg, 1);
+    let policy_ev_id = policy_ev.event_id.clone();
+    history.push(policy_ev);
+
+    // Invalid cryptographic share payload must fail ShareSubmitted.
+    let proposal_bad = "prop_bad_share";
+    let bad_action = ThresholdGovernanceAction::TransferRootOwnership {
+        new_owner_device_id: guardians[0].clone(),
+    };
+    let prop_bad_ev = event_at(
+        &workspace_id,
+        &guardians[0],
+        1_200,
+        0,
+        EventBody::ThresholdGovernanceProposalCreated {
+            proposal_id: proposal_bad.to_owned(),
+            action: bad_action.clone(),
+            expires_at_ms: 9_000_000,
+            governance_epoch: 1,
+        },
+    );
+    let bogus_share_ev = event_at(
+        &workspace_id,
+        &guardians[0],
+        1_210,
+        0,
+        EventBody::ThresholdGovernanceShareSubmitted {
+            proposal_id: proposal_bad.to_owned(),
+            guardian_device_id: guardians[0].clone(),
+            commitment_and_share: vec![0xDE, 0xAD, 0xBE, 0xEF],
+            governance_epoch: 1,
+        },
+    );
+    let mut state_bad_share = WorkspaceState::new(workspace_id.clone());
+    state_bad_share.apply_batch(&history).unwrap();
+    let report_bad = state_bad_share
+        .apply_batch(&[prop_bad_ev.clone(), bogus_share_ev.clone()])
+        .unwrap();
+    assert!(report_bad.applied_events.contains(&prop_bad_ev.event_id));
+    assert!(!report_bad.applied_events.contains(&bogus_share_ev.event_id));
+
+    // 3-of-3 signing session with g3 (index 3) revoked must NOT finalize with only g1+g2 shares.
+    let proposal_revoked_commit = "prop_revoked_commit";
+    let prop_rev_ev = event_at(
+        &workspace_id,
+        &guardians[0],
+        1_300,
+        0,
+        EventBody::ThresholdGovernanceProposalCreated {
+            proposal_id: proposal_revoked_commit.to_owned(),
+            action: bad_action.clone(),
+            expires_at_ms: 9_000_000,
+            governance_epoch: 1,
+        },
+    );
+    let (share_bytes_rev, agg_sig_rev) = frost_sign_proposal_subset(
+        &workspace_id,
+        proposal_revoked_commit,
+        1,
+        &bad_action,
+        &pkg,
+        &[0, 1, 2],
+    );
+    let submit_0 = event_at(
+        &workspace_id,
+        &guardians[0],
+        1_310,
+        0,
+        EventBody::ThresholdGovernanceShareSubmitted {
+            proposal_id: proposal_revoked_commit.to_owned(),
+            guardian_device_id: guardians[0].clone(),
+            commitment_and_share: share_bytes_rev[0].clone(),
+            governance_epoch: 1,
+        },
+    );
+    let submit_1 = event_at(
+        &workspace_id,
+        &guardians[1],
+        1_311,
+        0,
+        EventBody::ThresholdGovernanceShareSubmitted {
+            proposal_id: proposal_revoked_commit.to_owned(),
+            guardian_device_id: guardians[1].clone(),
+            commitment_and_share: share_bytes_rev[1].clone(),
+            governance_epoch: 1,
+        },
+    );
+    let mut remove_g3_signable = SignableEvent::new(
+        workspace_id.clone(),
+        None,
+        owner.clone(),
+        EventBody::MemberRemoved {
+            removed_device_id: guardians[2].clone(),
+        },
+    )
+    .with_schema_version(SIGNABLE_EVENT_SCHEMA_VERSION_V2);
+    remove_g3_signable.timestamp = HybridTimestamp {
+        physical_ms: 1_315,
+        logical: 0,
+    };
+    remove_g3_signable.parents = vec![policy_ev_id];
+    let remove_g3 = signed(remove_g3_signable);
+    let finalize_rev = event_at(
+        &workspace_id,
+        &guardians[0],
+        1_320,
+        0,
+        EventBody::ThresholdGovernanceFinalized {
+            proposal_id: proposal_revoked_commit.to_owned(),
+            action: bad_action.clone(),
+            aggregate_signature: agg_sig_rev,
+            governance_epoch: 1,
+        },
+    );
+    state_bad_share
+        .apply_batch(&[prop_rev_ev, submit_0, submit_1, remove_g3.clone(), finalize_rev.clone()])
+        .unwrap();
+    assert!(!state_bad_share.applied_events.contains(&finalize_rev.event_id));
+
+    // Valid 2-of-3 transfer to g1, then remove old owner, then TrustSnapshot preserves governance + root transfer.
+    let prop_ok = "prop_transfer_ok";
+    let (share_bytes_ok, agg_sig_ok) = frost_sign_proposal_subset(
+        &workspace_id,
+        prop_ok,
+        1,
+        &bad_action,
+        &pkg,
+        &[0, 1],
+    );
+    let prop_ok_ev = event_at(
+        &workspace_id,
+        &guardians[0],
+        1_400,
+        0,
+        EventBody::ThresholdGovernanceProposalCreated {
+            proposal_id: prop_ok.to_owned(),
+            action: bad_action.clone(),
+            expires_at_ms: 9_000_000,
+            governance_epoch: 1,
+        },
+    );
+    let share_ok_0 = event_at(
+        &workspace_id,
+        &guardians[0],
+        1_410,
+        0,
+        EventBody::ThresholdGovernanceShareSubmitted {
+            proposal_id: prop_ok.to_owned(),
+            guardian_device_id: guardians[0].clone(),
+            commitment_and_share: share_bytes_ok[0].clone(),
+            governance_epoch: 1,
+        },
+    );
+    let share_ok_1 = event_at(
+        &workspace_id,
+        &guardians[1],
+        1_411,
+        0,
+        EventBody::ThresholdGovernanceShareSubmitted {
+            proposal_id: prop_ok.to_owned(),
+            guardian_device_id: guardians[1].clone(),
+            commitment_and_share: share_bytes_ok[1].clone(),
+            governance_epoch: 1,
+        },
+    );
+    let finalize_ok = event_at(
+        &workspace_id,
+        &guardians[0],
+        1_420,
+        0,
+        EventBody::ThresholdGovernanceFinalized {
+            proposal_id: prop_ok.to_owned(),
+            action: bad_action,
+            aggregate_signature: agg_sig_ok,
+            governance_epoch: 1,
+        },
+    );
+    let demote_old_owner = event_at(
+        &workspace_id,
+        &guardians[0],
+        1_430,
+        0,
+        EventBody::MemberRoleUpdated {
+            member_device_id: owner.clone(),
+            role: WorkspaceRole::Member,
+        },
+    );
+    let remove_old_owner = event_at(
+        &workspace_id,
+        &guardians[0],
+        1_440,
+        0,
+        EventBody::MemberRemoved {
+            removed_device_id: owner.clone(),
+        },
+    );
+    history.extend([
+        remove_g3,
+        prop_ok_ev,
+        share_ok_0,
+        share_ok_1,
+        finalize_ok,
+        demote_old_owner,
+        remove_old_owner,
+    ]);
+
+    let (snapshot, _) = trust_snapshot_from_events(workspace_id.clone(), &history).unwrap();
+    assert_eq!(
+        snapshot.effective_root_owner_device_id.as_ref(),
+        Some(&guardians[0])
+    );
+    assert_eq!(snapshot.threshold_governance_epoch, Some(2));
+    assert!(snapshot.threshold_governance_policy.is_some());
+    assert!(snapshot.removed_device_ids.contains(&owner));
+
+    // Under snapshot auth: old owner is removed, and new owner cannot be removed.
+    let stale_old_owner_invite = event_at(
+        &workspace_id,
+        &owner,
+        1_500,
+        0,
+        EventBody::MemberInvited {
+            invitee_device_id: DeviceId("dev_unauthorized".to_owned()),
+            role: WorkspaceRole::Member,
+        },
+    );
+    assert_eq!(
+        authorize_event_with_trust_snapshot(&snapshot, &stale_old_owner_invite),
+        Err(AuthorizationError::NotAMember { device_id: owner })
+    );
+    let remove_new_owner = event_at(
+        &workspace_id,
+        &guardians[0],
+        1_510,
+        0,
+        EventBody::MemberRemoved {
+            removed_device_id: guardians[0].clone(),
+        },
+    );
+    assert_eq!(
+        authorize_event_with_trust_snapshot(&snapshot, &remove_new_owner),
+        Err(AuthorizationError::WorkspaceRootCannotBeRemoved {
+            device_id: guardians[0].clone(),
+        })
+    );
+}

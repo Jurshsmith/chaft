@@ -65,19 +65,6 @@ pub enum AuthorizationError {
         channel_id: ChannelId,
         device_id: DeviceId,
     },
-    #[error("device {device_id:?} is not the workspace OpenMLS committer {creator_device_id:?}")]
-    WorkspaceOpenMlsCommitterDenied {
-        device_id: DeviceId,
-        creator_device_id: DeviceId,
-    },
-    #[error(
-        "device {device_id:?} is not the OpenMLS committer {creator_device_id:?} for channel {channel_id:?}"
-    )]
-    ChannelOpenMlsCommitterDenied {
-        channel_id: ChannelId,
-        device_id: DeviceId,
-        creator_device_id: DeviceId,
-    },
     #[error("message {message_id:?} is not authorized by workspace history")]
     MessageNotFound { message_id: MessageId },
     #[error("message {message_id:?} is already defined by workspace history")]
@@ -183,6 +170,8 @@ pub enum AuthorizationError {
         field: &'static str,
         reason: &'static str,
     },
+    #[error("event schema version {version} is invalid")]
+    InvalidSchemaVersion { version: u32 },
     #[error("event avatar ID is invalid")]
     InvalidAvatarId,
     #[error("event peer endpoint uses an unsupported P2P route")]

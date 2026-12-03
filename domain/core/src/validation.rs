@@ -8,9 +8,9 @@ use chaft_types::{
     CONTENT_KEY_ALGORITHM_MAX_BYTES, CONTENT_KEY_ID_MAX_BYTES, ChannelId, ContentKeyScope,
     DEVICE_DISPLAY_NAME_MAX_BYTES, DEVICE_ID_MAX_BYTES, DEVICE_KEY_PACKAGE_ID_MAX_BYTES,
     DEVICE_KEY_PACKAGE_PROTOCOL_MAX_BYTES, DeviceId, DeviceKeyPackageId,
-    EVENT_AUTHOR_PUBLIC_KEY_MAX_BYTES, EVENT_ID_MAX_BYTES, EVENT_SIGNATURE_MAX_BYTES, EventBody,
-    EventId, MESSAGE_ATTACHMENT_MAX_COUNT, MESSAGE_ID_MAX_BYTES, MESSAGE_MARKDOWN_MAX_BYTES,
-    MessageId, OPENMLS_CIPHERSUITE_MAX_BYTES, OPENMLS_COMMIT_MAX_BYTES, OPENMLS_GROUP_ID_MAX_BYTES,
+    EVENT_AUTHOR_PUBLIC_KEY_MAX_BYTES, EVENT_ID_MAX_BYTES, EVENT_PARENTS_MAX_COUNT,
+    EVENT_SIGNATURE_MAX_BYTES, EventBody, EventId, MESSAGE_ATTACHMENT_MAX_COUNT,
+    MESSAGE_MARKDOWN_MAX_BYTES, MESSAGE_ID_MAX_BYTES, MessageId, OPENMLS_CIPHERSUITE_MAX_BYTES, OPENMLS_COMMIT_MAX_BYTES, OPENMLS_GROUP_ID_MAX_BYTES,
     OPENMLS_KEY_PACKAGE_MAX_BYTES, OPENMLS_KEY_PACKAGE_REF_MAX_BYTES, OPENMLS_PROTOCOL_MAX_BYTES,
     OPENMLS_RATCHET_TREE_MAX_BYTES, OPENMLS_WELCOME_MAX_BYTES, PEER_ENDPOINT_ID_MAX_BYTES,
     PEER_ENDPOINT_MAX_BYTES, PEER_ENDPOINT_TRANSPORT_MAX_BYTES, PERSON_ID_MAX_BYTES, PersonId,
@@ -40,6 +40,7 @@ pub(crate) fn is_fatal_batch_authorization_error(error: &AuthorizationError) -> 
             | AuthorizationError::EventPayloadRequired { .. }
             | AuthorizationError::EventItemCountTooLarge { .. }
             | AuthorizationError::InvalidIdentifier { .. }
+            | AuthorizationError::InvalidSchemaVersion { .. }
             | AuthorizationError::InvalidAvatarId
             | AuthorizationError::UnsupportedPeerEndpoint
             | AuthorizationError::PeerEndpointTransportMismatch
@@ -58,6 +59,25 @@ pub(crate) fn require_event_channel(event: &SignedEvent) -> Result<&ChannelId, A
 }
 
 pub(crate) fn validate_signed_event_ids(event: &SignedEvent) -> Result<(), AuthorizationError> {
+    if event.event.schema_version == 0 {
+        return Err(AuthorizationError::InvalidSchemaVersion { version: 0 });
+    }
+    if event.event.parents.len() > EVENT_PARENTS_MAX_COUNT {
+        return Err(AuthorizationError::EventItemCountTooLarge {
+            label: "event parents",
+            actual_count: event.event.parents.len(),
+            max_count: EVENT_PARENTS_MAX_COUNT,
+        });
+    }
+    if let Some(author_seq) = event.event.author_seq
+        && (author_seq == 0
+            || (author_seq == 1 && event.event.author_prev_event_id.is_some()))
+    {
+        return Err(AuthorizationError::InvalidIdentifier {
+            field: "author sequence",
+            reason: "author_seq must be >= 1 and seq == 1 must not specify author_prev_event_id",
+        });
+    }
     if event.event.schema_version >= SIGNABLE_EVENT_SCHEMA_VERSION_V2 {
         validate_strict_signed_event_ids(event).map_err(|err| match err {
             StrictIdValidationError::Empty { field } => {
@@ -368,6 +388,57 @@ pub(crate) fn validate_trust_snapshot_ids(
     for removed_device_id in &snapshot.removed_device_ids {
         validate_device_id_size("trust snapshot removed device ID", removed_device_id)?;
     }
+    if let Some(effective_root) = &snapshot.effective_root_owner_device_id {
+        validate_device_id_size(
+            "trust snapshot effective root owner device ID",
+            effective_root,
+        )?;
+    }
+    if let Some(policy) = &snapshot.threshold_governance_policy {
+        validate_event_text_required("trust snapshot policy ID", &policy.policy_id)?;
+        validate_event_text_size(
+            "trust snapshot policy ID",
+            &policy.policy_id,
+            THRESHOLD_GOVERNANCE_POLICY_ID_MAX_BYTES,
+        )?;
+        if policy.guardian_device_ids.len() > THRESHOLD_GOVERNANCE_MAX_GUARDIANS {
+            return Err(AuthorizationError::EventItemCountTooLarge {
+                label: "trust snapshot threshold guardians",
+                actual_count: policy.guardian_device_ids.len(),
+                max_count: THRESHOLD_GOVERNANCE_MAX_GUARDIANS,
+            });
+        }
+        for guardian in &policy.guardian_device_ids {
+            validate_device_id_size("trust snapshot threshold guardian ID", guardian)?;
+        }
+    }
+    for proposal in &snapshot.threshold_governance_proposals {
+        validate_event_text_required("trust snapshot proposal ID", &proposal.proposal_id)?;
+        validate_event_text_size(
+            "trust snapshot proposal ID",
+            &proposal.proposal_id,
+            THRESHOLD_GOVERNANCE_PROPOSAL_ID_MAX_BYTES,
+        )?;
+        for share in &proposal.submitted_shares {
+            validate_device_id_size(
+                "trust snapshot share guardian ID",
+                &share.guardian_device_id,
+            )?;
+            validate_event_payload_size(
+                "trust snapshot commitment_and_share",
+                &share.commitment_and_share,
+                THRESHOLD_GOVERNANCE_COMMITMENT_AND_SHARE_MAX_BYTES,
+            )?;
+        }
+    }
+    for rec in &snapshot.threshold_recovery_authorizations {
+        validate_device_id_size("trust snapshot recovery target ID", &rec.target_device_id)?;
+        validate_event_payload_size(
+            "trust snapshot recovery public key",
+            &rec.recovery_public_key,
+            THRESHOLD_GOVERNANCE_PUBLIC_KEY_BYTES,
+        )?;
+    }
     Ok(())
 }
 
@@ -538,8 +609,8 @@ pub(crate) fn validate_event_body_payload_sizes(
             if max_claims > WORKSPACE_INVITE_MAX_CLAIMS {
                 return Err(AuthorizationError::EventItemCountTooLarge {
                     label: "invite claims",
-                    actual_count: max_claims as usize,
-                    max_count: WORKSPACE_INVITE_MAX_CLAIMS as usize,
+                    actual_count: usize::try_from(max_claims).unwrap_or(usize::MAX),
+                    max_count: usize::try_from(WORKSPACE_INVITE_MAX_CLAIMS).unwrap_or(usize::MAX),
                 });
             }
             validate_event_text_required("invite ID", invite_id)?;

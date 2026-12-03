@@ -112,7 +112,7 @@ fn decode_attachments(
     attachments.into_iter().map(decode_attachment).collect()
 }
 
-fn encode_threshold_governance_action(
+pub(crate) fn encode_threshold_governance_action(
     action: &ThresholdGovernanceAction,
 ) -> WireThresholdGovernanceAction {
     let kind = match action {
@@ -136,7 +136,7 @@ fn encode_threshold_governance_action(
     WireThresholdGovernanceAction { kind: Some(kind) }
 }
 
-fn decode_threshold_governance_action(
+pub(crate) fn decode_threshold_governance_action(
     action: Option<WireThresholdGovernanceAction>,
 ) -> Result<ThresholdGovernanceAction, WireError> {
     let action = action.ok_or(WireError::ThresholdGovernanceActionMissing)?;
@@ -385,8 +385,6 @@ pub(crate) fn encode_event_body(body: &EventBody) -> WireEventBody {
             commit: commit.clone(),
             welcome: welcome.clone(),
             ratchet_tree: ratchet_tree.clone(),
-            commit_event_id: None,
-            parent_commit_event_id: None,
         }),
         EventBody::OpenMlsWorkspaceGroupMemberRemoved {
             removed_device_id,
@@ -404,8 +402,6 @@ pub(crate) fn encode_event_body(body: &EventBody) -> WireEventBody {
             epoch: *epoch,
             commit: commit.clone(),
             ratchet_tree: ratchet_tree.clone(),
-            commit_event_id: None,
-            parent_commit_event_id: None,
         }),
         EventBody::OpenMlsChannelGroupMemberAdded {
             channel_id,
@@ -431,8 +427,6 @@ pub(crate) fn encode_event_body(body: &EventBody) -> WireEventBody {
             commit: commit.clone(),
             welcome: welcome.clone(),
             ratchet_tree: ratchet_tree.clone(),
-            commit_event_id: None,
-            parent_commit_event_id: None,
         }),
         EventBody::OpenMlsChannelGroupMemberRemoved {
             channel_id,
@@ -452,8 +446,6 @@ pub(crate) fn encode_event_body(body: &EventBody) -> WireEventBody {
             epoch: *epoch,
             commit: commit.clone(),
             ratchet_tree: ratchet_tree.clone(),
-            commit_event_id: None,
-            parent_commit_event_id: None,
         }),
         EventBody::OpenMlsWorkspaceGroupSelfUpdated {
             protocol,
@@ -469,8 +461,6 @@ pub(crate) fn encode_event_body(body: &EventBody) -> WireEventBody {
             epoch: *epoch,
             commit: commit.clone(),
             ratchet_tree: ratchet_tree.clone(),
-            commit_event_id: None,
-            parent_commit_event_id: None,
         }),
         EventBody::OpenMlsChannelGroupSelfUpdated {
             channel_id,
@@ -488,8 +478,6 @@ pub(crate) fn encode_event_body(body: &EventBody) -> WireEventBody {
             epoch: *epoch,
             commit: commit.clone(),
             ratchet_tree: ratchet_tree.clone(),
-            commit_event_id: None,
-            parent_commit_event_id: None,
         }),
         EventBody::ContentKeyEpochPublished {
             scope,

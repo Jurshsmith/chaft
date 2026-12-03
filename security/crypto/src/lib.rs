@@ -14,8 +14,8 @@ pub mod threshold;
 pub use threshold::{
     FROST_ED25519_DOMAIN, FrostCommitmentAndShare, FrostKeyPackage, FrostNonceCommitment,
     FrostParticipantShare, FrostSignatureShare, FrostSigningNonces, THRESHOLD_GOVERNANCE_DOMAIN,
-    frost_aggregate, frost_commit, frost_keygen_dealer, frost_sign_share, frost_verify_share,
-    frost_verify_vss_share, threshold_governance_proposal_digest,
+    frost_aggregate, frost_commit, frost_group_commitment, frost_keygen_dealer, frost_sign_share,
+    frost_verify_share, frost_verify_vss_share, threshold_governance_proposal_digest,
     threshold_governance_proposal_signing_bytes, validate_ed25519_verifying_key,
     verify_threshold_aggregate_signature,
 };

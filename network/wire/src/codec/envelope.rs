@@ -1,6 +1,6 @@
 use chaft_types::{
-    ChannelId, DeviceId, EventBody, EventId, HybridTimestamp, SignableEvent, SignedEvent,
-    WorkspaceId,
+    ChannelId, DeviceId, EVENT_PARENTS_MAX_COUNT, EVENT_V2_SIGNING_DOMAIN, EventBody, EventId,
+    HybridTimestamp, SignableEvent, SignedEvent, SIGNABLE_EVENT_SCHEMA_VERSION_V2, WorkspaceId,
 };
 use prost::Message;
 
@@ -9,8 +9,6 @@ use super::{
     validate_sync_frame_len,
 };
 use crate::{WireError, messages::*};
-
-const V2_SIGNABLE_PREFIX: &[u8] = b"chaft:v2:event\0";
 
 pub fn encode_event_envelope(event: &SignedEvent) -> WireEventEnvelope {
     encode_event_envelope_with_raw_signable_bytes(event, None)
@@ -72,6 +70,13 @@ pub fn decode_event_envelope(wire: WireEventEnvelope) -> Result<SignedEvent, Wir
         Some(body) => decode_event_body(body)?,
         None => serde_json::from_slice::<EventBody>(&wire.body_json)?,
     };
+
+    if wire.parent_ids.len() > EVENT_PARENTS_MAX_COUNT {
+        return Err(WireError::TooManyParents {
+            actual: wire.parent_ids.len(),
+            max: EVENT_PARENTS_MAX_COUNT,
+        });
+    }
 
     let parents = wire
         .parent_ids
@@ -144,15 +149,28 @@ fn validate_raw_signable_bytes(
         ));
     }
 
-    let json_slice = if schema_version >= 2 {
-        raw_signable_bytes
-            .strip_prefix(V2_SIGNABLE_PREFIX)
-            .unwrap_or(raw_signable_bytes)
-    } else {
-        raw_signable_bytes
-    };
+    if schema_version >= SIGNABLE_EVENT_SCHEMA_VERSION_V2 {
+        let Some(json_slice) = raw_signable_bytes.strip_prefix(EVENT_V2_SIGNING_DOMAIN) else {
+            return Err(WireError::InvalidRawSignableBytes(
+                "v2 raw_signable_bytes missing mandatory EVENT_V2_SIGNING_DOMAIN prefix".to_owned(),
+            ));
+        };
+        let parsed: SignableEvent = serde_json::from_slice(json_slice)
+            .map_err(|err| WireError::InvalidRawSignableBytes(err.to_string()))?;
+        if &parsed != event {
+            return Err(WireError::InvalidRawSignableBytes(
+                "raw_signable_bytes does not match decoded event envelope".to_owned(),
+            ));
+        }
+        if raw_signable_bytes != event.signing_bytes().as_slice() {
+            return Err(WireError::InvalidRawSignableBytes(
+                "v2 raw_signable_bytes is not canonical".to_owned(),
+            ));
+        }
+        return Ok(());
+    }
 
-    let parsed: SignableEvent = serde_json::from_slice(json_slice)
+    let parsed: SignableEvent = serde_json::from_slice(raw_signable_bytes)
         .map_err(|err| WireError::InvalidRawSignableBytes(err.to_string()))?;
     if &parsed != event {
         return Err(WireError::InvalidRawSignableBytes(

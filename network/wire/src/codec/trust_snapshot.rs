@@ -1,7 +1,9 @@
 use chaft_types::{
     ChannelId, DeviceId, EventId, MessageId, PersonId, SignedTrustSnapshot, TrustSnapshot,
     TrustSnapshotChannel, TrustSnapshotEventChannel, TrustSnapshotInvite, TrustSnapshotJoinRequest,
-    TrustSnapshotMessage, TrustSnapshotPersonDeviceLink, TrustSnapshotRole, WorkspaceId,
+    TrustSnapshotMessage, TrustSnapshotPersonDeviceLink, TrustSnapshotRole,
+    TrustSnapshotThresholdPolicy, TrustSnapshotThresholdProposal, TrustSnapshotThresholdRecovery,
+    TrustSnapshotThresholdShare, WorkspaceId,
 };
 use prost::Message;
 
@@ -11,6 +13,7 @@ use super::{
         role_to_wire,
     },
     envelope::{decode_event_envelope, encode_event_envelope, verify_signed_event_id},
+    event_body::{decode_threshold_governance_action, encode_threshold_governance_action},
     validate_sync_frame_len,
 };
 use crate::{TRUST_SNAPSHOT_WIRE_MAGIC, WireError, messages::*};
@@ -168,6 +171,108 @@ fn decode_trust_snapshot_join_request(
     })
 }
 
+fn encode_trust_snapshot_threshold_policy(
+    policy: &TrustSnapshotThresholdPolicy,
+) -> WireTrustSnapshotThresholdPolicy {
+    WireTrustSnapshotThresholdPolicy {
+        policy_id: policy.policy_id.clone(),
+        threshold: policy.threshold,
+        guardian_device_ids: policy
+            .guardian_device_ids
+            .iter()
+            .map(|id| id.0.clone())
+            .collect(),
+        group_verifying_key: policy.group_verifying_key.clone(),
+        guardian_public_shares: policy.guardian_public_shares.clone(),
+    }
+}
+
+fn decode_trust_snapshot_threshold_policy(
+    policy: WireTrustSnapshotThresholdPolicy,
+) -> TrustSnapshotThresholdPolicy {
+    TrustSnapshotThresholdPolicy {
+        policy_id: policy.policy_id,
+        threshold: policy.threshold,
+        guardian_device_ids: policy
+            .guardian_device_ids
+            .into_iter()
+            .map(DeviceId)
+            .collect(),
+        group_verifying_key: policy.group_verifying_key,
+        guardian_public_shares: policy.guardian_public_shares,
+    }
+}
+
+fn encode_trust_snapshot_threshold_share(
+    share: &TrustSnapshotThresholdShare,
+) -> WireTrustSnapshotThresholdShare {
+    WireTrustSnapshotThresholdShare {
+        guardian_device_id: share.guardian_device_id.0.clone(),
+        commitment_and_share: share.commitment_and_share.clone(),
+    }
+}
+
+fn decode_trust_snapshot_threshold_share(
+    share: WireTrustSnapshotThresholdShare,
+) -> TrustSnapshotThresholdShare {
+    TrustSnapshotThresholdShare {
+        guardian_device_id: DeviceId(share.guardian_device_id),
+        commitment_and_share: share.commitment_and_share,
+    }
+}
+
+fn encode_trust_snapshot_threshold_proposal(
+    proposal: &TrustSnapshotThresholdProposal,
+) -> WireTrustSnapshotThresholdProposal {
+    WireTrustSnapshotThresholdProposal {
+        proposal_id: proposal.proposal_id.clone(),
+        action: Some(encode_threshold_governance_action(&proposal.action)),
+        governance_epoch: proposal.governance_epoch,
+        expires_at_ms: proposal.expires_at_ms,
+        submitted_shares: proposal
+            .submitted_shares
+            .iter()
+            .map(encode_trust_snapshot_threshold_share)
+            .collect(),
+        finalized: proposal.finalized,
+    }
+}
+
+fn decode_trust_snapshot_threshold_proposal(
+    proposal: WireTrustSnapshotThresholdProposal,
+) -> Result<TrustSnapshotThresholdProposal, WireError> {
+    Ok(TrustSnapshotThresholdProposal {
+        proposal_id: proposal.proposal_id,
+        action: decode_threshold_governance_action(proposal.action)?,
+        governance_epoch: proposal.governance_epoch,
+        expires_at_ms: proposal.expires_at_ms,
+        submitted_shares: proposal
+            .submitted_shares
+            .into_iter()
+            .map(decode_trust_snapshot_threshold_share)
+            .collect(),
+        finalized: proposal.finalized,
+    })
+}
+
+fn encode_trust_snapshot_threshold_recovery(
+    recovery: &TrustSnapshotThresholdRecovery,
+) -> WireTrustSnapshotThresholdRecovery {
+    WireTrustSnapshotThresholdRecovery {
+        target_device_id: recovery.target_device_id.0.clone(),
+        recovery_public_key: recovery.recovery_public_key.clone(),
+    }
+}
+
+fn decode_trust_snapshot_threshold_recovery(
+    recovery: WireTrustSnapshotThresholdRecovery,
+) -> TrustSnapshotThresholdRecovery {
+    TrustSnapshotThresholdRecovery {
+        target_device_id: DeviceId(recovery.target_device_id),
+        recovery_public_key: recovery.recovery_public_key,
+    }
+}
+
 fn encode_trust_snapshot_inner(snapshot: &TrustSnapshot) -> WireTrustSnapshot {
     WireTrustSnapshot {
         schema_version: snapshot.schema_version,
@@ -213,6 +318,26 @@ fn encode_trust_snapshot_inner(snapshot: &TrustSnapshot) -> WireTrustSnapshot {
             .removed_device_ids
             .iter()
             .map(|device_id| device_id.0.clone())
+            .collect(),
+        effective_root_owner_device_id: snapshot
+            .effective_root_owner_device_id
+            .as_ref()
+            .map(|id| id.0.clone()),
+        snapshot_sequence: snapshot.snapshot_sequence,
+        threshold_governance_epoch: snapshot.threshold_governance_epoch,
+        threshold_governance_policy: snapshot
+            .threshold_governance_policy
+            .as_ref()
+            .map(encode_trust_snapshot_threshold_policy),
+        threshold_governance_proposals: snapshot
+            .threshold_governance_proposals
+            .iter()
+            .map(encode_trust_snapshot_threshold_proposal)
+            .collect(),
+        threshold_recovery_authorizations: snapshot
+            .threshold_recovery_authorizations
+            .iter()
+            .map(encode_trust_snapshot_threshold_recovery)
             .collect(),
     }
 }
@@ -262,6 +387,22 @@ fn decode_trust_snapshot_inner(snapshot: WireTrustSnapshot) -> Result<TrustSnaps
             .removed_device_ids
             .into_iter()
             .map(DeviceId)
+            .collect(),
+        effective_root_owner_device_id: snapshot.effective_root_owner_device_id.map(DeviceId),
+        snapshot_sequence: snapshot.snapshot_sequence,
+        threshold_governance_epoch: snapshot.threshold_governance_epoch,
+        threshold_governance_policy: snapshot
+            .threshold_governance_policy
+            .map(decode_trust_snapshot_threshold_policy),
+        threshold_governance_proposals: snapshot
+            .threshold_governance_proposals
+            .into_iter()
+            .map(decode_trust_snapshot_threshold_proposal)
+            .collect::<Result<Vec<_>, _>>()?,
+        threshold_recovery_authorizations: snapshot
+            .threshold_recovery_authorizations
+            .into_iter()
+            .map(decode_trust_snapshot_threshold_recovery)
             .collect(),
     })
 }

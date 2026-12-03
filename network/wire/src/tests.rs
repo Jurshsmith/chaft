@@ -1,9 +1,11 @@
 use chaft_types::{
     AttachmentRef, ChannelId, ContentKeyScope, DeviceId, DeviceKeyPackageId, EncryptedBlobRef,
     EventBody, EventId, MessageId, PayloadEncryption, PersonId, ReplicaStorageClass, SealedPayload,
-    SignableEvent, SignedEvent, SignedTrustSnapshot, TrustSnapshot, TrustSnapshotChannel,
-    TrustSnapshotEventChannel, TrustSnapshotMessage, TrustSnapshotPersonDeviceLink,
-    TrustSnapshotRole, WorkspaceAccessPolicy, WorkspaceId, WorkspaceInviteResolution,
+    SignableEvent, SignedEvent, SignedTrustSnapshot, ThresholdGovernanceAction, TrustSnapshot,
+    TrustSnapshotChannel, TrustSnapshotEventChannel, TrustSnapshotMessage,
+    TrustSnapshotPersonDeviceLink, TrustSnapshotRole, TrustSnapshotThresholdPolicy,
+    TrustSnapshotThresholdProposal, TrustSnapshotThresholdRecovery, TrustSnapshotThresholdShare,
+    WorkspaceAccessPolicy, WorkspaceId, WorkspaceInviteResolution,
     WorkspaceJoinRequestResolution, WorkspaceRole,
 };
 use prost::Message as _;
@@ -85,6 +87,12 @@ fn sample_signed_trust_snapshot() -> SignedTrustSnapshot {
             invites: Vec::new(),
             join_requests: Vec::new(),
             removed_device_ids: Vec::new(),
+            effective_root_owner_device_id: None,
+            snapshot_sequence: None,
+            threshold_governance_epoch: None,
+            threshold_governance_policy: None,
+            threshold_governance_proposals: Vec::new(),
+            threshold_recovery_authorizations: Vec::new(),
         },
         root_event,
         author_public_key: vec![9, 8, 7],
@@ -738,6 +746,12 @@ fn sample_123_byte_signed_trust_snapshot() -> SignedTrustSnapshot {
             invites: Vec::new(),
             join_requests: Vec::new(),
             removed_device_ids: Vec::new(),
+            effective_root_owner_device_id: None,
+            snapshot_sequence: None,
+            threshold_governance_epoch: None,
+            threshold_governance_policy: None,
+            threshold_governance_proposals: Vec::new(),
+            threshold_recovery_authorizations: Vec::new(),
         },
         root_event,
         author_public_key: vec![9, 8, 7],
@@ -949,4 +963,93 @@ fn rbsr_sync_request_and_response_round_trip() {
     };
     let decoded_resp = decode_sync_response(&encode_sync_response(&response)).unwrap();
     assert_eq!(decoded_resp, response);
+}
+
+#[test]
+fn v2_raw_signable_bytes_rejects_missing_prefix_and_non_canonical_json() {
+    let signable = SignableEvent::new(
+        WorkspaceId("wrk_v2".to_owned()),
+        None,
+        DeviceId("dev_v2".to_owned()),
+        EventBody::WorkspaceCreated {
+            name: "Canonical".to_owned(),
+        },
+    )
+    .with_schema_version(2);
+    let signed = SignedEvent::from_author_signature(signable.clone(), vec![1; 32], vec![2; 64]);
+    let mut env = encode_event_envelope(&signed);
+
+    // Unprefixed JSON must fail for v2.
+    env.raw_signable_bytes = Some(serde_json::to_vec(&signable).unwrap());
+    assert!(matches!(
+        decode_event_envelope(env.clone()),
+        Err(WireError::InvalidRawSignableBytes(_))
+    ));
+
+    // Non-canonical whitespace JSON with prefix must also fail for v2.
+    let mut non_canonical = chaft_types::EVENT_V2_SIGNING_DOMAIN.to_vec();
+    non_canonical.extend_from_slice(&serde_json::to_vec_pretty(&signable).unwrap());
+    env.raw_signable_bytes = Some(non_canonical);
+    assert!(matches!(
+        decode_event_envelope(env),
+        Err(WireError::InvalidRawSignableBytes(_))
+    ));
+}
+
+#[test]
+fn envelope_with_too_many_parents_is_rejected() {
+    let mut signable = SignableEvent::new(
+        WorkspaceId("wrk_parents".to_owned()),
+        None,
+        DeviceId("dev_parents".to_owned()),
+        EventBody::WorkspaceCreated {
+            name: "TooMany".to_owned(),
+        },
+    );
+    signable.parents = (0..=chaft_types::EVENT_PARENTS_MAX_COUNT)
+        .map(|i| EventId(format!("evt_p_{i}")))
+        .collect();
+    let signed = SignedEvent::from_author_signature(signable, vec![1; 32], vec![2; 64]);
+    let env = encode_event_envelope(&signed);
+    assert!(matches!(
+        decode_event_envelope(env),
+        Err(WireError::TooManyParents { .. })
+    ));
+}
+
+#[test]
+fn trust_snapshot_with_threshold_governance_fields_round_trips() {
+    let mut signed = sample_signed_trust_snapshot();
+    signed.snapshot.effective_root_owner_device_id = Some(DeviceId("dev_admin".to_owned()));
+    signed.snapshot.snapshot_sequence = Some(42);
+    signed.snapshot.threshold_governance_epoch = Some(3);
+    signed.snapshot.threshold_governance_policy = Some(TrustSnapshotThresholdPolicy {
+        policy_id: "pol_wire".to_owned(),
+        threshold: 2,
+        guardian_device_ids: vec![DeviceId("dev_admin".to_owned()), DeviceId("dev_member".to_owned())],
+        group_verifying_key: vec![0xAA; 32],
+        guardian_public_shares: vec![vec![0xBB; 32], vec![0xCC; 32]],
+    });
+    signed.snapshot.threshold_governance_proposals = vec![TrustSnapshotThresholdProposal {
+        proposal_id: "prop_wire".to_owned(),
+        action: ThresholdGovernanceAction::EmergencyGuardianRecovery {
+            target_device_id: DeviceId("dev_member".to_owned()),
+            recovery_public_key: vec![0xDD; 32],
+        },
+        governance_epoch: 3,
+        expires_at_ms: 9_999_999,
+        finalized: false,
+        submitted_shares: vec![TrustSnapshotThresholdShare {
+            guardian_device_id: DeviceId("dev_admin".to_owned()),
+            commitment_and_share: vec![1, 2, 3, 4],
+        }],
+    }];
+    signed.snapshot.threshold_recovery_authorizations = vec![TrustSnapshotThresholdRecovery {
+        target_device_id: DeviceId("dev_member".to_owned()),
+        recovery_public_key: vec![0xEE; 32],
+    }];
+
+    let bytes = encode_trust_snapshot(&signed);
+    let decoded = decode_trust_snapshot(&bytes).unwrap();
+    assert_eq!(decoded, signed);
 }

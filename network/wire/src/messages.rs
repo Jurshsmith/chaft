@@ -379,10 +379,6 @@ pub struct WireOpenMlsWorkspaceGroupMemberAdded {
     pub welcome: Vec<u8>,
     #[prost(bytes, tag = "10")]
     pub ratchet_tree: Vec<u8>,
-    #[prost(string, optional, tag = "11")]
-    pub commit_event_id: Option<String>,
-    #[prost(string, optional, tag = "12")]
-    pub parent_commit_event_id: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -401,10 +397,6 @@ pub struct WireOpenMlsWorkspaceGroupMemberRemoved {
     pub commit: Vec<u8>,
     #[prost(bytes, tag = "7")]
     pub ratchet_tree: Vec<u8>,
-    #[prost(string, optional, tag = "8")]
-    pub commit_event_id: Option<String>,
-    #[prost(string, optional, tag = "9")]
-    pub parent_commit_event_id: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -431,10 +423,6 @@ pub struct WireOpenMlsChannelGroupMemberAdded {
     pub welcome: Vec<u8>,
     #[prost(bytes, tag = "11")]
     pub ratchet_tree: Vec<u8>,
-    #[prost(string, optional, tag = "12")]
-    pub commit_event_id: Option<String>,
-    #[prost(string, optional, tag = "13")]
-    pub parent_commit_event_id: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -455,10 +443,6 @@ pub struct WireOpenMlsChannelGroupMemberRemoved {
     pub commit: Vec<u8>,
     #[prost(bytes, tag = "8")]
     pub ratchet_tree: Vec<u8>,
-    #[prost(string, optional, tag = "9")]
-    pub commit_event_id: Option<String>,
-    #[prost(string, optional, tag = "10")]
-    pub parent_commit_event_id: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -475,10 +459,6 @@ pub struct WireOpenMlsWorkspaceGroupSelfUpdated {
     pub commit: Vec<u8>,
     #[prost(bytes, tag = "6")]
     pub ratchet_tree: Vec<u8>,
-    #[prost(string, optional, tag = "7")]
-    pub commit_event_id: Option<String>,
-    #[prost(string, optional, tag = "8")]
-    pub parent_commit_event_id: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -497,10 +477,6 @@ pub struct WireOpenMlsChannelGroupSelfUpdated {
     pub commit: Vec<u8>,
     #[prost(bytes, tag = "7")]
     pub ratchet_tree: Vec<u8>,
-    #[prost(string, optional, tag = "8")]
-    pub commit_event_id: Option<String>,
-    #[prost(string, optional, tag = "9")]
-    pub parent_commit_event_id: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -997,6 +973,52 @@ pub struct WireTrustSnapshotJoinRequest {
 }
 
 #[derive(Clone, PartialEq, Message)]
+pub struct WireTrustSnapshotThresholdPolicy {
+    #[prost(string, tag = "1")]
+    pub policy_id: String,
+    #[prost(uint32, tag = "2")]
+    pub threshold: u32,
+    #[prost(string, repeated, tag = "3")]
+    pub guardian_device_ids: Vec<String>,
+    #[prost(bytes, tag = "4")]
+    pub group_verifying_key: Vec<u8>,
+    #[prost(bytes, repeated, tag = "5")]
+    pub guardian_public_shares: Vec<Vec<u8>>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct WireTrustSnapshotThresholdShare {
+    #[prost(string, tag = "1")]
+    pub guardian_device_id: String,
+    #[prost(bytes, tag = "2")]
+    pub commitment_and_share: Vec<u8>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct WireTrustSnapshotThresholdProposal {
+    #[prost(string, tag = "1")]
+    pub proposal_id: String,
+    #[prost(message, optional, tag = "2")]
+    pub action: Option<WireThresholdGovernanceAction>,
+    #[prost(uint64, tag = "3")]
+    pub governance_epoch: u64,
+    #[prost(int64, tag = "4")]
+    pub expires_at_ms: i64,
+    #[prost(message, repeated, tag = "5")]
+    pub submitted_shares: Vec<WireTrustSnapshotThresholdShare>,
+    #[prost(bool, tag = "6")]
+    pub finalized: bool,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct WireTrustSnapshotThresholdRecovery {
+    #[prost(string, tag = "1")]
+    pub target_device_id: String,
+    #[prost(bytes, tag = "2")]
+    pub recovery_public_key: Vec<u8>,
+}
+
+#[derive(Clone, PartialEq, Message)]
 pub struct WireTrustSnapshot {
     #[prost(uint32, tag = "1")]
     pub schema_version: u32,
@@ -1022,6 +1044,18 @@ pub struct WireTrustSnapshot {
     pub join_requests: Vec<WireTrustSnapshotJoinRequest>,
     #[prost(string, repeated, tag = "12")]
     pub removed_device_ids: Vec<String>,
+    #[prost(string, optional, tag = "13")]
+    pub effective_root_owner_device_id: Option<String>,
+    #[prost(uint64, optional, tag = "14")]
+    pub snapshot_sequence: Option<u64>,
+    #[prost(uint64, optional, tag = "15")]
+    pub threshold_governance_epoch: Option<u64>,
+    #[prost(message, optional, tag = "16")]
+    pub threshold_governance_policy: Option<WireTrustSnapshotThresholdPolicy>,
+    #[prost(message, repeated, tag = "17")]
+    pub threshold_governance_proposals: Vec<WireTrustSnapshotThresholdProposal>,
+    #[prost(message, repeated, tag = "18")]
+    pub threshold_recovery_authorizations: Vec<WireTrustSnapshotThresholdRecovery>,
 }
 
 #[derive(Clone, PartialEq, Message)]

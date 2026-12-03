@@ -744,3 +744,197 @@ fn trust_snapshot_excludes_already_materialized_targets_while_blocking_hijacks()
         Err(AuthorizationError::MessageAlreadyCreated { message_id })
     );
 }
+
+#[test]
+fn unauthorized_channel_conflict_does_not_block_owner_channel() {
+    let workspace_id = WorkspaceId::new();
+    let owner = DeviceId("dev_owner".to_owned());
+    let guest = DeviceId("dev_guest".to_owned());
+    let outsider = DeviceId("dev_outsider".to_owned());
+    let channel_id = ChannelId("chn_owned".to_owned());
+
+    let root = workspace_root(&workspace_id, &owner);
+    let invite_guest = signed(SignableEvent::new(
+        workspace_id.clone(),
+        None,
+        owner.clone(),
+        EventBody::MemberInvited {
+            invitee_device_id: guest.clone(),
+            role: WorkspaceRole::Guest,
+        },
+    ));
+    let owner_channel = public_channel(&workspace_id, &owner, &channel_id);
+    let guest_spoof = public_channel(&workspace_id, &guest, &channel_id);
+    let outsider_spoof = public_channel(&workspace_id, &outsider, &channel_id);
+    let msg = plaintext_message(&workspace_id, &channel_id, &owner, &MessageId::new());
+
+    let history = vec![
+        outsider_spoof,
+        guest_spoof,
+        owner_channel.clone(),
+        invite_guest,
+        root,
+    ];
+    let mut state = WorkspaceState::new(workspace_id);
+    let report = state.apply_batch(&history).unwrap();
+    assert!(report.applied_events.contains(&owner_channel.event_id));
+    assert!(authorize_event_with_history(&history, &msg).is_ok());
+}
+
+#[test]
+fn authorize_with_snapshot_and_history_uses_bec_and_pre_target_removal_works() {
+    let workspace_id = WorkspaceId::new();
+    let owner = DeviceId("dev_owner".to_owned());
+    let member = DeviceId("dev_member".to_owned());
+    let channel_id = ChannelId("chn_general".to_owned());
+    let root = workspace_root(&workspace_id, &owner);
+    let invite = signed(SignableEvent::new(
+        workspace_id.clone(),
+        None,
+        owner.clone(),
+        EventBody::MemberInvited {
+            invitee_device_id: member.clone(),
+            role: WorkspaceRole::Member,
+        },
+    ));
+    let channel = public_channel(&workspace_id, &owner, &channel_id);
+    let remove = signed(SignableEvent::new(
+        workspace_id.clone(),
+        None,
+        owner.clone(),
+        EventBody::MemberRemoved {
+            removed_device_id: member.clone(),
+        },
+    ));
+    let history = vec![root, invite, channel, remove.clone()];
+    let (pre_remove_snapshot, _) = trust_snapshot_for_events_from_events(
+        workspace_id.clone(),
+        &history,
+        std::slice::from_ref(&remove),
+    )
+    .unwrap();
+    assert!(!pre_remove_snapshot.removed_device_ids.contains(&member));
+    assert!(authorize_event_with_trust_snapshot(&pre_remove_snapshot, &remove).is_ok());
+
+    let msg_during_removal =
+        plaintext_message(&workspace_id, &channel_id, &member, &MessageId::new());
+    let mut stale_member_msg = SignableEvent::new(
+        workspace_id,
+        Some(channel_id),
+        member.clone(),
+        EventBody::MessageCreated {
+            message_id: MessageId::new(),
+            markdown: "after removal".to_owned(),
+            attachments: Vec::new(),
+        },
+    );
+    stale_member_msg.parents = vec![];
+    let stale_member_msg = signed(stale_member_msg);
+    assert_eq!(
+        authorize_event_with_trust_snapshot_and_history(
+            &pre_remove_snapshot,
+            &[remove, msg_during_removal],
+            &stale_member_msg,
+        ),
+        Err(AuthorizationError::NotAMember { device_id: member })
+    );
+}
+
+#[test]
+fn author_sequence_missing_prev_detects_equivocation_symmetrically() {
+    let workspace_id = WorkspaceId::new();
+    let owner = DeviceId("dev_owner".to_owned());
+    let seq1 = signed(
+        SignableEvent::new(
+            workspace_id.clone(),
+            None,
+            owner.clone(),
+            EventBody::WorkspaceCreated {
+                name: "Chaft".to_owned(),
+            },
+        )
+        .with_schema_version(SIGNABLE_EVENT_SCHEMA_VERSION_V2)
+        .with_author_chain(1, None),
+    );
+    let seq2_missing_prev = signed(
+        SignableEvent::new(
+            workspace_id.clone(),
+            None,
+            owner.clone(),
+            EventBody::DeviceProfileUpdated {
+                display_name: "Missing prev".to_owned(),
+                avatar_id: String::new(),
+            },
+        )
+        .with_schema_version(SIGNABLE_EVENT_SCHEMA_VERSION_V2)
+        .with_author_chain(2, None),
+    );
+
+    let mut state_forward = WorkspaceState::new(workspace_id.clone());
+    state_forward
+        .apply_batch(&[seq1.clone(), seq2_missing_prev.clone()])
+        .unwrap();
+    let mut state_reverse = WorkspaceState::new(workspace_id);
+    state_reverse
+        .apply_batch(&[seq2_missing_prev, seq1])
+        .unwrap();
+
+    assert!(state_forward.is_author_equivocating(&owner));
+    assert_eq!(state_forward.equivocations.len(), 1);
+    assert_eq!(state_forward.equivocations, state_reverse.equivocations);
+}
+
+#[test]
+fn multi_claim_capability_invite_approves_delayed_join_request() {
+    let workspace_id = WorkspaceId::new();
+    let owner = DeviceId("dev_owner".to_owned());
+    let joiner = DeviceId("dev_joiner".to_owned());
+    let root = workspace_root(&workspace_id, &owner);
+    let cap_invite = signed(SignableEvent::new(
+        workspace_id.clone(),
+        None,
+        owner.clone(),
+        EventBody::WorkspaceInviteCapabilityCreated {
+            invite_id: "inv_cap_multi".to_owned(),
+            display_name: "Team link".to_owned(),
+            role: WorkspaceRole::Member,
+            expires_at: String::new(),
+            capability_public_key: "pk_cap".to_owned(),
+            sync_expectation: "direct".to_owned(),
+            max_claims: Some(5),
+        },
+    ));
+    let claimed = signed(SignableEvent::new(
+        workspace_id.clone(),
+        None,
+        owner.clone(),
+        EventBody::WorkspaceInviteClaimed {
+            invite_id: "inv_cap_multi".to_owned(),
+            invitee_device_id: joiner.clone(),
+            request_id: "req_delayed".to_owned(),
+        },
+    ));
+    let delayed_req = signed(SignableEvent::new(
+        workspace_id.clone(),
+        None,
+        owner,
+        EventBody::WorkspaceJoinRequestRecorded {
+            request_id: "req_delayed".to_owned(),
+            requester_device_id: joiner,
+            display_name: "Joiner".to_owned(),
+            note: String::new(),
+            source_type: "capability".to_owned(),
+            source_invite_id: "inv_cap_multi".to_owned(),
+            source_display_name: "Team link".to_owned(),
+            source_approval_policy: "preapproved".to_owned(),
+            response_peer_endpoint: String::new(),
+        },
+    ));
+
+    let mut state = WorkspaceState::new(workspace_id);
+    state
+        .apply_batch(&[root, cap_invite, claimed, delayed_req])
+        .unwrap();
+    let req_view = state.join_requests.get("req_delayed").unwrap();
+    assert_eq!(req_view.status, WorkspaceJoinRequestStatus::Approved);
+}

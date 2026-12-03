@@ -27,6 +27,8 @@ pub enum WireError {
     InvalidSchemaVersion(u32),
     #[error("event parent_id is not valid UTF-8: {0}")]
     InvalidParentIdUtf8(#[from] std::str::Utf8Error),
+    #[error("event envelope has {actual} parents, exceeding max {max}")]
+    TooManyParents { actual: usize, max: usize },
     #[error("invalid raw_signable_bytes: {0}")]
     InvalidRawSignableBytes(String),
     #[error("content key scope missing")]

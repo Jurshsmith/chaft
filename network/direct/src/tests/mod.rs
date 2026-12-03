@@ -187,6 +187,12 @@ fn small_signed_trust_snapshot(
         invites: Vec::new(),
         join_requests: Vec::new(),
         removed_device_ids: Vec::new(),
+        effective_root_owner_device_id: None,
+        snapshot_sequence: None,
+        threshold_governance_epoch: None,
+        threshold_governance_policy: None,
+        threshold_governance_proposals: Vec::new(),
+        threshold_recovery_authorizations: Vec::new(),
     };
     identity.sign_trust_snapshot(snapshot, root_event).unwrap()
 }

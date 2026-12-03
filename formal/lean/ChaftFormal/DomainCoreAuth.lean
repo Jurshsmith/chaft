@@ -516,13 +516,13 @@ def authorizeIndex (idx : WorkspaceAccessIndex) (event : SignedEvent) : Except A
     | .DirectMessageChannelCreated channelId _ participantDeviceIds => do
         let authorRole ← requireRootedMember idx event.authorDeviceId
         requireRole authorRole .CreateChannel
-        requireNewChannelId idx channelId
         if participantDeviceIds.length != 2 then
           .error (.EventItemCountTooLarge "direct message participants")
         else if !participantDeviceIds.contains event.authorDeviceId then
           .error (.EventPayloadRequired "direct message author participant")
         else
           participantDeviceIds.forM (fun p => do let _ ← requireRootedMember idx p; .ok ())
+          requireNewChannelId idx channelId
     | .ChannelMemberAdded channelId memberDeviceId => do
         let authorRole ← requireRootedMember idx event.authorDeviceId
         let _ ← requireRootedMember idx memberDeviceId
@@ -1581,13 +1581,13 @@ def authorizeIndex (idx : BecAccessIndex) (event : SignedEvent) : Except BecAuth
     | .DirectMessageChannelCreated channelId _ participantDeviceIds => do
         let authorRole ← requireRootedMember idx event.authorDeviceId
         requireRole authorRole .CreateChannel
-        requireNewChannelId idx channelId
         if participantDeviceIds.length != 2 then
           .error (.EventItemCountTooLarge "direct message participants")
         else if !participantDeviceIds.contains event.authorDeviceId then
           .error (.EventPayloadRequired "direct message author participant")
         else
           participantDeviceIds.forM (fun p => do let _ ← requireRootedMember idx p; .ok ())
+          requireNewChannelId idx channelId
     | .ChannelMemberAdded channelId memberDeviceId => do
         let authorRole ← requireRootedMember idx event.authorDeviceId
         let _ ← requireRootedMember idx memberDeviceId
@@ -2178,15 +2178,67 @@ private def becMaterializeLoop
                   becMaterializeLoop conflictingCids fuel' st pending (ev :: deferred) appliedReport
             | .error err => .error err
 
-def applyBatchCanonical (st0 : BecWorkspaceState) (candidates : List SignedEvent) : Except BecCoreError (BecWorkspaceState × MaterializationReport) :=
-  let conflictingCids := CurrentModel.computeConflictingChannelIds candidates
+private def recordChannelCreation
+    (cid : ChannelId) (eid : EventId)
+    : List (ChannelId × List EventId) → List (ChannelId × List EventId)
+  | [] => [(cid, [eid])]
+  | (c, eids) :: rest =>
+      if c == cid then (c, if eids.contains eid then eids else eids ++ [eid]) :: rest
+      else (c, eids) :: recordChannelCreation cid eid rest
+
+private def authorizedConflictsLoop
+    : Nat → BecAccessIndex → List EventId → List SignedEvent → List SignedEvent → List (ChannelId × List EventId)
+    → Except BecCoreError (List ChannelId)
+  | 0, _, _, _, _, creations =>
+      .ok ((creations.filter (fun (_, eids) => eids.length > 1)).map Prod.fst)
+  | fuel' + 1, idx, appliedIds, pending, deferred, creations =>
+      let ready := pending.filter (fun ev =>
+        (CurrentModel.unappliedParents appliedIds ev).isEmpty &&
+        !(deferred.any (fun d => d.eventId == ev.eventId)))
+      match selectMinReady idx ready with
+      | none =>
+          .ok ((creations.filter (fun (_, eids) => eids.length > 1)).map Prod.fst)
+      | some ev =>
+          if appliedIds.contains ev.eventId then
+            let pending' := pending.filter (fun p => p.eventId != ev.eventId)
+            authorizedConflictsLoop fuel' idx appliedIds pending' deferred creations
+          else
+            match authorizeAndApplyIndex idx ev with
+            | .ok idx' =>
+                let creations' := match CurrentModel.eventCreatedChannelId ev with
+                  | some cid => recordChannelCreation cid ev.eventId creations
+                  | none => creations
+                let pending' := pending.filter (fun p => p.eventId != ev.eventId)
+                authorizedConflictsLoop fuel' idx' (appliedIds ++ [ev.eventId]) pending' [] creations'
+            | .error (.ChannelAlreadyCreated cid') =>
+                let creations' := match CurrentModel.eventCreatedChannelId ev with
+                  | some cid =>
+                      if cid == cid' then recordChannelCreation cid ev.eventId creations else creations
+                  | none => creations
+                authorizedConflictsLoop fuel' idx appliedIds pending (ev :: deferred) creations'
+            | .error authErr =>
+                if isFatalAuthError authErr then
+                  .error (.Authorization authErr)
+                else
+                  authorizedConflictsLoop fuel' idx appliedIds pending (ev :: deferred) creations
+
+def computeAuthorizedConflictingChannelIds
+    (idx0 : BecAccessIndex) (applied0 : List EventId) (candidates : List SignedEvent)
+    : Except BecCoreError (List ChannelId) :=
   let fuel := candidates.length * candidates.length + candidates.length + 1
-  match becMaterializeLoop conflictingCids fuel st0 candidates [] [] with
+  authorizedConflictsLoop fuel idx0 applied0 candidates [] []
+
+def applyBatchCanonical (st0 : BecWorkspaceState) (candidates : List SignedEvent) : Except BecCoreError (BecWorkspaceState × MaterializationReport) :=
+  match computeAuthorizedConflictingChannelIds st0.accessIndex st0.appliedEvents candidates with
   | .error err => .error err
-  | .ok (stFinal, pendingFinal, appliedReport) =>
-      let gaps := pendingFinal.map (fun ev =>
-        { eventId := ev.eventId, missingParentIds := CurrentModel.unappliedParents stFinal.appliedEvents ev })
-      .ok (stFinal, { appliedEvents := appliedReport, gaps := gaps })
+  | .ok conflictingCids =>
+      let fuel := candidates.length * candidates.length + candidates.length + 1
+      match becMaterializeLoop conflictingCids fuel st0 candidates [] [] with
+      | .error err => .error err
+      | .ok (stFinal, pendingFinal, appliedReport) =>
+          let gaps := pendingFinal.map (fun ev =>
+            { eventId := ev.eventId, missingParentIds := CurrentModel.unappliedParents stFinal.appliedEvents ev })
+          .ok (stFinal, { appliedEvents := appliedReport, gaps := gaps })
 
 def applyBatch (st0 : BecWorkspaceState) (events : List SignedEvent) : Except BecCoreError (BecWorkspaceState × MaterializationReport) :=
   match events.find? (fun e => e.workspaceId != st0.workspaceId) with
@@ -2195,22 +2247,27 @@ def applyBatch (st0 : BecWorkspaceState) (events : List SignedEvent) : Except Be
 
 def authorizeEventWithHistory (history : List SignedEvent) (event : SignedEvent) : Except BecAuthError Unit :=
   let wsHistory := canonicalizeEvents (history.filter (fun h => h.workspaceId == event.workspaceId))
-  let conflictingCids := CurrentModel.computeConflictingChannelIds wsHistory
-  let conflictOrigin := CurrentModel.taintPass wsHistory conflictingCids (wsHistory.length + 1) []
-  let declaredErr : Option BecAuthError := match eventDeclaredChannelId event with
-    | some cid => if conflictingCids.contains cid then some (.ChannelAlreadyCreated cid) else none
-    | none => none
-  let parentErr : Option BecAuthError :=
-    (event.parents.findSome? (fun p => assocGet p conflictOrigin)).map .ChannelAlreadyCreated
-  match optOrElse declaredErr parentErr with
-  | some err => .error err
-  | none =>
-      match applyBatchCanonical (emptyState event.workspaceId) wsHistory with
-      | .error (.Authorization err) => .error err
-      | .error .WrongWorkspace => .error .WrongWorkspace
-      | .error .MissingChannel => .error .MissingChannelContext
-      | .error (.MissingParents _ _) => .error .MissingWorkspaceRoot
-      | .ok (stFinal, _) => authorizeIndex stFinal.accessIndex event
+  match computeAuthorizedConflictingChannelIds (emptyAccessIndex event.workspaceId) [] wsHistory with
+  | .error (.Authorization err) => .error err
+  | .error .WrongWorkspace => .error .WrongWorkspace
+  | .error .MissingChannel => .error .MissingChannelContext
+  | .error (.MissingParents _ _) => .error .MissingWorkspaceRoot
+  | .ok conflictingCids =>
+      let conflictOrigin := CurrentModel.taintPass wsHistory conflictingCids (wsHistory.length + 1) []
+      let declaredErr : Option BecAuthError := match eventDeclaredChannelId event with
+        | some cid => if conflictingCids.contains cid then some (.ChannelAlreadyCreated cid) else none
+        | none => none
+      let parentErr : Option BecAuthError :=
+        (event.parents.findSome? (fun p => assocGet p conflictOrigin)).map .ChannelAlreadyCreated
+      match optOrElse declaredErr parentErr with
+      | some err => .error err
+      | none =>
+          match applyBatchCanonical (emptyState event.workspaceId) wsHistory with
+          | .error (.Authorization err) => .error err
+          | .error .WrongWorkspace => .error .WrongWorkspace
+          | .error .MissingChannel => .error .MissingChannelContext
+          | .error (.MissingParents _ _) => .error .MissingWorkspaceRoot
+          | .ok (stFinal, _) => authorizeIndex stFinal.accessIndex event
 
 def indexToTrustSnapshot (idx : BecAccessIndex) : Except BecAuthError BecTrustSnapshot := do
   if !idx.rootSeen then
@@ -3256,14 +3313,15 @@ theorem bec_revocation_dominates
 -- 5. Authorization & materialization agreement (`bec_auth_materialization_agreement`)
 
 theorem bec_auth_materialization_agreement
-    (history : List SignedEvent) (event : SignedEvent)
+    (history : List SignedEvent) (event : SignedEvent) (conflictingCids : List ChannelId)
     (hWs : ∀ h ∈ history, h.workspaceId = event.workspaceId)
+    (hConf : computeAuthorizedConflictingChannelIds (emptyAccessIndex event.workspaceId) []
+      (canonicalizeEvents history) = .ok conflictingCids)
     (hNoChConflict : ∀ cid, eventDeclaredChannelId event = some cid →
-      !(CurrentModel.computeConflictingChannelIds (canonicalizeEvents history)).contains cid)
+      !conflictingCids.contains cid)
     (hNoParentConflict : ∀ p ∈ event.parents,
       assocGet p (CurrentModel.taintPass (canonicalizeEvents history)
-        (CurrentModel.computeConflictingChannelIds (canonicalizeEvents history))
-        ((canonicalizeEvents history).length + 1) []) = none) :
+        conflictingCids ((canonicalizeEvents history).length + 1) []) = none) :
     authorizeEventWithHistory history event =
       match applyBatch (emptyState event.workspaceId) history with
       | .error (.Authorization err) => .error err
@@ -3272,7 +3330,7 @@ theorem bec_auth_materialization_agreement
       | .error (.MissingParents _ _) => .error .MissingWorkspaceRoot
       | .ok (stFinal, _) => authorizeIndex stFinal.accessIndex event := by
   have hFilter : history.filter (fun h => h.workspaceId == event.workspaceId) = history := by
-    clear hNoChConflict hNoParentConflict
+    clear hConf hNoChConflict hNoParentConflict
     induction history with
     | nil => rfl
     | cons x xs ih =>
@@ -3284,7 +3342,7 @@ theorem bec_auth_materialization_agreement
     intro e he
     simp [hWs e he]
   have hDecl : (match eventDeclaredChannelId event with
-      | some cid => if (CurrentModel.computeConflictingChannelIds (canonicalizeEvents history)).contains cid
+      | some cid => if conflictingCids.contains cid
                     then some (BecAuthError.ChannelAlreadyCreated cid) else none
       | none => none) = none := by
     cases hdc : eventDeclaredChannelId event with
@@ -3295,16 +3353,13 @@ theorem bec_auth_materialization_agreement
         simp [hn]
   have hPar : ((event.parents.findSome? (fun p =>
       assocGet p (CurrentModel.taintPass (canonicalizeEvents history)
-        (CurrentModel.computeConflictingChannelIds (canonicalizeEvents history))
-        ((canonicalizeEvents history).length + 1) []))).map BecAuthError.ChannelAlreadyCreated) = none := by
+        conflictingCids ((canonicalizeEvents history).length + 1) []))).map BecAuthError.ChannelAlreadyCreated) = none := by
     have hfsAux : ∀ ps : List EventId,
         (∀ p ∈ ps, assocGet p (CurrentModel.taintPass (canonicalizeEvents history)
-          (CurrentModel.computeConflictingChannelIds (canonicalizeEvents history))
-          ((canonicalizeEvents history).length + 1) []) = none) →
+          conflictingCids ((canonicalizeEvents history).length + 1) []) = none) →
         ps.findSome? (fun p =>
           assocGet p (CurrentModel.taintPass (canonicalizeEvents history)
-            (CurrentModel.computeConflictingChannelIds (canonicalizeEvents history))
-            ((canonicalizeEvents history).length + 1) [])) = none := by
+            conflictingCids ((canonicalizeEvents history).length + 1) [])) = none := by
       intro ps hps
       induction ps with
       | nil => rfl
@@ -3313,7 +3368,8 @@ theorem bec_auth_materialization_agreement
           have hps' := ih (fun q hq => hps q (by simp [hq]))
           simp [List.findSome?, hp, hps']
     simp [hfsAux event.parents hNoParentConflict]
-  simp only [authorizeEventWithHistory, hFilter, hDecl, hPar, optOrElse, applyBatch, emptyState, hFind]
+  simp only [authorizeEventWithHistory, hFilter, hConf, hDecl, hPar, optOrElse, applyBatch,
+    emptyState, hFind, applyBatchCanonical]
 
 -- 6. TrustSnapshot equivalence & dependency-closure pruning soundness
 --    (`bec_snapshot_from_events_equiv`, `bec_snapshot_for_events_pruning_sound`)

@@ -1,14 +1,15 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chaft_crypto::{
+    FrostCommitmentAndShare, frost_group_commitment, frost_verify_share,
     threshold_governance_proposal_signing_bytes, validate_ed25519_verifying_key,
     verify_threshold_aggregate_signature,
 };
 use chaft_types::{
-    DeviceId, EventBody, SignedEvent, THRESHOLD_GOVERNANCE_COMMITMENT_AND_SHARE_MAX_BYTES,
-    THRESHOLD_GOVERNANCE_MAX_GUARDIANS, THRESHOLD_GOVERNANCE_POLICY_ID_MAX_BYTES,
-    THRESHOLD_GOVERNANCE_PROPOSAL_ID_MAX_BYTES, ThresholdGovernanceAction, WorkspaceId,
-    WorkspaceRole,
+    DeviceId, EventBody, SIGNABLE_EVENT_SCHEMA_VERSION_V2, SignedEvent,
+    THRESHOLD_GOVERNANCE_COMMITMENT_AND_SHARE_MAX_BYTES, THRESHOLD_GOVERNANCE_MAX_GUARDIANS,
+    THRESHOLD_GOVERNANCE_POLICY_ID_MAX_BYTES, THRESHOLD_GOVERNANCE_PROPOSAL_ID_MAX_BYTES,
+    ThresholdGovernanceAction, WorkspaceId, WorkspaceRole,
 };
 
 use crate::{
@@ -23,8 +24,10 @@ use crate::{
 pub(crate) struct ThresholdGovernancePolicyState {
     pub policy_id: String,
     pub threshold: u32,
+    pub guardian_device_ids: Vec<DeviceId>,
     pub guardian_set: HashSet<DeviceId>,
     pub group_verifying_key: [u8; 32],
+    pub guardian_public_shares: HashMap<DeviceId, (u16, [u8; 32])>,
 }
 
 #[derive(Debug, Clone)]
@@ -73,6 +76,11 @@ pub(crate) fn authorize_threshold_governance_event(
     ctx: &GovernanceValidationContext<'_>,
     event: &SignedEvent,
 ) -> Result<(), AuthorizationError> {
+    if event.event.schema_version < SIGNABLE_EVENT_SCHEMA_VERSION_V2 {
+        return Err(AuthorizationError::InvalidSchemaVersion {
+            version: event.event.schema_version,
+        });
+    }
     match &event.event.body {
         EventBody::ThresholdGovernancePolicyConfigured {
             policy_id,
@@ -92,16 +100,21 @@ pub(crate) fn authorize_threshold_governance_event(
                 THRESHOLD_GOVERNANCE_POLICY_ID_MAX_BYTES,
             )?;
 
-            if *governance_epoch <= gov.active_epoch {
+            if *governance_epoch <= gov.active_epoch || *governance_epoch == u64::MAX {
                 return Err(AuthorizationError::ThresholdGovernanceEpochStaleOrInvalid {
-                    expected_min_or_exact: gov.active_epoch.saturating_add(1),
+                    expected_min_or_exact: if gov.active_epoch == u64::MAX {
+                        u64::MAX
+                    } else {
+                        gov.active_epoch.saturating_add(1)
+                    },
                     actual: *governance_epoch,
                 });
             }
 
+            let threshold_usize = usize::try_from(*threshold).unwrap_or(usize::MAX);
             if guardian_device_ids.is_empty()
                 || *threshold == 0
-                || (*threshold as usize) > guardian_device_ids.len()
+                || threshold_usize > guardian_device_ids.len()
             {
                 return Err(AuthorizationError::ThresholdGovernanceInvalidThreshold {
                     threshold: *threshold,
@@ -263,6 +276,64 @@ pub(crate) fn authorize_threshold_governance_event(
                 THRESHOLD_GOVERNANCE_COMMITMENT_AND_SHARE_MAX_BYTES,
             )?;
 
+            let &(expected_index, ref public_share) = policy
+                .guardian_public_shares
+                .get(guardian_device_id)
+                .ok_or_else(|| AuthorizationError::ThresholdGovernanceUnauthorizedActor {
+                    device_id: guardian_device_id.clone(),
+                })?;
+
+            let decoded = FrostCommitmentAndShare::from_bytes(commitment_and_share).map_err(|_| {
+                AuthorizationError::ThresholdGovernanceInvalidCryptographicMaterial {
+                    label: "commitment_and_share",
+                }
+            })?;
+            if decoded.commitment.index != expected_index
+                || decoded.signature_share.index != expected_index
+                || !decoded
+                    .signing_commitments
+                    .iter()
+                    .any(|c| c == &decoded.commitment)
+            {
+                return Err(
+                    AuthorizationError::ThresholdGovernanceInvalidCryptographicMaterial {
+                        label: "commitment_and_share participant binding",
+                    },
+                );
+            }
+            let max_guardian_index =
+                u16::try_from(policy.guardian_device_ids.len()).unwrap_or(u16::MAX);
+            let mut seen_indices = HashSet::with_capacity(decoded.signing_commitments.len());
+            for c in &decoded.signing_commitments {
+                if c.index == 0 || c.index > max_guardian_index || !seen_indices.insert(c.index) {
+                    return Err(
+                        AuthorizationError::ThresholdGovernanceInvalidCryptographicMaterial {
+                            label: "signing commitment indices",
+                        },
+                    );
+                }
+            }
+
+            let signing_bytes = threshold_governance_proposal_signing_bytes(
+                ctx.workspace_id,
+                proposal_id,
+                *governance_epoch,
+                &proposal.action,
+            );
+            frost_verify_share(
+                expected_index,
+                public_share,
+                &policy.group_verifying_key,
+                &signing_bytes,
+                &decoded.signing_commitments,
+                &decoded.signature_share,
+            )
+            .map_err(|_| {
+                AuthorizationError::ThresholdGovernanceInvalidCryptographicMaterial {
+                    label: "threshold signature share verification",
+                }
+            })?;
+
             Ok(())
         }
         EventBody::ThresholdGovernanceFinalized {
@@ -313,30 +384,100 @@ pub(crate) fn authorize_threshold_governance_event(
                 });
             }
 
-            let active_share_count = proposal
-                .submitted_shares
-                .keys()
-                .filter(|guardian_id| {
-                    policy.guardian_set.contains(*guardian_id)
-                        && ctx.roles.contains_key(*guardian_id)
-                })
-                .count();
-            if active_share_count < policy.threshold as usize {
-                return Err(AuthorizationError::ThresholdGovernanceInsufficientShares {
-                    proposal_id: proposal_id.clone(),
-                    actual: active_share_count,
-                    required: policy.threshold,
-                });
-            }
-
-            validate_action_preconditions(ctx, action)?;
-
             let signing_bytes = threshold_governance_proposal_signing_bytes(
                 ctx.workspace_id,
                 proposal_id,
                 *governance_epoch,
                 action,
             );
+            type SessionKey = Vec<(u16, [u8; 32], [u8; 32])>;
+            struct QuorumSession {
+                commitments: Vec<chaft_crypto::FrostNonceCommitment>,
+                guardians: HashSet<DeviceId>,
+                guardian_indices: HashSet<u16>,
+            }
+            let mut sessions: BTreeMap<SessionKey, QuorumSession> = BTreeMap::new();
+            let mut verified_active_guardians = HashSet::<DeviceId>::new();
+
+            for (guardian_id, raw_payload) in &proposal.submitted_shares {
+                if !policy.guardian_set.contains(guardian_id)
+                    || !ctx.roles.contains_key(guardian_id)
+                {
+                    continue;
+                }
+                let Some(&(expected_index, ref public_share)) =
+                    policy.guardian_public_shares.get(guardian_id)
+                else {
+                    continue;
+                };
+                let Ok(decoded) = FrostCommitmentAndShare::from_bytes(raw_payload) else {
+                    continue;
+                };
+                if decoded.commitment.index != expected_index
+                    || decoded.signature_share.index != expected_index
+                    || !decoded
+                        .signing_commitments
+                        .iter()
+                        .any(|c| c == &decoded.commitment)
+                {
+                    continue;
+                }
+                if frost_verify_share(
+                    expected_index,
+                    public_share,
+                    &policy.group_verifying_key,
+                    &signing_bytes,
+                    &decoded.signing_commitments,
+                    &decoded.signature_share,
+                )
+                .is_err()
+                {
+                    continue;
+                }
+                verified_active_guardians.insert(guardian_id.clone());
+
+                let mut canonical = decoded.signing_commitments.clone();
+                canonical.sort_by_key(|c| c.index);
+                let session_key: SessionKey = canonical
+                    .iter()
+                    .map(|c| (c.index, c.hiding, c.binding))
+                    .collect();
+                let entry = sessions.entry(session_key).or_insert_with(|| QuorumSession {
+                    commitments: canonical,
+                    guardians: HashSet::new(),
+                    guardian_indices: HashSet::new(),
+                });
+                entry.guardians.insert(guardian_id.clone());
+                entry.guardian_indices.insert(expected_index);
+            }
+
+            let threshold_usize = usize::try_from(policy.threshold).unwrap_or(usize::MAX);
+            let qualifying_sessions = sessions
+                .into_values()
+                .filter(|session| {
+                    session.guardians.len() >= threshold_usize
+                        && session.commitments.iter().all(|c| {
+                            usize::from(c.index)
+                                .checked_sub(1)
+                                .and_then(|pos| policy.guardian_device_ids.get(pos))
+                                .is_some_and(|guardian_id| {
+                                    policy.guardian_set.contains(guardian_id)
+                                        && ctx.roles.contains_key(guardian_id)
+                                })
+                        })
+                })
+                .map(|session| session.commitments)
+                .collect::<Vec<_>>();
+            if qualifying_sessions.is_empty() {
+                return Err(AuthorizationError::ThresholdGovernanceInsufficientShares {
+                    proposal_id: proposal_id.clone(),
+                    actual: verified_active_guardians.len(),
+                    required: policy.threshold,
+                });
+            }
+
+            validate_action_preconditions(ctx, action)?;
+
             verify_threshold_aggregate_signature(
                 &policy.group_verifying_key,
                 &signing_bytes,
@@ -347,6 +488,25 @@ pub(crate) fn authorize_threshold_governance_event(
                     proposal_id: proposal_id.clone(),
                 }
             })?;
+
+            let mut matched_commitment_session = false;
+            for commitments in qualifying_sessions {
+                if let Ok(expected_r) =
+                    frost_group_commitment(&policy.group_verifying_key, &signing_bytes, &commitments)
+                    && aggregate_signature.len() == chaft_types::THRESHOLD_GOVERNANCE_SIGNATURE_BYTES
+                    && expected_r == aggregate_signature[..32]
+                {
+                    matched_commitment_session = true;
+                    break;
+                }
+            }
+            if !matched_commitment_session {
+                return Err(
+                    AuthorizationError::ThresholdGovernanceInvalidAggregateSignature {
+                        proposal_id: proposal_id.clone(),
+                    },
+                );
+            }
 
             Ok(())
         }
@@ -391,20 +551,36 @@ pub(crate) fn apply_authorized_threshold_governance(
             threshold,
             guardian_device_ids,
             group_verifying_key,
+            guardian_public_shares,
             governance_epoch,
-            ..
         } => {
             let mut group_vk = [0u8; 32];
             if group_verifying_key.len() == 32 {
                 group_vk.copy_from_slice(group_verifying_key);
             }
             let guardian_set = guardian_device_ids.iter().cloned().collect();
+            let mut share_map = HashMap::with_capacity(guardian_device_ids.len());
+            for (pos, (guardian_id, raw_share)) in guardian_device_ids
+                .iter()
+                .zip(guardian_public_shares.iter())
+                .enumerate()
+            {
+                if raw_share.len() == 32
+                    && let Ok(index) = u16::try_from(pos + 1)
+                {
+                    let mut pk = [0u8; 32];
+                    pk.copy_from_slice(raw_share);
+                    share_map.insert(guardian_id.clone(), (index, pk));
+                }
+            }
             gov.active_epoch = *governance_epoch;
             gov.policy = Some(ThresholdGovernancePolicyState {
                 policy_id: policy_id.clone(),
                 threshold: *threshold,
+                guardian_device_ids: guardian_device_ids.clone(),
                 guardian_set,
                 group_verifying_key: group_vk,
+                guardian_public_shares: share_map,
             });
         }
         EventBody::ThresholdGovernanceProposalCreated {

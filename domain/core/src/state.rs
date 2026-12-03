@@ -9,7 +9,7 @@ use chaft_types::{
 use crate::{
     CoreError,
     access_index::WorkspaceAccessIndex,
-    bec::{analyze_channel_conflicts, bec_materialize, canonicalize_candidates},
+    bec::{analyze_authorized_channel_conflicts, bec_materialize, canonicalize_candidates},
     state_views::{
         ChannelView, DeviceKeyPackageView, DeviceProfileView, EquivocationEvidence,
         MaterializationReport, MessageView, MissingHistoryGap, PeerEndpointView,
@@ -48,6 +48,7 @@ pub struct WorkspaceState {
     author_seq_index: HashMap<(DeviceId, u64), EventId>,
     author_prev_by_seq: HashMap<(DeviceId, u64), Option<EventId>>,
     last_author_seq: HashMap<DeviceId, (u64, EventId)>,
+    approved_invite_request_pairs: HashMap<(DeviceId, String), (EventId, DeviceId, i64)>,
     access_index: WorkspaceAccessIndex,
 }
 
@@ -79,6 +80,7 @@ impl WorkspaceState {
             author_seq_index: HashMap::new(),
             author_prev_by_seq: HashMap::new(),
             last_author_seq: HashMap::new(),
+            approved_invite_request_pairs: HashMap::new(),
             access_index: WorkspaceAccessIndex::new(workspace_id),
         }
     }
@@ -110,7 +112,9 @@ impl WorkspaceState {
             });
         }
 
-        self.apply_ready_event(signed)
+        self.apply_ready_event(signed)?;
+        self.record_author_sequence(signed);
+        Ok(())
     }
 
     pub fn apply_batch(
@@ -125,6 +129,21 @@ impl WorkspaceState {
         }
 
         let candidates = canonicalize_candidates(events);
+        let already_applied = self.applied_event_ids.clone();
+        let conflict_analysis = analyze_authorized_channel_conflicts(
+            &self.access_index,
+            &candidates,
+            &already_applied,
+        )?;
+        let output = bec_materialize(
+            self,
+            &candidates,
+            &already_applied,
+            &conflict_analysis.is_conflicting_definition,
+            |state, device_id| state.access_index.role_for(device_id),
+            |state, event| state.apply_ready_event(event),
+        )?;
+
         let mut seq_ordered = candidates.clone();
         seq_ordered.sort_by(|left, right| {
             (
@@ -141,17 +160,6 @@ impl WorkspaceState {
         for event in seq_ordered {
             self.record_author_sequence(event);
         }
-
-        let conflict_analysis = analyze_channel_conflicts(&candidates);
-        let already_applied = self.applied_event_ids.clone();
-        let output = bec_materialize(
-            self,
-            &candidates,
-            &already_applied,
-            &conflict_analysis.is_conflicting_definition,
-            |state, device_id| state.access_index.role_for(device_id),
-            |state, event| state.apply_ready_event(event),
-        )?;
 
         let mut gaps = Vec::new();
         for (cand_idx, event) in candidates.iter().enumerate() {
@@ -228,19 +236,31 @@ impl WorkspaceState {
         };
         let author = event.event.author_device_id.clone();
         let key = (author.clone(), author_seq);
-        let mut is_new_entry = false;
+        let mut should_check_neighbors = false;
 
         if let Some(existing_event_id) = self.author_seq_index.get(&key).cloned() {
             if existing_event_id != event.event_id {
+                let (first_event_id, conflicting_event_id) = if existing_event_id <= event.event_id {
+                    (existing_event_id.clone(), event.event_id.clone())
+                } else {
+                    (event.event_id.clone(), existing_event_id)
+                };
                 self.push_equivocation(EquivocationEvidence {
                     author_device_id: author.clone(),
                     author_seq,
-                    first_event_id: existing_event_id,
-                    conflicting_event_id: event.event_id.clone(),
+                    first_event_id: first_event_id.clone(),
+                    conflicting_event_id,
                 });
+                if first_event_id == event.event_id {
+                    self.author_seq_index
+                        .insert(key.clone(), event.event_id.clone());
+                    self.author_prev_by_seq
+                        .insert(key, event.event.author_prev_event_id.clone());
+                    should_check_neighbors = true;
+                }
             }
         } else {
-            is_new_entry = true;
+            should_check_neighbors = true;
             self.author_seq_index.insert(key, event.event_id.clone());
             self.author_prev_by_seq.insert(
                 (author.clone(), author_seq),
@@ -248,7 +268,7 @@ impl WorkspaceState {
             );
         }
 
-        if is_new_entry
+        if should_check_neighbors
             && let Some(prev_seq) = author_seq.checked_sub(1)
             && prev_seq > 0
             && let Some(prev_event_id) = self
@@ -265,19 +285,23 @@ impl WorkspaceState {
             });
         }
 
-        if is_new_entry
+        if should_check_neighbors
             && let Some(next_seq) = author_seq.checked_add(1)
-            && let Some(Some(expected_prev_id)) = self
+            && let Some(next_event_id) = self
+                .author_seq_index
+                .get(&(author.clone(), next_seq))
+                .cloned()
+            && let Some(recorded_prev) = self
                 .author_prev_by_seq
                 .get(&(author.clone(), next_seq))
                 .cloned()
-            && expected_prev_id != event.event_id
+            && recorded_prev.as_ref() != Some(&event.event_id)
         {
             self.push_equivocation(EquivocationEvidence {
                 author_device_id: author.clone(),
                 author_seq: next_seq,
-                first_event_id: expected_prev_id,
-                conflicting_event_id: event.event_id.clone(),
+                first_event_id: event.event_id.clone(),
+                conflicting_event_id: next_event_id,
             });
         }
 
@@ -300,6 +324,15 @@ impl WorkspaceState {
         resolved_by_device_id: DeviceId,
         resolved_physical_ms: i64,
     ) {
+        self.approved_invite_request_pairs
+            .entry((invitee_device_id.clone(), request_id.to_owned()))
+            .or_insert_with(|| {
+                (
+                    resolved_event_id.clone(),
+                    resolved_by_device_id.clone(),
+                    resolved_physical_ms,
+                )
+            });
         if let Some(request) = self.join_requests.get_mut(request_id)
             && request.requester_device_id == *invitee_device_id
             && request.status == WorkspaceJoinRequestStatus::Waiting
@@ -308,8 +341,6 @@ impl WorkspaceState {
             request.resolved_event_id = Some(resolved_event_id);
             request.resolved_by_device_id = Some(resolved_by_device_id);
             request.resolved_physical_ms = Some(resolved_physical_ms);
-            self.access_index
-                .mark_join_request_approved_from_state(request_id, invitee_device_id);
         }
     }
 
@@ -318,7 +349,6 @@ impl WorkspaceState {
             return Err(CoreError::WrongWorkspace);
         }
         self.access_index.authorize_and_apply(signed)?;
-        self.record_author_sequence(signed);
         self.mark_invites_accepted_by_event(signed);
 
         match &signed.event.body {
@@ -511,19 +541,9 @@ impl WorkspaceState {
             } => {
                 let existing_member = self.members.get(requester_device_id);
                 let existing_invite = self
-                    .invites
-                    .values()
-                    .find(|invite| {
-                        invite.request_id.as_deref() == Some(request_id.as_str())
-                            && invite.invitee_device_id == *requester_device_id
-                    })
-                    .map(|invite| {
-                        (
-                            invite.created_event_id.clone(),
-                            invite.created_by_device_id.clone(),
-                            invite.created_physical_ms,
-                        )
-                    });
+                    .approved_invite_request_pairs
+                    .get(&(requester_device_id.clone(), request_id.clone()))
+                    .cloned();
                 let status = if existing_member.is_some() || existing_invite.is_some() {
                     WorkspaceJoinRequestStatus::Approved
                 } else {
@@ -1028,7 +1048,8 @@ impl WorkspaceState {
                             .insert(target_device_id.clone(), recovery_public_key.clone());
                     }
                 }
-                self.threshold_governance_epoch = self.threshold_governance_epoch.saturating_add(1);
+                self.threshold_governance_epoch =
+                    self.access_index.threshold_governance_epoch();
             }
         }
 

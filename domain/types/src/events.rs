@@ -462,6 +462,44 @@ pub struct TrustSnapshotJoinRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrustSnapshotThresholdPolicy {
+    pub policy_id: String,
+    pub threshold: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guardian_device_ids: Vec<DeviceId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub group_verifying_key: Vec<u8>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub guardian_public_shares: Vec<Vec<u8>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrustSnapshotThresholdShare {
+    pub guardian_device_id: DeviceId,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub commitment_and_share: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrustSnapshotThresholdProposal {
+    pub proposal_id: String,
+    pub action: ThresholdGovernanceAction,
+    pub governance_epoch: u64,
+    pub expires_at_ms: i64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub submitted_shares: Vec<TrustSnapshotThresholdShare>,
+    #[serde(default)]
+    pub finalized: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrustSnapshotThresholdRecovery {
+    pub target_device_id: DeviceId,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recovery_public_key: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrustSnapshot {
     pub schema_version: u32,
     pub workspace_id: WorkspaceId,
@@ -479,6 +517,18 @@ pub struct TrustSnapshot {
     pub join_requests: Vec<TrustSnapshotJoinRequest>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removed_device_ids: Vec<DeviceId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effective_root_owner_device_id: Option<DeviceId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_sequence: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threshold_governance_epoch: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threshold_governance_policy: Option<TrustSnapshotThresholdPolicy>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub threshold_governance_proposals: Vec<TrustSnapshotThresholdProposal>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub threshold_recovery_authorizations: Vec<TrustSnapshotThresholdRecovery>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -509,11 +559,8 @@ impl HybridTimestamp {
         Self::advance_hlc(system_physical_ms(), Some(remote))
     }
 
-    fn advance_hlc(wall_ms: i64, remote: Option<Self>) -> Self {
-        let mut guard = HLC_STATE
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let (last_ms, last_logical) = *guard;
+    pub(crate) fn step_hlc(last_ms: i64, last_logical: u32, wall_ms: i64, remote: Option<Self>) -> Self {
+        let max_remote_ms = wall_ms.saturating_add(crate::HLC_MAX_FORWARD_DRIFT_MS);
         let (mut next_ms, mut next_logical) = match remote {
             None => {
                 if wall_ms > last_ms {
@@ -521,25 +568,35 @@ impl HybridTimestamp {
                 } else {
                     match last_logical.checked_add(1) {
                         Some(logical) => (last_ms, logical),
-                        None => (last_ms.saturating_add(1), 0),
+                        None => match last_ms.checked_add(1) {
+                            Some(ms) => (ms, 0),
+                            None => (i64::MAX, u32::MAX),
+                        },
                     }
                 }
             }
             Some(remote) => {
-                let candidate_ms = wall_ms.max(last_ms).max(remote.physical_ms);
-                let next_logical = if candidate_ms == last_ms && candidate_ms == remote.physical_ms
+                let bounded_remote_ms = remote.physical_ms.min(max_remote_ms);
+                let remote_clamped = bounded_remote_ms != remote.physical_ms;
+                let candidate_ms = wall_ms.max(last_ms).max(bounded_remote_ms);
+                let next_logical = if candidate_ms == last_ms
+                    && !remote_clamped
+                    && candidate_ms == bounded_remote_ms
                 {
                     last_logical.max(remote.logical).checked_add(1)
                 } else if candidate_ms == last_ms {
                     last_logical.checked_add(1)
-                } else if candidate_ms == remote.physical_ms {
+                } else if !remote_clamped && candidate_ms == bounded_remote_ms {
                     remote.logical.checked_add(1)
                 } else {
                     Some(0)
                 };
                 match next_logical {
                     Some(logical) => (candidate_ms, logical),
-                    None => (candidate_ms.saturating_add(1), 0),
+                    None => match candidate_ms.checked_add(1) {
+                        Some(ms) => (ms, 0),
+                        None => (i64::MAX, u32::MAX),
+                    },
                 }
             }
         };
@@ -547,17 +604,29 @@ impl HybridTimestamp {
             next_ms = last_ms;
             next_logical = match last_logical.checked_add(1) {
                 Some(logical) => logical,
-                None => {
-                    next_ms = last_ms.saturating_add(1);
-                    0
-                }
+                None => match last_ms.checked_add(1) {
+                    Some(ms) => {
+                        next_ms = ms;
+                        0
+                    }
+                    None => u32::MAX,
+                },
             };
         }
-        *guard = (next_ms, next_logical);
         Self {
             physical_ms: next_ms,
             logical: next_logical,
         }
+    }
+
+    fn advance_hlc(wall_ms: i64, remote: Option<Self>) -> Self {
+        let mut guard = HLC_STATE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (last_ms, last_logical) = *guard;
+        let next = Self::step_hlc(last_ms, last_logical, wall_ms, remote);
+        *guard = (next.physical_ms, next.logical);
+        next
     }
 }
 

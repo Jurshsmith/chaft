@@ -644,6 +644,17 @@ pub fn frost_aggregate(
     Ok(sig_bytes)
 }
 
+pub fn frost_group_commitment(
+    group_verifying_key: &[u8; 32],
+    message: &[u8],
+    commitments: &[FrostNonceCommitment],
+) -> Result<[u8; 32], CryptoError> {
+    validate_ed25519_verifying_key(group_verifying_key)?;
+    let sorted = normalize_commitments(commitments)?;
+    let ctx = compute_group_commitment_and_challenge(group_verifying_key, message, &sorted)?;
+    Ok(ctx.group_r.compress().to_bytes())
+}
+
 pub fn verify_threshold_aggregate_signature(
     group_verifying_key: &[u8],
     message: &[u8],

@@ -5,7 +5,10 @@ use std::{
 
 use chaft_types::{ChannelId, DeviceId, EventBody, EventId, SignedEvent, WorkspaceRole};
 
-use crate::{CoreError, validation::is_fatal_batch_authorization_error};
+use crate::{
+    AuthorizationError, CoreError, access_index::WorkspaceAccessIndex,
+    validation::is_fatal_batch_authorization_error,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct BecKey {
@@ -98,24 +101,68 @@ pub(crate) struct ChannelConflictAnalysis {
     pub is_conflicting_definition: Vec<bool>,
 }
 
-pub(crate) fn analyze_channel_conflicts(candidates: &[&SignedEvent]) -> ChannelConflictAnalysis {
-    let mut channel_creation_event_ids = HashMap::<ChannelId, EventId>::new();
-    let mut conflicting_channel_ids = HashSet::<ChannelId>::new();
+pub(crate) fn analyze_authorized_channel_conflicts(
+    base_index: &WorkspaceAccessIndex,
+    candidates: &[&SignedEvent],
+    already_applied: &HashSet<EventId>,
+) -> Result<ChannelConflictAnalysis, CoreError> {
+    let mut sim_index = base_index.clone();
+    let mut authorized_creations = HashMap::<ChannelId, HashSet<EventId>>::new();
+    let skip_none = vec![false; candidates.len()];
 
-    for event in candidates {
-        let channel_id = match &event.event.body {
-            EventBody::ChannelCreated { channel_id, .. }
-            | EventBody::DirectMessageChannelCreated { channel_id, .. } => channel_id,
-            _ => continue,
-        };
-        if let Some(existing_event_id) = channel_creation_event_ids.get(channel_id) {
-            if existing_event_id != &event.event_id {
-                conflicting_channel_ids.insert(channel_id.clone());
+    bec_materialize(
+        &mut sim_index,
+        candidates,
+        already_applied,
+        &skip_none,
+        |idx, device_id| idx.role_for(device_id),
+        |idx, event| match idx.authorize_and_apply(event) {
+            Ok(()) => {
+                if let EventBody::ChannelCreated { channel_id, .. }
+                | EventBody::DirectMessageChannelCreated { channel_id, .. } = &event.event.body
+                {
+                    authorized_creations
+                        .entry(channel_id.clone())
+                        .or_default()
+                        .insert(event.event_id.clone());
+                }
+                Ok(())
             }
-        } else {
-            channel_creation_event_ids.insert(channel_id.clone(), event.event_id.clone());
-        }
-    }
+            Err(AuthorizationError::ChannelAlreadyCreated { channel_id }) => {
+                if matches!(
+                    event.event.body,
+                    EventBody::ChannelCreated { .. }
+                        | EventBody::DirectMessageChannelCreated { .. }
+                ) {
+                    authorized_creations
+                        .entry(channel_id.clone())
+                        .or_default()
+                        .insert(event.event_id.clone());
+                }
+                Err(CoreError::Authorization(
+                    AuthorizationError::ChannelAlreadyCreated { channel_id },
+                ))
+            }
+            Err(err) => Err(CoreError::Authorization(err)),
+        },
+    )?;
+
+    let conflicting_channel_ids = authorized_creations
+        .into_iter()
+        .filter(|(_, event_ids)| event_ids.len() > 1)
+        .map(|(channel_id, _)| channel_id)
+        .collect::<HashSet<_>>();
+
+    Ok(analyze_channel_conflicts_for_set(
+        candidates,
+        conflicting_channel_ids,
+    ))
+}
+
+fn analyze_channel_conflicts_for_set(
+    candidates: &[&SignedEvent],
+    conflicting_channel_ids: HashSet<ChannelId>,
+) -> ChannelConflictAnalysis {
 
     let is_conflicting_definition = candidates
         .iter()
@@ -204,6 +251,7 @@ pub(crate) fn bec_materialize<S>(
     let mut pending = vec![true; candidates.len()];
     let mut missing_parent_counts = vec![0_usize; candidates.len()];
     let mut waiting_by_parent = HashMap::<&EventId, Vec<usize>>::new();
+    let mut ready_by_author = HashMap::<&DeviceId, Vec<usize>>::new();
     let mut ready_heap = BinaryHeap::<Reverse<(BecKey, usize)>>::new();
     let mut unique_parent_ids = HashSet::<&EventId>::new();
 
@@ -227,6 +275,10 @@ pub(crate) fn bec_materialize<S>(
         }
         if missing_parent_counts[cand_idx] == 0 && !skip_definition_conflicts[cand_idx] {
             let role = role_lookup(state, &event.event.author_device_id);
+            ready_by_author
+                .entry(&event.event.author_device_id)
+                .or_default()
+                .push(cand_idx);
             ready_heap.push(Reverse((bec_key(event, role), cand_idx)));
         }
     }
@@ -251,6 +303,37 @@ pub(crate) fn bec_materialize<S>(
                 pending[cand_idx] = false;
                 applied_events.push(event.event_id.clone());
 
+                let role_updated_device = match &event.event.body {
+                    EventBody::WorkspaceCreated { .. } => Some(&event.event.author_device_id),
+                    EventBody::MemberInvited {
+                        invitee_device_id, ..
+                    } => Some(invitee_device_id),
+                    EventBody::MemberRoleUpdated {
+                        member_device_id, ..
+                    } => Some(member_device_id),
+                    EventBody::ThresholdGovernanceFinalized {
+                        action:
+                            chaft_types::ThresholdGovernanceAction::TransferRootOwnership {
+                                new_owner_device_id,
+                            },
+                        ..
+                    } => Some(new_owner_device_id),
+                    _ => None,
+                };
+                if let Some(updated_device) = role_updated_device
+                    && let Some(author_candidates) = ready_by_author.get(updated_device)
+                {
+                    let updated_role = role_lookup(state, updated_device);
+                    for &idx in author_candidates {
+                        if pending[idx] {
+                            ready_heap.push(Reverse((
+                                bec_key(candidates[idx], updated_role),
+                                idx,
+                            )));
+                        }
+                    }
+                }
+
                 if let Some(waiting_children) = waiting_by_parent.remove(&event.event_id) {
                     for child_idx in waiting_children {
                         missing_parent_counts[child_idx] -= 1;
@@ -260,6 +343,10 @@ pub(crate) fn bec_materialize<S>(
                             let child_event = candidates[child_idx];
                             let child_role =
                                 role_lookup(state, &child_event.event.author_device_id);
+                            ready_by_author
+                                .entry(&child_event.event.author_device_id)
+                                .or_default()
+                                .push(child_idx);
                             ready_heap.push(Reverse((bec_key(child_event, child_role), child_idx)));
                         }
                     }
@@ -282,6 +369,12 @@ pub(crate) fn bec_materialize<S>(
             {
                 return Err(CoreError::Authorization(auth_err));
             }
+            Err(CoreError::Authorization(
+                crate::AuthorizationError::ThresholdGovernanceInvalidAggregateSignature { .. }
+                | crate::AuthorizationError::ThresholdGovernanceInvalidCryptographicMaterial {
+                    ..
+                },
+            )) => {}
             Err(CoreError::Authorization(_)) => {
                 authorization_deferred.push(cand_idx);
             }

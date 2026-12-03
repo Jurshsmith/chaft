@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use chaft_types::{
     ChannelId, ContentKeyScope, DeviceId, EventBody, EventId, MessageId, PersonId, SignedEvent,
@@ -8,10 +8,19 @@ use chaft_types::{
 use crate::{
     AuthorizationError, CoreError,
     access_index::WorkspaceAccessIndex,
-    bec::{analyze_channel_conflicts, bec_materialize, canonicalize_candidates},
+    bec::{analyze_authorized_channel_conflicts, bec_materialize, canonicalize_candidates},
     state::WorkspaceState,
     validation::validate_signed_event_ids,
 };
+
+fn core_to_auth_error(err: CoreError) -> AuthorizationError {
+    match err {
+        CoreError::Authorization(err) => err,
+        CoreError::WrongWorkspace => AuthorizationError::WrongWorkspace,
+        CoreError::MissingChannel => AuthorizationError::MissingChannelContext,
+        CoreError::MissingParents { .. } => AuthorizationError::MissingWorkspaceRoot,
+    }
+}
 
 pub fn authorize_event_with_history(
     history: &[SignedEvent],
@@ -25,7 +34,10 @@ pub fn authorize_event_with_history(
             .filter(|historical| historical.event.workspace_id == event.event.workspace_id),
     );
 
-    let conflict_analysis = analyze_channel_conflicts(&candidates);
+    let already_applied = HashSet::new();
+    let conflict_analysis =
+        analyze_authorized_channel_conflicts(&index, &candidates, &already_applied)
+            .map_err(core_to_auth_error)?;
 
     if let Some(channel_id) = event_declared_channel_id(event)
         && conflict_analysis
@@ -48,8 +60,7 @@ pub fn authorize_event_with_history(
         });
     }
 
-    let already_applied = HashSet::new();
-    match bec_materialize(
+    bec_materialize(
         &mut index,
         &candidates,
         &already_applied,
@@ -59,15 +70,8 @@ pub fn authorize_event_with_history(
             idx.authorize_and_apply(historical)
                 .map_err(CoreError::Authorization)
         },
-    ) {
-        Ok(_) => {}
-        Err(CoreError::Authorization(err)) => return Err(err),
-        Err(CoreError::WrongWorkspace) => return Err(AuthorizationError::WrongWorkspace),
-        Err(CoreError::MissingChannel) => return Err(AuthorizationError::MissingChannelContext),
-        Err(CoreError::MissingParents { .. }) => {
-            return Err(AuthorizationError::MissingWorkspaceRoot);
-        }
-    }
+    )
+    .map_err(core_to_auth_error)?;
 
     index.authorize(event)
 }
@@ -105,27 +109,51 @@ pub fn authorize_event_with_trust_snapshot_and_history(
     extra_history: &[SignedEvent],
     event: &SignedEvent,
 ) -> Result<(), AuthorizationError> {
+    validate_signed_event_ids(event)?;
     let mut index = WorkspaceAccessIndex::from_trust_snapshot(snapshot)?;
     let candidates = canonicalize_candidates(extra_history.iter().filter(|historical| {
         historical.event.workspace_id == snapshot.workspace_id
             && historical.event_id != event.event_id
     }));
-    let mut applied = vec![false; candidates.len()];
-    loop {
-        let mut progressed = false;
-        for (slot, candidate) in candidates.iter().enumerate() {
-            if applied[slot] {
-                continue;
-            }
-            if index.authorize_and_apply(candidate).is_ok() {
-                applied[slot] = true;
-                progressed = true;
-            }
-        }
-        if !progressed {
-            break;
-        }
+    let already_applied = HashSet::new();
+    let conflict_analysis =
+        analyze_authorized_channel_conflicts(&index, &candidates, &already_applied)
+            .map_err(core_to_auth_error)?;
+
+    if let Some(channel_id) = event_declared_channel_id(event)
+        && conflict_analysis
+            .conflicting_channel_ids
+            .contains(channel_id)
+    {
+        return Err(AuthorizationError::ChannelAlreadyCreated {
+            channel_id: channel_id.clone(),
+        });
     }
+    if let Some(channel_id) = event
+        .event
+        .parents
+        .iter()
+        .filter_map(|parent_id| conflict_analysis.conflict_origin_by_event.get(parent_id))
+        .min_by(|left, right| left.0.cmp(&right.0))
+    {
+        return Err(AuthorizationError::ChannelAlreadyCreated {
+            channel_id: channel_id.clone(),
+        });
+    }
+
+    bec_materialize(
+        &mut index,
+        &candidates,
+        &already_applied,
+        &conflict_analysis.is_conflicting_definition,
+        |idx, device_id| idx.role_for(device_id),
+        |idx, historical| {
+            idx.authorize_and_apply(historical)
+                .map_err(CoreError::Authorization)
+        },
+    )
+    .map_err(core_to_auth_error)?;
+
     index.authorize(event)
 }
 
@@ -157,117 +185,49 @@ pub fn trust_snapshot_for_events_from_events(
     events: &[SignedEvent],
     target_events: &[SignedEvent],
 ) -> Result<(TrustSnapshot, SignedEvent), CoreError> {
+    let target_id_set = target_events
+        .iter()
+        .filter(|event| !matches!(event.event.body, EventBody::WorkspaceCreated { .. }))
+        .map(|event| event.event_id.clone())
+        .collect::<HashSet<_>>();
+    let mut children_by_parent = HashMap::<EventId, Vec<EventId>>::new();
+    for event in events {
+        if event.event.workspace_id == workspace_id {
+            for parent_id in &event.event.parents {
+                children_by_parent
+                    .entry(parent_id.clone())
+                    .or_default()
+                    .push(event.event_id.clone());
+            }
+        }
+    }
+    let mut excluded_ids = target_id_set.clone();
+    let mut queue = target_id_set.into_iter().collect::<VecDeque<_>>();
+    while let Some(id) = queue.pop_front() {
+        if let Some(children) = children_by_parent.get(&id) {
+            for child_id in children {
+                if excluded_ids.insert(child_id.clone()) {
+                    queue.push_back(child_id.clone());
+                }
+            }
+        }
+    }
+    let pre_target_events = events
+        .iter()
+        .filter(|event| !excluded_ids.contains(&event.event_id))
+        .cloned()
+        .collect::<Vec<_>>();
+
     let mut state = WorkspaceState::new(workspace_id);
-    let report = state.apply_batch(events)?;
+    let _report = state.apply_batch(&pre_target_events)?;
     let snapshot = state.access_index().to_trust_snapshot()?;
-    let root_event = events
+    let root_event = pre_target_events
         .iter()
         .find(|event| event.event_id == snapshot.root_event_id)
         .cloned()
         .ok_or(AuthorizationError::MissingWorkspaceRoot)?;
-    let mut scoped = trust_snapshot_for_events(snapshot, target_events);
-    let applied_ids = report.applied_events.iter().collect::<HashSet<_>>();
-    exclude_already_applied_targets_from_snapshot(&mut scoped, target_events, &applied_ids);
+    let scoped = trust_snapshot_for_events(snapshot, target_events);
     Ok((scoped, root_event))
-}
-
-fn exclude_already_applied_targets_from_snapshot(
-    snapshot: &mut TrustSnapshot,
-    target_events: &[SignedEvent],
-    applied_ids: &HashSet<&EventId>,
-) {
-    let mut excluded_messages = HashSet::<MessageId>::new();
-    let mut excluded_event_channels = HashSet::<EventId>::new();
-    let mut excluded_invites = HashSet::<String>::new();
-    let mut excluded_join_requests = HashSet::<String>::new();
-    let mut excluded_channels = HashSet::<ChannelId>::new();
-    let mut excluded_person_links = HashSet::<DeviceId>::new();
-    let mut excluded_invited_devices = HashSet::<DeviceId>::new();
-
-    for target in target_events {
-        if !applied_ids.contains(&target.event_id) {
-            continue;
-        }
-        match &target.event.body {
-            EventBody::MessageCreated { message_id, .. }
-            | EventBody::MessageCreatedEncrypted { message_id, .. }
-            | EventBody::MessageReplyCreated { message_id, .. }
-            | EventBody::MessageReplyCreatedEncrypted { message_id, .. } => {
-                excluded_messages.insert(message_id.clone());
-                excluded_event_channels.insert(target.event_id.clone());
-            }
-            EventBody::WorkspaceInviteRecorded { invite_id, .. }
-            | EventBody::WorkspaceInviteCapabilityCreated { invite_id, .. } => {
-                excluded_invites.insert(invite_id.clone());
-            }
-            EventBody::WorkspaceJoinRequestRecorded { request_id, .. } => {
-                excluded_join_requests.insert(request_id.clone());
-            }
-            EventBody::ChannelCreated { channel_id, .. }
-            | EventBody::DirectMessageChannelCreated { channel_id, .. } => {
-                excluded_channels.insert(channel_id.clone());
-            }
-            EventBody::PersonDeviceLinked { device_id, .. } => {
-                excluded_person_links.insert(device_id.clone());
-            }
-            EventBody::MemberInvited {
-                invitee_device_id, ..
-            } if invitee_device_id != &snapshot.root_author_device_id => {
-                excluded_invited_devices.insert(invitee_device_id.clone());
-            }
-            _ => {}
-        }
-    }
-
-    if !excluded_channels.is_empty() {
-        snapshot
-            .channels
-            .retain(|channel| !excluded_channels.contains(&channel.channel_id));
-        snapshot
-            .messages
-            .retain(|message| !excluded_channels.contains(&message.channel_id));
-        snapshot
-            .event_channels
-            .retain(|ec| !excluded_channels.contains(&ec.channel_id));
-    }
-    if !excluded_messages.is_empty() {
-        snapshot
-            .messages
-            .retain(|message| !excluded_messages.contains(&message.message_id));
-    }
-    if !excluded_event_channels.is_empty() {
-        snapshot
-            .event_channels
-            .retain(|ec| !excluded_event_channels.contains(&ec.event_id));
-    }
-    if !excluded_invites.is_empty() {
-        snapshot
-            .invites
-            .retain(|invite| !excluded_invites.contains(&invite.invite_id));
-    }
-    if !excluded_join_requests.is_empty() {
-        snapshot
-            .join_requests
-            .retain(|req| !excluded_join_requests.contains(&req.request_id));
-    }
-    if !excluded_person_links.is_empty() {
-        snapshot
-            .person_device_links
-            .retain(|link| !excluded_person_links.contains(&link.device_id));
-    }
-    if !excluded_invited_devices.is_empty() {
-        snapshot.roles.retain(|role| {
-            !excluded_invited_devices.contains(&role.device_id)
-                || snapshot
-                    .channels
-                    .iter()
-                    .any(|ch| ch.member_device_ids.contains(&role.device_id))
-                || snapshot
-                    .person_device_links
-                    .iter()
-                    .any(|link| link.device_id == role.device_id)
-        });
-    }
 }
 
 #[derive(Default)]
@@ -288,9 +248,33 @@ pub(crate) fn trust_snapshot_for_events(
     let mut deps = SnapshotDependencyClosure::default();
     deps.needed_devices
         .insert(snapshot.root_author_device_id.clone());
+    if let Some(effective_root_owner_device_id) = &snapshot.effective_root_owner_device_id {
+        deps.needed_devices
+            .insert(effective_root_owner_device_id.clone());
+    }
 
+    let mut targets_threshold_governance = false;
     for event in target_events {
+        if matches!(
+            event.event.body,
+            EventBody::ThresholdGovernancePolicyConfigured { .. }
+                | EventBody::ThresholdGovernanceProposalCreated { .. }
+                | EventBody::ThresholdGovernanceShareSubmitted { .. }
+                | EventBody::ThresholdGovernanceFinalized { .. }
+        ) {
+            targets_threshold_governance = true;
+        }
         collect_trust_snapshot_dependencies(event, &mut deps);
+    }
+    if targets_threshold_governance {
+        if let Some(policy) = &snapshot.threshold_governance_policy {
+            for guardian in &policy.guardian_device_ids {
+                deps.needed_devices.insert(guardian.clone());
+            }
+        }
+        for rec in &snapshot.threshold_recovery_authorizations {
+            deps.needed_devices.insert(rec.target_device_id.clone());
+        }
     }
 
     // Close over person_device_links bidirectionally so any existing link

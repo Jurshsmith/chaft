@@ -680,3 +680,24 @@ fn trust_snapshot_skips_empty_v2_fields_and_round_trips_populated_ones() {
     let decoded: TrustSnapshot = serde_json::from_slice(&encoded).unwrap();
     assert_eq!(decoded, snapshot);
 }
+
+#[test]
+fn hybrid_timestamp_clamps_forward_drift_and_saturates_extremes() {
+    let wall_ms = 1_700_000_000_000i64;
+    let bogus_future = HybridTimestamp {
+        physical_ms: wall_ms.saturating_add(10 * 24 * 60 * 60 * 1000),
+        logical: 42,
+    };
+    let observed = HybridTimestamp::step_hlc(wall_ms, 0, wall_ms, Some(bogus_future));
+    assert_eq!(observed.physical_ms, wall_ms + HLC_MAX_FORWARD_DRIFT_MS);
+    assert_eq!(observed.logical, 0);
+
+    let max_ts = HybridTimestamp {
+        physical_ms: i64::MAX,
+        logical: u32::MAX,
+    };
+    let next_local = HybridTimestamp::step_hlc(i64::MAX, u32::MAX, i64::MAX, None);
+    assert_eq!(next_local, max_ts);
+    let next_remote = HybridTimestamp::step_hlc(i64::MAX, u32::MAX, i64::MAX, Some(max_ts));
+    assert_eq!(next_remote, max_ts);
+}
