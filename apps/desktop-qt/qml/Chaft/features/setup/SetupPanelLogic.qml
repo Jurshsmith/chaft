@@ -306,14 +306,6 @@ QtObject {
         }
     }
 
-    function inviteDeviceFieldLabel() {
-        return "Invite label or access request"
-    }
-
-    function inviteDeviceFieldPlaceholder() {
-        return "Optional name, or paste an access request"
-    }
-
     function createInviteActionLabel() {
         if (setupScroll.loadedJoinRequestObject() !== null) {
             return "Approve request"
@@ -454,21 +446,6 @@ QtObject {
     function invitePackageRoleLabel() {
         var invite = setupScroll.invitePackageObject()
         return setupScroll.app.roleLabel(invite ? invite.role : "member")
-    }
-
-    function inviteExpiryDays() {
-        var index = setupScroll.inviteExpiryBox.currentIndex
-        return index >= 0 && index < setupScroll.inviteExpiryDayOptions.length
-            ? setupScroll.inviteExpiryDayOptions[index]
-            : 7
-    }
-
-    function inviteExpiryChoiceLabel() {
-        var days = setupScroll.inviteExpiryDays()
-        if (days <= 0) {
-            return "never expires"
-        }
-        return days === 1 ? "expires in 1 day" : "expires in " + days + " days"
     }
 
     function invitePackageExpiryLabel() {
@@ -798,10 +775,7 @@ QtObject {
     }
 
     function loadedJoinRequestObject() {
-        var loaded = setupScroll.joinRequestObjectFromText(setupScroll.loadedJoinRequestText)
-        return loaded !== null
-            ? loaded
-            : setupScroll.joinRequestObjectFromText(setupScroll.inviteDeviceField.text)
+        return setupScroll.joinRequestObjectFromText(setupScroll.loadedJoinRequestText)
     }
 
     function loadedJoinRequestLabel() {

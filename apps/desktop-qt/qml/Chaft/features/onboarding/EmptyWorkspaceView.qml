@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import Chaft
 
@@ -77,14 +78,15 @@ Item {
         ColumnLayout {
             id: onboardingContent
             x: Math.round((contentFlick.width - width) / 2)
-            y: Math.max(Tokens.space3 * 2, Math.round((contentFlick.height - implicitHeight) / 2 - contentFlick.height * 0.04))
+            y: Math.max(Tokens.space3, Math.round((contentFlick.height - implicitHeight) / 2))
             width: Math.min(720, Math.max(300, contentFlick.width - 96))
-            spacing: Tokens.space4
+            spacing: Tokens.space3
 
             BrandMark {
-                Layout.preferredWidth: 72
-                Layout.preferredHeight: 72
+                Layout.preferredWidth: 56
+                Layout.preferredHeight: 56
                 Layout.bottomMargin: Tokens.space1
+                Accessible.ignored: true
             }
 
             Text {
@@ -109,6 +111,31 @@ Item {
                 font.pixelSize: Tokens.fontSizeMd
                 lineHeight: 1.25
                 wrapMode: Text.WordWrap
+            }
+
+            OnboardingActionCard {
+                Layout.fillWidth: true
+                Layout.topMargin: Tokens.space2
+                visible: root.rawStoreMode
+                primary: true
+                glyph: "⌘"
+                title: "Choose workspace folder"
+                body: "Select a workspace folder to unlock messaging, sync, and invites."
+                actionable: true
+                onActivated: rawStoreFolderDialog.open()
+            }
+
+            FolderDialog {
+                id: rawStoreFolderDialog
+                title: "Choose workspace folder"
+                onAccepted: {
+                    var path = root.app
+                        ? root.app.localPathFromUrl(rawStoreFolderDialog.selectedFolder)
+                        : rawStoreFolderDialog.selectedFolder.toString()
+                    if (path.length > 0) {
+                        chaftController.switchRuntimeDirAndRestart(path)
+                    }
+                }
             }
 
             ColumnLayout {
@@ -195,64 +222,13 @@ Item {
                                 }
                             }
 
-                            GridLayout {
+                            Text {
                                 Layout.fillWidth: true
-                                visible: false
-                                columns: root.width > 520 ? 2 : 1
-                                columnSpacing: Tokens.space3
-                                rowSpacing: Tokens.space1
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: "Workspace: " + pendingRequestCard.modelData.workspaceLabel
-                                    color: Tokens.textMuted
-                                    font.pixelSize: Tokens.fontSizeXs
-                                    elide: Text.ElideRight
-                                }
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: "Name: " + pendingRequestCard.modelData.displayLabel
-                                    color: Tokens.textMuted
-                                    font.pixelSize: Tokens.fontSizeXs
-                                    elide: Text.ElideRight
-                                }
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    visible: pendingRequestCard.modelData.deliveryLabel !== "an owner or admin"
-                                    text: "Admin: " + pendingRequestCard.modelData.deliveryLabel
-                                    color: Tokens.textMuted
-                                    font.pixelSize: Tokens.fontSizeXs
-                                    elide: Text.ElideRight
-                                }
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    visible: String(pendingRequestCard.modelData.sourceLabel || "").length > 0
-                                    text: "Started with: " + pendingRequestCard.modelData.sourceLabel
-                                    color: Tokens.textMuted
-                                    font.pixelSize: Tokens.fontSizeXs
-                                    elide: Text.ElideRight
-                                }
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    visible: String(pendingRequestCard.modelData.receiptLabel || "").length > 0
-                                    text: pendingRequestCard.modelData.receiptLabel
-                                    color: Tokens.textMuted
-                                    font.pixelSize: Tokens.fontSizeXs
-                                    elide: Text.ElideRight
-                                }
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    visible: String(pendingRequestCard.modelData.error || "").length > 0
-                                    text: "Reason: " + String(pendingRequestCard.modelData.error || "")
-                                    color: Tokens.textMuted
-                                    font.pixelSize: Tokens.fontSizeXs
-                                    elide: Text.ElideRight
-                                }
+                                visible: String(pendingRequestCard.modelData.error || "").length > 0
+                                text: String(pendingRequestCard.modelData.error || "")
+                                color: Tokens.warningText
+                                font.pixelSize: Tokens.fontSizeXs
+                                wrapMode: Text.WordWrap
                             }
 
                             Text {
@@ -409,11 +385,15 @@ Item {
                 OnboardingActionCard {
                     Layout.fillWidth: true
                     primary: true
-                    glyph: "#"
+                    glyph: "+"
                     title: "Create workspace"
                     body: "Create a private space and invite your team."
-                    actionable: root.app.runtimeAccessReady
-                    onActivated: root.app.openWorkspaceEntry("create")
+                    actionable: Boolean(root.app && root.app.runtimeAccessReady)
+                    onActivated: {
+                        if (root.app) {
+                            root.app.openWorkspaceEntry("create")
+                        }
+                    }
                 }
 
                 Rectangle {
@@ -439,7 +419,7 @@ Item {
 
                             Text {
                                 Layout.fillWidth: true
-                                text: "Already have a workspace?"
+                                text: "Join a workspace"
                                 color: Tokens.textStrong
                                 font.pixelSize: Tokens.fontSizeSm
                                 font.weight: Font.DemiBold
@@ -448,7 +428,7 @@ Item {
 
                             Text {
                                 Layout.fillWidth: true
-                                text: "Open an invite link, request code, or access file."
+                                text: "Use an invite link or code from a teammate."
                                 color: Tokens.textMuted
                                 font.pixelSize: Tokens.fontSizeXs
                                 elide: Text.ElideRight
@@ -457,41 +437,55 @@ Item {
 
                         Button {
                             text: "Join workspace"
-                            enabled: root.app.runtimeAccessReady
-                            Accessible.description: "Use an invite, request link, or access file"
-                            onClicked: root.app.openWorkspaceEntry("join")
+                            enabled: Boolean(root.app && root.app.runtimeAccessReady)
+                            Accessible.description: "Paste or open a workspace invite"
+                            onClicked: {
+                                if (root.app) {
+                                    root.app.openWorkspaceEntry("join")
+                                }
+                            }
                         }
                     }
                 }
 
                 Flow {
                     Layout.fillWidth: true
-                    spacing: Tokens.space1
+                    spacing: Tokens.space2
+
+                    Button {
+                        text: "Explore demo"
+                        Accessible.name: "Explore demo workspace"
+                        Accessible.description: "Open a read-only sample workspace"
+                        onClicked: {
+                            if (root.app) {
+                                root.app.startDemoTour()
+                            }
+                        }
+                    }
 
                     Button {
                         flat: true
-                        text: "Import key kit"
-                        enabled: root.app.runtimeAccessReady
-                        Accessible.name: "Import decryption key kit"
+                        text: "Import recovery keys"
+                        enabled: Boolean(root.app && root.app.runtimeAccessReady)
+                        Accessible.name: "Import recovery key backup"
                         Accessible.description: "Import saved decryption keys. A fresh device still needs an invite."
-                        onClicked: root.app.openWorkspaceEntry("join", "restore")
+                        onClicked: {
+                            if (root.app) {
+                                root.app.openWorkspaceEntry("join", "restore")
+                            }
+                        }
                     }
 
                     Button {
                         flat: true
                         text: "Restore encrypted backup"
-                        visible: !root.rawStoreMode
                         Accessible.name: "Restore encrypted backup"
                         Accessible.description: "Verify and unpack a passphrase-encrypted Chaft backup archive"
-                        onClicked: root.app.openSettings("backup")
-                    }
-
-                    Button {
-                        flat: true
-                        text: "Explore demo"
-                        Accessible.name: "Explore demo workspace"
-                        Accessible.description: "Open a read-only sample workspace"
-                        onClicked: root.app.startDemoTour()
+                        onClicked: {
+                            if (root.app) {
+                                root.app.openSettings("backup")
+                            }
+                        }
                     }
                 }
             }
@@ -620,7 +614,7 @@ Item {
                 color: Tokens.textMuted
                 font.family: Tokens.fontMono
                 font.pixelSize: Tokens.fontSizeXs
-                elide: Text.ElideRight
+                wrapMode: Text.WordWrap
             }
         }
     }

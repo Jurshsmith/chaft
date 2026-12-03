@@ -20,6 +20,21 @@ SetupSection {
         : ""
     collapsible: false
 
+    property bool passphraseVisible: false
+
+    Connections {
+        target: chaftController
+        function onRuntimeUnlockChanged() {
+            if (!chaftController.runtimeUnlocked) {
+                addDeviceRecoveryPassphraseField.text = ""
+                addDeviceRecoveryPassphraseConfirmationField.text = ""
+                recoveryPassphraseField.text = ""
+                recoveryPassphraseConfirmationField.text = ""
+                advancedAccessSection.passphraseVisible = false
+            }
+        }
+    }
+
     Rectangle {
         id: addAnotherDeviceRecoveryPanel
         Layout.fillWidth: true
@@ -67,59 +82,39 @@ SetupSection {
                 wrapMode: Text.WordWrap
             }
 
-            Rectangle {
-                Layout.fillWidth: true
-                visible: false
-                implicitHeight: addAnotherDeviceSteps.implicitHeight + Tokens.space2 * 2
-                radius: Tokens.radiusSm
-                color: Qt.rgba(Tokens.textStrong.r, Tokens.textStrong.g, Tokens.textStrong.b, 0.04)
-                border.width: 1
-                border.color: Tokens.borderSubtle
-
-                ColumnLayout {
-                    id: addAnotherDeviceSteps
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.margins: Tokens.space2
-                    spacing: Tokens.space1
-
-                    Repeater {
-                        model: [
-                            "1. Save the decryption key kit file.",
-                            "2. Open the kit in Chaft on the new device.",
-                            "3. Keep the kit private and never share it as an invite."
-                        ]
-
-                        delegate: Text {
-                            required property string modelData
-
-                            Layout.fillWidth: true
-                            text: modelData
-                            color: Tokens.textMuted
-                            font.pixelSize: Tokens.fontSizeXs
-                            wrapMode: Text.WordWrap
-                        }
-                    }
-                }
-            }
-
-            LabeledField {
-                id: addDeviceRecoveryPassphraseField
+            RowLayout {
                 Layout.fillWidth: true
                 visible: !(chaftController.keyTransferJson.length > 0
                     && setupScroll.keyTransferIsCurrentWorkspaceRecoveryBundle())
-                label: "Kit passphrase"
-                placeholderText: "Choose a passphrase"
-                echoMode: TextInput.Password
-                requiredField: true
-                maximumLength: 1024
-                errorText: text.length > 0
-                    && text.length < setupScroll.decryptionKitPassphraseMinimumLength
-                        ? "Use at least 12 characters."
-                        : ""
-                supportText: "Use a long, unique passphrase and store it separately from the kit."
-                onAccepted: setupScroll.createAddAnotherDeviceRecoveryKit()
+                spacing: Tokens.space2
+
+                LabeledField {
+                    id: addDeviceRecoveryPassphraseField
+                    Layout.fillWidth: true
+                    label: "Kit passphrase"
+                    placeholderText: "Choose a passphrase (at least 12 characters)"
+                    echoMode: advancedAccessSection.passphraseVisible
+                        ? TextInput.Normal
+                        : TextInput.Password
+                    requiredField: true
+                    maximumLength: 1024
+                    errorText: text.length > 0
+                        && text.length < setupScroll.decryptionKitPassphraseMinimumLength
+                            ? "Use at least 12 characters (" + String(text.length) + "/12)."
+                            : ""
+                    supportText: text.length >= setupScroll.decryptionKitPassphraseMinimumLength
+                        ? "Passphrase length ready (" + String(text.length) + " characters)."
+                        : "Use at least 12 characters (" + String(text.length) + "/12) and store it separately."
+                    onAccepted: setupScroll.createAddAnotherDeviceRecoveryKit()
+                }
+
+                Button {
+                    Layout.alignment: Qt.AlignBottom
+                    Layout.bottomMargin: 18
+                    flat: true
+                    text: advancedAccessSection.passphraseVisible ? "Hide" : "Show"
+                    onClicked: advancedAccessSection.passphraseVisible = !advancedAccessSection.passphraseVisible
+                }
             }
 
             LabeledField {
@@ -128,7 +123,9 @@ SetupSection {
                 visible: addDeviceRecoveryPassphraseField.visible
                 label: "Confirm passphrase"
                 placeholderText: "Enter the passphrase again"
-                echoMode: TextInput.Password
+                echoMode: advancedAccessSection.passphraseVisible
+                    ? TextInput.Normal
+                    : TextInput.Password
                 requiredField: true
                 maximumLength: 1024
                 errorText: text.length > 0
@@ -191,47 +188,47 @@ SetupSection {
             && chaftController.hasRuntimeWorkspace
         spacing: Tokens.space2
 
-        ColumnLayout {
+        Rectangle {
             Layout.fillWidth: true
-            visible: setupScroll.advancedAccessToolsOpen
-            spacing: Tokens.space1
+            implicitHeight: transferKeysLayout.implicitHeight + Tokens.space3 * 2
+            radius: Tokens.radiusSm
+            color: Tokens.surfaceRaised
+            border.width: 1
+            border.color: Tokens.borderSubtle
 
-            Text {
-                Layout.fillWidth: true
-                text: "Access file type"
-                color: Tokens.textMuted
-                font.pixelSize: Tokens.fontSizeXs
-                font.weight: Font.DemiBold
-                elide: Text.ElideRight
-            }
+            ColumnLayout {
+                id: transferKeysLayout
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: Tokens.space3
+                spacing: Tokens.space2
 
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 42
-                radius: Tokens.radiusMd
-                color: Tokens.sidebarInput
-                border.color: Tokens.borderSubtle
+                Text {
+                    Layout.fillWidth: true
+                    text: "Transfer keys to another device"
+                    color: Tokens.textStrong
+                    font.pixelSize: Tokens.fontSizeSm
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                }
 
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: Tokens.space2
-                    anchors.rightMargin: Tokens.space2
-                    spacing: Tokens.space2
+                Text {
+                    Layout.fillWidth: true
+                    text: "Save a passphrase-protected recovery key backup so another authorized device can decrypt earlier messages."
+                    color: Tokens.textMuted
+                    font.pixelSize: Tokens.fontSizeXs
+                    wrapMode: Text.WordWrap
+                }
 
-                    Text {
-                        Layout.fillWidth: true
-                        text: "Standard access file"
-                        color: Tokens.textStrong
-                        font.pixelSize: Tokens.fontSizeSm
-                        elide: Text.ElideRight
-                    }
-
-                    Text {
-                        text: "Support"
-                        color: Tokens.textMuted
-                        font.pixelSize: Tokens.fontSizeXs
-                        font.weight: Font.DemiBold
-                    }
+                Button {
+                    Layout.fillWidth: true
+                    highlighted: true
+                    text: "Create recovery key backup"
+                    enabled: app && app.runtimeWorkReady
+                        && !chaftController.keyTransferInFlight
+                    Accessible.name: "Create recovery key backup"
+                    onClicked: setupScroll.startAddAnotherDeviceFlow()
                 }
             }
         }
@@ -239,8 +236,8 @@ SetupSection {
         Button {
             Layout.fillWidth: true
             text: setupScroll.advancedAccessToolsOpen
-                ? "Hide advanced access tools"
-                : "Advanced access tools"
+                ? "Hide advanced device & protocol diagnostics"
+                : "Advanced device & protocol diagnostics"
             onClicked: setupScroll.advancedAccessToolsOpen =
                 !setupScroll.advancedAccessToolsOpen
         }
@@ -414,43 +411,46 @@ SetupSection {
             onClicked: app.openSaveKeyTransferDialog(
                 setupScroll.keyTransferCopyLabel())
         }
-
-        Button {
-            visible: setupScroll.keyTransferIsWorkspaceKey()
-            text: "Prepare invite"
-            enabled: app.runtimeWorkReady
-                && app.canManageWorkspaceAccess()
-                && setupScroll.inviteDeviceCodeFromText(setupScroll.inviteDeviceField.text).length > 0
-            ToolTip.visible: hovered && !enabled
-            ToolTip.text: setupScroll.inviteCreateUnavailableReason()
-            onClicked: chaftController.stageWorkspaceInvitePackage(
-                setupScroll.inviteDeviceCodeFromText(setupScroll.inviteDeviceField.text),
-                setupScroll.inviteRoleValue(),
-                app.preferredInvitePeerEndpoint(),
-                setupScroll.inviteDisplayNameFromText(setupScroll.inviteDeviceField.text),
-                app.inviteExpiresAtIso(setupScroll.inviteExpiryDays()),
-                "preapproved")
-        }
     }
 
-    LabeledField {
-        id: recoveryPassphraseField
+    RowLayout {
         Layout.fillWidth: true
         visible: !setupScroll.addAnotherDeviceGuideVisible
             && setupScroll.advancedAccessToolsOpen
-        label: "Kit passphrase"
-        echoMode: TextInput.Password
-        maximumLength: 1024
-        supportText: "For a new kit, use at least 12 characters and store the passphrase separately."
+        spacing: Tokens.space2
+
+        LabeledField {
+            id: recoveryPassphraseField
+            Layout.fillWidth: true
+            label: "Kit passphrase"
+            echoMode: advancedAccessSection.passphraseVisible
+                ? TextInput.Normal
+                : TextInput.Password
+            maximumLength: 1024
+            supportText: text.length >= setupScroll.decryptionKitPassphraseMinimumLength
+                ? "Passphrase length ready (" + String(text.length) + " characters)."
+                : "For a new kit, enter at least 12 characters (" + String(text.length) + "/12)."
+        }
+
+        Button {
+            Layout.alignment: Qt.AlignBottom
+            Layout.bottomMargin: 18
+            flat: true
+            text: advancedAccessSection.passphraseVisible ? "Hide" : "Show"
+            onClicked: advancedAccessSection.passphraseVisible = !advancedAccessSection.passphraseVisible
+        }
     }
 
     LabeledField {
         id: recoveryPassphraseConfirmationField
         Layout.fillWidth: true
-        visible: recoveryPassphraseField.visible
+        visible: !setupScroll.addAnotherDeviceGuideVisible
+            && setupScroll.advancedAccessToolsOpen
             && chaftController.hasRuntimeWorkspace
         label: "Confirm passphrase to save"
-        echoMode: TextInput.Password
+        echoMode: advancedAccessSection.passphraseVisible
+            ? TextInput.Normal
+            : TextInput.Password
         maximumLength: 1024
         errorText: text.length > 0
             && text !== recoveryPassphraseField.text

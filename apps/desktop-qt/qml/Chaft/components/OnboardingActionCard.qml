@@ -10,6 +10,7 @@ Rectangle {
     property string glyph: ""
     property bool primary: false
     property bool actionable: true
+    enabled: root.actionable
     signal activated()
 
     implicitHeight: cardRow.implicitHeight + Tokens.space5 * 2

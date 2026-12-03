@@ -10,9 +10,6 @@ SetupSection {
     property alias accessRequestsColumn: accessRequestsColumn
     property alias accessRequestsPanel: accessRequestsPanel
     property alias accessRequestsRepeater: accessRequestsRepeater
-    property alias inviteDeviceField: inviteDeviceField
-    property alias inviteExpiryBox: inviteExpiryBox
-    property alias inviteRoleBox: inviteRoleBox
     property alias inviteHistoryPanel: peopleHistoryPart.inviteHistoryPanel
     property alias inviteReadyPanel: peopleHistoryPart.inviteReadyPanel
     Layout.fillWidth: true
@@ -23,8 +20,11 @@ SetupSection {
     defaultExpanded: setupScroll.app
         && setupScroll.app.waitingAccessRequestCount > 0
 
+    readonly property bool adminAccess: app ? app.canManageWorkspaceAccess() : false
+
     RowLayout {
         Layout.fillWidth: true
+        visible: peopleAccessSection.adminAccess
         spacing: Tokens.space2
 
         Button {
@@ -66,8 +66,8 @@ SetupSection {
 
         Button {
             text: "Invite people"
+            highlighted: true
             enabled: app.runtimeWorkReady && app.canManageWorkspaceAccess()
-                && !app.keyTransferIsInviteResponse()
                 && !chaftController.keyTransferInFlight
             Accessible.name: "Invite people"
             ToolTip.visible: hovered && !enabled
@@ -78,6 +78,7 @@ SetupSection {
 
     RowLayout {
         Layout.fillWidth: true
+        visible: peopleAccessSection.adminAccess
         spacing: Tokens.space1
 
         Button {
@@ -114,7 +115,7 @@ SetupSection {
 
     ColumnLayout {
         Layout.fillWidth: true
-        visible: setupScroll.peopleAccessTab === "members"
+        visible: !peopleAccessSection.adminAccess || setupScroll.peopleAccessTab === "members"
         spacing: Tokens.space2
 
         Repeater {
@@ -168,293 +169,10 @@ SetupSection {
         }
     }
 
-    ColumnLayout {
-        Layout.fillWidth: true
-        visible: false
-        spacing: Tokens.space2
-
-        Text {
-            Layout.fillWidth: true
-            text: setupScroll.peopleAccessPolicyHintText()
-            color: Tokens.textMuted
-            font.pixelSize: Tokens.fontSizeXs
-            wrapMode: Text.WordWrap
-        }
-
-        LabeledField {
-            id: inviteDeviceField
-            Layout.fillWidth: true
-            label: setupScroll.inviteDeviceFieldLabel()
-            placeholderText: setupScroll.inviteDeviceFieldPlaceholder()
-            onTextChanged: {
-                if (setupScroll.updatingInviteDeviceField) {
-                    return
-                }
-                if (setupScroll.joinRequestObjectFromText(text) !== null) {
-                    Qt.callLater(function() {
-                        setupScroll.applyJoinRequestText(inviteDeviceField.text)
-                    })
-                } else {
-                    setupScroll.loadedJoinRequestText = ""
-                    setupScroll.accessRequestImportError = ""
-                }
-            }
-        }
-
-        Text {
-            Layout.fillWidth: true
-            visible: setupScroll.accessRequestImportError.length > 0
-            text: setupScroll.accessRequestImportError
-            color: Tokens.warningText
-            font.pixelSize: Tokens.fontSizeXs
-            wrapMode: Text.WordWrap
-        }
-
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: Tokens.space2
-
-            Button {
-                Layout.fillWidth: true
-                text: "Open join request"
-                enabled: app.runtimeWorkReady
-                Accessible.name: "Open join request file"
-                onClicked: setupScroll.joinRequestDialog.open()
-            }
-
-            ComboBox {
-                id: inviteExpiryBox
-                Layout.fillWidth: true
-                model: ["1 day", "7 days", "30 days", "Never"]
-                currentIndex: 1
-                enabled: app.runtimeWorkReady && app.canManageWorkspaceAccess()
-                Accessible.name: "Invite expiry"
-            }
-        }
-
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: Tokens.space2
-
-            ComboBox {
-                id: inviteRoleBox
-                Layout.preferredWidth: 120
-                model: setupScroll.inviteRoleOptions()
-                textRole: "label"
-                valueRole: "role"
-                enabled: app.runtimeWorkReady && app.canManageWorkspaceAccess()
-                Accessible.name: "Invited member role"
-            }
-
-            Button {
-                id: createInviteButton
-                Layout.fillWidth: true
-                text: setupScroll.createInviteActionLabel()
-                Accessible.name: setupScroll.createInviteActionLabel()
-                enabled: setupScroll.canCreateWorkspaceInvite()
-                ToolTip.visible: hovered && !enabled
-                ToolTip.text: setupScroll.inviteCreateUnavailableReason()
-                onClicked: {
-                    var loadedRequest = setupScroll.loadedJoinRequestObject()
-                    var loadedRequestId = loadedRequest !== null
-                        ? setupScroll.joinRequestId(loadedRequest)
-                        : ""
-                    if (loadedRequest !== null
-                            && !setupScroll.joinRequestAlreadyTracked(loadedRequest)) {
-                        setupScroll.trackLoadedJoinRequest()
-                    }
-                    var created = false
-                    if (loadedRequest !== null) {
-                        created = chaftController.prepareWorkspaceInvitePackage(
-                                    setupScroll.inviteDeviceCodeFromText(inviteDeviceField.text),
-                                    setupScroll.inviteRoleValue(),
-                                    app.preferredInvitePeerEndpoint(),
-                                    setupScroll.inviteDisplayNameFromText(inviteDeviceField.text),
-                                    app.inviteExpiresAtIso(setupScroll.inviteExpiryDays()),
-                                    "preapproved",
-                                    loadedRequestId)
-                    } else {
-                        created = chaftController.prepareClaimableWorkspaceInvite(
-                                    inviteDeviceField.text.trim(),
-                                    setupScroll.inviteRoleValue(),
-                                    app.preferredInvitePeerEndpoint(),
-                                    app.inviteExpiresAtIso(setupScroll.inviteExpiryDays()))
-                    }
-                    if (created) {
-                        inviteDeviceField.text = ""
-                    }
-                }
-            }
-        }
-
-        CheckBox {
-            id: approvalInviteModeBox
-            Layout.fillWidth: true
-            visible: setupScroll.approvalInviteModeAvailable()
-            enabled: app.runtimeWorkReady
-                && app.canManageWorkspaceAccess()
-                && !chaftController.keyTransferInFlight
-            checked: setupScroll.approvalInviteModeEnabled
-            text: "Require approval before messages load"
-            Accessible.name: "Require approval before messages load"
-            onClicked: setupScroll.approvalInviteModeEnabled = checked
-            onVisibleChanged: {
-                if (!visible && setupScroll) {
-                    setupScroll.approvalInviteModeEnabled = false
-                }
-            }
-        }
-
-        Rectangle {
-            Layout.fillWidth: true
-            implicitHeight: inviteAccessModeColumn.implicitHeight + Tokens.space2 * 2
-            radius: Tokens.radiusSm
-            color: Tokens.surfaceBase
-            border.width: 1
-            border.color: Tokens.borderSubtle
-
-            ColumnLayout {
-                id: inviteAccessModeColumn
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.margins: Tokens.space2
-                spacing: Tokens.space1
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: Tokens.space2
-
-                    Text {
-                        Layout.fillWidth: true
-                    text: setupScroll.loadedJoinRequestObject() !== null
-                        ? "Request approval"
-                        : "Secure invite"
-                        color: Tokens.textStrong
-                        font.pixelSize: Tokens.fontSizeXs
-                        font.weight: Font.DemiBold
-                        elide: Text.ElideRight
-                    }
-
-                    StatusChip {
-                        text: "No key inside"
-                        description: "Access is encrypted after the recipient uses the invite"
-                        warning: false
-                        secure: true
-                        minWidth: 108
-                        maxWidth: 130
-                    }
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    text: setupScroll.inviteAccessModeText()
-                    color: Tokens.textMuted
-                    font.pixelSize: Tokens.fontSizeXs
-                    wrapMode: Text.WordWrap
-                }
-            }
-        }
-
-        Rectangle {
-            Layout.fillWidth: true
-            visible: setupScroll.workspacePolicyEncouragesRequests()
-            implicitHeight: requestOnlyInviteColumn.implicitHeight + Tokens.space2 * 2
-            radius: Tokens.radiusSm
-            color: Tokens.surfaceBase
-            border.width: 1
-            border.color: Tokens.borderSubtle
-
-            ColumnLayout {
-                id: requestOnlyInviteColumn
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.margins: Tokens.space2
-                spacing: Tokens.space1
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: Tokens.space2
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: "Request link"
-                        color: Tokens.textStrong
-                        font.pixelSize: Tokens.fontSizeXs
-                        font.weight: Font.DemiBold
-                        elide: Text.ElideRight
-                    }
-
-                    StatusChip {
-                        text: "Approval first"
-                        description: "This link shares no workspace access"
-                        warning: true
-                        minWidth: 106
-                        maxWidth: 130
-                    }
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    text: "Shares workspace info only. They send a request; you approve it here."
-                    color: Tokens.textMuted
-                    font.pixelSize: Tokens.fontSizeXs
-                    wrapMode: Text.WordWrap
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: Tokens.space1
-
-                    Button {
-                        Layout.fillWidth: true
-                        text: "Copy link"
-                        enabled: setupScroll.canShareWorkspaceCard()
-                        Accessible.name: "Copy request link"
-                        ToolTip.visible: hovered
-                        ToolTip.text: enabled
-                            ? "Copy request link"
-                            : setupScroll.workspaceCardUnavailableReason()
-                        onClicked: setupScroll.copyRequestOnlyInvite()
-                    }
-
-                    Button {
-                        Layout.fillWidth: true
-                        text: "Save card"
-                        enabled: setupScroll.canShareWorkspaceCard()
-                        Accessible.name: "Save request card"
-                        ToolTip.visible: hovered
-                        ToolTip.text: enabled
-                            ? "Save request card"
-                            : setupScroll.workspaceCardUnavailableReason()
-                        onClicked: setupScroll.saveRequestOnlyInvite()
-                    }
-                }
-            }
-        }
-
-        Text {
-            Layout.fillWidth: true
-            text: app.roleDescription(setupScroll.inviteRoleValue())
-            color: Tokens.textMuted
-            font.pixelSize: Tokens.fontSizeXs
-            wrapMode: Text.WordWrap
-        }
-    }
-
-    Text {
-        Layout.fillWidth: true
-        visible: false
-        text: setupScroll.inviteFormHelperText()
-        color: Tokens.textMuted
-        font.pixelSize: Tokens.fontSizeXs
-        wrapMode: Text.WordWrap
-    }
-
     Rectangle {
         Layout.fillWidth: true
-        visible: setupScroll.loadedJoinRequestObject() !== null
+        visible: peopleAccessSection.adminAccess
+            && setupScroll.loadedJoinRequestObject() !== null
             && setupScroll.peopleAccessTab === "requests"
             && !setupScroll.keyTransferIsInvitePackage()
             && !setupScroll.joinRequestAlreadyTracked(setupScroll.loadedJoinRequestObject())
@@ -704,7 +422,8 @@ SetupSection {
         id: accessRequestsPanel
 
         Layout.fillWidth: true
-        visible: setupScroll.peopleAccessTab === "requests" && app
+        visible: peopleAccessSection.adminAccess
+            && setupScroll.peopleAccessTab === "requests" && app
         implicitHeight: accessRequestsColumn.implicitHeight
 
         ColumnLayout {
@@ -788,32 +507,6 @@ SetupSection {
                             : setupScroll.app
                                 ? setupScroll.app.workspaceAccessUnavailableReason()
                                 : "Open a workspace before checking access requests"
-                    }
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    visible: false
-                    spacing: Tokens.space1
-
-                    StatusChip {
-                        text: String(app ? app.joinRequestCount : 0)
-                        description: "Tracked access requests"
-                        minWidth: 42
-                        maxWidth: 64
-                    }
-
-                    StatusChip {
-                        visible: app && app.waitingAccessRequestCount > 0
-                        text: app ? app.accessRequestCountLabel(app.waitingAccessRequestCount) : ""
-                        description: "Waiting access requests"
-                        warning: true
-                        minWidth: 78
-                        maxWidth: 112
-                    }
-
-                    Item {
-                        Layout.fillWidth: true
                     }
                 }
             }
@@ -933,15 +626,6 @@ SetupSection {
                             elide: Text.ElideRight
                         }
 
-                        Text {
-                            Layout.fillWidth: true
-                            visible: false
-                            text: "Started from " + setupScroll.joinRequestSourceLabel(modelData)
-                            color: Tokens.textMuted
-                            font.pixelSize: Tokens.fontSizeXs
-                            wrapMode: Text.WordWrap
-                        }
-
                         ColumnLayout {
                             Layout.fillWidth: true
                             spacing: Tokens.space1
@@ -954,16 +638,6 @@ SetupSection {
                                 color: Tokens.textMuted
                                 font.pixelSize: Tokens.fontSizeXs
                                 wrapMode: Text.WordWrap
-                            }
-
-                            Text {
-                                Layout.fillWidth: true
-                                visible: false
-                                text: "Invite to send"
-                                color: Tokens.textMuted
-                                font.pixelSize: Tokens.fontSizeXs
-                                font.weight: Font.DemiBold
-                                elide: Text.ElideRight
                             }
 
                             RowLayout {
@@ -1079,97 +753,17 @@ SetupSection {
                                     }
                                 }
                             }
-
-                            RowLayout {
-                                Layout.fillWidth: true
-                                visible: false
-                                    spacing: Tokens.space1
-
-                                    Button {
-                                        Layout.fillWidth: true
-                                        text: "Decline"
-                                        enabled: setupScroll.canResolveJoinRequest(modelData)
-                                        Accessible.name: "Decline access request"
-                                        ToolTip.visible: hovered && !enabled
-                                        ToolTip.text: setupScroll.resolveJoinRequestUnavailableReason(modelData)
-                                        onClicked: setupScroll.confirmDeclineJoinRequest(modelData)
-                                    }
-
-                                    Button {
-                                        Layout.fillWidth: true
-                                        text: "Close request"
-                                        enabled: setupScroll.canResolveJoinRequest(modelData)
-                                        Accessible.name: "Close access request"
-                                        ToolTip.visible: hovered && !enabled
-                                        ToolTip.text: setupScroll.resolveJoinRequestUnavailableReason(modelData)
-                                        onClicked: setupScroll.confirmRevokeJoinRequest(modelData)
-                                    }
-                                }
-                            }
-
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            visible: false
-                            spacing: Tokens.space1
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    visible: accessRequestRow.requestStatus === "approved"
-                                        && setupScroll.canShareJoinRequest(modelData)
-                                    text: "Original request"
-                                    color: Tokens.textMuted
-                                    font.pixelSize: Tokens.fontSizeXs
-                                    font.weight: Font.DemiBold
-                                    elide: Text.ElideRight
-                                }
-
-                                RowLayout {
-                                    Layout.fillWidth: true
-                                    spacing: Tokens.space1
-
-                                    Button {
-                                        Layout.fillWidth: true
-                                        text: "Copy link"
-                                        enabled: setupScroll.canShareJoinRequest(modelData)
-                                        Accessible.name: "Copy access request"
-                                        ToolTip.visible: hovered
-                                        ToolTip.text: enabled
-                                            ? "Copy the original access request"
-                                            : setupScroll.shareJoinRequestUnavailableReason(modelData)
-                                        onClicked: setupScroll.copyJoinRequest(modelData)
-                                    }
-
-                                    Button {
-                                        Layout.fillWidth: true
-                                        text: "Save file"
-                                        enabled: setupScroll.canShareJoinRequest(modelData)
-                                        Accessible.name: "Save access request"
-                                        ToolTip.visible: hovered
-                                        ToolTip.text: enabled
-                                            ? "Save the original access request file"
-                                            : setupScroll.shareJoinRequestUnavailableReason(modelData)
-                                        onClicked: setupScroll.saveJoinRequest(modelData)
-                                    }
-                                }
-                            }
-
-                            Text {
-                                Layout.fillWidth: true
-                                visible: !setupScroll.canShareJoinRequest(modelData)
-                                text: setupScroll.shareJoinRequestUnavailableReason(modelData)
-                                color: Tokens.textMuted
-                                font.pixelSize: Tokens.fontSizeXs
-                                wrapMode: Text.WordWrap
-                            }
                         }
                     }
                 }
             }
         }
     }
+    }
 
     SetupPeopleHistoryPart {
         id: peopleHistoryPart
+        visible: peopleAccessSection.adminAccess
         setupScroll: peopleAccessSection.setupScroll
     }
 }

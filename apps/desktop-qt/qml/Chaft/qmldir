@@ -57,9 +57,14 @@ AppShortcuts 1.0 features/shell/AppShortcuts.qml
 AppSmokeTimers 1.0 features/shell/AppSmokeTimers.qml
 AppStatusLogic 1.0 features/shell/AppStatusLogic.qml
 AppSyncTimers 1.0 features/shell/AppSyncTimers.qml
+ChannelDetailsPopup 1.0 features/shell/ChannelDetailsPopup.qml
+ChannelHeaderBar 1.0 features/shell/ChannelHeaderBar.qml
 ChannelSidebarPane 1.0 features/shell/ChannelSidebarPane.qml
 ConversationPane 1.0 features/shell/ConversationPane.qml
+FirstSyncWaitingBanner 1.0 features/shell/FirstSyncWaitingBanner.qml
 InspectorPane 1.0 features/shell/InspectorPane.qml
+PostCreateOnboardingBanner 1.0 features/shell/PostCreateOnboardingBanner.qml
+SyncStatusPopover 1.0 features/shell/SyncStatusPopover.qml
 WorkspaceRailPane 1.0 features/shell/WorkspaceRailPane.qml
 SettingsView 1.0 features/setup/SettingsView.qml
 InvitePeopleDialog 1.0 features/setup/InvitePeopleDialog.qml
@@ -75,4 +80,6 @@ ShortcutOverlay 1.0 features/palette/ShortcutOverlay.qml
 ComposerBar 1.0 features/composer/ComposerBar.qml
 ChannelMediaPanel 1.0 features/inspector/ChannelMediaPanel.qml
 InspectorThreadPanel 1.0 features/inspector/InspectorThreadPanel.qml
+MessageDetailsPanel 1.0 features/inspector/MessageDetailsPanel.qml
+RoomInfoPanel 1.0 features/inspector/RoomInfoPanel.qml
 depends QtQuick

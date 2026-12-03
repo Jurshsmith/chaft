@@ -141,31 +141,12 @@ ColumnLayout {
 
                         Text {
                             Layout.fillWidth: true
-                            visible: false
-                            text: setupScroll.workspaceInviteStatusDetail(modelData)
-                            color: Tokens.textMuted
-                            font.pixelSize: Tokens.fontSizeXs
-                            wrapMode: Text.WordWrap
-                        }
-
-                        Text {
-                            Layout.fillWidth: true
                             visible: setupScroll.workspaceInviteNextActionText(modelData).length > 0
                             text: setupScroll.workspaceInviteNextActionText(modelData)
                             color: Tokens.textStrong
                             font.pixelSize: Tokens.fontSizeXs
                             font.weight: Font.Medium
                             wrapMode: Text.WordWrap
-                        }
-
-                        Text {
-                            Layout.fillWidth: true
-                            visible: false
-                            text: "Invite to send"
-                            color: Tokens.textMuted
-                            font.pixelSize: Tokens.fontSizeXs
-                            font.weight: Font.DemiBold
-                            elide: Text.ElideRight
                         }
 
                         RowLayout {
@@ -231,7 +212,7 @@ ColumnLayout {
                             Accessible.name: "Create new invite for "
                                 + setupScroll.workspaceInviteLabel(modelData)
                             ToolTip.visible: hovered && !enabled
-                            ToolTip.text: setupScroll.replacementWorkspaceInviteUnavailableReason(modelData)
+                            ToolTip.text: setupScroll.replaceLostWorkspaceInviteUnavailableReason(modelData)
                             onClicked: setupScroll.createReplacementWorkspaceInvite(modelData)
                         }
 
@@ -246,21 +227,6 @@ ColumnLayout {
                             ToolTip.visible: hovered && !enabled
                             ToolTip.text: setupScroll.replaceLostWorkspaceInviteUnavailableReason(modelData)
                             onClicked: setupScroll.confirmReplaceLostWorkspaceInvite(modelData)
-                        }
-
-                        Button {
-                            Layout.fillWidth: true
-                            visible: false
-                            text: inviteHistoryRow.inviteStatus === "invited"
-                                && !setupScroll.canShareCurrentWorkspaceInvite(modelData)
-                                ? "Close invite"
-                                : "Revoke invite"
-                            enabled: setupScroll.canRevokeWorkspaceInvite(modelData)
-                            Accessible.name: text + " for "
-                                + setupScroll.workspaceInviteLabel(modelData)
-                            ToolTip.visible: hovered && !enabled
-                            ToolTip.text: setupScroll.revokeWorkspaceInviteUnavailableReason(modelData)
-                            onClicked: setupScroll.confirmRevokeWorkspaceInvite(modelData)
                         }
                     }
                 }

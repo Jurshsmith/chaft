@@ -12,6 +12,10 @@ Dialog {
     property string actionError: ""
     readonly property var expiryDays: [1, 7, 30, 0]
     readonly property bool actionPending: chaftController.keyTransferInFlight
+    readonly property bool canManageAccess: root.app
+        && root.app.runtimeWorkReady
+        && root.app.canManageWorkspaceAccess()
+    readonly property bool formEditable: !root.actionPending && root.canManageAccess
     readonly property bool highRiskApproval:
         String(roleBox.currentValue || "member") === "admin"
     readonly property bool approvalNeverExpires: expiryBox.currentIndex === 3
@@ -77,6 +81,9 @@ Dialog {
         expiryBox.currentIndex = 1
         highRiskConfirmation.checked = false
         root.actionError = ""
+        Qt.callLater(function() {
+            roleBox.forceActiveFocus()
+        })
     }
 
     contentItem: ColumnLayout {
@@ -84,7 +91,7 @@ Dialog {
 
         Text {
             Layout.fillWidth: true
-            text: "Approve access?"
+            text: "Review join request"
             color: Tokens.textStrong
             font.pixelSize: Tokens.fontSizeXl
             font.weight: Font.Bold
@@ -105,45 +112,58 @@ Dialog {
                 width: reviewBodyScroll.availableWidth
                 spacing: Tokens.space3
 
-        ColumnLayout {
+        Rectangle {
             Layout.fillWidth: true
-            spacing: Tokens.space1
+            implicitHeight: requesterCardColumn.implicitHeight + Tokens.space3 * 2
+            radius: Tokens.radiusSm
+            color: Tokens.surfaceRaised
+            border.width: 1
+            border.color: Tokens.borderSubtle
 
-            Text {
-                Layout.fillWidth: true
-                text: root.requesterName()
-                color: Tokens.textStrong
-                font.pixelSize: Tokens.fontSizeSm
-                font.weight: Font.DemiBold
-                elide: Text.ElideRight
-            }
+            ColumnLayout {
+                id: requesterCardColumn
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: Tokens.space3
+                spacing: Tokens.space1
 
-            Text {
-                Layout.fillWidth: true
-                text: root.requesterDeviceLabel()
-                    + (root.requestWorkspaceLabel().length > 0
-                        ? " · " + root.requestWorkspaceLabel()
-                        : "")
-                color: Tokens.textMuted
-                font.pixelSize: Tokens.fontSizeXs
-                elide: Text.ElideRight
-            }
+                Text {
+                    Layout.fillWidth: true
+                    text: root.requesterName()
+                    color: Tokens.textStrong
+                    font.pixelSize: Tokens.fontSizeSm
+                    font.weight: Font.DemiBold
+                    elide: Text.ElideRight
+                }
 
-            Text {
-                Layout.fillWidth: true
-                text: "The name is provided by the requester; the device code identifies this request."
-                color: Tokens.textMuted
-                font.pixelSize: Tokens.fontSizeXs
-                wrapMode: Text.WordWrap
-            }
+                Text {
+                    Layout.fillWidth: true
+                    text: root.requesterDeviceLabel()
+                        + (root.requestWorkspaceLabel().length > 0
+                            ? " · " + root.requestWorkspaceLabel()
+                            : "")
+                    color: Tokens.textMuted
+                    font.pixelSize: Tokens.fontSizeXs
+                    elide: Text.ElideRight
+                }
 
-            Text {
-                Layout.fillWidth: true
-                visible: String(root.request.note || "").trim().length > 0
-                text: "Note: " + String(root.request.note || "")
-                color: Tokens.textMuted
-                font.pixelSize: Tokens.fontSizeSm
-                wrapMode: Text.WordWrap
+                Text {
+                    Layout.fillWidth: true
+                    text: "The requester entered this name; verify it matches who you expect."
+                    color: Tokens.textMuted
+                    font.pixelSize: Tokens.fontSizeXs
+                    wrapMode: Text.WordWrap
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    visible: String(root.request.note || "").trim().length > 0
+                    text: "Note: " + String(root.request.note || "")
+                    color: Tokens.textStrong
+                    font.pixelSize: Tokens.fontSizeSm
+                    wrapMode: Text.WordWrap
+                }
             }
         }
 
@@ -168,6 +188,7 @@ Dialog {
                     model: root.roleOptions
                     textRole: "label"
                     valueRole: "role"
+                    enabled: root.formEditable
                     Accessible.name: "Approved role"
                     onActivated: highRiskConfirmation.checked = false
                 }
@@ -189,6 +210,7 @@ Dialog {
                     Layout.fillWidth: true
                     model: ["1 day", "7 days", "30 days", "Never"]
                     currentIndex: 1
+                    enabled: root.formEditable
                     Accessible.name: "Approval validity"
                     onActivated: highRiskConfirmation.checked = false
                 }
@@ -218,10 +240,20 @@ Dialog {
             id: highRiskConfirmation
             Layout.fillWidth: true
             visible: root.highRiskApproval
+            enabled: root.formEditable
             text: root.approvalNeverExpires
                 ? "I understand this device will receive admin access from a non-expiring approval"
                 : "I understand this device will receive admin access"
             Accessible.name: text
+        }
+
+        Text {
+            Layout.fillWidth: true
+            visible: !root.canManageAccess
+            text: root.app ? root.app.workspaceAccessUnavailableReason() : "Only owners and admins can approve or decline requests."
+            color: Tokens.warningText
+            font.pixelSize: Tokens.fontSizeXs
+            wrapMode: Text.WordWrap
         }
 
         Text {
@@ -241,27 +273,16 @@ Dialog {
             Layout.fillWidth: true
             spacing: Tokens.space2
 
-            Item {
-                Layout.fillWidth: true
+            Button {
+                visible: root.canManageAccess
+                text: "Decline"
+                enabled: root.formEditable
+                Accessible.name: "Decline join request"
+                onClicked: root.declineRequested()
             }
 
-            Button {
-                id: reviewActionsButton
-                text: "⋯"
-                Layout.preferredWidth: 42
-                enabled: !root.actionPending
-                Accessible.name: "More request actions"
-                onClicked: reviewActionsMenu.open()
-
-                Menu {
-                    id: reviewActionsMenu
-                    y: reviewActionsButton.height
-
-                    MenuItem {
-                        text: "Decline request"
-                        onTriggered: root.declineRequested()
-                    }
-                }
+            Item {
+                Layout.fillWidth: true
             }
 
             Button {
@@ -271,8 +292,9 @@ Dialog {
             }
 
             Button {
+                highlighted: true
                 text: root.actionPending ? "Approving..." : "Approve"
-                enabled: !root.actionPending
+                enabled: root.formEditable
                     && (!root.highRiskApproval || highRiskConfirmation.checked)
                 onClicked: {
                     root.actionError = ""

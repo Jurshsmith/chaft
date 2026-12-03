@@ -384,9 +384,14 @@ qt_add_qml_module(ChaftDesktop
         qml/Chaft/features/shell/AppSmokeTimers.qml
         qml/Chaft/features/shell/AppStatusLogic.qml
         qml/Chaft/features/shell/AppSyncTimers.qml
+        qml/Chaft/features/shell/ChannelDetailsPopup.qml
+        qml/Chaft/features/shell/ChannelHeaderBar.qml
         qml/Chaft/features/shell/ChannelSidebarPane.qml
         qml/Chaft/features/shell/ConversationPane.qml
+        qml/Chaft/features/shell/FirstSyncWaitingBanner.qml
         qml/Chaft/features/shell/InspectorPane.qml
+        qml/Chaft/features/shell/PostCreateOnboardingBanner.qml
+        qml/Chaft/features/shell/SyncStatusPopover.qml
         qml/Chaft/features/shell/WorkspaceRailPane.qml
         qml/Chaft/features/setup/InvitePeopleDialog.qml
         qml/Chaft/features/setup/ReviewAccessRequestDialog.qml
@@ -396,6 +401,8 @@ qt_add_qml_module(ChaftDesktop
         qml/Chaft/features/composer/ComposerBar.qml
         qml/Chaft/features/inspector/ChannelMediaPanel.qml
         qml/Chaft/features/inspector/InspectorThreadPanel.qml
+        qml/Chaft/features/inspector/MessageDetailsPanel.qml
+        qml/Chaft/features/inspector/RoomInfoPanel.qml
 )
 
 qt_add_qml_module(ChaftStyleModule

@@ -791,7 +791,7 @@ QtObject {
                     : "Enter the passphrase used when this kit was saved. Keep the kit private; it is not an invite or an access approval.",
                 rows: rows,
                 canImport: String(passphrase || "").trim().length > 0,
-                warning: String(passphrase || "").trim().length === 0
+                warning: false
             })
         }
 
@@ -997,8 +997,7 @@ QtObject {
         root.workspaceEntryDialog.credentialsText = normalized
         root.rebindWorkspaceEntryIdentity(normalized)
         var endpoint = root.credentialPeerEndpoint(normalized)
-        if (endpoint.length > 0
-                && root.workspaceEntryDialog.peerEndpointText.trim().length === 0) {
+        if (endpoint.length > 0) {
             root.workspaceEntryDialog.peerEndpointText = endpoint
         }
         return true
@@ -1023,6 +1022,9 @@ QtObject {
         }
         if (root.localDeviceDisplayName().trim().length === 0
                 && root.workspaceEntryDialog.displayNameText.trim().length === 0) {
+            root.workspaceEntryDialog.createOperationError =
+                "Enter your name before creating a workspace."
+            root.workspaceEntryDialog.displayNameField.forceFieldFocus()
             return false
         }
         var displayNameError = chaftController.deviceDisplayNameValidationError(

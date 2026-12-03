@@ -526,6 +526,8 @@ ApplicationWindow {
                 root.openAccessRequestsPanel()
             } else if (id === "invite-after-create") {
                 root.openPeopleAccess(true)
+            } else if (id === "open-safety-settings") {
+                root.openSettings("backup")
             } else if (id === "check-private-room-key") {
                 root.checkSelectedPrivateRoomKey()
             } else if (id === "keep-open-during-workspace-export") {
@@ -700,11 +702,6 @@ ApplicationWindow {
                 chaftController.rotateWorkspaceManualKeys()
             } else if (id.indexOf("rotate-channel-key:") === 0) {
                 chaftController.rotateChannelKey(id.slice("rotate-channel-key:".length))
-            } else if (id === "invite-without-post-create-key-kit") {
-                root.postCreateExportDialog.explicitlyDeferred = true
-                root.setKeyKitReminder(root.postCreateExportDialog.workspaceId, false)
-                root.postCreateExportDialog.close()
-                root.openPeopleAccess(true)
             }
         }
     }
@@ -1144,6 +1141,7 @@ ApplicationWindow {
     function keyKitReminderPending(workspaceId) { return credentialLogic.keyKitReminderPending(workspaceId) }
     function setKeyKitReminder(workspaceId, pending) { return actionsLogic.setKeyKitReminder(workspaceId, pending) }
     function openPostCreateCheckpointIfReady() { return actionsLogic.openPostCreateCheckpointIfReady() }
+    function openPostCreateBackupPrompt() { return actionsLogic.openPostCreateBackupPrompt() }
     function submitWorkspaceJoin() { return actionsLogic.submitWorkspaceJoin() }
     function selectedChannelIndex() { return actionsLogic.selectedChannelIndex() }
     function composerContextChangeBlocked() { return actionsLogic.composerContextChangeBlocked() }

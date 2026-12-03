@@ -171,17 +171,6 @@ Rectangle {
                 elide: Text.ElideRight
             }
 
-            Text {
-                Layout.fillWidth: true
-                visible: false
-                text: chaftController.hasRuntimeWorkspace
-                    ? "Join with an invite, request link, or access file; create another workspace; or import a decryption key kit."
-                    : "Open an invite, request link, or access file; create a workspace; import a decryption key kit; or explore a demo."
-                color: Tokens.textMuted
-                font.pixelSize: Tokens.fontSizeXs
-                wrapMode: Text.WordWrap
-            }
-
             Button {
                 id: addWorkspaceJoinButton
                 Layout.fillWidth: true
@@ -203,34 +192,21 @@ Rectangle {
                     spacing: Tokens.space2
 
                     Text {
+                        Layout.preferredWidth: 18
+                        horizontalAlignment: Text.AlignHCenter
                         text: "⇄"
                         color: Tokens.accent
                         font.pixelSize: Tokens.fontSizeMd
                         font.weight: Font.Bold
                     }
 
-                    ColumnLayout {
+                    Text {
                         Layout.fillWidth: true
-                        spacing: 1
-
-                        Text {
-                            Layout.fillWidth: true
-                            text: addWorkspaceJoinButton.text
-                            color: Tokens.textStrong
-                            font.pixelSize: Tokens.fontSizeSm
-                            font.weight: Font.DemiBold
-                            elide: Text.ElideRight
-                        }
-
-                        Text {
-                            Layout.fillWidth: true
-                            visible: false
-                            text: "Open an invite or access file"
-                            color: Tokens.textMuted
-                            font.pixelSize: Tokens.fontSizeXs
-                            wrapMode: Text.WordWrap
-                            maximumLineCount: 2
-                        }
+                        text: addWorkspaceJoinButton.text
+                        color: Tokens.textStrong
+                        font.pixelSize: Tokens.fontSizeSm
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideRight
                     }
                 }
             }
@@ -256,34 +232,21 @@ Rectangle {
                     spacing: Tokens.space2
 
                     Text {
-                        text: "#"
+                        Layout.preferredWidth: 18
+                        horizontalAlignment: Text.AlignHCenter
+                        text: "+"
                         color: Tokens.textOnAccent
                         font.pixelSize: Tokens.fontSizeMd
                         font.weight: Font.Bold
                     }
 
-                    ColumnLayout {
+                    Text {
                         Layout.fillWidth: true
-                        spacing: 1
-
-                        Text {
-                            Layout.fillWidth: true
-                            text: addWorkspaceCreateButton.text
-                            color: Tokens.textOnAccent
-                            font.pixelSize: Tokens.fontSizeSm
-                            font.weight: Font.DemiBold
-                            elide: Text.ElideRight
-                        }
-
-                        Text {
-                            Layout.fillWidth: true
-                            visible: false
-                            text: "Start a private space, then invite teammates any time"
-                            color: Tokens.textMuted
-                            font.pixelSize: Tokens.fontSizeXs
-                            wrapMode: Text.WordWrap
-                            maximumLineCount: 2
-                        }
+                        text: addWorkspaceCreateButton.text
+                        color: Tokens.textOnAccent
+                        font.pixelSize: Tokens.fontSizeSm
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideRight
                     }
                 }
             }
@@ -291,9 +254,9 @@ Rectangle {
             Button {
                 id: addWorkspaceRestoreButton
                 Layout.fillWidth: true
-                text: "Import key kit"
+                text: "Restore from backup"
                 Accessible.name: text
-                Accessible.description: "Import saved decryption keys"
+                Accessible.description: "Import a saved recovery key backup"
                 onClicked: root.chooseWorkspaceEntry("join", "restore")
 
                 background: Rectangle {
@@ -309,36 +272,30 @@ Rectangle {
                     spacing: Tokens.space2
 
                     Text {
+                        Layout.preferredWidth: 18
+                        horizontalAlignment: Text.AlignHCenter
                         text: "↺"
                         color: Tokens.accent
                         font.pixelSize: Tokens.fontSizeMd
                         font.weight: Font.Bold
                     }
 
-                    ColumnLayout {
+                    Text {
                         Layout.fillWidth: true
-                        spacing: 1
-
-                        Text {
-                            Layout.fillWidth: true
-                            text: addWorkspaceRestoreButton.text
-                            color: Tokens.textStrong
-                            font.pixelSize: Tokens.fontSizeSm
-                            font.weight: Font.DemiBold
-                            elide: Text.ElideRight
-                        }
-
-                        Text {
-                            Layout.fillWidth: true
-                            visible: false
-                            text: "Import keys; an unauthorized device still needs an invite"
-                            color: Tokens.textMuted
-                            font.pixelSize: Tokens.fontSizeXs
-                            wrapMode: Text.WordWrap
-                            maximumLineCount: 2
-                        }
+                        text: addWorkspaceRestoreButton.text
+                        color: Tokens.textStrong
+                        font.pixelSize: Tokens.fontSizeSm
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideRight
                     }
                 }
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 1
+                visible: !chaftController.hasRuntimeWorkspace
+                color: Tokens.borderSubtle
             }
 
             Button {
@@ -364,6 +321,8 @@ Rectangle {
                     spacing: Tokens.space2
 
                     Text {
+                        Layout.preferredWidth: 18
+                        horizontalAlignment: Text.AlignHCenter
                         text: "▶"
                         color: addWorkspaceDemoButton.enabled ? Tokens.accent : Tokens.textMuted
                         font.pixelSize: Tokens.fontSizeMd

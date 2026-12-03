@@ -26,22 +26,21 @@ QtObject {
     }
 
     function openPostCreateCheckpointIfReady() {
-        var workspaceId = root.currentWorkspaceId()
-        var immediateReminder = root.pendingPostCreateExport
-            && workspaceId.length > 0
-            && workspaceId === root.pendingPostCreateWorkspaceId
-        if ((!immediateReminder
-                && !root.keyKitReminderPending(workspaceId))
-                || !root.runtimeWorkReady
-                || workspaceId.length === 0
-                || root.workspaceOperationInFlight
-                || root.pendingEntryDisplayNameUpdateInFlight
-                || root.postCreateExportDialog.visible) {
-            return false
-        }
-        if (immediateReminder) {
+        // Non-blocking onboarding: the inline banner in ConversationPane
+        // reads keyKitReminderPending() without interrupting the user with
+        // an unrequested modal on workspace creation.
+        if (root.pendingPostCreateExport) {
             root.pendingPostCreateExport = false
             root.pendingPostCreateWorkspaceId = ""
+        }
+        return false
+    }
+
+    function openPostCreateBackupPrompt() {
+        var workspaceId = root.currentWorkspaceId()
+        if (!root.runtimeWorkReady || workspaceId.length === 0
+                || root.postCreateExportDialog.visible) {
+            return false
         }
         root.postCreateExportDialog.workspaceId = workspaceId
         root.postCreateExportDialog.openedForNewWorkspace = true
@@ -299,16 +298,16 @@ QtObject {
             return false
         }
         root.saveCurrentDraft()
-        root.mainDestination = "conversation"
-        if (root.editingMessageId.length > 0) {
-            root.editingMessageId = ""
-        }
-        root.cancelReplyMessage()
         root.pendingDraftRestoreWorkspaceId = normalizedWorkspaceId
         if (!chaftController.selectWorkspace(normalizedWorkspaceId)) {
             root.pendingDraftRestoreWorkspaceId = ""
             return false
         }
+        root.mainDestination = "conversation"
+        if (root.editingMessageId.length > 0) {
+            root.editingMessageId = ""
+        }
+        root.cancelReplyMessage()
         return true
     }
 

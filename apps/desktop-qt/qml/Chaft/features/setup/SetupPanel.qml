@@ -91,9 +91,6 @@ ScrollView {
     property alias accessRequestsColumn: peopleAccessPage.accessRequestsColumn
     property alias accessRequestsPanel: peopleAccessPage.accessRequestsPanel
     property alias accessRequestsRepeater: peopleAccessPage.accessRequestsRepeater
-    property alias inviteDeviceField: peopleAccessPage.inviteDeviceField
-    property alias inviteExpiryBox: peopleAccessPage.inviteExpiryBox
-    property alias inviteRoleBox: peopleAccessPage.inviteRoleBox
     property alias inviteHistoryPanel: peopleAccessPage.inviteHistoryPanel
     property alias inviteReadyPanel: peopleAccessPage.inviteReadyPanel
     property alias advancedAccessSection: devicesKeysPage
@@ -139,8 +136,6 @@ ScrollView {
     function copyRequestOnlyInvite() { return panelLogic.copyRequestOnlyInvite() }
     function saveRequestOnlyInvite() { return panelLogic.saveRequestOnlyInvite() }
     function peopleAccessPolicyHintText() { return panelLogic.peopleAccessPolicyHintText() }
-    function inviteDeviceFieldLabel() { return panelLogic.inviteDeviceFieldLabel() }
-    function inviteDeviceFieldPlaceholder() { return panelLogic.inviteDeviceFieldPlaceholder() }
     function createInviteActionLabel() { return panelLogic.createInviteActionLabel() }
     function inviteRoleOptions() { return panelLogic.inviteRoleOptions() }
     function applyThemeChoice(themeId) { return panelLogic.applyThemeChoice(themeId) }
@@ -288,12 +283,10 @@ ScrollView {
     function applyJoinRequestFileText(text) { return accessLogic.applyJoinRequestFileText(text) }
     function inviteDeviceCodeFromText(text) { return accessLogic.inviteDeviceCodeFromText(text) }
     function inviteDisplayNameFromText(text) { return accessLogic.inviteDisplayNameFromText(text) }
-    function inviteRoleValue() { return accessLogic.inviteRoleValue() }
     function approvalInviteModeAvailable() { return accessLogic.approvalInviteModeAvailable() }
     function approvalInviteMode() { return accessLogic.approvalInviteMode() }
     function canCreateWorkspaceInvite() { return accessLogic.canCreateWorkspaceInvite() }
     function inviteCreateUnavailableReason() { return accessLogic.inviteCreateUnavailableReason() }
-    function inviteFormHelperText() { return accessLogic.inviteFormHelperText() }
     function loadedJoinRequestStatusText() { return accessLogic.loadedJoinRequestStatusText() }
     function smokeAccessRequestTargetY(rowIndex) { return accessLogic.smokeAccessRequestTargetY(rowIndex) }
 
@@ -440,7 +433,9 @@ ScrollView {
                     && setupScroll.keyTransferIsRecoveryBundle()) {
                 setupScroll.addAnotherDeviceOpenSaveWhenReady = false
             }
-            if (setupScroll.keyTransferIsInvitePackage()) {
+            if (setupScroll.keyTransferIsInvitePackage()
+                    && !(setupScroll.peopleAccessTab === "requests"
+                        && setupScroll.waitingJoinRequests().length > 0)) {
                 setupScroll.peopleAccessTab = "invites"
                 setupScroll.inviteReadyDismissed = false
                 smokeSetupInviteScrollTimer.restart()
@@ -458,8 +453,6 @@ ScrollView {
             }
             setupScroll.manualInviteClaimError = ""
             setupScroll.loadedJoinRequestText = ""
-            setupScroll.updatingInviteDeviceField = true
-            inviteDeviceField.text = ""
             setupScroll.updatingInviteDeviceField = false
             setupScroll.peopleAccessTab = "requests"
             setupScroll.secureAccessReadyDismissed = false

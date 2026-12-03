@@ -13,9 +13,13 @@ Item {
     property var usedAvatarIds: []
     property bool editable: true
     property bool showLabel: true
+    property string pendingAvatarId: ""
     readonly property string effectiveAvatarId: AvatarCatalog.isValid(avatarId)
         ? AvatarCatalog.parse(avatarId).id
         : AvatarCatalog.resolvedAvatarId("", workspaceId, identityId)
+    readonly property string pickerAvatarId: AvatarCatalog.isValid(pendingAvatarId)
+        ? AvatarCatalog.parse(pendingAvatarId).id
+        : effectiveAvatarId
     readonly property var effectiveParts: AvatarCatalog.parse(effectiveAvatarId)
     property int selectedPaletteIndex: effectiveParts === null ? 0 : effectiveParts.palette
     property bool browseAll: false
@@ -29,14 +33,14 @@ Item {
         root.visibleChoices = AvatarCatalog.choices(
             root.selectedPaletteIndex,
             root.usedAvatarIds,
-            root.effectiveAvatarId,
+            root.pickerAvatarId,
             root.browseAll ? 0 : 24)
     }
 
     function currentChoiceIndex() {
         for (var i = 0; i < root.visibleChoices.length; i += 1) {
             if (String(root.visibleChoices[i].avatarId || "")
-                    === root.effectiveAvatarId) {
+                    === root.pickerAvatarId) {
                 return i
             }
         }
@@ -57,13 +61,13 @@ Item {
             return
         }
         root.selectedPaletteIndex = parsed.palette
-        root.avatarChosen(parsed.id)
+        root.pendingAvatarId = parsed.id
         root.refreshChoices()
     }
 
     function shuffle() {
         root.selectAvatar(AvatarCatalog.shuffledAvatarId(
-            root.effectiveAvatarId, root.usedAvatarIds))
+            root.pickerAvatarId, root.usedAvatarIds))
     }
 
     function openPicker() {
@@ -71,6 +75,11 @@ Item {
             return
         }
         root.browseAll = false
+        root.pendingAvatarId = root.effectiveAvatarId
+        var parsed = AvatarCatalog.parse(root.effectiveAvatarId)
+        if (parsed !== null) {
+            root.selectedPaletteIndex = parsed.palette
+        }
         root.refreshChoices()
         pickerPopup.open()
     }
@@ -162,6 +171,15 @@ Item {
                 Layout.fillWidth: true
                 spacing: Tokens.space2
 
+                AvatarMark {
+                    Layout.preferredWidth: 40
+                    Layout.preferredHeight: 40
+                    avatarId: root.pickerAvatarId
+                    workspaceId: root.workspaceId
+                    identityId: root.identityId
+                    displayName: root.displayName
+                }
+
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 1
@@ -178,7 +196,7 @@ Item {
                     Text {
                         Layout.fillWidth: true
                         text: root.browseAll
-                            ? "128 routes in this palette"
+                            ? "All 128 designs in this palette"
                             : "Unused avatars appear first"
                         color: Tokens.textMuted
                         font.pixelSize: Tokens.fontSizeXs
@@ -190,13 +208,6 @@ Item {
                     text: "Shuffle"
                     Accessible.name: "Choose a random unused avatar"
                     onClicked: root.shuffle()
-                }
-
-                Button {
-                    text: "×"
-                    implicitWidth: 34
-                    Accessible.name: "Close avatar picker"
-                    onClicked: pickerPopup.close()
                 }
             }
 
@@ -216,6 +227,7 @@ Item {
                 cellHeight: 37
                 interactive: false
                 model: AvatarCatalog.palettes
+                activeFocusOnTab: true
                 keyNavigationEnabled: true
                 keyNavigationWraps: true
                 Accessible.role: Accessible.List
@@ -229,7 +241,7 @@ Item {
                     width: paletteGrid.cellWidth - 5
                     height: paletteGrid.cellHeight - 5
                     checkable: true
-                    activeFocusOnTab: true
+                    activeFocusOnTab: false
                     checked: root.selectedPaletteIndex === paletteButton.index
                     Accessible.name: String(paletteButton.modelData.name || "")
                     Accessible.description: checked ? "Selected palette" : "Choose palette"
@@ -237,7 +249,7 @@ Item {
                         paletteGrid.currentIndex = paletteButton.index
                         root.selectedPaletteIndex = paletteButton.index
                         var recolored = AvatarCatalog.withPalette(
-                            root.effectiveAvatarId, paletteButton.index)
+                            root.pickerAvatarId, paletteButton.index)
                         root.selectAvatar(recolored)
                     }
 
@@ -268,6 +280,7 @@ Item {
                 cellWidth: 66
                 cellHeight: 66
                 model: root.visibleChoices
+                activeFocusOnTab: true
                 keyNavigationEnabled: true
                 keyNavigationWraps: true
                 boundsBehavior: Flickable.StopAtBounds
@@ -289,9 +302,9 @@ Item {
                     width: avatarGrid.cellWidth - 8
                     height: avatarGrid.cellHeight - 8
                     checkable: true
-                    activeFocusOnTab: true
+                    activeFocusOnTab: false
                     checked: String(avatarButton.modelData.avatarId || "")
-                        === root.effectiveAvatarId
+                        === root.pickerAvatarId
                     Accessible.name: String(avatarButton.modelData.label || "")
                     Accessible.description: avatarButton.modelData.used
                         ? "Already used in this workspace"
@@ -362,7 +375,8 @@ Item {
                 }
 
                 Button {
-                    text: root.browseAll ? "Show suggestions" : "Browse all"
+                    text: root.browseAll ? "Show suggested" : "Browse all"
+                    flat: true
                     onClicked: {
                         root.browseAll = !root.browseAll
                         root.refreshChoices()
@@ -372,8 +386,18 @@ Item {
                 }
 
                 Button {
-                    text: "Done"
+                    text: "Cancel"
                     onClicked: pickerPopup.close()
+                }
+
+                Button {
+                    highlighted: true
+                    text: "Apply"
+                    enabled: AvatarCatalog.isValid(root.pickerAvatarId)
+                    onClicked: {
+                        root.avatarChosen(root.pickerAvatarId)
+                        pickerPopup.close()
+                    }
                 }
             }
         }

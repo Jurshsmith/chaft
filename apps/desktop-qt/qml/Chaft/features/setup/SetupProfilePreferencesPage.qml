@@ -55,15 +55,47 @@ ColumnLayout {
                 onEdited: setupScroll.profileSaveError = ""
                 onAccepted: setupScroll.saveDisplayNameDraft()
             }
+        }
 
-            Button {
-                highlighted: true
-                Layout.alignment: Qt.AlignVCenter
-                text: "Save"
-                enabled: app.runtimeWorkReady
-                    && displayNameField.text.trim().length > 0
-                    && setupScroll.profileDraftDirty()
-                onClicked: setupScroll.saveDisplayNameDraft()
+        Rectangle {
+            Layout.fillWidth: true
+            visible: chaftController.hasRuntimeWorkspace && setupScroll.profileDraftDirty()
+            implicitHeight: profileDirtyRow.implicitHeight + Tokens.space2 * 2
+            radius: Tokens.radiusSm
+            color: Tokens.accentSoft
+            border.width: 1
+            border.color: Tokens.accentBorder
+
+            RowLayout {
+                id: profileDirtyRow
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: Tokens.space2
+                spacing: Tokens.space2
+
+                Text {
+                    Layout.fillWidth: true
+                    text: "You have unsaved profile changes."
+                    color: Tokens.textStrong
+                    font.pixelSize: Tokens.fontSizeXs
+                    font.weight: Font.Medium
+                    wrapMode: Text.WordWrap
+                }
+
+                Button {
+                    flat: true
+                    text: "Discard"
+                    onClicked: setupScroll.syncDisplayNameDraft(true)
+                }
+
+                Button {
+                    highlighted: true
+                    text: "Save"
+                    enabled: app && app.runtimeWorkReady
+                        && displayNameField.text.trim().length > 0
+                    onClicked: setupScroll.saveDisplayNameDraft()
+                }
             }
         }
 
@@ -146,11 +178,29 @@ ColumnLayout {
                 onClicked: setupScroll.app.copyTextToClipboard(chaftController.deviceId, "support code")
             }
         }
+    }
+
+    SetupSection {
+        Layout.fillWidth: true
+        visible: setupScroll.category === "workspace"
+            && chaftController.hasRuntimeWorkspace
+        title: "Workspace lock"
+        collapsible: false
+        defaultExpanded: true
+
+        Text {
+            Layout.fillWidth: true
+            text: chaftController.runtimeUnlocked
+                ? "Lock Chaft to clear the saved passphrase from memory until you unlock it again."
+                : "This workspace is currently locked."
+            color: Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeXs
+            wrapMode: Text.WordWrap
+        }
 
         Button {
             Layout.fillWidth: true
-            visible: chaftController.hasRuntimeWorkspace
-                && chaftController.runtimeUnlocked
+            visible: chaftController.runtimeUnlocked
             text: "Lock workspace"
             enabled: chaftController.runtimeUnlockClearable
                 && !chaftController.keyTransferInFlight
@@ -169,61 +219,14 @@ ColumnLayout {
 
         Button {
             Layout.fillWidth: true
-            visible: chaftController.hasRuntimeWorkspace
-                && chaftController.runtimeLocked
+            visible: chaftController.runtimeLocked
             text: "Unlock workspace"
+            highlighted: true
             enabled: !chaftController.keyTransferInFlight
                 && !chaftController.workspaceOperationInFlight
             onClicked: chaftController.requestRuntimeUnlock()
             ToolTip.visible: hovered
             ToolTip.text: "Show the workspace passphrase prompt"
-        }
-
-        Rectangle {
-            Layout.fillWidth: true
-            visible: chaftController.hasRuntimeWorkspace
-            implicitHeight: addAnotherDeviceLayout.implicitHeight + Tokens.space2 * 2
-            radius: Tokens.radiusSm
-            color: Tokens.surfaceBase
-            border.width: 1
-            border.color: Tokens.borderSubtle
-
-            ColumnLayout {
-                id: addAnotherDeviceLayout
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.margins: Tokens.space2
-                spacing: Tokens.space1
-
-                Text {
-                    Layout.fillWidth: true
-                    text: "Use history on another device"
-                    color: Tokens.textStrong
-                    font.pixelSize: Tokens.fontSizeXs
-                    font.weight: Font.DemiBold
-                    elide: Text.ElideRight
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    text: "A decryption key kit supplies saved content keys, but it does not add a member or transfer ownership. A fresh device needs an invite before Chaft can show, send, or administer workspace content."
-                    color: Tokens.textMuted
-                    font.pixelSize: Tokens.fontSizeXs
-                    wrapMode: Text.WordWrap
-                }
-
-                Button {
-                    Layout.fillWidth: true
-                    text: "Create key kit"
-                    enabled: app.runtimeWorkReady
-                        && !chaftController.keyTransferInFlight
-                    Accessible.name: "Create decryption key kit"
-                    ToolTip.visible: hovered && !enabled
-                    ToolTip.text: "Unlock this workspace before creating a decryption key kit."
-                    onClicked: setupScroll.startAddAnotherDeviceFlow()
-                }
-            }
         }
     }
 
@@ -334,15 +337,6 @@ ColumnLayout {
             Accessible.description: app ? app.notificationScopeText() : "Show desktop notifications while Chaft is open"
         }
 
-        Button {
-            Layout.fillWidth: true
-            text: "Startup settings"
-            Accessible.name: "Open startup settings"
-            ToolTip.visible: hovered
-            ToolTip.text: "Add Chaft to your system startup apps"
-            onClicked: chaftController.openStartupSettings()
-        }
-
         CheckBox {
             text: "Sound"
             enabled: chaftController.notificationsEnabled
@@ -361,8 +355,7 @@ ColumnLayout {
 
         Text {
             Layout.fillWidth: true
-            text: "Off by default so message content does not appear "
-                + "on a locked screen."
+            text: "Hidden by default so message content stays off your lock screen."
             color: Tokens.textMuted
             font.pixelSize: Tokens.fontSizeXs
             wrapMode: Text.WordWrap
@@ -383,6 +376,23 @@ ColumnLayout {
             color: Tokens.textMuted
             font.pixelSize: Tokens.fontSizeXs
             wrapMode: Text.WordWrap
+        }
+    }
+
+    SetupSection {
+        Layout.fillWidth: true
+        visible: setupScroll.category === "preferences"
+        title: "Startup"
+        collapsible: false
+        defaultExpanded: true
+
+        Button {
+            Layout.fillWidth: true
+            text: "Startup settings"
+            Accessible.name: "Open startup settings"
+            ToolTip.visible: hovered
+            ToolTip.text: "Choose whether Chaft launches when you sign in"
+            onClicked: chaftController.openStartupSettings()
         }
     }
 
@@ -414,16 +424,9 @@ ColumnLayout {
     SetupSection {
         Layout.fillWidth: true
         visible: setupScroll.category === "preferences"
-        title: "Appearance"
+        title: "Motion"
         collapsible: false
         defaultExpanded: true
-
-        CheckBox {
-            text: "Follow system"
-            checked: app.systemThemeMode
-            onToggled: chaftController.themeMode = checked ? "system" : "manual"
-            Accessible.name: "Follow system theme"
-        }
 
         CheckBox {
             text: "Reduced motion"
@@ -435,11 +438,34 @@ ColumnLayout {
 
         Text {
             Layout.fillWidth: true
-            text: app.systemThemeMode
-                ? "System " + (app.systemPrefersDark ? "dark" : "light") + " active. Dark → "
-                    + Themes.themeById(app.resolvedDarkThemeId).name + ", light → "
+            text: "Minimize transitions and ambient animation across the app."
+            color: Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeXs
+            wrapMode: Text.WordWrap
+        }
+    }
+
+    SetupSection {
+        Layout.fillWidth: true
+        visible: setupScroll.category === "preferences"
+        title: "Appearance"
+        collapsible: false
+        defaultExpanded: true
+
+        CheckBox {
+            text: "Follow system"
+            checked: app ? app.systemThemeMode : false
+            onToggled: chaftController.themeMode = checked ? "system" : "manual"
+            Accessible.name: "Follow system theme"
+        }
+
+        Text {
+            Layout.fillWidth: true
+            text: app && app.systemThemeMode
+                ? "System " + (app.systemPrefersDark ? "dark" : "light") + " active (Default Dark: "
+                    + Themes.themeById(app.resolvedDarkThemeId).name + ", Default Light: "
                     + Themes.themeById(app.resolvedLightThemeId).name
-                    + ". Picking a theme updates its slot."
+                    + "). Picking a theme below updates your default dark or light appearance."
                 : Tokens.activeTheme.name + " — " + Tokens.activeTheme.tagline
             color: Tokens.textMuted
             font.pixelSize: Tokens.fontSizeXs

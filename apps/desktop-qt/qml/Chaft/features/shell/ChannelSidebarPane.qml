@@ -38,13 +38,77 @@ Rectangle {
             Layout.bottomMargin: 2
             spacing: 2
 
-            Text {
+            AbstractButton {
+                id: workspaceHeaderButton
                 Layout.fillWidth: true
-                text: root.workspaceSnapshot.name || "Chaft"
-                color: Tokens.sidebarTextStrong
-                font.pixelSize: Tokens.fontSizeXl
-                font.weight: Font.Bold
-                elide: Text.ElideRight
+                implicitHeight: workspaceHeaderRow.implicitHeight + 6
+                enabled: root.hasWorkspaceContent && chaftController.hasRuntimeWorkspace
+                Accessible.role: Accessible.ButtonMenu
+                Accessible.name: (root.workspaceSnapshot.name || "Chaft") + " workspace menu"
+                onClicked: {
+                    if (enabled) {
+                        workspaceHeaderMenu.open()
+                    }
+                }
+
+                background: Rectangle {
+                    radius: Tokens.radiusSm
+                    color: workspaceHeaderButton.enabled && workspaceHeaderButton.hovered
+                        ? Qt.rgba(Tokens.sidebarActive.r, Tokens.sidebarActive.g, Tokens.sidebarActive.b, 0.55)
+                        : "transparent"
+                    border.width: workspaceHeaderButton.visualFocus ? 2 : 0
+                    border.color: Tokens.accent
+                }
+
+                contentItem: RowLayout {
+                    id: workspaceHeaderRow
+                    spacing: Tokens.space1
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: root.workspaceSnapshot.name || "Chaft"
+                        color: Tokens.sidebarTextStrong
+                        font.pixelSize: Tokens.fontSizeXl
+                        font.weight: Font.Bold
+                        elide: Text.ElideRight
+                    }
+
+                    Text {
+                        visible: workspaceHeaderButton.enabled
+                        text: "▾"
+                        color: Tokens.sidebarTextMuted
+                        font.pixelSize: Tokens.fontSizeSm
+                    }
+                }
+
+                Menu {
+                    id: workspaceHeaderMenu
+                    y: workspaceHeaderButton.height + 2
+
+                    MenuItem {
+                        text: "Invite people"
+                        visible: chaftController.hasRuntimeWorkspace
+                        onTriggered: root.openPeopleAccess(true)
+                    }
+
+                    MenuItem {
+                        text: "People & Access"
+                        visible: chaftController.hasRuntimeWorkspace
+                        onTriggered: root.openPeopleAccess(false)
+                    }
+
+                    MenuItem {
+                        text: "Workspace settings"
+                        onTriggered: root.openSettings(root.settingsCategory)
+                    }
+
+                    MenuSeparator {}
+
+                    MenuItem {
+                        text: "Add or switch workspace"
+                        onTriggered: root.addWorkspacePopup.open()
+                    }
+                }
             }
 
             Text {
@@ -61,13 +125,20 @@ Rectangle {
             visible: root.hasWorkspaceContent
             placeholderText: "Search or jump"
             leftPadding: 11
-            rightPadding: shortcutHintBadge.visible ? shortcutHintBadge.width + 16 : 11
+            rightPadding: searchTrailingControls.width + 12
             Accessible.name: "Search or jump"
             Accessible.description: root.searchHasTerms
-                ? "Search messages, rooms, and DMs"
+                ? root.searchStatusText()
                 : "Find messages, rooms, DMs, or jump to a conversation"
             color: Tokens.sidebarTextStrong
             placeholderTextColor: Tokens.sidebarTextMuted
+            Keys.onEscapePressed: function (event) {
+                if (searchField.text.length > 0) {
+                    searchField.text = ""
+                    root.searchQuery = ""
+                    event.accepted = true
+                }
+            }
             onTextChanged: {
                 root.searchQuery = text
                 if (root.runtimeWorkReady) {
@@ -96,53 +167,70 @@ Rectangle {
                 }
             }
 
-            Rectangle {
-                id: shortcutHintBadge
-                visible: searchField.text.length === 0 && !searchField.activeFocus
+            Row {
+                id: searchTrailingControls
                 anchors.right: parent.right
                 anchors.rightMargin: 8
                 anchors.verticalCenter: parent.verticalCenter
-                width: shortcutHintText.implicitWidth + 10
-                height: 20
-                radius: Tokens.radiusXs
-                color: Tokens.sidebar
-                border.width: 1
-                border.color: Tokens.sidebarDivider
+                spacing: 4
 
-                Text {
-                    id: shortcutHintText
-                    anchors.centerIn: parent
-                    text: Qt.platform.os === "osx" ? "⌘F" : "Ctrl+F"
-                    color: Tokens.sidebarTextMuted
-                    font.family: Tokens.fontMono
-                    font.pixelSize: Tokens.fontSizeXs
+                Rectangle {
+                    visible: root.searchDebounce && root.searchDebounce.running
+                    width: 6
+                    height: 6
+                    radius: width / 2
+                    anchors.verticalCenter: parent.verticalCenter
+                    color: Tokens.accent
                 }
-            }
-        }
 
-        RowLayout {
-            Layout.fillWidth: true
-            visible: root.searchHasTerms
-            spacing: Tokens.space2
+                AbstractButton {
+                    visible: searchField.text.length > 0
+                    width: 22
+                    height: 22
+                    anchors.verticalCenter: parent.verticalCenter
+                    Accessible.role: Accessible.Button
+                    Accessible.name: "Clear search"
+                    onClicked: {
+                        searchField.text = ""
+                        root.searchQuery = ""
+                        searchField.forceActiveFocus()
+                    }
 
-            Text {
-                Layout.fillWidth: true
-                text: root.searchStatusText()
-                color: Tokens.sidebarTextMuted
-                font.pixelSize: Tokens.fontSizeXs
-                elide: Text.ElideRight
-                Accessible.role: Accessible.StaticText
-                Accessible.name: text
-            }
+                    background: Rectangle {
+                        radius: width / 2
+                        color: parent.hovered
+                            ? Qt.rgba(Tokens.sidebarTextStrong.r, Tokens.sidebarTextStrong.g, Tokens.sidebarTextStrong.b, 0.12)
+                            : "transparent"
+                    }
 
-            Button {
-                text: "Clear"
-                Layout.preferredWidth: 58
-                Accessible.name: "Clear search"
-                onClicked: {
-                    searchField.text = ""
-                    root.searchQuery = ""
-                    searchField.forceActiveFocus()
+                    contentItem: Text {
+                        text: "×"
+                        color: Tokens.sidebarTextMuted
+                        font.pixelSize: Tokens.fontSizeSm
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                }
+
+                Rectangle {
+                    id: shortcutHintBadge
+                    visible: searchField.text.length === 0 && !searchField.activeFocus
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: shortcutHintText.implicitWidth + 10
+                    height: 20
+                    radius: Tokens.radiusXs
+                    color: Tokens.sidebar
+                    border.width: 1
+                    border.color: Tokens.sidebarDivider
+
+                    Text {
+                        id: shortcutHintText
+                        anchors.centerIn: parent
+                        text: Qt.platform.os === "osx" ? "⌘F" : "Ctrl+F"
+                        color: Tokens.sidebarTextMuted
+                        font.family: Tokens.fontMono
+                        font.pixelSize: Tokens.fontSizeXs
+                    }
                 }
             }
         }
@@ -181,24 +269,39 @@ Rectangle {
 
             Popup {
                 id: newChannelPopup
+                property string validationError: ""
                 parent: newChannelButton
                 y: newChannelButton.height + 4
                 x: newChannelButton.width - width
-                width: 232
+                width: 276
                 padding: Tokens.space3
                 modal: true
                 focus: true
                 closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-                onOpened: channelNameField.forceActiveFocus()
+                onOpened: {
+                    newChannelPopup.validationError = ""
+                    channelNameField.forceActiveFocus()
+                }
                 onClosed: {
                     channelNameField.text = ""
                     privateChannelCheck.checked = false
+                    newChannelPopup.validationError = ""
                 }
 
                 function createFromForm() {
-                    if (root.runtimeWorkReady
-                            && chaftController.createChannel(channelNameField.text, privateChannelCheck.checked)) {
+                    var trimmed = channelNameField.text.trim()
+                    if (trimmed.length === 0) {
+                        newChannelPopup.validationError = "Enter a room name."
+                        channelNameField.forceActiveFocus()
+                        return
+                    }
+                    if (!root.runtimeWorkReady) {
+                        return
+                    }
+                    if (chaftController.createChannel(trimmed, privateChannelCheck.checked)) {
                         newChannelPopup.close()
+                    } else {
+                        newChannelPopup.validationError = "Couldn't create room right now. Check the name and try again."
                     }
                 }
 
@@ -213,6 +316,13 @@ Rectangle {
                     spacing: Tokens.space2
 
                     Text {
+                        text: "New room"
+                        color: Tokens.textStrong
+                        font.pixelSize: Tokens.fontSizeMd
+                        font.weight: Font.DemiBold
+                    }
+
+                    Text {
                         text: "Room name"
                         color: Tokens.textMuted
                         font.pixelSize: Tokens.fontSizeXs
@@ -224,6 +334,7 @@ Rectangle {
                         Layout.fillWidth: true
                         placeholderText: "e.g. launch-plan"
                         Accessible.name: "Room name"
+                        onTextEdited: newChannelPopup.validationError = ""
                         onAccepted: newChannelPopup.createFromForm()
                     }
 
@@ -236,12 +347,45 @@ Rectangle {
                             : "New room will be visible to workspace members"
                     }
 
-                    Button {
+                    Text {
                         Layout.fillWidth: true
-                        text: privateChannelCheck.checked ? "Create private room" : "Create room"
-                        enabled: root.runtimeWorkReady
-                            && channelNameField.text.trim().length > 0
-                        onClicked: newChannelPopup.createFromForm()
+                        text: privateChannelCheck.checked
+                            ? "Only people you invite can read or join this room."
+                            : "Anyone in this workspace can view and join open rooms."
+                        color: Tokens.textMuted
+                        font.pixelSize: Tokens.fontSizeXs
+                        wrapMode: Text.WordWrap
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        visible: newChannelPopup.validationError.length > 0
+                        text: newChannelPopup.validationError
+                        color: Tokens.warningText
+                        font.pixelSize: Tokens.fontSizeXs
+                        wrapMode: Text.WordWrap
+                        Accessible.role: Accessible.AlertMessage
+                        Accessible.name: text
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: Tokens.space2
+
+                        Button {
+                            Layout.fillWidth: true
+                            text: "Cancel"
+                            onClicked: newChannelPopup.close()
+                        }
+
+                        Button {
+                            Layout.fillWidth: true
+                            highlighted: true
+                            text: privateChannelCheck.checked ? "Create private" : "Create room"
+                            enabled: root.runtimeWorkReady
+                                && channelNameField.text.trim().length > 0
+                            onClicked: newChannelPopup.createFromForm()
+                        }
                     }
                 }
             }
@@ -332,17 +476,60 @@ Rectangle {
                         }
                     }
 
-                    Text {
-                        visible: root.filteredDirectMessageChannels.length > 0
+                    Button {
+                        Layout.fillWidth: true
+                        visible: root.channelCount > root.channels.length
+                        text: "Load more rooms"
+                        enabled: root.runtimeWorkReady
+                        onClicked: chaftController.loadMoreChannels()
+                        ToolTip.visible: hovered
+                        ToolTip.text: String(root.channels.length) + " of "
+                            + String(root.channelCount)
+                    }
+
+                    RowLayout {
                         Layout.fillWidth: true
                         Layout.topMargin: 10
                         Layout.bottomMargin: 2
-                        text: "Direct messages"
+                        visible: chaftController.hasRuntimeWorkspace
+                            && (root.filteredDirectMessageChannels.length > 0
+                                || root.normalizedSearchQuery.length === 0)
+                        spacing: 6
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: "Direct messages"
+                            color: Tokens.sidebarTextMuted
+                            font.pixelSize: Tokens.fontSizeXs
+                            font.weight: Font.DemiBold
+                            font.capitalization: Font.AllUppercase
+                            font.letterSpacing: 0.7
+                        }
+
+                        Button {
+                            flat: true
+                            text: "+"
+                            implicitWidth: 28
+                            implicitHeight: 26
+                            padding: 0
+                            horizontalPadding: 0
+                            enabled: root.runtimeWorkReady
+                            Accessible.name: "New direct message"
+                            onClicked: root.openPeopleAccess(false)
+                            ToolTip.visible: hovered
+                            ToolTip.text: "Message a teammate"
+                        }
+                    }
+
+                    Text {
+                        visible: chaftController.hasRuntimeWorkspace
+                            && root.filteredDirectMessageChannels.length === 0
+                            && root.normalizedSearchQuery.length === 0
+                        Layout.fillWidth: true
+                        text: "No direct messages yet"
                         color: Tokens.sidebarTextMuted
                         font.pixelSize: Tokens.fontSizeXs
-                        font.weight: Font.DemiBold
-                        font.capitalization: Font.AllUppercase
-                        font.letterSpacing: 0.7
+                        elide: Text.ElideRight
                     }
 
                     Repeater {
@@ -367,17 +554,6 @@ Rectangle {
                             archived: false
                             onActivated: root.selectChannelId(directMessageSidebarDelegate.modelData.channelId, true)
                         }
-                    }
-
-                    Button {
-                        Layout.fillWidth: true
-                        visible: root.channelCount > root.channels.length
-                        text: "Load more rooms"
-                        enabled: root.runtimeWorkReady
-                        onClicked: chaftController.loadMoreChannels()
-                        ToolTip.visible: hovered
-                        ToolTip.text: String(root.channels.length) + " of "
-                            + String(root.channelCount)
                     }
                 }
             }

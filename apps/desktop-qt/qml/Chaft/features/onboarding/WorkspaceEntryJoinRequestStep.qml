@@ -50,9 +50,7 @@ ColumnLayout {
         Text {
             Layout.fillWidth: true
             visible: !root.secureInviteClaim
-            text: root.secureInviteClaim
-                ? "Join workspace"
-                : "Request access"
+            text: "Request access"
             color: Tokens.textStrong
             font.pixelSize: Tokens.fontSizeSm
             font.weight: Font.DemiBold
@@ -62,17 +60,10 @@ ColumnLayout {
         Text {
             Layout.fillWidth: true
             visible: !root.secureInviteClaim
-            text: root.secureInviteClaim
-                ? "Access is encrypted for this device. "
-                    + (root.secureInviteMaxClaims === 1
-                        ? "This invite can add one device."
-                        : "This invite can add up to "
-                            + root.secureInviteMaxClaims
-                            + " devices.")
-                : (root.workspaceCard !== null || root.approvalInviteNeedsRequest
+            text: root.workspaceCard !== null || root.approvalInviteNeedsRequest
                 ? "Send an access request for " + root.joinRequestTargetLabel()
                     + ". An owner or admin will send back an invite you can open here."
-                : "Send an access request to a workspace admin. They'll send back an invite you can open here.")
+                : "Send an access request to a workspace admin. They'll send back an invite you can open here."
             color: Tokens.textMuted
             font.pixelSize: Tokens.fontSizeXs
             wrapMode: Text.WordWrap
@@ -112,18 +103,6 @@ ColumnLayout {
                     ? Tokens.accent
                     : Tokens.borderSubtle
             }
-        }
-
-        EntryPrimaryButton {
-            Layout.fillWidth: true
-            text: chaftController.joinRequestSubmitInFlight
-                ? (root.secureInviteClaim ? "Joining..." : "Sending...")
-                : (root.secureInviteClaim ? "Join workspace" : "Request access")
-            enabled: root.app.runtimeAccessReady
-                && root.displayNameReady
-                && !chaftController.keyTransferInFlight
-                && !chaftController.joinRequestSubmitInFlight
-            onClicked: root.startWorkspaceAccess()
         }
 
         Text {
@@ -216,136 +195,45 @@ ColumnLayout {
             }
         }
 
-        Rectangle {
+        Text {
             Layout.fillWidth: true
-            visible: false
-            implicitHeight: requestReadyRows.implicitHeight + Tokens.space2 * 2
-            radius: Tokens.radiusSm
-            color: Qt.rgba(Tokens.textStrong.r, Tokens.textStrong.g, Tokens.textStrong.b, 0.04)
-            border.width: 1
-            border.color: Tokens.borderSubtle
+            visible: (root.joinRequestPreparedAction === "send-failed"
+                || root.joinRequestPreparedAction === "save-failed")
+                && root.joinRequestDirectSubmitError.length > 0
+            text: root.joinRequestDirectSubmitError
+            color: Tokens.warningText
+            font.pixelSize: Tokens.fontSizeXs
+            wrapMode: Text.WordWrap
+            Accessible.role: Accessible.AlertMessage
+            Accessible.name: text
+        }
 
-            ColumnLayout {
-                id: requestReadyRows
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.margins: Tokens.space2
-                spacing: Tokens.space1
+        RowLayout {
+            Layout.fillWidth: true
+            visible: root.joinRequestPreparedAction !== "sending"
+                && root.joinRequestPreparedAction !== "sent"
+                && (!root.joinRequestCanSendDirect()
+                    || root.joinRequestPreparedAction === "send-failed")
+            spacing: Tokens.space2
 
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: Tokens.space2
+            Button {
+                text: "Copy request"
+                enabled: root.app.runtimeAccessReady
+                    && !chaftController.joinRequestSubmitInFlight
+                    && !chaftController.keyTransferInFlight
+                onClicked: root.copyPreparedJoinRequest()
+            }
 
-                    Text {
-                        Layout.preferredWidth: 88
-                        text: "Workspace"
-                        color: Tokens.textMuted
-                        font.pixelSize: Tokens.fontSizeXs
-                        elide: Text.ElideRight
-                    }
+            Button {
+                text: "Save file"
+                enabled: root.app.runtimeAccessReady
+                    && !chaftController.joinRequestSubmitInFlight
+                    && !chaftController.keyTransferInFlight
+                onClicked: root.savePreparedJoinRequest()
+            }
 
-                    Text {
-                        Layout.fillWidth: true
-                        text: root.joinRequestPreparedWorkspaceLabel
-                        color: Tokens.textStrong
-                        font.pixelSize: Tokens.fontSizeXs
-                        font.weight: Font.Medium
-                        elide: Text.ElideRight
-                    }
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    visible: root.joinRequestPreparedSourceLabel().length > 0
-                    spacing: Tokens.space2
-
-                    Text {
-                        Layout.preferredWidth: 88
-                        text: "Started with"
-                        color: Tokens.textMuted
-                        font.pixelSize: Tokens.fontSizeXs
-                        elide: Text.ElideRight
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: root.joinRequestPreparedSourceLabel()
-                        color: Tokens.textStrong
-                        font.pixelSize: Tokens.fontSizeXs
-                        font.weight: Font.Medium
-                        elide: Text.ElideRight
-                    }
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: Tokens.space2
-
-                    Text {
-                        Layout.preferredWidth: 88
-                        text: "Name"
-                        color: Tokens.textMuted
-                        font.pixelSize: Tokens.fontSizeXs
-                        elide: Text.ElideRight
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: root.joinRequestPreparedDisplayName
-                        color: Tokens.textStrong
-                        font.pixelSize: Tokens.fontSizeXs
-                        font.weight: Font.Medium
-                        elide: Text.ElideRight
-                    }
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: Tokens.space2
-
-                    Text {
-                        Layout.preferredWidth: 88
-                        text: "Next step"
-                        color: Tokens.textMuted
-                        font.pixelSize: Tokens.fontSizeXs
-                        elide: Text.ElideRight
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: root.joinRequestNextStepLabel()
-                        color: Tokens.textStrong
-                        font.pixelSize: Tokens.fontSizeXs
-                        font.weight: Font.Medium
-                        elide: Text.ElideRight
-                    }
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    visible: (root.joinRequestPreparedAction === "send-failed"
-                        || root.joinRequestPreparedAction === "save-failed")
-                        && root.joinRequestDirectSubmitError.length > 0
-                    spacing: Tokens.space2
-
-                    Text {
-                        Layout.preferredWidth: 88
-                        text: "Reason"
-                        color: Tokens.textMuted
-                        font.pixelSize: Tokens.fontSizeXs
-                        elide: Text.ElideRight
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: root.joinRequestDirectSubmitError
-                        color: Tokens.textStrong
-                        font.pixelSize: Tokens.fontSizeXs
-                        font.weight: Font.Medium
-                        elide: Text.ElideRight
-                    }
-                }
+            Item {
+                Layout.fillWidth: true
             }
         }
 
