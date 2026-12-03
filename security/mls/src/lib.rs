@@ -418,14 +418,23 @@ pub fn remove_member_from_group(
     let (updated_private_group_state, size_pruned) =
         persist_workspace_group_state(&mut persisted, &provider, &group)?;
     #[cfg(feature = "formal-trace")]
-    crate::formal_trace::emit(&serde_json::json!({
-        "action": "RemoveMember",
-        "actor": persisted.identity,
-        "target": removed_identity,
-        "epoch": persisted.epoch,
-        "removedLeaves": removed_indices.len(),
-        "remainingLeaves": 0,
-    }));
+    {
+        let remaining_leaves = group
+            .members()
+            .filter(|member| {
+                credential_identity(&member.credential).ok().as_deref()
+                    == Some(removed_identity.as_str())
+            })
+            .count();
+        crate::formal_trace::emit(&serde_json::json!({
+            "action": "RemoveMember",
+            "actor": persisted.identity,
+            "target": removed_identity,
+            "epoch": persisted.epoch,
+            "removedLeaves": removed_indices.len(),
+            "remainingLeaves": remaining_leaves,
+        }));
+    }
 
     Ok(RemovedMlsWorkspaceGroupMember {
         protocol: persisted.protocol,

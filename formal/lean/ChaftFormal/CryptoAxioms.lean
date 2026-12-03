@@ -59,10 +59,10 @@ axiom aead_roundtrip :
     aeadOpen k nonce aad (aeadSeal k nonce aad pt) = some pt
 
 axiom aead_aad_and_key_binding :
-  ∀ (k1 k2 : Bytes32) (n1 n2 aad1 aad2 pt1 ct : Bytes),
+  ∀ (k1 k2 : Bytes32) (n1 n2 aad1 aad2 pt1 pt2 ct : Bytes),
     ct = aeadSeal k1 n1 aad1 pt1 →
-    aeadOpen k2 n2 aad2 ct = some pt1 →
-    k1 = k2 ∧ n1 = n2 ∧ aad1 = aad2
+    aeadOpen k2 n2 aad2 ct = some pt2 →
+    k1 = k2 ∧ n1 = n2 ∧ aad1 = aad2 ∧ pt1 = pt2
 
 /-- Symbolic Argon2id key derivation `(passphrase, salt, memKiB, iters, lanes)`. -/
 opaque argon2idDerive : Bytes → Bytes → Nat → Nat → Nat → Bytes32

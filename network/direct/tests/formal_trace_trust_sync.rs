@@ -5,7 +5,9 @@ use std::{fs, path::PathBuf};
 use chaft_crypto::{ContentKey, seal_message_markdown};
 use chaft_identity::DeviceIdentity;
 use chaft_net::{PeerAddress, PeerId};
-use chaft_net_direct::{DirectPeerServer, DirectTransport, formal_trace};
+use chaft_net_direct::{
+    DirectPeerServer, DirectTransport, RbsrClientSession, RbsrTransport, formal_trace,
+};
 use chaft_store::EventStore;
 use chaft_types::{
     ChannelId, EventBody, MessageId, SignableEvent, TrustSnapshot, TrustSnapshotChannel,
@@ -233,6 +235,7 @@ async fn formal_trace_trust_sync_emits_valid_green_trace() -> Result<(), Box<dyn
         .await;
     assert!(rev_res.is_err());
 
+    // Line 237 (`fetch_workspace_inventory`) exercises paged inventory -> emits FetchNextPage.
     let inventory = transport
         .fetch_workspace_inventory(&peer, &workspace_id)
         .await?;
@@ -240,11 +243,27 @@ async fn formal_trace_trust_sync_emits_valid_green_trace() -> Result<(), Box<dyn
     assert!(!inventory.contains(&rev_msg.event_id));
     assert_eq!(inventory.len(), 4);
 
+    // 4. Exercise RBSR reconciliation step -> emits RbsrStep.
+    let mut rbsr_session = RbsrClientSession::new(Vec::new());
+    let batch = rbsr_session
+        .next_batch()?
+        .ok_or("missing initial RBSR batch")?;
+    let rbsr_results = transport
+        .reconcile_rbsr_ranges(&peer, Some(&workspace_id), batch)
+        .await?;
+    assert_eq!(rbsr_results.len(), 1);
+
     let _ = shutdown_tx.send(());
     server_task.await??;
 
     formal_trace::flush();
     let contents = fs::read_to_string(&trace_path)?;
-    assert_eq!(contents.lines().count(), 2);
+    assert_eq!(contents.lines().count(), 6);
+    assert!(contents.contains("\"OwnerRevokesMemberM\""));
+    assert!(contents.contains("\"AttackerForgesSnapshot\""));
+    assert!(contents.contains("\"RejectForgedPublish\""));
+    assert!(contents.contains("\"RejectRevokedPublish\""));
+    assert!(contents.contains("\"FetchNextPage\""));
+    assert!(contents.contains("\"RbsrStep\""));
     Ok(())
 }

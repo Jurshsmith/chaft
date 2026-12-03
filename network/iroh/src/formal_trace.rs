@@ -4,11 +4,55 @@ use std::{
     future::Future,
     io::{BufWriter, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use iroh::endpoint::Connection;
-use tokio::sync::Semaphore;
+use tokio::sync::{Notify, Semaphore};
+
+static ACQUIRE_GATE_SEQ: AtomicU64 = AtomicU64::new(0);
+static ASYNC_CANCEL_SEQ: AtomicU64 = AtomicU64::new(0);
+static ACQUIRE_GATE_NOTIFY: OnceLock<Notify> = OnceLock::new();
+static ASYNC_CANCEL_NOTIFY: OnceLock<Notify> = OnceLock::new();
+
+fn acquire_gate_notify() -> &'static Notify {
+    ACQUIRE_GATE_NOTIFY.get_or_init(Notify::new)
+}
+
+fn async_cancel_notify() -> &'static Notify {
+    ASYNC_CANCEL_NOTIFY.get_or_init(Notify::new)
+}
+
+pub fn acquire_gate_count() -> u64 {
+    ACQUIRE_GATE_SEQ.load(Ordering::Acquire)
+}
+
+pub async fn wait_next_acquire_gate(prev: u64) {
+    loop {
+        let notified = acquire_gate_notify().notified();
+        if ACQUIRE_GATE_SEQ.load(Ordering::Acquire) > prev {
+            return;
+        }
+        notified.await;
+    }
+}
+
+pub fn async_cancel_count() -> u64 {
+    ASYNC_CANCEL_SEQ.load(Ordering::Acquire)
+}
+
+pub async fn wait_next_async_cancel(prev: u64) {
+    loop {
+        let notified = async_cancel_notify().notified();
+        if ASYNC_CANCEL_SEQ.load(Ordering::Acquire) > prev {
+            return;
+        }
+        notified.await;
+    }
+}
 
 tokio::task_local! {
     static TRACE_TASK_ID: String;
@@ -189,6 +233,9 @@ pub(crate) fn emit_acquire_gate(raw_ep: &str, cache_hit: bool) {
         cache_hit
     );
     emit_line_locked(&mut guard, &line);
+    drop(guard);
+    ACQUIRE_GATE_SEQ.fetch_add(1, Ordering::Release);
+    acquire_gate_notify().notify_waiters();
 }
 
 pub(crate) fn emit_connect_success(raw_ep: &str, raw_stable_id: usize, evicted: &[String]) {
@@ -245,6 +292,9 @@ pub(crate) fn emit_async_cancel(task: &str, raw_ep: &str) {
         json_escape(&ep)
     );
     emit_line_locked(&mut guard, &line);
+    drop(guard);
+    ASYNC_CANCEL_SEQ.fetch_add(1, Ordering::Release);
+    async_cancel_notify().notify_waiters();
 }
 
 pub(crate) fn emit_stream_outcome(raw_stable_id: usize, ok: bool) {

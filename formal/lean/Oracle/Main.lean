@@ -147,9 +147,10 @@ def parseEventBody (j : Json) : Except String EventBody := do
   | "WorkspaceInviteCapabilityCreated" => do
       let iid ← getStrField j "inviteId"
       let r ← getStrField j "role" >>= parseWorkspaceRole
-      let mc := match getOptNatField j "maxClaims" with
-        | .ok (some n) => n
-        | _ => 1
+      let mc ← match getOptNatField j "maxClaims" with
+        | .ok (some n) => .ok n
+        | .ok none => .ok 1
+        | .error e => .error e
       .ok (.WorkspaceInviteCapabilityCreated iid r mc)
   | "WorkspaceInviteClaimed" => do
       let iid ← getStrField j "inviteId"
@@ -572,23 +573,7 @@ private def parseInitialProposals (arr : List Json) :
 
 private def createProposalStep (st : GovernanceState) (pid : ProposalId) (act : GovernanceAction)
     (epoch : Nat) (expiresAtMs : Int) : Option GovernanceState :=
-  match st.policy with
-  | none => none
-  | some _ =>
-      if epoch != st.activeEpoch || expiresAtMs <= 0 then
-        none
-      else if (st.proposals pid).isSome then
-        none
-      else
-        let prop : GovernanceProposal := {
-          proposalId := pid
-          action := act
-          governanceEpoch := epoch
-          expiresAtMs := expiresAtMs
-          submittedShares := []
-          finalized := false
-        }
-        some { st with proposals := fun id => if id == pid then some prop else st.proposals id }
+  ChaftFormal.ThresholdGovernance.createProposal st pid act epoch expiresAtMs
 
 private def collectFinalized (st : GovernanceState) (pids : List ProposalId) : List ProposalId :=
   let fin := pids.filter (fun pid =>

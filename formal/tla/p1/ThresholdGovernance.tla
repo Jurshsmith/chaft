@@ -205,9 +205,29 @@ InvEpochMonotonicity ==
  * for its epoch, never on the delivery order from partitionInbox.
  *)
 InvOrderInvariantState ==
-    \A p \in Proposals :
-        proposalState[p].created /\ ~proposalState[p].finalized /\ proposalState[p].propEpoch < epoch =>
-            TRUE
+    /\ \A p \in Proposals :
+         IF ~proposalState[p].created THEN
+             /\ proposalState[p].propEpoch = 0
+             /\ proposalState[p].action = "None"
+             /\ proposalState[p].shares = {}
+             /\ ~proposalState[p].finalized
+         ELSE
+             /\ proposalState[p].propEpoch \in 1..epoch
+             /\ proposalState[p].action \in {"TransferRoot", "EmergencyRecovery"}
+             /\ proposalState[p].shares \subseteq Guardians
+             /\ (proposalState[p].finalized =>
+                    /\ proposalState[p].propEpoch < epoch
+                    /\ Cardinality(proposalState[p].shares) >= Threshold
+                    /\ ~(proposalState[p].shares \subseteq ByzantineGuardians)
+                    /\ (proposalState[p].action = "TransferRoot" => rootOwner = "g1")
+                    /\ (proposalState[p].action = "EmergencyRecovery" => recoveryKeyRecorded))
+    /\ \A p1, p2 \in Proposals :
+         (proposalState[p1].finalized /\ proposalState[p2].finalized /\ p1 /= p2)
+             => proposalState[p1].propEpoch /= proposalState[p2].propEpoch
+    /\ (rootOwner /= "owner") =>
+         \E p \in Proposals : proposalState[p].finalized /\ proposalState[p].action = "TransferRoot"
+    /\ recoveryKeyRecorded =>
+         \E p \in Proposals : proposalState[p].finalized /\ proposalState[p].action = "EmergencyRecovery"
 
 InvSafety ==
     /\ InvQuorumSafety

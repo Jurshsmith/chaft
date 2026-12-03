@@ -51,7 +51,7 @@ for entry in "${GREEN_SPECS[@]}"; do
   echo "  - TLC: $name"
   (
     cd "$spec_dir"
-    "$ROOT/tools/formal/run-tlc.sh" -workers auto -deadlock -metadir "$TLC_METADIR/$name" -config "$cfg_path" "$spec_file"
+    "$ROOT/tools/formal/run-tlc.sh" -workers auto -metadir "$TLC_METADIR/$name" -config "$cfg_path" "$spec_file"
   )
 done
 
@@ -63,7 +63,7 @@ echo "==> [2/6] Building Lean 4 formal proofs & verifying zero-sorry / axiom hyg
 python3 - "$ROOT/formal/lean" <<'PY'
 import pathlib, re, sys
 root = pathlib.Path(sys.argv[1])
-pattern = re.compile(r"\b(sorry|admit|axiom)\b")
+pattern = re.compile(r"\b(sorry|admit|axiom|native_decide)\b|@\[[^\]]*\bextern\b|\bextern\b")
 
 def strip_lean_comments(text: str) -> str:
     out = []
@@ -71,10 +71,20 @@ def strip_lean_comments(text: str) -> str:
     n = len(text)
     depth = 0
     in_line = False
+    in_str = False
     while i < n:
         ch = text[i]
         nxt = text[i + 1] if i + 1 < n else ""
-        if in_line:
+        if in_str:
+            out.append(" " if ch != "\n" else "\n")
+            if ch == "\\" and i + 1 < n:
+                out.append(" " if nxt != "\n" else "\n")
+                i += 2
+                continue
+            if ch == '"':
+                in_str = False
+            i += 1
+        elif in_line:
             if ch == "\n":
                 in_line = False
                 out.append("\n")
@@ -90,6 +100,10 @@ def strip_lean_comments(text: str) -> str:
                 if ch == "\n":
                     out.append("\n")
                 i += 1
+        elif ch == '"':
+            in_str = True
+            out.append(" ")
+            i += 1
         elif ch == "/" and nxt == "-":
             depth = 1
             i += 2
@@ -102,19 +116,25 @@ def strip_lean_comments(text: str) -> str:
     return "".join(out)
 
 violations = []
+lean_files = []
+root_file = root / "ChaftFormal.lean"
+if root_file.is_file():
+    lean_files.append(root_file)
 for base in (root / "ChaftFormal", root / "Oracle"):
-    for path in sorted(base.rglob("*.lean")):
-        cleaned = strip_lean_comments(path.read_text(encoding="utf-8"))
-        for lineno, line in enumerate(cleaned.splitlines(), start=1):
-            for m in pattern.finditer(line):
-                tok = m.group(1)
-                if tok == "axiom" and path.name == "CryptoAxioms.lean":
-                    continue
-                violations.append(f"{path.relative_to(root)}:{lineno}: forbidden token '{tok}'")
+    lean_files.extend(sorted(base.rglob("*.lean")))
+
+for path in lean_files:
+    cleaned = strip_lean_comments(path.read_text(encoding="utf-8"))
+    for lineno, line in enumerate(cleaned.splitlines(), start=1):
+        for m in pattern.finditer(line):
+            tok = m.group(1) or m.group(0)
+            if tok == "axiom" and path.name == "CryptoAxioms.lean":
+                continue
+            violations.append(f"{path.relative_to(root)}:{lineno}: forbidden token '{tok}'")
 if violations:
     print("\n".join(violations), file=sys.stderr)
     sys.exit(1)
-print("Lean audit clean: 0 sorry, 0 admit, axioms strictly isolated to CryptoAxioms.lean.")
+print("Lean audit clean: 0 sorry, 0 admit, 0 native_decide/extern, axioms strictly isolated to CryptoAxioms.lean.")
 PY
 
 echo "==> [3/6] Building Lean 4 chaft-oracle & running Rust proptest differential suites"
@@ -147,7 +167,12 @@ echo "==> [5/6] Verifying protobuf schema parity & differential fuzz target"
   cargo check --manifest-path "$ROOT/fuzz/Cargo.toml" --locked
 )
 if [[ "$REQUIRE_FUZZ" -eq 1 ]]; then
-  RUSTC_BOOTSTRAP=1 cargo +1.97.1 fuzz run wire_proto_diff --fuzz-dir "$ROOT/fuzz" -- -runs="$FUZZ_RUNS" -max_len=4096
+  RUST_CHANNEL="$(sed -nE 's/^[[:space:]]*channel[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' "$ROOT/rust-toolchain.toml" | head -n1)"
+  if [[ -z "$RUST_CHANNEL" ]]; then
+    echo "error: unable to read channel from rust-toolchain.toml" >&2
+    exit 1
+  fi
+  RUSTC_BOOTSTRAP=1 cargo "+${RUST_CHANNEL}" fuzz run wire_proto_diff --fuzz-dir "$ROOT/fuzz" -- -runs="$FUZZ_RUNS" -max_len=4096
 fi
 
 echo "==> [6/6] Running chaft-ffi-abi tests, Miri, and Kani checks"

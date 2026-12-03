@@ -70,8 +70,27 @@ def to_tla_literal(value: object) -> str:
     if isinstance(value, int):
         return str(value)
     if isinstance(value, str):
-        escaped = value.replace("\\", "\\\\").replace('"', '\\"')
-        return f'"{escaped}"'
+        out: list[str] = ['"']
+        for ch in value:
+            code = ord(ch)
+            if ch == "\\":
+                out.append("\\\\")
+            elif ch == '"':
+                out.append('\\"')
+            elif ch == "\n":
+                out.append("\\n")
+            elif ch == "\r":
+                out.append("\\r")
+            elif ch == "\t":
+                out.append("\\t")
+            elif ch == "\f":
+                out.append("\\f")
+            elif code < 0x20 or code == 0x7F:
+                raise ValueError(f"Unsupported control character 0x{code:02x} in TLA+ string trace value")
+            else:
+                out.append(ch)
+        out.append('"')
+        return "".join(out)
     if isinstance(value, list):
         items = ", ".join(to_tla_literal(item) for item in value)
         return f"<<{items}>>"
@@ -123,19 +142,31 @@ def render_trace_data_tla(target: TraceSpecTarget, records: list[dict[str, objec
         if not endpoints:
             endpoints = ["ep1"]
         tasks = [str(r["task"]) for r in records if "task" in r] or ["t1"]
-        max_conn = max(
-            [2]
-            + [int(r["connId"]) for r in records if isinstance(r.get("connId"), int)]
-        )
+        conn_ids = [
+            r["connId"]
+            for r in records
+            if isinstance(r.get("connId"), int) and not isinstance(r.get("connId"), bool)
+        ]
+        max_conn = max([2] + conn_ids)
+        cache_limits = [
+            r["cacheLimit"]
+            for r in records
+            if isinstance(r.get("cacheLimit"), int)
+            and not isinstance(r.get("cacheLimit"), bool)
+            and r["cacheLimit"] >= 1
+        ]
+        max_cache = max([1] + cache_limits)
         lines.append(f"TraceEndpoints == {to_tla_set(endpoints)}")
         lines.append(f"TraceTasks == {to_tla_set(tasks)}")
-        lines.append("TraceMaxCache == 1")
+        lines.append(f"TraceMaxCache == {max_cache}")
         lines.append(f"TraceMaxConnId == {max_conn + 1}")
     elif target.name == "OpenMlsLifecycle":
-        max_epoch = max(
-            [6, len(records) + 2]
-            + [int(r["epoch"]) for r in records if isinstance(r.get("epoch"), int)]
-        )
+        epochs = [
+            r["epoch"]
+            for r in records
+            if isinstance(r.get("epoch"), int) and not isinstance(r.get("epoch"), bool)
+        ]
+        max_epoch = max([6, len(records) + 2] + epochs)
         lines.append(f"TraceMaxEpoch == {max_epoch}")
     lines.append(
         "============================================================================="
@@ -225,6 +256,19 @@ def build_negative_trace(
     raise ValueError(f"Unknown target {target.name}")
 
 
+def is_expected_tlc_verification_failure(rc: int, output: str) -> bool:
+    if rc not in {10, 11, 12, 13}:
+        return False
+    expected_markers = (
+        "Error: Deadlock reached.",
+        "Error: Invariant ",
+        "Error: Temporal properties were violated.",
+        "Error: Action property ",
+        "Error: The following behavior constitutes a counter-example",
+    )
+    return any(marker in output for marker in expected_markers)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Validate formal-trace JSONL outputs with TLC")
     parser.add_argument(
@@ -260,13 +304,13 @@ def main(argv: list[str] | None = None) -> int:
             reason, neg_records = build_negative_trace(target, records)
             neg_rc, neg_output = run_tlc_on_records(target, neg_records)
             neg_stats = parse_tlc_stats(neg_output)
-            if neg_rc != 0:
+            if is_expected_tlc_verification_failure(neg_rc, neg_output):
                 print(
                     f"[PASS-NEG] {target.name} ({reason}): rejected by TLC (rc={neg_rc}, {neg_stats})"
                 )
             else:
                 print(
-                    f"[FAIL-NEG] {target.name} ({reason}): TLC unexpectedly accepted illegal trace!\n{neg_output}",
+                    f"[FAIL-NEG] {target.name} ({reason}): expected TLC counterexample failure (rc={neg_rc})!\n{neg_output}",
                     file=sys.stderr,
                 )
                 failures.append(f"negative:{target.name}")

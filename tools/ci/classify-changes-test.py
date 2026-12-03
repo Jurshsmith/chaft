@@ -142,6 +142,7 @@ class PathClassificationTests(unittest.TestCase):
         for path in (
             "runtime/tests/formal_trace_pending_commit.rs",
             "domain/core/tests/lean_oracle_diff.rs",
+            "network/wire/tests/proto_parity.rs",
         ):
             with self.subTest(path=path):
                 result = self.classify(path)

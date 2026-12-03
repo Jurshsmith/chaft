@@ -276,17 +276,14 @@ def attachmentBlobAadV2
     [ strToBytes workspaceId, strToBytes channelId, strToBytes attachmentId,
       idx, strToBytes keyId, plaintextByteLen ]
 
-/-- Opening with `openAes256GcmSivWithAad` requires the caller-supplied expected AAD
-    to match the sealed AAD exactly. -/
+/-- Opening with `openAes256GcmSivWithAad` requires both matching expected AAD and key, and recovers exact plaintext. -/
 theorem green_open_aad_requires_match
     (keyId : String)
     (k1 k2 : Bytes32)
     (nonce pt aad1 aad2 ptOut : Bytes)
     (hOpen : CurrentModel.openAes256GcmSivWithAad k2
       (CurrentModel.sealAes256GcmSiv keyId k1 nonce pt aad1) aad2 = .ok ptOut) :
-    aad1 = aad2 ∧
-    (ptOut = pt → k1 = k2) ∧
-    (k1 = k2 → ptOut = pt) := by
+    aad1 = aad2 ∧ k1 = k2 ∧ ptOut = pt := by
   unfold CurrentModel.openAes256GcmSivWithAad CurrentModel.sealAes256GcmSiv at hOpen
   dsimp only at hOpen
   split at hOpen
@@ -308,14 +305,9 @@ theorem green_open_aad_requires_match
             simpa using hOpen
           subst hDecEq
           subst hAadEq
-          refine ⟨rfl, ?_, ?_⟩
-          · intro hPt
-            rw [hPt] at hDec
-            exact (aead_aad_and_key_binding k1 k2 nonce nonce aad1 aad1 pt
-              (aeadSeal k1 nonce aad1 pt) rfl hDec).1
-          · intro hKey
-            rw [hKey, aead_roundtrip] at hDec
-            exact Option.some.inj hDec.symm
+          have hBind := aead_aad_and_key_binding k1 k2 nonce nonce aad1 aad1 pt dec
+            (aeadSeal k1 nonce aad1 pt) rfl hDec
+          exact ⟨rfl, hBind.1, hBind.2.2.2.symm⟩
 
 /-- Opening with `openAes256GcmSivWithAad` using an expected AAD distinct from the
     sealed AAD never succeeds (even if the sealing key matches). -/

@@ -10,6 +10,7 @@ struct TraceState {
     initialized_from_env: bool,
     writer: Option<BufWriter<File>>,
     group_creators: HashMap<String, String>,
+    apply_commit_depth: usize,
 }
 
 impl TraceState {
@@ -18,6 +19,7 @@ impl TraceState {
             initialized_from_env: false,
             writer: None,
             group_creators: HashMap::new(),
+            apply_commit_depth: 0,
         }
     }
 
@@ -91,6 +93,27 @@ pub(crate) fn is_creator(group_id: &str, identity: &str) -> bool {
         .group_creators
         .get(group_id)
         .is_some_and(|creator| creator == identity)
+}
+
+pub(crate) fn push_suppress_apply_commit() {
+    let mut guard = trace_state()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.apply_commit_depth = guard.apply_commit_depth.saturating_add(1);
+}
+
+pub(crate) fn pop_suppress_apply_commit() {
+    let mut guard = trace_state()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.apply_commit_depth = guard.apply_commit_depth.saturating_sub(1);
+}
+
+pub(crate) fn apply_commit_suppressed() -> bool {
+    let guard = trace_state()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.apply_commit_depth > 0
 }
 
 pub(crate) fn emit(value: &serde_json::Value) {

@@ -324,7 +324,11 @@ def classify_path(path: str) -> PathImpact:
         return PathImpact(frozenset({"rust", "benchmark"}))
 
     if _is_rust_test_only(path):
-        if "/tests/formal_trace_" in path or "/tests/lean_oracle_" in path:
+        if (
+            "/tests/formal_trace_" in path
+            or "/tests/lean_oracle_" in path
+            or path == "network/wire/tests/proto_parity.rs"
+        ):
             return PathImpact(frozenset({"rust", "rust_test", "formal"}))
         return PathImpact(frozenset({"rust", "rust_test"}))
 

@@ -149,10 +149,11 @@ theorem backup_envelope_roundtrip (passphrase : Bytes) (env : EncryptedBackupEnv
 
 /-- Wrong passphrase or tampered KDF/nonce/AAD parameters can never decrypt a sealed backup. -/
 theorem backup_envelope_passphrase_and_aad_binding
-    (p1 p2 : Bytes) (env1 env2 : EncryptedBackupEnvelope) (plaintext : Bytes)
-    (hSeal : env1.ciphertext = sealBackupCiphertext p1 env1 plaintext)
+    (p1 p2 : Bytes) (env1 env2 : EncryptedBackupEnvelope) (plaintext1 plaintext2 : Bytes)
+    (hSeal : env1.ciphertext = sealBackupCiphertext p1 env1 plaintext1)
     (hSameCt : env2.ciphertext = env1.ciphertext)
-    (hOpen : openBackupEnvelope p2 env2 = some plaintext) :
+    (hOpen : openBackupEnvelope p2 env2 = some plaintext2) :
+    plaintext1 = plaintext2 ∧
     p1 = p2 ∧
     env1.salt = env2.salt ∧
     env1.memKiB = env2.memKiB ∧
@@ -166,17 +167,17 @@ theorem backup_envelope_passphrase_and_aad_binding
   have hAead :=
     aead_aad_and_key_binding
       (deriveBackupKey p1 env1) (deriveBackupKey p2 env2)
-      env1.nonce env2.nonce env1.aad env2.aad plaintext
-      (aeadSeal (deriveBackupKey p1 env1) env1.nonce env1.aad plaintext)
+      env1.nonce env2.nonce env1.aad env2.aad plaintext1 plaintext2
+      (aeadSeal (deriveBackupKey p1 env1) env1.nonce env1.aad plaintext1)
       rfl hOpen
-  rcases hAead with ⟨hKeyEq, hNonceEq, hAadEq⟩
+  rcases hAead with ⟨hKeyEq, hNonceEq, hAadEq, hPtEq⟩
   unfold deriveBackupKey at hKeyEq
   have hKdf :=
     argon2id_domain_injective
       p1 p2 env1.salt env2.salt env1.memKiB env2.memKiB env1.iters env2.iters env1.lanes env2.lanes
       hKeyEq
   rcases hKdf with ⟨hp, hs, hm, hi, hl⟩
-  exact ⟨hp, hs, hm, hi, hl, hNonceEq, hAadEq⟩
+  exact ⟨hPtEq, hp, hs, hm, hi, hl, hNonceEq, hAadEq⟩
 
 /-- Atomic backup restore target state (RUN-05, matching `BackupRestoreAtomicity.tla`). -/
 inductive TargetContent where

@@ -40,9 +40,18 @@ DispatchStep(rec) ==
     \/ /\ rec.action = "ApplyGroupCommit"
        /\ \E r \in Devices :
             /\ rec.reader = r
-            /\ ApplyGroupCommit(r)
-            /\ ~unauthorizedCommitApplied'
-            /\ (rec.accepted = FALSE => mlsEpoch' = mlsEpoch)
+            /\ IF rec.accepted = TRUE
+               THEN /\ \E s \in Devices : rec.sender = s /\ (CanManageMls(s) \/ CanSelfUpdate(s))
+                    /\ mlsLeaves[r] > 0
+                    /\ rbacRole[r] /= "None"
+                    /\ mlsEpoch' = rec.epoch + 1
+                    /\ UNCHANGED <<rbacRole, mlsLeaves, removedDevices, compromised,
+                                   channelMembers, channelForked, wsForked, pcsBlocked,
+                                   revocationBlocked, unauthorizedCommitApplied, inFlightCommit>>
+                    /\ ~unauthorizedCommitApplied'
+               ELSE /\ ApplyGroupCommit(r)
+                    /\ ~unauthorizedCommitApplied'
+                    /\ mlsEpoch' = mlsEpoch
     \/ /\ rec.action = "RemoveMember"
        /\ \E a, t \in Devices :
             /\ rec.actor = a

@@ -283,6 +283,13 @@ pub(crate) fn evaluate_rbsr_ranges(
         });
     }
 
+    #[cfg(feature = "formal-trace")]
+    if !ranges.is_empty() {
+        crate::formal_trace::emit(&serde_json::json!({
+            "action": "RbsrStep",
+        }));
+    }
+
     Ok(results)
 }
 

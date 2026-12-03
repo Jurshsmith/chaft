@@ -1,6 +1,6 @@
 #![cfg(feature = "formal-trace")]
 
-use std::{fs, path::PathBuf, time::Duration};
+use std::{fs, path::PathBuf};
 
 use chaft_identity::DeviceIdentity;
 use chaft_net::{ChaftTransport, PeerAddress, PeerId};
@@ -96,23 +96,25 @@ async fn formal_trace_iroh_pool_emits_valid_green_trace() -> Result<(), Box<dyn 
     )
     .await;
 
-    // 7. t1 starts a connect to an unreachable endpoint and cancels mid-dial via tokio::select!.
+    // 7. t1 starts a connect to an unreachable endpoint and waits deterministically for AcquireGate
+    //    before cancelling mid-dial via tokio::select!, then waits deterministically for AsyncCancel.
     let unreachable_peer = PeerAddress {
         peer_id: PeerId("ep3".to_owned()),
         endpoint: formal_trace::unreachable_endpoint_url_for_trace(),
     };
+    let gate_seq = formal_trace::acquire_gate_count();
+    let cancel_seq = formal_trace::async_cancel_count();
     formal_trace::scope_task("t1", async {
         let fut = transport.fetch_inventory(&unreachable_peer);
         tokio::pin!(fut);
         tokio::select! {
             _ = &mut fut => {}
-            _ = tokio::time::sleep(Duration::from_millis(25)) => {}
+            _ = formal_trace::wait_next_acquire_gate(gate_seq) => {}
         }
     })
     .await;
 
-    tokio::task::yield_now().await;
-    tokio::time::sleep(Duration::from_millis(10)).await;
+    formal_trace::wait_next_async_cancel(cancel_seq).await;
     server1.close().await?;
 
     formal_trace::flush();

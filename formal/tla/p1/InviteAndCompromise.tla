@@ -39,7 +39,10 @@ VARIABLES
     inviteResponseImportedCount,    \* Number of times the same WorkspaceInviteResponse was imported
     acceptedLowOrderKey,            \* TRUE if non-contributory X25519 key was accepted
     claimReplayAccepted,            \* TRUE if replayed/provenance-swapped claim was accepted
-    acceptedPlaintextDowngrade      \* TRUE if plaintext secret/recovery accepted under passphrase
+    acceptedPlaintextDowngrade,     \* TRUE if plaintext secret/recovery accepted under passphrase
+    lowOrderKeyAttempted,           \* Bounded flag: low-order key check exercised
+    claimReplayAttempted,           \* Bounded flag: replay/swap check exercised
+    plaintextDowngradeAttempted     \* Bounded flag: plaintext downgrade check exercised
 
 vars == <<
     storeSignals,
@@ -54,7 +57,10 @@ vars == <<
     inviteResponseImportedCount,
     acceptedLowOrderKey,
     claimReplayAccepted,
-    acceptedPlaintextDowngrade
+    acceptedPlaintextDowngrade,
+    lowOrderKeyAttempted,
+    claimReplayAttempted,
+    plaintextDowngradeAttempted
 >>
 
 Range(seq) == {seq[i] : i \in 1..Len(seq)}
@@ -87,6 +93,9 @@ TypeOK ==
     /\ acceptedLowOrderKey \in BOOLEAN
     /\ claimReplayAccepted \in BOOLEAN
     /\ acceptedPlaintextDowngrade \in BOOLEAN
+    /\ lowOrderKeyAttempted \in BOOLEAN
+    /\ claimReplayAttempted \in BOOLEAN
+    /\ plaintextDowngradeAttempted \in BOOLEAN
 
 Init ==
     /\ storeSignals = {"sig1"}
@@ -107,6 +116,9 @@ Init ==
     /\ acceptedLowOrderKey = FALSE
     /\ claimReplayAccepted = FALSE
     /\ acceptedPlaintextDowngrade = FALSE
+    /\ lowOrderKeyAttempted = FALSE
+    /\ claimReplayAttempted = FALSE
+    /\ plaintextDowngradeAttempted = FALSE
 
 (*
  * A new local invalid-signature compromise event arrives in the workspace store.
@@ -117,7 +129,8 @@ CompromiseSignalArrives(s) ==
     /\ signalOrder' = Append(signalOrder, s)
     /\ UNCHANGED <<ledger, handledWatermark, workerState, mlsEpoch, mlsForked,
                    rotationCount, totalRotations, inviteResponseImportedCount,
-                   acceptedLowOrderKey, claimReplayAccepted, acceptedPlaintextDowngrade>>
+                   acceptedLowOrderKey, claimReplayAccepted, acceptedPlaintextDowngrade,
+                   lowOrderKeyAttempted, claimReplayAttempted, plaintextDowngradeAttempted>>
 
 (*
  * Worker `w` scans storeSignals and compromise response ledger.
@@ -146,7 +159,9 @@ WorkerDetectSignals(w) ==
        /\ UNCHANGED <<storeSignals, signalOrder, ledger, handledWatermark,
                       mlsEpoch, mlsForked, rotationCount, totalRotations,
                       inviteResponseImportedCount, acceptedLowOrderKey,
-                      claimReplayAccepted, acceptedPlaintextDowngrade>>
+                      claimReplayAccepted, acceptedPlaintextDowngrade,
+                      lowOrderKeyAttempted, claimReplayAttempted,
+                      plaintextDowngradeAttempted>>
 
 (*
  * Worker `w` rotates workspace keys / OpenMLS group and writes the bounded ledger.
@@ -179,7 +194,8 @@ WorkerRotateAndRecord(w) ==
           ]]
        /\ UNCHANGED <<storeSignals, signalOrder, inviteResponseImportedCount,
                       acceptedLowOrderKey, claimReplayAccepted,
-                      acceptedPlaintextDowngrade>>
+                      acceptedPlaintextDowngrade, lowOrderKeyAttempted,
+                      claimReplayAttempted, plaintextDowngradeAttempted>>
 
 (*
  * `import_workspace_invite_response` called on the same WorkspaceInviteResponse.
@@ -192,46 +208,49 @@ ImportValidInviteResponse ==
     /\ inviteResponseImportedCount' = inviteResponseImportedCount + 1
     /\ UNCHANGED <<storeSignals, signalOrder, ledger, handledWatermark,
                    workerState, mlsEpoch, mlsForked, rotationCount, totalRotations,
-                   acceptedLowOrderKey, claimReplayAccepted, acceptedPlaintextDowngrade>>
+                   acceptedLowOrderKey, claimReplayAccepted, acceptedPlaintextDowngrade,
+                   lowOrderKeyAttempted, claimReplayAttempted, plaintextDowngradeAttempted>>
 
 (*
  * Low-order / non-contributory X25519 public key submitted in Claim / Response.
  * In MODE = "GREEN", `shared.was_contributory()` check rejects it.
  *)
 ProcessLowOrderX25519Key ==
-    /\ MODE = "RED"
-    /\ ~acceptedLowOrderKey
-    /\ acceptedLowOrderKey' = TRUE
+    /\ ~lowOrderKeyAttempted
+    /\ lowOrderKeyAttempted' = TRUE
+    /\ acceptedLowOrderKey' = (IF MODE = "RED" THEN TRUE ELSE FALSE)
     /\ UNCHANGED <<storeSignals, signalOrder, ledger, handledWatermark,
                    workerState, mlsEpoch, mlsForked, rotationCount, totalRotations,
                    inviteResponseImportedCount, claimReplayAccepted,
-                   acceptedPlaintextDowngrade>>
+                   acceptedPlaintextDowngrade, claimReplayAttempted,
+                   plaintextDowngradeAttempted>>
 
 (*
  * Replayed claim nonce / request_id or provenance-swapped claim submitted.
  * In MODE = "GREEN", claim history + digest guard rejects it.
  *)
 ProcessReplayedOrSwappedClaim ==
-    /\ MODE = "RED"
-    /\ ~claimReplayAccepted
-    /\ claimReplayAccepted' = TRUE
+    /\ ~claimReplayAttempted
+    /\ claimReplayAttempted' = TRUE
+    /\ claimReplayAccepted' = (IF MODE = "RED" THEN TRUE ELSE FALSE)
     /\ UNCHANGED <<storeSignals, signalOrder, ledger, handledWatermark,
                    workerState, mlsEpoch, mlsForked, rotationCount, totalRotations,
                    inviteResponseImportedCount, acceptedLowOrderKey,
-                   acceptedPlaintextDowngrade>>
+                   acceptedPlaintextDowngrade, lowOrderKeyAttempted,
+                   plaintextDowngradeAttempted>>
 
 (*
  * Attempted plaintext fallback for local secret / recovery under `identity_passphrase.is_some()`.
  * In MODE = "GREEN", strict passphrase enforcement rejects plaintext downgrade.
  *)
 AttemptPlaintextDowngradeWithPassphrase ==
-    /\ MODE = "RED"
-    /\ ~acceptedPlaintextDowngrade
-    /\ acceptedPlaintextDowngrade' = TRUE
+    /\ ~plaintextDowngradeAttempted
+    /\ plaintextDowngradeAttempted' = TRUE
+    /\ acceptedPlaintextDowngrade' = (IF MODE = "RED" THEN TRUE ELSE FALSE)
     /\ UNCHANGED <<storeSignals, signalOrder, ledger, handledWatermark,
                    workerState, mlsEpoch, mlsForked, rotationCount, totalRotations,
                    inviteResponseImportedCount, acceptedLowOrderKey,
-                   claimReplayAccepted>>
+                   claimReplayAccepted, lowOrderKeyAttempted, claimReplayAttempted>>
 
 DoneStutter ==
     /\ \/ totalRotations = MaxRotations

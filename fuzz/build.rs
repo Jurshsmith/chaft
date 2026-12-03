@@ -9,18 +9,27 @@ fn find_protoc() -> Option<PathBuf> {
     }
 
     if let Some(path_var) = env::var_os("PATH") {
+        let exe_names = if cfg!(windows) {
+            ["protoc.exe", "protoc"]
+        } else {
+            ["protoc", "protoc.exe"]
+        };
         for dir in env::split_paths(&path_var) {
-            let candidate = dir.join("protoc");
-            if candidate.is_file() {
-                return Some(candidate);
+            for name in exe_names {
+                let candidate = dir.join(name);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
             }
         }
     }
 
     if let Some(home) = env::var_os("HOME") {
-        let candidate = PathBuf::from(home).join(".local/bin/protoc");
-        if candidate.is_file() {
-            return Some(candidate);
+        for name in ["protoc", "protoc.exe"] {
+            let candidate = PathBuf::from(&home).join(".local/bin").join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
         }
     }
 

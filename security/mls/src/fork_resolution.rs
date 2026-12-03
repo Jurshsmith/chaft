@@ -597,6 +597,9 @@ pub fn apply_group_commit_with_policy(
         return Err(MlsError::ExpectedCommitMessage);
     };
 
+    #[cfg(feature = "formal-trace")]
+    let trace_inner_sender = credential_identity(&processed_credential).ok();
+
     verify_and_extract_staged_commit(
         &provider,
         &group,
@@ -678,6 +681,17 @@ pub fn apply_group_commit_with_policy(
 
     let (updated_private_group_state, size_pruned) =
         persist_workspace_group_state(&mut persisted, &provider, &group)?;
+
+    #[cfg(feature = "formal-trace")]
+    if !crate::formal_trace::apply_commit_suppressed() {
+        crate::formal_trace::emit(&serde_json::json!({
+            "action": "ApplyGroupCommit",
+            "reader": persisted.identity,
+            "sender": trace_inner_sender.as_deref().unwrap_or(persisted.identity.as_str()),
+            "accepted": true,
+            "epoch": persisted.epoch,
+        }));
+    }
 
     Ok(crate::AppliedMlsWorkspaceGroupCommit {
         protocol: persisted.protocol,
@@ -764,12 +778,17 @@ pub fn resolve_concurrent_commits(
                 pre
             }
         };
-        match apply_group_commit_with_policy(
+        #[cfg(feature = "formal-trace")]
+        crate::formal_trace::push_suppress_apply_commit();
+        let apply_res = apply_group_commit_with_policy(
             &pre_state,
             candidate.commit,
             Some(candidate.event_id),
             candidate.expected,
-        ) {
+        );
+        #[cfg(feature = "formal-trace")]
+        crate::formal_trace::pop_suppress_apply_commit();
+        match apply_res {
             Ok(applied) => {
                 chosen_winner = Some(*candidate);
                 applied_outcome = Some(applied);
@@ -871,12 +890,21 @@ pub fn resolve_concurrent_commits(
     };
 
     #[cfg(feature = "formal-trace")]
-    crate::formal_trace::emit(&serde_json::json!({
-        "action": "ConcurrentCommitsAtSameEpoch",
-        "winner": winner.event_id,
-        "resolvedEpoch": epoch,
-        "wsForked": false,
-    }));
+    {
+        let ws_forked = if self_removed {
+            false
+        } else {
+            inspect_group_state_metadata(&updated_private_group_state)
+                .map(|meta| meta.active_commit_event_id.as_deref() != Some(winner.event_id))
+                .unwrap_or(true)
+        };
+        crate::formal_trace::emit(&serde_json::json!({
+            "action": "ConcurrentCommitsAtSameEpoch",
+            "winner": winner.event_id,
+            "resolvedEpoch": epoch,
+            "wsForked": ws_forked,
+        }));
+    }
 
     Ok(ResolvedMlsFork {
         winner_event_id: winner.event_id.to_owned(),

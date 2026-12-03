@@ -135,7 +135,6 @@ RemoveMember(actor, target) ==
        >>
 
 AttemptBlockedRemoval(actor, target) ==
-    /\ MODE = "RED"
     /\ CanManageMls(actor)
     /\ target /= Creator
     /\ target \in compromised
@@ -245,10 +244,9 @@ ConcurrentCommitsAtSameEpoch ==
 (* ------------------------------------------------------------------------- *)
 ForkUnrelatedChannel(c) ==
     /\ c \in Channels
+    /\ \A d \in Devices : d /= Creator => d \notin channelMembers[c]
     /\ ~channelForked[c]
-    /\ IF MODE = "RED"
-       THEN channelForked' = [channelForked EXCEPT ![c] = TRUE]
-       ELSE channelForked' = channelForked
+    /\ channelForked' = [channelForked EXCEPT ![c] = TRUE]
     /\ UNCHANGED <<
         rbacRole, mlsLeaves, mlsEpoch, removedDevices, compromised,
         channelMembers, wsForked, pcsBlocked, revocationBlocked,

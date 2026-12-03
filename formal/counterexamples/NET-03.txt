@@ -4,11 +4,11 @@
 
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
 Running breadth-first search Model-Checking with fp 12 and seed -2921957928773756549 with 10 workers on 10 cores with 3641MB heap and 64MB offheap memory [pid: 47379] (Mac OS X 26.5.1 aarch64, Amazon.com Inc. 21.0.13.1 x86_64, MSBDiskFPSet, DiskStateQueue).
-Parsing file /Users/abolajioladele/Documents/dev/aj/chaft/chaft-production-platform/formal/tla/p0/TrustSnapshotAndSync.tla
-Parsing file /private/var/folders/wg/k5n3wsjx1t1f70hc8x4gs59c0000gn/T/Integers.tla
-Parsing file /private/var/folders/wg/k5n3wsjx1t1f70hc8x4gs59c0000gn/T/Sequences.tla
-Parsing file /private/var/folders/wg/k5n3wsjx1t1f70hc8x4gs59c0000gn/T/FiniteSets.tla
-Parsing file /private/var/folders/wg/k5n3wsjx1t1f70hc8x4gs59c0000gn/T/Naturals.tla
+Parsing file <repo>/formal/tla/p0/TrustSnapshotAndSync.tla
+Parsing file <tmp>/Integers.tla
+Parsing file <tmp>/Sequences.tla
+Parsing file <tmp>/FiniteSets.tla
+Parsing file <tmp>/Naturals.tla
 Semantic processing of module Naturals
 Semantic processing of module Integers
 Semantic processing of module Sequences

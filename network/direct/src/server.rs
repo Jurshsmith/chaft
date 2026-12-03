@@ -574,6 +574,12 @@ pub(crate) fn handle_request_with_trust_pins(
                     inventory_page,
                 )?
             };
+            #[cfg(feature = "formal-trace")]
+            if request.inventory_limit.is_some() || request.inventory_after_rowid.is_some() {
+                crate::formal_trace::emit(&serde_json::json!({
+                    "action": "FetchNextPage",
+                }));
+            }
             Ok(WireSyncResponse {
                 event_ids: event_ids.into_iter().map(|event_id| event_id.0).collect(),
                 events: Vec::new(),
@@ -722,7 +728,22 @@ pub(crate) fn handle_request_with_trust_pins(
                         &proof_events,
                         &trust_snapshots,
                         &publish_events,
-                    )?;
+                    )
+                    .inspect_err(|_error| {
+                        #[cfg(feature = "formal-trace")]
+                        {
+                            let msg = _error.to_string();
+                            if msg.contains("workspace root mismatch") {
+                                crate::formal_trace::emit(&serde_json::json!({
+                                    "action": "RejectForgedPublish",
+                                }));
+                            } else if msg.contains("revoked device") || msg.contains("is revoked") {
+                                crate::formal_trace::emit(&serde_json::json!({
+                                    "action": "RejectRevokedPublish",
+                                }));
+                            }
+                        }
+                    })?;
 
                     let (authorized_to_store, updated_revoked) = authorize_publish_batch_in_memory(
                         &workspace_id,
@@ -731,7 +752,22 @@ pub(crate) fn handle_request_with_trust_pins(
                         &trust_snapshots,
                         publish_events.clone(),
                         &pin.revoked_device_ids,
-                    )?;
+                    )
+                    .inspect_err(|_error| {
+                        #[cfg(feature = "formal-trace")]
+                        {
+                            let msg = _error.to_string();
+                            if msg.contains("workspace root mismatch") {
+                                crate::formal_trace::emit(&serde_json::json!({
+                                    "action": "RejectForgedPublish",
+                                }));
+                            } else if msg.contains("revoked device") || msg.contains("is revoked") {
+                                crate::formal_trace::emit(&serde_json::json!({
+                                    "action": "RejectRevokedPublish",
+                                }));
+                            }
+                        }
+                    })?;
 
                     let mut final_revoked = updated_revoked;
                     if !history_has_root {

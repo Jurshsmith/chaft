@@ -496,6 +496,15 @@ class CiWorkflowContractTests(unittest.TestCase):
         self.assertIn("cargo clippy -p chaft-benchmarks", benchmark)
         self.assertIn("cargo bench -p chaft-benchmarks", benchmark)
 
+    def test_formal_verification_job_is_pinned_and_runs_formal_ci(self) -> None:
+        formal = job_block(self.ci, "formal_verification")
+        self.assertIn("needs: classify", formal)
+        self.assertIn("if: needs.classify.outputs.formal == 'true'", formal)
+        self.assertIn("tlaplus/tlaplus/releases/download/", formal)
+        self.assertIn("leanprover/elan/releases/download/", formal)
+        self.assertEqual(formal.count("sha256sum -c -"), 2)
+        self.assertIn("tools/formal/run-formal-ci.sh", formal)
+
     def test_rust_caches_share_stable_families_with_single_main_writers(
         self,
     ) -> None:

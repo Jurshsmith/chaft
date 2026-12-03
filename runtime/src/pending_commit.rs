@@ -404,6 +404,7 @@ impl PendingKeyCommitState {
         let (trace_writer, trace_op_id) = {
             let writer = crate::formal_trace::current_writer_id();
             let op_id = crate::formal_trace::next_op_id();
+            crate::formal_trace::record_event_op(&event_id.0, op_id);
             crate::formal_trace::emit(&serde_json::json!({
                 "action": "AcquireLockReadAndBegin",
                 "writer": writer,
@@ -500,6 +501,11 @@ impl LockedPendingKeyCommitGuard<'_> {
     #[cfg(feature = "formal-trace")]
     pub(crate) fn trace_context(&self) -> (&str, u64) {
         (&self.state.trace_writer, self.state.trace_op_id)
+    }
+
+    #[cfg(feature = "formal-trace")]
+    pub(crate) fn disarm_for_crash_trace(mut self) {
+        self.committed = true;
     }
 
     #[allow(dead_code)]
@@ -620,6 +626,8 @@ pub(crate) fn reconcile_pending_key_commits(
         return Ok(0);
     }
     let mut reconciled = 0;
+    #[cfg(feature = "formal-trace")]
+    let mut trace_reconciled = false;
     for entry in fs::read_dir(&dir)? {
         let entry = match entry {
             Ok(entry) => entry,
@@ -655,6 +663,15 @@ pub(crate) fn reconcile_pending_key_commits(
         let event_present = store
             .get_event(&EventId(record.event_id.clone()))?
             .is_some();
+        #[cfg(feature = "formal-trace")]
+        if let Some(op_id) = crate::formal_trace::lookup_event_op(&record.event_id) {
+            trace_reconciled = true;
+            crate::formal_trace::emit(&serde_json::json!({
+                "action": "ReconcileMarker",
+                "op": op_id,
+                "eventInWal": event_present,
+            }));
+        }
         if !event_present {
             tracing::warn!(
                 target_path = %record.target_relative_path,
@@ -672,6 +689,12 @@ pub(crate) fn reconcile_pending_key_commits(
         }
         remove_secret_file(&path)?;
         reconciled += 1;
+    }
+    #[cfg(feature = "formal-trace")]
+    if trace_reconciled {
+        crate::formal_trace::emit(&serde_json::json!({
+            "action": "FinishReconcile",
+        }));
     }
     Ok(reconciled)
 }

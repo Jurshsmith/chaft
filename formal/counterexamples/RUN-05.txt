@@ -2,9 +2,9 @@
 $ ./tools/formal/run-tlc.sh -cleanup -workers auto -config formal/tla/p1/StorageUpgradeAndMigrations_Red.cfg formal/tla/p1/StorageUpgradeAndMigrations.tla
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
 Running breadth-first search Model-Checking with fp 66 and seed 1812768687725275827 with 10 workers on 10 cores with 3641MB heap and 64MB offheap memory [pid: 48774] (Mac OS X 26.5.1 aarch64, Amazon.com Inc. 21.0.13.1 x86_64, MSBDiskFPSet, DiskStateQueue).
-Parsing file /Users/abolajioladele/Documents/dev/aj/chaft/chaft-production-platform/formal/tla/p1/StorageUpgradeAndMigrations.tla
-Parsing file /private/var/folders/wg/k5n3wsjx1t1f70hc8x4gs59c0000gn/T/Naturals.tla
-Parsing file /private/var/folders/wg/k5n3wsjx1t1f70hc8x4gs59c0000gn/T/Sequences.tla
+Parsing file <repo>/formal/tla/p1/StorageUpgradeAndMigrations.tla
+Parsing file <tmp>/Naturals.tla
+Parsing file <tmp>/Sequences.tla
 Semantic processing of module Naturals
 Semantic processing of module Sequences
 Semantic processing of module StorageUpgradeAndMigrations
@@ -128,8 +128,8 @@ Finished in 00s at (2026-12-02 22:33:11)
 $ ./tools/formal/run-tlc.sh -cleanup -workers auto -config formal/tla/p1/BackupRestoreAtomicity_Red.cfg formal/tla/p1/BackupRestoreAtomicity.tla
 TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
 Running breadth-first search Model-Checking with fp 50 and seed 4262853578586192223 with 10 workers on 10 cores with 3641MB heap and 64MB offheap memory [pid: 48779] (Mac OS X 26.5.1 aarch64, Amazon.com Inc. 21.0.13.1 x86_64, MSBDiskFPSet, DiskStateQueue).
-Parsing file /Users/abolajioladele/Documents/dev/aj/chaft/chaft-production-platform/formal/tla/p1/BackupRestoreAtomicity.tla
-Parsing file /private/var/folders/wg/k5n3wsjx1t1f70hc8x4gs59c0000gn/T/Naturals.tla
+Parsing file <repo>/formal/tla/p1/BackupRestoreAtomicity.tla
+Parsing file <tmp>/Naturals.tla
 Semantic processing of module Naturals
 Semantic processing of module BackupRestoreAtomicity
 Starting... (2026-12-02 22:33:11)

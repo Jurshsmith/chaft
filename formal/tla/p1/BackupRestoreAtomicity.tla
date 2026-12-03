@@ -27,7 +27,7 @@ VARIABLES
     targetExists,       \* BOOLEAN: whether target_data_dir exists on disk
     targetContent,      \* "None" | "Empty" | "RestoredComplete"
     stagingState,       \* "None" | "Verified" | "Dropped"
-    restorePhase        \* "Idle" | "VerifiedStaging" | "TargetRemoved" | "Done" | "FailedAfterRemove"
+    restorePhase        \* "Idle" | "VerifiedStaging" | "TargetRemoved" | "Done" | "FailedCleanly" | "FailedAfterRemove"
 
 vars == <<targetExists, targetContent, stagingState, restorePhase>>
 
@@ -35,7 +35,7 @@ TypeOK ==
     /\ targetExists \in BOOLEAN
     /\ targetContent \in {"None", "Empty", "RestoredComplete"}
     /\ stagingState \in {"None", "Verified", "Dropped"}
-    /\ restorePhase \in {"Idle", "VerifiedStaging", "TargetRemoved", "Done", "FailedAfterRemove"}
+    /\ restorePhase \in {"Idle", "VerifiedStaging", "TargetRemoved", "Done", "FailedCleanly", "FailedAfterRemove"}
 
 Init ==
     \* Pre-existing empty target directory (`target_existed = TRUE`)
@@ -99,8 +99,16 @@ AtomicSwap ==
     /\ stagingState' = "None"
     /\ restorePhase' = "Done"
 
+AtomicSwapFailsOrCrashes ==
+    /\ MODE = "GREEN"
+    /\ restorePhase = "VerifiedStaging"
+    /\ targetExists' = TRUE
+    /\ targetContent' = "Empty"
+    /\ stagingState' = "Dropped"
+    /\ restorePhase' = "FailedCleanly"
+
 DoneStutter ==
-    /\ restorePhase \in {"Done", "FailedAfterRemove"}
+    /\ restorePhase \in {"Done", "FailedCleanly", "FailedAfterRemove"}
     /\ UNCHANGED vars
 
 Next ==
@@ -109,6 +117,7 @@ Next ==
     \/ RenameAfterRemoveSucceeds
     \/ CrashOrRenameFailureAfterRemove
     \/ AtomicSwap
+    \/ AtomicSwapFailsOrCrashes
     \/ DoneStutter
 
 Spec == Init /\ [][Next]_vars
@@ -121,5 +130,7 @@ Spec == Init /\ [][Next]_vars
 NoTargetAbsenceCrashWindow ==
     /\ restorePhase /= "TargetRemoved"
     /\ restorePhase /= "FailedAfterRemove"
+    /\ targetExists = TRUE
+    /\ targetContent \in {"Empty", "RestoredComplete"}
 
 =============================================================================

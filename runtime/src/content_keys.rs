@@ -794,6 +794,61 @@ impl LocalRuntime {
         })
     }
 
+    #[cfg(feature = "formal-trace")]
+    pub fn formal_trace_simulate_uncommitted_rotation_crash(
+        &self,
+        workspace_id: WorkspaceId,
+    ) -> Result<u64, RuntimeError> {
+        let commit_lock = WorkspaceCommitLock::acquire(&self.paths.data_dir)?;
+        let context = self.materialized_workspace_write_context(&workspace_id)?;
+        let mut workspace_key = self
+            .load_workspace_key(&workspace_id)?
+            .ok_or(RuntimeError::InvalidWorkspaceKey)?;
+        let previous_key_id = workspace_key.key_id.clone();
+        workspace_key.rotate();
+        let mut event = SignableEvent::new(
+            workspace_id.clone(),
+            None,
+            self.identity.device_id().clone(),
+            EventBody::ContentKeyEpochPublished {
+                scope: ContentKeyScope::Workspace,
+                epoch: workspace_key.epoch,
+                key_id: workspace_key.key_id.clone(),
+                previous_key_id: Some(previous_key_id),
+                algorithm: CONTENT_KEY_ALGORITHM_AES_256_GCM_SIV.to_owned(),
+            },
+        );
+        event.parents = context.head_event_ids;
+        let signed = self.identity.sign_event(event);
+        let key_path = self.workspace_key_path(&workspace_id);
+        let guard = commit_lock.begin_key_commit(&self.paths, &signed.event_id, &key_path)?;
+        self.save_workspace_key(&workspace_key)?;
+        let (writer, op_id) = guard.trace_context();
+        let norm_epoch =
+            crate::formal_trace::normalize_epoch_for_target(&key_path, workspace_key.epoch);
+        crate::formal_trace::emit(&serde_json::json!({
+            "action": "WriteKeyFile",
+            "writer": writer,
+            "op": op_id,
+            "epoch": norm_epoch,
+            "rawEpoch": workspace_key.epoch,
+        }));
+        guard.disarm_for_crash_trace();
+        drop(commit_lock);
+        crate::formal_trace::emit(&serde_json::json!({
+            "action": "Crash",
+        }));
+        Ok(workspace_key.epoch)
+    }
+
+    #[cfg(feature = "formal-trace")]
+    pub fn formal_trace_workspace_key_epoch(
+        &self,
+        workspace_id: &WorkspaceId,
+    ) -> Result<Option<u64>, RuntimeError> {
+        Ok(self.load_workspace_key(workspace_id)?.map(|key| key.epoch))
+    }
+
     pub fn rotate_channel_key(
         &self,
         workspace_id: WorkspaceId,

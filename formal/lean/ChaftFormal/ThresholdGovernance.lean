@@ -53,6 +53,59 @@ structure GovernanceState where
   rootOwner : GuardianId
   recoveryKeys : List (GuardianId × Bytes32)
 
+def createProposal
+    (s : GovernanceState)
+    (pid : ProposalId)
+    (act : GovernanceAction)
+    (epoch : Nat)
+    (expiresAtMs : Int) : Option GovernanceState := do
+  let _ ← s.policy
+  if epoch != s.activeEpoch || expiresAtMs <= 0 then none
+  if (s.proposals pid).isSome then none
+  let prop : GovernanceProposal := {
+    proposalId := pid
+    action := act
+    governanceEpoch := epoch
+    expiresAtMs := expiresAtMs
+    submittedShares := []
+    finalized := false
+  }
+  some { s with proposals := fun id => if id == pid then some prop else s.proposals id }
+
+theorem stale_epoch_proposal_rejected
+    (s : GovernanceState)
+    (pid : ProposalId)
+    (act : GovernanceAction)
+    (epoch : Nat)
+    (expiresAtMs : Int)
+    (hne : epoch ≠ s.activeEpoch) :
+    createProposal s pid act epoch expiresAtMs = none := by
+  unfold createProposal
+  cases hpol : s.policy with
+  | none => rfl
+  | some _ =>
+      simp only [Bind.bind, Option.bind]
+      have hne_bool : (epoch != s.activeEpoch) = true := bne_iff_ne.mpr hne
+      simp [hne_bool]
+
+theorem duplicate_proposal_rejected
+    (s : GovernanceState)
+    (pid : ProposalId)
+    (act : GovernanceAction)
+    (epoch : Nat)
+    (expiresAtMs : Int)
+    (existing : GovernanceProposal)
+    (hex : s.proposals pid = some existing) :
+    createProposal s pid act epoch expiresAtMs = none := by
+  unfold createProposal
+  cases hpol : s.policy with
+  | none => rfl
+  | some _ =>
+      simp only [Bind.bind, Option.bind]
+      split
+      · rfl
+      · simp [hex]
+
 def submitShare
     (s : GovernanceState)
     (pid : ProposalId)

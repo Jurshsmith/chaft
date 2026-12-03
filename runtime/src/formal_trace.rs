@@ -13,6 +13,7 @@ struct TraceState {
     next_op: u64,
     writers: HashMap<ThreadId, String>,
     base_epoch_by_target: HashMap<PathBuf, u64>,
+    event_ops: HashMap<String, u64>,
 }
 
 impl TraceState {
@@ -23,6 +24,7 @@ impl TraceState {
             next_op: 1,
             writers: HashMap::new(),
             base_epoch_by_target: HashMap::new(),
+            event_ops: HashMap::new(),
         }
     }
 
@@ -69,6 +71,7 @@ pub fn set_output_path(path: impl AsRef<Path>) -> std::io::Result<()> {
     guard.next_op = 1;
     guard.writers.clear();
     guard.base_epoch_by_target.clear();
+    guard.event_ops.clear();
     Ok(())
 }
 
@@ -112,6 +115,20 @@ pub(crate) fn normalize_epoch_for_target(target: &Path, raw_epoch: u64) -> u64 {
         .entry(target.to_path_buf())
         .or_insert_with(|| raw_epoch.saturating_sub(1));
     raw_epoch.saturating_sub(base)
+}
+
+pub(crate) fn record_event_op(event_id: &str, op_id: u64) {
+    let mut guard = trace_state()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.event_ops.insert(event_id.to_owned(), op_id);
+}
+
+pub(crate) fn lookup_event_op(event_id: &str) -> Option<u64> {
+    let guard = trace_state()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    guard.event_ops.get(event_id).copied()
 }
 
 pub(crate) fn emit(value: &serde_json::Value) {

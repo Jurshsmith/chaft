@@ -134,7 +134,7 @@ AcquireGate(t) ==
                /\ streamPermitsHeld' = [streamPermitsHeld EXCEPT ![cache[ep]] = @ + 1]
                /\ taskPc' = [taskPc EXCEPT ![t] = "streaming"]
                /\ taskGateRef' = [taskGateRef EXCEPT ![t] = "NONE"]
-               /\ IF MODE = "GREEN" /\ ~GateRefHeldByOther(ep, t) /\ cache[ep] = 0
+               /\ IF MODE = "GREEN" /\ ~GateRefHeldByOther(ep, t)
                   THEN gates' = [gates EXCEPT ![ep] = FALSE]
                   ELSE UNCHANGED gates
                /\ UNCHANGED <<cache, connClosed, gateOwner, taskEp, nextConnId,

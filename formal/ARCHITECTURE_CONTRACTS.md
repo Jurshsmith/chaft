@@ -1,6 +1,6 @@
 # Chaft Frontier Architecture & Verification Contracts
 
-This document freezes the cross-crate architectural, protocol, and formal verification contracts governing Waves 1–5 on branch `feat/bec-fork-resolving-mls-and-formal-verification`.
+This document freezes the cross-crate architectural, protocol, and formal verification contracts governing the Chaft hardening and formal verification baseline.
 
 ---
 
@@ -107,13 +107,13 @@ This document freezes the cross-crate architectural, protocol, and formal verifi
 
 ## Contract D — Dual-Store Atomicity & Storage Format v3 (`storage/store`, `storage/search`, `runtime`)
 
-1. **SQLite Durability & Schema v3:**
+1. **SQLite Durability & Schema v2:**
    - Set `PRAGMA synchronous = FULL` in WAL mode.
    - Validate `application_id == EVENT_STORE_APPLICATION_ID` when opening existing non-empty Chaft DBs; validate `application_id == SEARCH_INDEX_APPLICATION_ID` in `storage/search`.
    - Include `-wal` sidecar metadata (`len`, `modified`, `ino`) in `VerifiedDbKey`.
    - Make `repair_workspace_event_storage_metadata` run in a single `IMMEDIATE` transaction without downgrading promoted rows (`1 -> 0`).
    - Add atomic batch `append_events(&[SignedEvent])`.
-   - Bump `EVENT_STORE_SCHEMA_VERSION = 3` (adding `event_json_len` and `idx_events_workspace_rbsr`), `SEARCH_INDEX_SCHEMA_VERSION = 2` (external-content FTS5 + B-tree metadata + per-workspace watermark), `CURRENT_OPENMLS_STORAGE_VERSION = 2`, and `CURRENT_STORAGE_FORMAT_VERSION = 3` while maintaining lossless automatic upgrade from v0/v1/v2 (`upgrade_compatibility.rs`).
+   - Set `EVENT_STORE_SCHEMA_VERSION = 2` (adding `event_json_len` and `idx_events_workspace_rbsr`), `SEARCH_INDEX_SCHEMA_VERSION = 2` (external-content FTS5 + B-tree metadata + per-workspace watermark), `CURRENT_OPENMLS_STORAGE_VERSION = 2`, and `CURRENT_STORAGE_FORMAT_VERSION = 2` while maintaining lossless automatic upgrade from v0/v1 (`upgrade_compatibility.rs`).
 
 2. **Lock-First `PendingCommitSession`:**
    - Acquire `PendingCommitLockGuard` BEFORE reading current key or OpenMLS state; pass the active lock proof into state mutation + SQLite append.

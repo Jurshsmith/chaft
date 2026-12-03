@@ -23,6 +23,10 @@ DispatchStep(rec) ==
        /\ AttackerPublishesWithSnapshot
     \/ /\ rec.action = "RevokedMemberPublishesWithSnapshot"
        /\ RevokedMemberPublishesWithSnapshot
+    \/ /\ rec.action = "RejectForgedPublish"
+       /\ RejectForgedPublish
+    \/ /\ rec.action = "RejectRevokedPublish"
+       /\ RejectRevokedPublish
     \/ /\ rec.action = "PullPeerAFromPeerB"
        /\ PullPeerAFromPeerB
     \/ /\ rec.action = "PullPeerCFromPeerA"

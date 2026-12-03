@@ -8,6 +8,8 @@ elif [[ -x "$HOME/.local/share/jdk/amazon-corretto-21.jdk/Contents/Home/bin/java
   JAVA_BIN="$HOME/.local/share/jdk/amazon-corretto-21.jdk/Contents/Home/bin/java"
 elif [[ -x "/opt/homebrew/opt/openjdk/bin/java" ]]; then
   JAVA_BIN="/opt/homebrew/opt/openjdk/bin/java"
+elif [[ -x "/usr/libexec/java_home" ]] && MAC_JAVA_HOME="$(/usr/libexec/java_home -v 17+ 2>/dev/null || /usr/libexec/java_home 2>/dev/null || true)" && [[ -n "${MAC_JAVA_HOME}" && -x "${MAC_JAVA_HOME}/bin/java" ]]; then
+  JAVA_BIN="${MAC_JAVA_HOME}/bin/java"
 elif command -v java >/dev/null 2>&1 && java -version >/dev/null 2>&1; then
   JAVA_BIN="$(command -v java)"
 fi

@@ -105,6 +105,8 @@ fn formal_trace_openmls_emits_valid_green_trace() -> Result<(), Box<dyn std::err
 
     formal_trace::flush();
     let contents = fs::read_to_string(&trace_path)?;
-    assert_eq!(contents.lines().count(), 7);
+    assert_eq!(contents.lines().count(), 8);
+    assert!(contents.contains("\"accepted\":true"));
+    assert!(contents.contains("\"accepted\":false"));
     Ok(())
 }

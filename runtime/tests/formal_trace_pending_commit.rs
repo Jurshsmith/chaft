@@ -59,9 +59,21 @@ fn formal_trace_pending_commit_emits_valid_green_trace() -> Result<(), Box<dyn s
         .map_err(|e| format!("writer thread failed: {e}"))?;
     assert_eq!(w2_epoch, 3);
 
+    // Op 4: simulated crash after WriteKeyFile before SQLite append, then reboot reconciliation.
+    let crashed_epoch = runtime.formal_trace_simulate_uncommitted_rotation_crash(workspace_id.clone())?;
+    assert_eq!(crashed_epoch, 4);
+    let recovered_rt = LocalRuntime::open(tempdir.path(), None)?;
+    let recovered_epoch = recovered_rt
+        .formal_trace_workspace_key_epoch(&workspace_id)?
+        .ok_or("missing recovered workspace key")?;
+    assert_eq!(recovered_epoch, 3);
+
     chaft_runtime::formal_trace::flush();
     let contents = fs::read_to_string(&trace_path)?;
     let lines: Vec<&str> = contents.lines().collect();
-    assert_eq!(lines.len(), 12);
+    assert_eq!(lines.len(), 17);
+    assert!(contents.contains("\"Crash\""));
+    assert!(contents.contains("\"ReconcileMarker\""));
+    assert!(contents.contains("\"FinishReconcile\""));
     Ok(())
 }

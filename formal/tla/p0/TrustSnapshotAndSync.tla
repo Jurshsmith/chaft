@@ -205,6 +205,16 @@ RevokedMemberPublishesWithSnapshot ==
                  rbsrRanges, rbsrDiscovered, rbsrDone, rowServable,
                  alwaysServable, pageDone, pageOffset, pageCursor, observedRowIds>>
 
+RejectForgedPublish ==
+    /\ forgedSnapshotMinted
+    /\ ~AuthorizeWithHistoryOrSnapshot(serverEvents, pinnedRoot, monotonicRevoked, "s_forged", "Attacker")
+    /\ UNCHANGED vars
+
+RejectRevokedPublish ==
+    /\ "e_remove_m" \in serverEvents
+    /\ ~AuthorizeWithHistoryOrSnapshot(serverEvents, pinnedRoot, monotonicRevoked, "s_legit", "MemberM")
+    /\ UNCHANGED vars
+
 \* --- NET-03 actions ---
 
 PullPeerAFromPeerB ==
@@ -291,6 +301,8 @@ Next ==
     \/ AttackerForgesSnapshot
     \/ AttackerPublishesWithSnapshot
     \/ RevokedMemberPublishesWithSnapshot
+    \/ RejectForgedPublish
+    \/ RejectRevokedPublish
     \/ PullPeerAFromPeerB
     \/ PullPeerCFromPeerA
     \/ RbsrStep
