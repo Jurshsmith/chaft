@@ -22,7 +22,8 @@ pub(crate) const COMPROMISE_RESPONSE_SKIPPED_LOCAL_SIGNALS_ALREADY_HANDLED: &str
 pub(crate) const COMPROMISE_RESPONSE_SKIPPED_LOCAL_SECRET_STATE_MISSING: &str =
     "local_secret_state_missing";
 
-const COMPROMISE_RESPONSE_LEDGER_SCHEMA_VERSION: u32 = 1;
+const COMPROMISE_RESPONSE_LEDGER_SCHEMA_VERSION_V1: u32 = 1;
+const COMPROMISE_RESPONSE_LEDGER_SCHEMA_VERSION: u32 = 2;
 const COMPROMISE_RESPONSE_LEDGER_MAX_ENTRIES: usize = 512;
 pub(crate) const COMPROMISE_RESPONSE_LEDGER_MAX_BYTES: usize = 4 * 1024 * 1024;
 
@@ -80,10 +81,31 @@ pub struct WorkspaceCompromiseResponse {
     pub rotation: Option<RotatedWorkspaceForSuspectedCompromise>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CompromiseEventWatermark {
+    pub(crate) physical_ms: i64,
+    pub(crate) logical: u32,
+    pub(crate) event_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct WorkspaceCompromiseWatermarkState {
+    pub(crate) workspace_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) watermark: Option<CompromiseEventWatermark>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) recent_signal_event_ids: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct CompromiseResponseLedger {
     schema_version: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    watermarks: Vec<WorkspaceCompromiseWatermarkState>,
+    #[serde(default)]
     entries: Vec<CompromiseResponseLedgerEntry>,
 }
 
@@ -91,38 +113,152 @@ impl Default for CompromiseResponseLedger {
     fn default() -> Self {
         Self {
             schema_version: COMPROMISE_RESPONSE_LEDGER_SCHEMA_VERSION,
+            watermarks: Vec::new(),
             entries: Vec::new(),
         }
     }
 }
 
 impl CompromiseResponseLedger {
-    pub(crate) fn into_current_schema(self) -> Self {
+    pub(crate) fn into_current_schema(mut self) -> Self {
         if self.schema_version == COMPROMISE_RESPONSE_LEDGER_SCHEMA_VERSION {
+            self
+        } else if self.schema_version == COMPROMISE_RESPONSE_LEDGER_SCHEMA_VERSION_V1 {
+            let mut watermarks: Vec<WorkspaceCompromiseWatermarkState> = Vec::new();
+            for entry in &self.entries {
+                let state = if let Some(existing) = watermarks
+                    .iter_mut()
+                    .find(|item| item.workspace_id == entry.workspace_id)
+                {
+                    existing
+                } else {
+                    watermarks.push(WorkspaceCompromiseWatermarkState {
+                        workspace_id: entry.workspace_id.clone(),
+                        watermark: None,
+                        recent_signal_event_ids: Vec::new(),
+                    });
+                    let last_idx = watermarks.len() - 1;
+                    &mut watermarks[last_idx]
+                };
+                for signal_id in &entry.signal_event_ids {
+                    push_bounded_recent_id(&mut state.recent_signal_event_ids, signal_id);
+                }
+            }
+            self.schema_version = COMPROMISE_RESPONSE_LEDGER_SCHEMA_VERSION;
+            self.watermarks = watermarks;
             self
         } else {
             Self::default()
         }
     }
 
+    pub(crate) fn is_signal_handled(
+        &self,
+        workspace_id: &str,
+        physical_ms: i64,
+        logical: u32,
+        event_id: &str,
+    ) -> bool {
+        if let Some(state) = self
+            .watermarks
+            .iter()
+            .find(|item| item.workspace_id == workspace_id)
+        {
+            if state
+                .recent_signal_event_ids
+                .iter()
+                .any(|existing| existing == event_id)
+            {
+                return true;
+            }
+            if let Some(wm) = &state.watermark
+                && (physical_ms, logical, event_id)
+                    <= (wm.physical_ms, wm.logical, wm.event_id.as_str())
+            {
+                return true;
+            }
+        }
+        self.entries.iter().any(|entry| {
+            entry.workspace_id == workspace_id
+                && entry
+                    .signal_event_ids
+                    .iter()
+                    .any(|existing| existing == event_id)
+        })
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn watermark_for_workspace(
+        &self,
+        workspace_id: &str,
+    ) -> Option<&CompromiseEventWatermark> {
+        self.watermarks
+            .iter()
+            .find(|item| item.workspace_id == workspace_id)
+            .and_then(|item| item.watermark.as_ref())
+    }
+
+    #[allow(dead_code)]
     pub(crate) fn handled_signal_event_ids_for_workspace(
         self,
         workspace_id: &str,
     ) -> BTreeSet<String> {
-        self.entries
+        let mut ids = self
+            .watermarks
             .into_iter()
-            .filter(|entry| entry.workspace_id == workspace_id)
-            .flat_map(|entry| entry.signal_event_ids)
-            .collect()
+            .filter(|item| item.workspace_id == workspace_id)
+            .flat_map(|item| item.recent_signal_event_ids)
+            .collect::<BTreeSet<_>>();
+        ids.extend(
+            self.entries
+                .into_iter()
+                .filter(|entry| entry.workspace_id == workspace_id)
+                .flat_map(|entry| entry.signal_event_ids),
+        );
+        ids
     }
 
-    pub(crate) fn record_response(
+    pub(crate) fn record_response_with_watermark(
         &mut self,
         workspace_id: String,
-        signal_event_ids: Vec<String>,
+        responded_signals: &[(i64, u32, String)],
         rotated_event_ids: Vec<String>,
         responded_at_unix_ms: u64,
     ) {
+        self.schema_version = COMPROMISE_RESPONSE_LEDGER_SCHEMA_VERSION;
+        let state = if let Some(existing) = self
+            .watermarks
+            .iter_mut()
+            .find(|item| item.workspace_id == workspace_id)
+        {
+            existing
+        } else {
+            self.watermarks.push(WorkspaceCompromiseWatermarkState {
+                workspace_id: workspace_id.clone(),
+                watermark: None,
+                recent_signal_event_ids: Vec::new(),
+            });
+            let last_idx = self.watermarks.len() - 1;
+            &mut self.watermarks[last_idx]
+        };
+
+        for (physical_ms, logical, event_id) in responded_signals {
+            let candidate = CompromiseEventWatermark {
+                physical_ms: *physical_ms,
+                logical: *logical,
+                event_id: event_id.clone(),
+            };
+            match &state.watermark {
+                Some(current) if &candidate <= current => {}
+                _ => state.watermark = Some(candidate),
+            }
+            push_bounded_recent_id(&mut state.recent_signal_event_ids, event_id);
+        }
+
+        let signal_event_ids = responded_signals
+            .iter()
+            .map(|(_, _, event_id)| event_id.clone())
+            .collect();
         self.entries.push(CompromiseResponseLedgerEntry {
             workspace_id,
             signal_event_ids,
@@ -133,6 +269,37 @@ impl CompromiseResponseLedger {
             let remove_count = self.entries.len() - COMPROMISE_RESPONSE_LEDGER_MAX_ENTRIES;
             self.entries.drain(..remove_count);
         }
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn record_response(
+        &mut self,
+        workspace_id: String,
+        signal_event_ids: Vec<String>,
+        rotated_event_ids: Vec<String>,
+        responded_at_unix_ms: u64,
+    ) {
+        let responded = signal_event_ids
+            .into_iter()
+            .map(|event_id| (0i64, 0u32, event_id))
+            .collect::<Vec<_>>();
+        self.record_response_with_watermark(
+            workspace_id,
+            &responded,
+            rotated_event_ids,
+            responded_at_unix_ms,
+        );
+    }
+}
+
+fn push_bounded_recent_id(ring: &mut Vec<String>, event_id: &str) {
+    if let Some(pos) = ring.iter().position(|existing| existing == event_id) {
+        ring.remove(pos);
+    }
+    ring.push(event_id.to_owned());
+    if ring.len() > COMPROMISE_RESPONSE_LEDGER_MAX_ENTRIES {
+        let excess = ring.len() - COMPROMISE_RESPONSE_LEDGER_MAX_ENTRIES;
+        ring.drain(..excess);
     }
 }
 

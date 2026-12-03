@@ -189,12 +189,13 @@ ApplyGroupCommit(reader) ==
                 rbacRole, removedDevices, compromised, channelMembers,
                 channelForked, wsForked, pcsBlocked, revocationBlocked
                >>
-       ELSE \* GREEN: verify sender credential & Add/Remove proposal targets vs RBAC
-            /\ IF validSender /\ validTarget /\ ~selfRemoved /\ mlsEpoch < MaxEpoch
-               THEN /\ mlsLeaves' = [mlsLeaves EXCEPT ![c.target] = Min2(2, mlsLeaves[c.target] + 1)]
-                    /\ mlsEpoch' = mlsEpoch + 1
-               ELSE /\ mlsLeaves' = mlsLeaves
-                    /\ mlsEpoch' = mlsEpoch
+       ELSE \* GREEN: verify sender credential & Add/Remove proposal targets vs RBAC + no duplicate leaves
+            /\ LET noDuplicateAdd == (c.kind /= "Add") \/ (mlsLeaves[c.target] = 0)
+               IN IF validSender /\ validTarget /\ noDuplicateAdd /\ ~selfRemoved /\ mlsEpoch < MaxEpoch
+                  THEN /\ mlsLeaves' = [mlsLeaves EXCEPT ![c.target] = Min2(2, mlsLeaves[c.target] + 1)]
+                       /\ mlsEpoch' = mlsEpoch + 1
+                  ELSE /\ mlsLeaves' = mlsLeaves
+                       /\ mlsEpoch' = mlsEpoch
             /\ inFlightCommit' = NoCommit
             /\ UNCHANGED <<
                 rbacRole, removedDevices, compromised, channelMembers,
@@ -331,11 +332,23 @@ Prop_RUN02_RevocationLiveness ==
         []((d \in compromised /\ d /= Creator /\ rbacRole[d] /= "None")
            => <>(rbacRole[d] = "None" /\ mlsLeaves[d] = 0))
 
+\* SEC-02 (Green): No duplicate device identity leaves exist in the group
+Inv_SEC02_NoDuplicateLeaves ==
+    \A d \in Devices : mlsLeaves[d] <= 1
+
+\* Monotonic epoch safety
+Prop_MonotonicEpoch ==
+    [][mlsEpoch' >= mlsEpoch]_vars
+
 \* Combined Red/Green safety invariant
 Inv_AllSafety ==
     /\ Inv_SEC01_MlsMatchesRbac
     /\ Inv_SEC02_RemovedLosesEpochKey
     /\ Inv_SEC03_NoForkOrPcsFailure
     /\ Inv_RUN02_NoRevocationDeadlock
+
+Inv_GreenSafety ==
+    /\ Inv_AllSafety
+    /\ Inv_SEC02_NoDuplicateLeaves
 
 =============================================================================

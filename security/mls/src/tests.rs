@@ -506,3 +506,442 @@ fn assert_group_artifacts_within_limits(
     }
     assert!(ratchet_tree.len() <= OPENMLS_RATCHET_TREE_MAX_BYTES);
 }
+
+#[test]
+fn sec01_apply_group_commit_with_policy_rejects_mismatched_sender_and_proposals() {
+    let alice_group = create_workspace_group("dev_alice", "wrk_sec01").unwrap();
+    let bob_kp = generate_device_key_package("dev_bob").unwrap();
+    let carol_kp = generate_device_key_package("dev_carol").unwrap();
+
+    let added_bob =
+        add_member_to_workspace_group(&alice_group.private_group_state, &bob_kp.key_package)
+            .unwrap();
+    let bob_joined = join_workspace_group_from_welcome(
+        &bob_kp.private_bundle,
+        &added_bob.welcome,
+        &added_bob.ratchet_tree,
+    )
+    .unwrap();
+
+    // Bob generates a legitimate self-update commit, then we validate it with wrong expected sender.
+    let bob_update = update_own_leaf_in_group(&bob_joined.private_group_state).unwrap();
+    let mismatch_sender = apply_group_commit_with_policy(
+        &added_bob.updated_private_group_state,
+        &bob_update.commit,
+        Some("evt_bob_upd"),
+        ExpectedMlsCommitOperation::SelfUpdate {
+            expected_sender: "dev_alice",
+        },
+    )
+    .unwrap_err();
+    assert!(matches!(mismatch_sender, MlsError::CommitAuthorization(_)));
+
+    // Alice adds Carol; validating as RemoveMember or wrong Add invitee must fail.
+    let alice_add_carol = add_member_to_workspace_group(
+        &added_bob.updated_private_group_state,
+        &carol_kp.key_package,
+    )
+    .unwrap();
+    let mismatch_invitee = apply_group_commit_with_policy(
+        &bob_joined.private_group_state,
+        &alice_add_carol.commit,
+        Some("evt_add_carol"),
+        ExpectedMlsCommitOperation::AddMember {
+            expected_sender: "dev_alice",
+            invitee_identity: "dev_eve",
+            invitee_key_package_ref: None,
+            authorized_committers: None,
+        },
+    )
+    .unwrap_err();
+    assert!(matches!(mismatch_invitee, MlsError::CommitAuthorization(_)));
+
+    let unauthorized_committer = apply_group_commit_with_policy(
+        &bob_joined.private_group_state,
+        &alice_add_carol.commit,
+        Some("evt_add_carol"),
+        ExpectedMlsCommitOperation::AddMember {
+            expected_sender: "dev_alice",
+            invitee_identity: "dev_carol",
+            invitee_key_package_ref: Some(&carol_kp.key_package_ref),
+            authorized_committers: Some(&["dev_owner_only".to_owned()]),
+        },
+    )
+    .unwrap_err();
+    assert!(matches!(
+        unauthorized_committer,
+        MlsError::CommitAuthorization(_)
+    ));
+
+    // Valid matching policy succeeds.
+    let ok = apply_group_commit_with_policy(
+        &bob_joined.private_group_state,
+        &alice_add_carol.commit,
+        Some("evt_add_carol"),
+        ExpectedMlsCommitOperation::AddMember {
+            expected_sender: "dev_alice",
+            invitee_identity: "dev_carol",
+            invitee_key_package_ref: Some(&carol_kp.key_package_ref),
+            authorized_committers: Some(&["dev_alice".to_owned()]),
+        },
+    )
+    .unwrap();
+    assert_eq!(ok.epoch, 2);
+    assert_eq!(ok.member_count, 3);
+}
+
+#[test]
+fn sec02_duplicate_identity_is_rejected_and_legacy_duplicates_are_all_removed() {
+    let alice_group = create_workspace_group("dev_alice", "wrk_sec02").unwrap();
+    let bob_kp1 = generate_device_key_package("dev_bob").unwrap();
+    let bob_kp2 = generate_device_key_package("dev_bob").unwrap();
+
+    let added1 =
+        add_member_to_workspace_group(&alice_group.private_group_state, &bob_kp1.key_package)
+            .unwrap();
+    let dup_err =
+        add_member_to_workspace_group(&added1.updated_private_group_state, &bob_kp2.key_package)
+            .unwrap_err();
+    assert!(matches!(
+        dup_err,
+        MlsError::MemberAlreadyInGroup { ref identity } if identity == "dev_bob"
+    ));
+
+    // Construct a legacy state containing two leaves for "dev_bob" via direct OpenMLS add_members.
+    let (mut persisted, provider, mut group) =
+        fork_resolution::load_persisted_workspace_group(&added1.updated_private_group_state)
+            .unwrap();
+    let kp2 = codec::tls_deserialize_exact::<openmls::prelude::KeyPackageIn>(
+        &bob_kp2.key_package,
+        "key package",
+    )
+    .unwrap()
+    .validate(
+        openmls::prelude::OpenMlsProvider::crypto(&provider),
+        openmls::prelude::ProtocolVersion::Mls10,
+    )
+    .unwrap();
+    let (_commit, _welcome, _) = group
+        .add_members(
+            &provider,
+            &persisted.signature_key_pair,
+            std::slice::from_ref(&kp2),
+        )
+        .unwrap();
+    group.merge_pending_commit(&provider).unwrap();
+    let (legacy_dup_bytes, _) =
+        fork_resolution::persist_workspace_group_state(&mut persisted, &provider, &group).unwrap();
+    assert_eq!(
+        validate_private_workspace_group_state(&legacy_dup_bytes)
+            .unwrap()
+            .member_count,
+        3
+    );
+
+    // remove_member_from_group must remove ALL leaves matching "dev_bob".
+    let removed = remove_member_from_group(&legacy_dup_bytes, "dev_bob").unwrap();
+    assert_eq!(removed.member_count, 1);
+    let meta = inspect_group_state_metadata(&removed.updated_private_group_state).unwrap();
+    assert_eq!(meta.member_identities, vec!["dev_alice".to_owned()]);
+}
+
+#[test]
+fn sec03_dmls_concurrent_commit_fork_resolution_and_branch_key_retention() {
+    let alice_group = create_workspace_group("dev_alice", "wrk_sec03").unwrap();
+    let bob_kp = generate_device_key_package("dev_bob").unwrap();
+    let carol_kp = generate_device_key_package("dev_carol").unwrap();
+    let dave_kp = generate_device_key_package("dev_dave").unwrap();
+
+    let added_bob =
+        add_member_to_workspace_group(&alice_group.private_group_state, &bob_kp.key_package)
+            .unwrap();
+    let alice_e1 = bind_commit_event_id(&added_bob.updated_private_group_state, "evt_1").unwrap();
+    let bob_e1 = bind_commit_event_id(
+        &join_workspace_group_from_welcome(
+            &bob_kp.private_bundle,
+            &added_bob.welcome,
+            &added_bob.ratchet_tree,
+        )
+        .unwrap()
+        .private_group_state,
+        "evt_1",
+    )
+    .unwrap();
+
+    // Concurrent commits at epoch 2: Alice adds Carol (evt_2_a), Bob self-updates (evt_2_b).
+    let alice_add_carol = add_member_to_workspace_group(&alice_e1, &carol_kp.key_package).unwrap();
+    let alice_e2 =
+        bind_commit_event_id(&alice_add_carol.updated_private_group_state, "evt_2_a").unwrap();
+    let bob_update = update_own_leaf_in_group(&bob_e1).unwrap();
+    let bob_e2 = bind_commit_event_id(&bob_update.updated_private_group_state, "evt_2_b").unwrap();
+
+    let bob_branch_key_before_rollback =
+        export_group_content_key_for_epoch_and_commit(&bob_e2, 2, "evt_2_b")
+            .unwrap()
+            .unwrap();
+
+    let candidates = [
+        ForkCommitCandidate {
+            event_id: "evt_2_a",
+            epoch: 2,
+            precedence_rank: (3, 0, 100, 0),
+            commit: &alice_add_carol.commit,
+            expected: ExpectedMlsCommitOperation::AddMember {
+                expected_sender: "dev_alice",
+                invitee_identity: "dev_carol",
+                invitee_key_package_ref: Some(&carol_kp.key_package_ref),
+                authorized_committers: None,
+            },
+        },
+        ForkCommitCandidate {
+            event_id: "evt_2_b",
+            epoch: 2,
+            precedence_rank: (3, 1, 100, 0),
+            commit: &bob_update.commit,
+            expected: ExpectedMlsCommitOperation::SelfUpdate {
+                expected_sender: "dev_bob",
+            },
+        },
+    ];
+
+    // Bob was on losing branch evt_2_b -> rolls back to epoch 1, applies winner evt_2_a, recovers SelfUpdate.
+    let bob_resolved = resolve_concurrent_commits(&bob_e2, &candidates).unwrap();
+    assert_eq!(bob_resolved.winner_event_id, "evt_2_a");
+    assert!(bob_resolved.rolled_back);
+    assert_eq!(bob_resolved.epoch, 2);
+    assert_eq!(bob_resolved.member_count, 3);
+    assert_eq!(
+        bob_resolved.recovered_proposals,
+        vec![RecoveredMlsProposal::SelfUpdate {
+            sender_identity: "dev_bob".to_owned(),
+        }]
+    );
+
+    // Losing branch key (2, evt_2_b) is STILL retained alongside winning branch key (2, evt_2_a)!
+    let bob_retained_losing_key = export_group_content_key_for_epoch_and_commit(
+        &bob_resolved.updated_private_group_state,
+        2,
+        "evt_2_b",
+    )
+    .unwrap();
+    assert_eq!(
+        bob_retained_losing_key,
+        Some(bob_branch_key_before_rollback)
+    );
+    let bob_winning_key = export_group_content_key_for_epoch_and_commit(
+        &bob_resolved.updated_private_group_state,
+        2,
+        "evt_2_a",
+    )
+    .unwrap()
+    .unwrap();
+    let alice_winning_key = export_group_content_key_for_epoch_and_commit(&alice_e2, 2, "evt_2_a")
+        .unwrap()
+        .unwrap();
+    assert_eq!(bob_winning_key, alice_winning_key);
+
+    // Bob re-applies his SelfUpdate onto the winning branch (epoch 3), Alice adds Dave after applying.
+    let bob_e3_raw = update_own_leaf_in_group(&bob_resolved.updated_private_group_state).unwrap();
+    let bob_e3_state =
+        bind_commit_event_id(&bob_e3_raw.updated_private_group_state, "evt_3").unwrap();
+    let alice_e3 = apply_group_commit_with_policy(
+        &alice_e2,
+        &bob_e3_raw.commit,
+        Some("evt_3"),
+        ExpectedMlsCommitOperation::SelfUpdate {
+            expected_sender: "dev_bob",
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        export_workspace_content_key(&bob_e3_state).unwrap(),
+        export_workspace_content_key(&alice_e3.updated_private_group_state).unwrap()
+    );
+    let _ = dave_kp;
+}
+
+#[test]
+fn sec04_domain_isolation_exact_tls_compact_v2_8192_keys_and_redacted_debug() {
+    // 1. Disjoint group IDs prevent "/channel/" collision.
+    let ws_collision = create_workspace_group("dev_alice", "wrk/channel/chn").unwrap();
+    let ch_collision = create_channel_group("dev_alice", "wrk", "chn").unwrap();
+    assert_ne!(ws_collision.group_id, ch_collision.group_id);
+
+    // 2. Cross-protocol Welcome confusion is rejected.
+    let bob_kp = generate_device_key_package("dev_bob").unwrap();
+    let ch_added =
+        add_member_to_workspace_group(&ch_collision.private_group_state, &bob_kp.key_package)
+            .unwrap();
+    let cross_err = join_workspace_group_from_welcome(
+        &bob_kp.private_bundle,
+        &ch_added.welcome,
+        &ch_added.ratchet_tree,
+    )
+    .unwrap_err();
+    assert!(matches!(cross_err, MlsError::ProtocolGroupMismatch));
+
+    let ws_added =
+        add_member_to_workspace_group(&ws_collision.private_group_state, &bob_kp.key_package)
+            .unwrap();
+    let cross_err2 = join_channel_group_from_welcome(
+        &bob_kp.private_bundle,
+        &ws_added.welcome,
+        &ws_added.ratchet_tree,
+    )
+    .unwrap_err();
+    assert!(matches!(cross_err2, MlsError::ProtocolGroupMismatch));
+
+    // 3. Trailing TLS bytes rejected on KeyPackage, Welcome, RatchetTree, and Commit.
+    let mut trailing_kp = bob_kp.key_package.clone();
+    trailing_kp.push(0xAA);
+    assert!(matches!(
+        validate_key_package(&trailing_kp),
+        Err(MlsError::TrailingTlsBytes {
+            label: "key package",
+            trailing_bytes: 1,
+        })
+    ));
+
+    let mut trailing_welcome = ws_added.welcome.clone();
+    trailing_welcome.extend_from_slice(&[1, 2]);
+    assert!(matches!(
+        join_workspace_group_from_welcome(
+            &bob_kp.private_bundle,
+            &trailing_welcome,
+            &ws_added.ratchet_tree,
+        ),
+        Err(MlsError::TrailingTlsBytes {
+            label: "welcome",
+            trailing_bytes: 2,
+        })
+    ));
+
+    let mut trailing_tree = ws_added.ratchet_tree.clone();
+    trailing_tree.push(0xFF);
+    assert!(matches!(
+        join_workspace_group_from_welcome(
+            &bob_kp.private_bundle,
+            &ws_added.welcome,
+            &trailing_tree,
+        ),
+        Err(MlsError::TrailingTlsBytes {
+            label: "ratchet tree",
+            trailing_bytes: 1,
+        })
+    ));
+
+    let mut trailing_commit = ws_added.commit.clone();
+    trailing_commit.push(0x00);
+    assert!(matches!(
+        apply_group_commit(&ws_collision.private_group_state, &trailing_commit),
+        Err(MlsError::TrailingTlsBytes {
+            label: "commit",
+            trailing_bytes: 1,
+        })
+    ));
+
+    // 4. Tampered persisted metadata rejected on load.
+    let mut tampered_json: serde_json::Value =
+        serde_json::from_slice(&ws_collision.private_group_state).unwrap();
+    tampered_json["identity"] = serde_json::Value::String("dev_attacker".to_owned());
+    let tampered_bytes = serde_json::to_vec(&tampered_json).unwrap();
+    assert!(matches!(
+        update_own_leaf_in_group(&tampered_bytes),
+        Err(MlsError::PersistedWorkspaceGroupMismatch)
+    ));
+
+    // 5. All 8,192 compact v2 retained content keys persist well under 4 MiB with 0 pruned!
+    let (mut persisted, provider, group) =
+        fork_resolution::load_persisted_workspace_group(&ws_collision.private_group_state).unwrap();
+    let compact_group_id = persisted.group_id.clone();
+    for epoch in 0..(MAX_RETAINED_MLS_CONTENT_KEYS as u64) {
+        let commit_evt = format!("evt_{epoch:08x}");
+        let _ = fork_resolution::append_previous_content_key_with_commit(
+            &mut persisted,
+            ExportedMlsWorkspaceContentKey {
+                protocol: OPENMLS_WORKSPACE_CONTENT_KEY_PROTOCOL.to_owned(),
+                ciphersuite: DEFAULT_OPENMLS_CIPHERSUITE.to_owned(),
+                group_id: compact_group_id.clone(),
+                epoch,
+                key_id: types::derived_content_key_id(
+                    OPENMLS_WORKSPACE_CONTENT_KEY_PROTOCOL,
+                    &compact_group_id,
+                    epoch,
+                    Some(&commit_evt),
+                ),
+                content_key: vec![0x5A; OPENMLS_WORKSPACE_CONTENT_KEY_LEN],
+            },
+            Some(commit_evt),
+        );
+    }
+    let (compact_bytes, size_pruned) =
+        fork_resolution::persist_workspace_group_state(&mut persisted, &provider, &group).unwrap();
+    assert_eq!(size_pruned, 0);
+    assert!(
+        compact_bytes.len() < 1_500_000,
+        "got {} bytes",
+        compact_bytes.len()
+    );
+    let loaded_key =
+        export_group_content_key_for_epoch_and_commit(&compact_bytes, 0, "evt_00000000").unwrap();
+    assert!(loaded_key.is_some());
+
+    // 6. Manual redacted Debug hides private bytes.
+    let kp_debug = format!("{bob_kp:?}");
+    let grp_debug = format!("{ws_collision:?}");
+    let add_debug = format!("{ws_added:?}");
+    assert!(kp_debug.contains("[REDACTED]"));
+    assert!(grp_debug.contains("[REDACTED]"));
+    assert!(add_debug.contains("[REDACTED]"));
+    assert!(!kp_debug.contains("signatureKeyPair"));
+
+    // 7. Legacy v1 JSON (hex storage_entries + integer-array contentKey) loads seamlessly and upgrades to v2.
+    let v1_key_bytes: Vec<u8> = vec![0x7B; OPENMLS_WORKSPACE_CONTENT_KEY_LEN];
+    let v1_group = create_workspace_group("dev_legacy", "wrk_legacy").unwrap();
+    let v1_group_e1 = update_own_leaf_in_group(&v1_group.private_group_state).unwrap();
+    let (persisted_v2, provider_v2, group_v2) =
+        fork_resolution::load_persisted_workspace_group(&v1_group_e1.updated_private_group_state)
+            .unwrap();
+    let mut v1_json = serde_json::to_value(&persisted_v2).unwrap();
+    v1_json["schemaVersion"] = serde_json::json!(1);
+    let legacy_entries = provider_v2
+        .storage()
+        .values
+        .read()
+        .unwrap()
+        .iter()
+        .map(|(k, v)| {
+            serde_json::json!({
+                "key": codec::hex_lower(k),
+                "value": codec::hex_lower(v),
+            })
+        })
+        .collect::<Vec<_>>();
+    v1_json["storageEntries"] = serde_json::Value::Array(legacy_entries);
+    let v1_key_id = workspace_content_key_id(&persisted_v2.group_id, 0);
+    v1_json["previousContentKeys"] = serde_json::json!([{
+        "protocol": OPENMLS_WORKSPACE_CONTENT_KEY_PROTOCOL,
+        "ciphersuite": DEFAULT_OPENMLS_CIPHERSUITE,
+        "groupId": persisted_v2.group_id,
+        "epoch": 0,
+        "keyId": v1_key_id,
+        "contentKey": v1_key_bytes,
+    }]);
+    let v1_bytes = serde_json::to_vec(&v1_json).unwrap();
+    let exported_legacy = export_group_content_key_for_key_id(&v1_bytes, &v1_key_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        exported_legacy.content_key,
+        vec![0x7B; OPENMLS_WORKSPACE_CONTENT_KEY_LEN]
+    );
+    let upgraded = update_own_leaf_in_group(&v1_bytes).unwrap();
+    assert_eq!(
+        export_group_content_key_for_key_id(&upgraded.updated_private_group_state, &v1_key_id)
+            .unwrap()
+            .unwrap()
+            .content_key,
+        vec![0x7B; OPENMLS_WORKSPACE_CONTENT_KEY_LEN]
+    );
+    let _ = group_v2;
+}
