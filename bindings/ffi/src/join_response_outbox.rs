@@ -140,10 +140,16 @@ pub(crate) fn runtime_queue_join_response_outbox_result(
             "join response",
         )?;
         let metadata = validate_join_response_payload(&response_text)?;
-        let workspace_id = workspace_id
-            .or(metadata.workspace_id)
-            .map(direct_workspace_id_arg)
-            .transpose()?;
+        let workspace_id = match (workspace_id, metadata.workspace_id) {
+            (Some(expected), Some(payload)) if expected != payload => {
+                return Err(ffi_error(
+                    "join_response_outbox_workspace_id_mismatch",
+                    "join response payload workspace ID does not match outbox workspace ID",
+                ));
+            }
+            (Some(id), _) | (None, Some(id)) => Some(direct_workspace_id_arg(id)?),
+            (None, None) => None,
+        };
         let entry = queue_join_response_outbox_entry(
             &data_dir,
             peer_endpoint,
@@ -294,7 +300,7 @@ fn open_join_response_outbox(
             max_entries: JOIN_RESPONSE_OUTBOX_MAX_ENTRIES,
             max_entry_bytes: JOIN_RESPONSE_OUTBOX_ENTRY_MAX_BYTES,
             max_entry_id_bytes: JOIN_RESPONSE_INBOX_ENTRY_ID_MAX_BYTES,
-            quarantine_invalid: false,
+            quarantine_invalid: true,
         },
     )
     .map_err(|error| map_queue_error(error, io_code))
@@ -447,6 +453,14 @@ fn validate_join_response_outbox_entry(entry: &JoinResponseOutboxEntry) -> Resul
         validate_outbox_error(error)?;
     }
     let metadata = validate_join_response_payload(&entry.response_text)?;
+    if let (Some(expected), Some(payload)) = (&entry.workspace_id, &metadata.workspace_id)
+        && expected != payload
+    {
+        return Err(ffi_error(
+            "join_response_outbox_workspace_id_mismatch",
+            "join response payload workspace ID must match the outbox entry",
+        ));
+    }
     if metadata.request_id != entry.request_id {
         return Err(ffi_error(
             "join_response_outbox_payload_id_mismatch",

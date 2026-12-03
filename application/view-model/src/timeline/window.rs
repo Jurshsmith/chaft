@@ -31,6 +31,9 @@ fn channel_accessible_for_diagnostic_event(
     state: &WorkspaceState,
     reader_device_id: &DeviceId,
 ) -> bool {
+    if state.access_index().role_for(reader_device_id).is_none() {
+        return false;
+    }
     if state.channels.contains_key(channel_id) {
         return state.channel_accessible_to(channel_id, reader_device_id);
     }
@@ -53,6 +56,9 @@ pub(crate) fn gap_accessible_to_reader(
     let Some(reader_device_id) = reader_device_id else {
         return true;
     };
+    if state.access_index().role_for(reader_device_id).is_none() {
+        return false;
+    }
     let Some(event) = all_events_by_id.get(gap.event_id.0.as_str()) else {
         return false;
     };
@@ -72,6 +78,9 @@ pub(crate) fn invalid_signature_accessible_to_reader(
     let Some(reader_device_id) = reader_device_id else {
         return true;
     };
+    if state.access_index().role_for(reader_device_id).is_none() {
+        return false;
+    }
     let event = all_events_by_id.get(invalid.event_id.as_str()).copied();
     if let Some(channel_id) = invalid.channel_id.as_ref() {
         let outer_channel_id = ChannelId(channel_id.clone());
@@ -95,7 +104,7 @@ pub(crate) fn invalid_signature_accessible_to_reader(
                 channel_accessible_for_diagnostic_event(channel_id, event, state, reader_device_id)
             });
     }
-    true
+    invalid.channel_id.is_some()
 }
 
 pub(crate) fn visible_gaps_for_reader<'a>(

@@ -151,6 +151,10 @@ impl LocalRuntime {
         let mut available_blob_hashes = Vec::new();
         let mut missing_blob_hashes = Vec::new();
         for blob_hash in attachment_blob_hashes(&events) {
+            if !chaft_media::is_canonical_blob_hash(&blob_hash) {
+                tracing::warn!(workspace_id = %workspace_id.0, "skipping non-canonical attachment blob hash in publish queue");
+                continue;
+            }
             if blob_store.has_complete_blob(&blob_hash)? {
                 available_blob_hashes.push(blob_hash);
             } else {
@@ -714,6 +718,10 @@ impl LocalRuntime {
         let mut missing_local_blob_hashes = Vec::new();
 
         for blob_hash in &blob_hashes {
+            if !chaft_media::is_canonical_blob_hash(blob_hash) {
+                tracing::warn!(workspace_id = %workspace_id.0, "skipping non-canonical attachment blob hash during workspace blob pull");
+                continue;
+            }
             if blob_store.has_complete_blob(blob_hash)? {
                 continue;
             }
@@ -780,6 +788,10 @@ impl LocalRuntime {
         let blob_store = self.open_blob_store()?;
         let mut missing_local_blob_hashes = Vec::new();
         for blob_hash in blob_hashes {
+            if !chaft_media::is_canonical_blob_hash(&blob_hash) {
+                tracing::warn!("skipping non-canonical attachment blob hash in missing-blob fetch");
+                continue;
+            }
             if blob_store.has_complete_blob(&blob_hash)? {
                 continue;
             }
@@ -788,9 +800,22 @@ impl LocalRuntime {
         if missing_local_blob_hashes.is_empty() {
             return Ok(Vec::new());
         }
-        let fetched_blobs = transport
+        let fetched_blobs = match transport
             .fetch_blobs(peer, missing_local_blob_hashes.clone())
-            .await?;
+            .await
+        {
+            Ok(blobs) => blobs,
+            Err(error)
+                if chaft_net_direct::response_error_may_be_oversized_response(&error) =>
+            {
+                tracing::warn!(
+                    reason = %error,
+                    "batch fetch_blobs hit oversized response; falling back to per-hash chunked fetch"
+                );
+                std::collections::HashMap::new()
+            }
+            Err(error) => return Err(error.into()),
+        };
         let mut pending_blob_hashes = Vec::new();
         for blob_hash in missing_local_blob_hashes {
             match fetched_blobs.get(&blob_hash) {

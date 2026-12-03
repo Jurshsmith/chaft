@@ -18,8 +18,8 @@ static RUNTIME_IDENTITY_PASSPHRASES: OnceLock<Mutex<HashMap<String, Zeroizing<St
 pub(crate) fn identity_passphrase_from_env() -> Option<Zeroizing<String>> {
     std::env::var("CHAFT_IDENTITY_PASSPHRASE")
         .ok()
-        .filter(|passphrase| env_identity_passphrase_is_usable(passphrase))
         .map(Zeroizing::new)
+        .filter(|passphrase| env_identity_passphrase_is_usable(passphrase))
 }
 
 pub(crate) fn env_identity_passphrase_is_usable(passphrase: &str) -> bool {

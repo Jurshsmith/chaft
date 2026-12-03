@@ -130,6 +130,16 @@ pub fn blob_hash(bytes: &[u8]) -> String {
     blake3::hash(bytes).to_hex().to_string()
 }
 
+pub fn blake3_digest_stream(feed: impl FnOnce(&mut blake3::Hasher)) -> [u8; 32] {
+    let mut hasher = blake3::Hasher::new();
+    feed(&mut hasher);
+    *hasher.finalize().as_bytes()
+}
+
+pub fn is_canonical_blob_hash(hash: &str) -> bool {
+    validate_hash(hash).is_ok()
+}
+
 #[derive(Debug, Clone)]
 pub struct BlobStore {
     root: PathBuf,
@@ -349,6 +359,22 @@ impl BlobStore {
 
         self.write_store_file_atomically(&path, &bytes)?;
         Ok(())
+    }
+
+    /// Validates all chunks referenced by `descriptor`, verifies that streaming
+    /// reassembly matches `descriptor.byte_len` and `descriptor.hash`, and ONLY
+    /// then persists the manifest so an untrusted descriptor cannot poison
+    /// `manifests/` before verification.
+    pub fn verify_and_put_manifest(&self, descriptor: &BlobDescriptor) -> Result<bool, MediaError> {
+        validate_descriptor(descriptor)?;
+        if self.has_valid_reassembled_chunks(descriptor)? {
+            self.put_manifest(descriptor)?;
+            return Ok(true);
+        }
+        if self.missing_chunks(descriptor)?.is_empty() {
+            return Err(MediaError::InvalidBlobManifest);
+        }
+        Ok(false)
     }
 
     pub fn get_manifest(&self, hash: &str) -> Result<Option<BlobDescriptor>, MediaError> {

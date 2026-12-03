@@ -141,8 +141,10 @@ impl ConnectionGateGuard {
         connections: Arc<Mutex<NativeConnectionCache>>,
     ) -> Self {
         #[cfg(feature = "formal-trace")]
+        let trace_task = crate::formal_trace::current_task_id();
+        #[cfg(feature = "formal-trace")]
         let mut wait_guard = WaitGateCancelGuard {
-            task: crate::formal_trace::current_task_id(),
+            task: trace_task.clone(),
             ep: endpoint.clone(),
             armed: true,
         };
@@ -152,24 +154,26 @@ impl ConnectionGateGuard {
                 .or_insert_with(|| Arc::new(Mutex::new(())))
                 .clone()
         };
-        let lock = gate.clone().lock_owned().await;
         #[cfg(feature = "formal-trace")]
         {
             wait_guard.armed = false;
         }
-        Self {
+        let mut guard = Self {
             #[cfg(feature = "formal-trace")]
-            trace_task: wait_guard.task.clone(),
+            trace_task,
             #[cfg(feature = "formal-trace")]
             trace_ep: endpoint.clone(),
             #[cfg(feature = "formal-trace")]
             trace_armed: true,
             endpoint,
-            gate,
+            gate: gate.clone(),
             gates,
             connections,
-            _lock: Some(lock),
-        }
+            _lock: None,
+        };
+        let lock = gate.lock_owned().await;
+        guard._lock = Some(lock);
+        guard
     }
 
     #[cfg(feature = "formal-trace")]
@@ -278,5 +282,7 @@ pub(crate) fn should_evict_cached_connection_on_error(
     connection: &Connection,
     error: &NetError,
 ) -> bool {
-    connection.close_reason().is_some() || matches!(error, NetError::Io(_))
+    connection.close_reason().is_some()
+        || matches!(error, NetError::Io(_))
+        || matches!(error, NetError::Protocol(message) if message.contains("timed out"))
 }

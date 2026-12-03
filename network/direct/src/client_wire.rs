@@ -338,6 +338,9 @@ pub(crate) async fn fetch_blobs_responses_batched(
                 pending.push(batch[mid..].to_vec());
                 pending.push(batch[..mid].to_vec());
             }
+            Err(error) if batch.len() == 1 && response_error_may_be_oversized_response(&error) => {
+                continue;
+            }
             Err(error) => return Err(error),
         }
     }
@@ -364,6 +367,9 @@ pub(crate) async fn fetch_blob_availability_responses_batched(
                 let mid = batch.len() / 2;
                 pending.push(batch[mid..].to_vec());
                 pending.push(batch[..mid].to_vec());
+            }
+            Err(error) if batch.len() == 1 && response_error_may_be_oversized_response(&error) => {
+                continue;
             }
             Err(error) => return Err(error),
         }

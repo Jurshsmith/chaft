@@ -144,13 +144,13 @@ pub(crate) fn runtime_import_workspace_key_result(
 ) -> FfiResult<ImportedWorkspaceKey> {
     result_envelope(|| {
         let runtime = open_runtime_from_ffi(data_dir, identity_file)?;
-        let key_json = read_c_string_with_max_bytes(
+        let key_json = Zeroizing::new(read_c_string_with_max_bytes(
             key_json,
             "key_json",
             KEY_TRANSFER_JSON_MAX_BYTES,
             "workspace_key_json_too_large",
             "workspace key JSON",
-        )?;
+        )?);
         validate_json_payload_size(
             &key_json,
             KEY_TRANSFER_JSON_MAX_BYTES,
@@ -204,13 +204,13 @@ pub(crate) fn runtime_import_channel_key_result(
 ) -> FfiResult<ImportedChannelKey> {
     result_envelope(|| {
         let runtime = open_runtime_from_ffi(data_dir, identity_file)?;
-        let key_json = read_c_string_with_max_bytes(
+        let key_json = Zeroizing::new(read_c_string_with_max_bytes(
             key_json,
             "key_json",
             KEY_TRANSFER_JSON_MAX_BYTES,
             "channel_key_json_too_large",
             "channel key JSON",
-        )?;
+        )?);
         validate_json_payload_size(
             &key_json,
             KEY_TRANSFER_JSON_MAX_BYTES,

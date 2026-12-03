@@ -614,3 +614,376 @@ async fn partial_replica_rejects_message_when_proof_does_not_invite_author() {
     shutdown_tx.send(()).unwrap();
     server_task.await.unwrap().unwrap();
 }
+
+#[tokio::test]
+async fn net_r02_allows_historical_invite_then_removal_proof_and_full_replica_reinvite_but_blocks_partial_resurrection()
+{
+    let store = EventStore::open_in_memory().unwrap();
+    let server = DirectPeerServer::bind("127.0.0.1:0", store).await.unwrap();
+    let peer = PeerAddress {
+        peer_id: PeerId("partial-replica".to_owned()),
+        endpoint: server.local_addr().unwrap().to_string(),
+    };
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let server_task = tokio::spawn(async move { server.serve_until_shutdown(shutdown_rx).await });
+
+    let owner = DeviceIdentity::generate();
+    let member_m = DeviceIdentity::generate();
+    let member_n = DeviceIdentity::generate();
+    let workspace_id = WorkspaceId::new();
+    let channel_id = ChannelId::new();
+    let content_key = ContentKey::from_bytes([19; 32]);
+
+    let mut root_s = SignableEvent::new(
+        workspace_id.clone(),
+        None,
+        owner.device_id().clone(),
+        EventBody::WorkspaceCreated {
+            name: "Chaft".to_owned(),
+        },
+    );
+    root_s.timestamp.physical_ms = 100;
+    let root = owner.sign_event(root_s);
+
+    let mut channel_s = SignableEvent::new(
+        workspace_id.clone(),
+        None,
+        owner.device_id().clone(),
+        EventBody::ChannelCreated {
+            channel_id: channel_id.clone(),
+            name: "general".to_owned(),
+            is_private: false,
+        },
+    );
+    channel_s.timestamp.physical_ms = 110;
+    let channel = owner.sign_event(channel_s);
+
+    let mut invite_m_s = SignableEvent::new(
+        workspace_id.clone(),
+        None,
+        owner.device_id().clone(),
+        EventBody::MemberInvited {
+            invitee_device_id: member_m.device_id().clone(),
+            role: WorkspaceRole::Member,
+        },
+    );
+    invite_m_s.timestamp.physical_ms = 120;
+    let invite_m = owner.sign_event(invite_m_s);
+
+    let mut remove_m_s = SignableEvent::new(
+        workspace_id.clone(),
+        None,
+        owner.device_id().clone(),
+        EventBody::MemberRemoved {
+            removed_device_id: member_m.device_id().clone(),
+        },
+    );
+    remove_m_s.timestamp.physical_ms = 200;
+    let remove_m = owner.sign_event(remove_m_s);
+
+    let mut invite_n_s = SignableEvent::new(
+        workspace_id.clone(),
+        None,
+        owner.device_id().clone(),
+        EventBody::MemberInvited {
+            invitee_device_id: member_n.device_id().clone(),
+            role: WorkspaceRole::Member,
+        },
+    );
+    invite_n_s.timestamp.physical_ms = 210;
+    let invite_n = owner.sign_event(invite_n_s);
+
+    let message_id = MessageId::new();
+    let mut msg_n_s = SignableEvent::new(
+        workspace_id.clone(),
+        Some(channel_id.clone()),
+        member_n.device_id().clone(),
+        EventBody::MessageCreatedEncrypted {
+            message_id: message_id.clone(),
+            sealed_markdown: seal_message_markdown(
+                "workspace-key-1",
+                &content_key,
+                &workspace_id,
+                &channel_id,
+                &message_id,
+                "valid member after M removal",
+            )
+            .unwrap(),
+            attachments: Vec::new(),
+        },
+    );
+    msg_n_s.timestamp.physical_ms = 220;
+    let msg_n = member_n.sign_event(msg_n_s);
+
+    let transport = DirectTransport;
+    // Historical proof chain containing MemberInvited(M) -> MemberRemoved(M) succeeds for member_n!
+    transport
+        .publish_event_with_proof(
+            &peer,
+            msg_n,
+            vec![
+                root.clone(),
+                channel.clone(),
+                invite_m.clone(),
+                remove_m.clone(),
+                invite_n.clone(),
+            ],
+        )
+        .await
+        .unwrap();
+
+    // Even with M now pinned as revoked on the partial replica, replaying the historical chain
+    // in proof_events plus a new message from N must succeed without resurrecting M.
+    let msg_n2_id = MessageId::new();
+    let mut msg_n2_s = SignableEvent::new(
+        workspace_id.clone(),
+        Some(channel_id.clone()),
+        member_n.device_id().clone(),
+        EventBody::MessageCreatedEncrypted {
+            message_id: msg_n2_id.clone(),
+            sealed_markdown: seal_message_markdown(
+                "workspace-key-1",
+                &content_key,
+                &workspace_id,
+                &channel_id,
+                &msg_n2_id,
+                "second message with historical proof",
+            )
+            .unwrap(),
+            attachments: Vec::new(),
+        },
+    );
+    msg_n2_s.timestamp.physical_ms = 230;
+    let msg_n2 = member_n.sign_event(msg_n2_s);
+    transport
+        .publish_event_with_proof(
+            &peer,
+            msg_n2,
+            vec![
+                root.clone(),
+                channel.clone(),
+                invite_m.clone(),
+                remove_m.clone(),
+                invite_n.clone(),
+            ],
+        )
+        .await
+        .unwrap();
+
+    // Partial replica MUST reject re-inviting M in publish_events even when root is in proof_events.
+    let mut reinvite_m_s = SignableEvent::new(
+        workspace_id.clone(),
+        None,
+        owner.device_id().clone(),
+        EventBody::MemberInvited {
+            invitee_device_id: member_m.device_id().clone(),
+            role: WorkspaceRole::Member,
+        },
+    );
+    reinvite_m_s.timestamp.physical_ms = 300;
+    let reinvite_m = owner.sign_event(reinvite_m_s);
+    assert!(
+        transport
+            .publish_event_with_proof(&peer, reinvite_m.clone(), vec![root.clone()])
+            .await
+            .is_err()
+    );
+
+    // Full replica (root stored locally) MUST allow authorized re-invite after removal.
+    let full_store = EventStore::open_in_memory().unwrap();
+    let full_server = DirectPeerServer::bind("127.0.0.1:0", full_store).await.unwrap();
+    let full_peer = PeerAddress {
+        peer_id: PeerId("full-replica".to_owned()),
+        endpoint: full_server.local_addr().unwrap().to_string(),
+    };
+    let (full_shutdown_tx, full_shutdown_rx) = oneshot::channel();
+    let full_task = tokio::spawn(async move { full_server.serve_until_shutdown(full_shutdown_rx).await });
+    transport
+        .publish_events_with_authorization(
+            &full_peer,
+            vec![root, channel, invite_m, remove_m],
+            Vec::new(),
+            Vec::new(),
+        )
+        .await
+        .unwrap();
+    transport
+        .publish_event(&full_peer, reinvite_m)
+        .await
+        .unwrap();
+
+    full_shutdown_tx.send(()).unwrap();
+    full_task.await.unwrap().unwrap();
+    shutdown_tx.send(()).unwrap();
+    server_task.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn net_r04_and_r11_reject_snapshot_sequence_rollback_and_corrupt_persisted_pin() {
+    let store = EventStore::open_in_memory().unwrap();
+    let server = DirectPeerServer::bind("127.0.0.1:0", store).await.unwrap();
+    let peer = PeerAddress {
+        peer_id: PeerId("pin-monotonic".to_owned()),
+        endpoint: server.local_addr().unwrap().to_string(),
+    };
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let server_task = tokio::spawn(async move { server.serve_until_shutdown(shutdown_rx).await });
+
+    let owner = DeviceIdentity::generate();
+    let member = DeviceIdentity::generate();
+    let workspace_id = WorkspaceId::new();
+    let channel_id = ChannelId::new();
+    let content_key = ContentKey::from_bytes([21; 32]);
+
+    let root = owner.sign_event(SignableEvent::new(
+        workspace_id.clone(),
+        None,
+        owner.device_id().clone(),
+        EventBody::WorkspaceCreated {
+            name: "Chaft".to_owned(),
+        },
+    ));
+    let snapshot_seq2 = owner
+        .sign_trust_snapshot(
+            TrustSnapshot {
+                schema_version: 1,
+                workspace_id: workspace_id.clone(),
+                root_event_id: root.event_id.clone(),
+                root_author_device_id: owner.device_id().clone(),
+                roles: vec![TrustSnapshotRole {
+                    device_id: member.device_id().clone(),
+                    role: WorkspaceRole::Member,
+                }],
+                channels: vec![TrustSnapshotChannel {
+                    channel_id: channel_id.clone(),
+                    is_private: false,
+                    creator_device_id: owner.device_id().clone(),
+                    member_device_ids: Vec::new(),
+                }],
+                messages: Vec::new(),
+                event_channels: Vec::new(),
+                person_device_links: Vec::new(),
+                invites: Vec::new(),
+                join_requests: Vec::new(),
+                removed_device_ids: Vec::new(),
+                effective_root_owner_device_id: None,
+                snapshot_sequence: Some(2),
+                threshold_governance_epoch: Some(1),
+                threshold_governance_policy: None,
+                threshold_governance_proposals: Vec::new(),
+                threshold_recovery_authorizations: Vec::new(),
+            },
+            root.clone(),
+        )
+        .unwrap();
+    let snapshot_seq1 = owner
+        .sign_trust_snapshot(
+            TrustSnapshot {
+                schema_version: 1,
+                workspace_id: workspace_id.clone(),
+                root_event_id: root.event_id.clone(),
+                root_author_device_id: owner.device_id().clone(),
+                roles: vec![TrustSnapshotRole {
+                    device_id: member.device_id().clone(),
+                    role: WorkspaceRole::Member,
+                }],
+                channels: vec![TrustSnapshotChannel {
+                    channel_id: channel_id.clone(),
+                    is_private: false,
+                    creator_device_id: owner.device_id().clone(),
+                    member_device_ids: Vec::new(),
+                }],
+                messages: Vec::new(),
+                event_channels: Vec::new(),
+                person_device_links: Vec::new(),
+                invites: Vec::new(),
+                join_requests: Vec::new(),
+                removed_device_ids: Vec::new(),
+                effective_root_owner_device_id: None,
+                snapshot_sequence: Some(1),
+                threshold_governance_epoch: Some(1),
+                threshold_governance_policy: None,
+                threshold_governance_proposals: Vec::new(),
+                threshold_recovery_authorizations: Vec::new(),
+            },
+            root,
+        )
+        .unwrap();
+
+    let msg_id_1 = MessageId::new();
+    let msg1 = member.sign_event(SignableEvent::new(
+        workspace_id.clone(),
+        Some(channel_id.clone()),
+        member.device_id().clone(),
+        EventBody::MessageCreatedEncrypted {
+            message_id: msg_id_1.clone(),
+            sealed_markdown: seal_message_markdown(
+                "workspace-key-1",
+                &content_key,
+                &workspace_id,
+                &channel_id,
+                &msg_id_1,
+                "seq 2 message",
+            )
+            .unwrap(),
+            attachments: Vec::new(),
+        },
+    ));
+    let transport = DirectTransport;
+    transport
+        .publish_event_with_trust_snapshot(&peer, msg1, snapshot_seq2)
+        .await
+        .unwrap();
+
+    let msg_id_2 = MessageId::new();
+    let msg2 = member.sign_event(SignableEvent::new(
+        workspace_id.clone(),
+        Some(channel_id.clone()),
+        member.device_id().clone(),
+        EventBody::MessageCreatedEncrypted {
+            message_id: msg_id_2.clone(),
+            sealed_markdown: seal_message_markdown(
+                "workspace-key-1",
+                &content_key,
+                &workspace_id,
+                &channel_id,
+                &msg_id_2,
+                "stale rollback snapshot",
+            )
+            .unwrap(),
+            attachments: Vec::new(),
+        },
+    ));
+    let err = transport
+        .publish_event_with_trust_snapshot(&peer, msg2.clone(), snapshot_seq1)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("sequence regression"));
+
+    shutdown_tx.send(()).unwrap();
+    server_task.await.unwrap().unwrap();
+
+    // NET-R11: corrupt persisted trust pin row fails closed.
+    let corrupt_store = EventStore::open_in_memory().unwrap();
+    corrupt_store
+        .put_local_state_entry("direct_trust_pins_v1", &workspace_id.0, 1, b"{not-json")
+        .unwrap();
+    let corrupt_server = DirectPeerServer::bind("127.0.0.1:0", corrupt_store)
+        .await
+        .unwrap();
+    let corrupt_peer = PeerAddress {
+        peer_id: PeerId("corrupt-pin".to_owned()),
+        endpoint: corrupt_server.local_addr().unwrap().to_string(),
+    };
+    let (corrupt_tx, corrupt_rx) = oneshot::channel();
+    let corrupt_task =
+        tokio::spawn(async move { corrupt_server.serve_until_shutdown(corrupt_rx).await });
+    let corrupt_err = transport
+        .publish_event(&corrupt_peer, msg2)
+        .await
+        .unwrap_err();
+    assert!(corrupt_err.to_string().contains("corrupt persisted trust pin"));
+
+    corrupt_tx.send(()).unwrap();
+    corrupt_task.await.unwrap().unwrap();
+}

@@ -15,7 +15,7 @@ mod validation;
 pub use client::*;
 pub use rbsr::{
     RbsrClientSession, RbsrItem, RbsrReconcileDiff, compute_rbsr_fingerprint,
-    load_sorted_rbsr_items_from_store,
+    load_sorted_rbsr_items_from_store, validate_rbsr_request_ranges,
 };
 pub use server::{DirectPeerServer, SyncPeerStore};
 pub use traits::*;
@@ -46,9 +46,10 @@ pub const MAX_JOIN_RESPONSE_REQUEST_ID_BYTES: usize = 128;
 pub const MAX_INVENTORY_EVENT_IDS_PER_RESPONSE: usize = 1024;
 pub const MAX_INVENTORY_EVENT_IDS_PER_PULL: usize = MAX_INVENTORY_EVENT_IDS_PER_RESPONSE * 1024;
 pub const MAX_RBSR_RANGES_PER_REQUEST: usize = 128;
+pub const MAX_RBSR_PENDING_RANGES: usize = 8_192;
 pub const RBSR_LEAF_THRESHOLD: usize = 64;
 pub const RBSR_FANOUT: usize = 4;
-pub const RBSR_MAX_ROUNDS: usize = 64;
+pub const RBSR_MAX_ROUNDS: usize = 256;
 pub const MAX_ACTIVE_DIRECT_CONNECTIONS: usize = 256;
 pub const MAX_SYNC_RESPONSE_ERROR_BYTES: usize = 2 * 1024;
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);

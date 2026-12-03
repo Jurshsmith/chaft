@@ -153,7 +153,7 @@ fn runtime_direct_network_ffi_backs_up_workspace_content_slices() {
         ))
     };
     let backed_up = serde_json::from_str::<Value>(&backed_up_json).unwrap();
-    assert_eq!(backed_up["ok"], true);
+    assert_eq!(backed_up["ok"], true, "backed_up response: {backed_up}");
     assert_eq!(backed_up["value"]["workspaceId"], created.workspace_id);
     assert_eq!(
         backed_up["value"]["publishedEventIds"].as_array().unwrap(),

@@ -698,29 +698,27 @@ pub(crate) fn handle_request_with_trust_pins(
             if let Some(workspace_id) = workspace_id {
                 let mut committed = false;
                 for _attempt in 0..MAX_PUBLISH_CONFLICT_RETRIES {
-                    let (history, expected_event_ids, pin) = {
-                        let store_guard = lock_event_store(&store)?;
-                        let history = store_guard
-                            .list_servable_events_for_workspace(&workspace_id.0)
-                            .map_err(|error| NetError::Protocol(error.to_string()))?;
-                        let expected_event_ids = store_guard
-                            .list_event_ids_for_workspace(&workspace_id.0)
-                            .map_err(|error| NetError::Protocol(error.to_string()))?;
-                        let pin = {
-                            let pins_guard = lock_trust_pins(&trust_pins)?;
-                            load_effective_workspace_trust_pin(
-                                &pins_guard,
-                                &store_guard,
-                                &workspace_id,
-                                &history,
-                            )?
-                        };
-                        (history, expected_event_ids, pin)
-                    };
+                    let store_guard = lock_event_store(&store)?;
+                    let mut pins_guard = lock_trust_pins(&trust_pins)?;
+
+                    let history = store_guard
+                        .list_servable_events_for_workspace(&workspace_id.0)
+                        .map_err(|error| NetError::Protocol(error.to_string()))?;
+                    let expected_event_ids = store_guard
+                        .list_event_ids_for_workspace(&workspace_id.0)
+                        .map_err(|error| NetError::Protocol(error.to_string()))?;
+                    let pin = load_effective_workspace_trust_pin(
+                        &pins_guard,
+                        &store_guard,
+                        &workspace_id,
+                        &history,
+                    )?;
+                    let history_has_root = canonical_history_has_root(&history);
 
                     let validated_pin = validate_publish_against_trust_pin(
                         &pin,
                         &workspace_id,
+                        history_has_root,
                         &proof_events,
                         &trust_snapshots,
                         &publish_events,
@@ -732,12 +730,20 @@ pub(crate) fn handle_request_with_trust_pins(
                         proof_events.clone(),
                         &trust_snapshots,
                         publish_events.clone(),
-                        &validated_pin.revoked_device_ids,
+                        &pin.revoked_device_ids,
                     )?;
 
+                    let mut final_revoked = updated_revoked;
+                    if !history_has_root {
+                        final_revoked.extend(validated_pin.revoked_device_ids);
+                    }
                     let updated_pin = WorkspaceTrustPin {
                         root: validated_pin.root,
-                        revoked_device_ids: updated_revoked,
+                        revoked_device_ids: final_revoked,
+                        max_snapshot_sequence_by_author: validated_pin
+                            .max_snapshot_sequence_by_author,
+                        max_threshold_governance_epoch: validated_pin
+                            .max_threshold_governance_epoch,
                     };
 
                     if authorized_to_store.is_empty() && updated_pin == pin {
@@ -745,24 +751,40 @@ pub(crate) fn handle_request_with_trust_pins(
                         break;
                     }
 
-                    let store_guard = lock_event_store(&store)?;
-                    if !authorized_to_store.is_empty() {
-                        match store_guard.append_events_atomically_if_workspace_history_matches(
-                            &workspace_id.0,
-                            &expected_event_ids,
-                            &authorized_to_store,
-                        ) {
-                            Ok(()) => {}
-                            Err(StoreError::WorkspaceHistoryChanged) => continue,
-                            Err(error) => return Err(NetError::Protocol(error.to_string())),
+                    let encoded_pin = if updated_pin != pin {
+                        encode_workspace_trust_pin_bytes(&updated_pin)?
+                    } else {
+                        None
+                    };
+                    let local_state_entry = encoded_pin.as_deref().map(|bytes| {
+                        (
+                            TRUST_PIN_NAMESPACE,
+                            workspace_id.0.as_str(),
+                            TRUST_PIN_SCHEMA_VERSION,
+                            bytes,
+                        )
+                    });
+
+                    match store_guard.append_events_and_local_state_atomically_if_workspace_history_matches(
+                        &workspace_id.0,
+                        &expected_event_ids,
+                        &authorized_to_store,
+                        local_state_entry,
+                    ) {
+                        Ok(()) => {
+                            if updated_pin != pin {
+                                pins_guard.upsert(
+                                    workspace_id.clone(),
+                                    updated_pin,
+                                    history_has_root,
+                                );
+                            }
+                            committed = true;
+                            break;
                         }
+                        Err(StoreError::WorkspaceHistoryChanged) => continue,
+                        Err(error) => return Err(NetError::Protocol(error.to_string())),
                     }
-                    if updated_pin != pin {
-                        persist_workspace_trust_pin(&store_guard, &workspace_id, &updated_pin)?;
-                        lock_trust_pins(&trust_pins)?.upsert(workspace_id.clone(), updated_pin);
-                    }
-                    committed = true;
-                    break;
                 }
                 if !committed {
                     return Err(NetError::Protocol(
@@ -1062,15 +1084,20 @@ pub(crate) fn handle_request_with_trust_pins(
                         .push(availability_to_wire(&availability));
                     validate_sync_response_frame_len("fetch-blobs", &response)?;
                 }
+                let manifest = blob_store
+                    .get_manifest(&hash)
+                    .map_err(|error| NetError::Protocol(error.to_string()))?;
                 if let Some(bytes) = blob_store
                     .get_bytes(&hash)
                     .map_err(|error| NetError::Protocol(error.to_string()))?
                 {
-                    response.blobs.push(WireBlobEnvelope {
-                        hash: hash.clone(),
-                        bytes,
-                    });
-                    validate_sync_response_frame_len("fetch-blobs", &response)?;
+                    if manifest.is_none() || bytes.len() <= MAX_WHOLE_BLOB_UPLOAD_BATCH_BYTES {
+                        response.blobs.push(WireBlobEnvelope {
+                            hash: hash.clone(),
+                            bytes,
+                        });
+                        validate_sync_response_frame_len("fetch-blobs", &response)?;
+                    }
                 } else if let Some(bytes) = blob_store
                     .get_chunk(&hash)
                     .map_err(|error| NetError::Protocol(error.to_string()))?
@@ -1081,10 +1108,7 @@ pub(crate) fn handle_request_with_trust_pins(
                     });
                     validate_sync_response_frame_len("fetch-blobs", &response)?;
                 }
-                if let Some(descriptor) = blob_store
-                    .get_manifest(&hash)
-                    .map_err(|error| NetError::Protocol(error.to_string()))?
-                {
+                if let Some(descriptor) = manifest {
                     response
                         .blob_descriptors
                         .push(descriptor_to_wire(&descriptor));

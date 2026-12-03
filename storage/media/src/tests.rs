@@ -1011,3 +1011,43 @@ fn prune_unreferenced_tolerates_corrupt_referenced_manifest_and_preserves_roots(
     assert!(tempdir.path().join("chunks").is_dir());
     assert!(tempdir.path().join("manifests").is_dir());
 }
+
+#[test]
+fn net_r07_verify_and_put_manifest_rejects_mismatched_reassembly_without_poisoning_manifest() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let store = BlobStore::open(tempdir.path()).unwrap();
+
+    // Put valid individual chunks, then construct a fraudulent descriptor pointing to those
+    // chunks under an unrelated outer blob hash (chunk hashes valid individually, concatenations don't match).
+    let chunk_a = b"aaa";
+    let chunk_b = b"bbb";
+    let hash_a = blob_hash(chunk_a);
+    let hash_b = blob_hash(chunk_b);
+    store.put_chunk_with_hash(&hash_a, chunk_a).unwrap();
+    store.put_chunk_with_hash(&hash_b, chunk_b).unwrap();
+
+    let forged_outer_hash = blob_hash(b"completely different payload");
+    let forged_descriptor = BlobDescriptor {
+        hash: forged_outer_hash.clone(),
+        byte_len: (chunk_a.len() + chunk_b.len()) as u64,
+        chunk_size: chunk_a.len(),
+        chunk_hashes: vec![hash_a.clone(), hash_b.clone()],
+    };
+
+    let err = store.verify_and_put_manifest(&forged_descriptor).unwrap_err();
+    assert!(matches!(err, MediaError::InvalidBlobManifest));
+    assert!(store.get_manifest(&forged_outer_hash).unwrap().is_none());
+
+    // Honest descriptor for actual `aaabbb` concatenation commits and persists cleanly.
+    let honest_descriptor = BlobDescriptor {
+        hash: blob_hash(b"aaabbb"),
+        byte_len: 6,
+        chunk_size: 3,
+        chunk_hashes: vec![hash_a, hash_b],
+    };
+    assert!(store.verify_and_put_manifest(&honest_descriptor).unwrap());
+    assert_eq!(
+        store.get_manifest(&honest_descriptor.hash).unwrap(),
+        Some(honest_descriptor)
+    );
+}

@@ -22,15 +22,33 @@ impl LocalRuntime {
         T: RbsrTransport + ?Sized,
     {
         let local_items = load_sorted_rbsr_items_from_store(&self.store, Some(&workspace_id.0))?;
-        let diff =
-            reconcile_rbsr_with_transport(transport, peer, Some(workspace_id), local_items).await?;
-        WorkspaceSyncPlan::from_rbsr_diff(
-            workspace_id.clone(),
-            diff.local_event_ids,
-            diff.remote_only_event_ids,
-            diff.local_only_event_ids,
-        )
-        .map_err(Into::into)
+        match reconcile_rbsr_with_transport(transport, peer, Some(workspace_id), local_items).await
+        {
+            Ok(diff) => WorkspaceSyncPlan::from_rbsr_diff(
+                workspace_id.clone(),
+                diff.local_event_ids,
+                diff.remote_only_event_ids,
+                diff.local_only_event_ids,
+            )
+            .map_err(Into::into),
+            Err(chaft_net::NetError::Protocol(message))
+                if message.contains("exceeded max rounds") =>
+            {
+                tracing::warn!(
+                    workspace_id = %workspace_id.0,
+                    peer_id = %peer.peer_id.0,
+                    endpoint = %peer.endpoint,
+                    reason = %message,
+                    "rbsr reconciliation exceeded max rounds; falling back to inventory sync"
+                );
+                let remote_event_ids = transport
+                    .fetch_workspace_inventory(peer, workspace_id)
+                    .await?;
+                crate::sync_runtime::plan_workspace_sync(&self.store, workspace_id, remote_event_ids)
+                    .map_err(Into::into)
+            }
+            Err(error) => Err(error.into()),
+        }
     }
 
     pub async fn pull_workspace_direct_rbsr<T>(

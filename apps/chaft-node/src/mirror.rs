@@ -995,6 +995,9 @@ async fn finalize_mirror_workspace_pass(
     let materialized = materialize_local_workspace(store, workspace_id)?;
     let mut missing_local_blob_hashes = Vec::new();
     for blob_hash in attachment_blob_hashes(&materialized.applied_events) {
+        if !chaft_media::is_canonical_blob_hash(&blob_hash) {
+            continue;
+        }
         if blob_store.has_complete_blob(&blob_hash)? {
             continue;
         }
@@ -1044,6 +1047,9 @@ async fn reconcile_missing_blobs_across_peers(
     for peer in peers {
         let mut still_missing = Vec::new();
         for blob_hash in missing_local_blob_hashes {
+            if !chaft_media::is_canonical_blob_hash(blob_hash) {
+                continue;
+            }
             if !blob_store.has_complete_blob(blob_hash)? {
                 still_missing.push(blob_hash.clone());
             }
@@ -1052,13 +1058,12 @@ async fn reconcile_missing_blobs_across_peers(
             break;
         }
 
-        let fetched_blobs = match transport.fetch_blobs(peer, still_missing.clone()).await {
-            Ok(blobs) => blobs,
-            Err(error) => {
-                record_non_fatal_blob_peer_error(peer_failures, peer, &error);
-                continue;
-            }
-        };
+        let (fetched_blobs, batch_fetch_error) =
+            match transport.fetch_blobs(peer, still_missing.clone()).await {
+                Ok(blobs) => (blobs, None),
+                Err(error) => (HashMap::new(), Some(error)),
+            };
+        let mut recovered_any_via_chunked = false;
 
         for blob_hash in still_missing {
             if let Some(bytes) = fetched_blobs.get(&blob_hash) {
@@ -1076,7 +1081,10 @@ async fn reconcile_missing_blobs_across_peers(
 
             match transport.fetch_blob_chunked(peer, &blob_hash).await {
                 Ok(Some(bytes)) => match blob_store.put_bytes_with_hash(&blob_hash, &bytes) {
-                    Ok(()) => fetched_blob_count += 1,
+                    Ok(()) => {
+                        fetched_blob_count += 1;
+                        recovered_any_via_chunked = true;
+                    }
                     Err(error) => {
                         record_peer_failure_once(peer_failures, peer, &error.to_string());
                     }
@@ -1092,6 +1100,7 @@ async fn reconcile_missing_blobs_across_peers(
                     .await?
                     {
                         fetched_blob_count += 1;
+                        recovered_any_via_chunked = true;
                     }
                 }
                 Err(error) => {
@@ -1099,10 +1108,20 @@ async fn reconcile_missing_blobs_across_peers(
                 }
             }
         }
+
+        if let Some(error) = batch_fetch_error
+            && !(recovered_any_via_chunked
+                && chaft_net_direct::response_error_may_be_oversized_response(&error))
+        {
+            record_non_fatal_blob_peer_error(peer_failures, peer, &error);
+        }
     }
 
     let mut remaining_missing = Vec::new();
     for blob_hash in missing_local_blob_hashes {
+        if !chaft_media::is_canonical_blob_hash(blob_hash) {
+            continue;
+        }
         if !blob_store.has_complete_blob(blob_hash)? {
             remaining_missing.push(blob_hash.clone());
         }
@@ -1127,16 +1146,17 @@ async fn pull_available_blob_chunks_from_peer(
             return Ok(false);
         }
     };
-    let Some(descriptor) = availabilities
-        .get(blob_hash)
-        .and_then(|availability| availability.descriptor.as_ref())
-    else {
-        return Ok(false);
-    };
     let Some(availability) = availabilities.get(blob_hash) else {
         return Ok(false);
     };
-    if let Err(error) = blob_store.put_manifest(descriptor) {
+    let Some(descriptor) = availability.descriptor.as_ref() else {
+        return Ok(false);
+    };
+    if descriptor.hash != blob_hash {
+        record_peer_failure_once(peer_failures, peer, "mismatched blob descriptor hash");
+        return Ok(false);
+    }
+    if let Err(error) = chaft_media::validate_blob_descriptor(descriptor) {
         record_peer_failure_once(peer_failures, peer, &error.to_string());
         return Ok(false);
     }
@@ -1154,7 +1174,13 @@ async fn pull_available_blob_chunks_from_peer(
         .into_iter()
         .collect::<Vec<_>>();
     if needed_chunks.is_empty() {
-        return Ok(false);
+        match blob_store.verify_and_put_manifest(descriptor) {
+            Ok(verified) => return Ok(verified),
+            Err(error) => {
+                record_peer_failure_once(peer_failures, peer, &error.to_string());
+                return Ok(false);
+            }
+        }
     }
 
     let fetched_chunks = match transport.fetch_blobs(peer, needed_chunks).await {
@@ -1170,7 +1196,13 @@ async fn pull_available_blob_chunks_from_peer(
         }
     }
 
-    blob_store.has_complete_blob(blob_hash).map_err(Into::into)
+    match blob_store.verify_and_put_manifest(descriptor) {
+        Ok(verified) => Ok(verified),
+        Err(error) => {
+            record_peer_failure_once(peer_failures, peer, &error.to_string());
+            Ok(false)
+        }
+    }
 }
 
 fn is_blob_store_unavailable_error(error: &NetError) -> bool {

@@ -835,7 +835,11 @@ pub(crate) fn authorize_publish_batch_in_memory(
     let mut batch_revoked = initial_revoked.clone();
     let mut pending_proof = proof_events;
     pending_proof.sort_by(|left, right| bec_sort_key(left).cmp(&bec_sort_key(right)));
+    let proof_removed_later = crate::trust_pins::max_removal_chronological_keys(&pending_proof);
     let mut root_added_by_proof = false;
+    let history_has_root = history
+        .iter()
+        .any(|event| matches!(event.event.body, EventBody::WorkspaceCreated { .. }));
 
     loop {
         let mut progressed = false;
@@ -845,7 +849,20 @@ pub(crate) fn authorize_publish_batch_in_memory(
                 progressed = true;
                 continue;
             }
-            crate::trust_pins::reject_if_event_uses_revoked_device(&event, &batch_revoked)?;
+            let allow_reinvite = history_has_root
+                && crate::trust_pins::event_is_reinvite_for_authorized_check(
+                    &event,
+                    &batch_revoked,
+                );
+            let allow_pre_removal_proof =
+                crate::trust_pins::event_targets_device_before_proof_removal(
+                    &event,
+                    &batch_revoked,
+                    &proof_removed_later,
+                );
+            if !(allow_reinvite || allow_pre_removal_proof) {
+                crate::trust_pins::reject_if_event_uses_revoked_device(&event, &batch_revoked)?;
+            }
             if check_channel_conflict(&event, &conflicting_channels, &conflict_origin_events)
                 .is_ok()
                 && history_index.authorize(&event).is_ok()
@@ -854,10 +871,15 @@ pub(crate) fn authorize_publish_batch_in_memory(
                 if matches!(event.event.body, EventBody::WorkspaceCreated { .. }) {
                     root_added_by_proof = true;
                 }
+                let _ = history_index.authorize_and_apply(&event);
                 if let EventBody::MemberRemoved { removed_device_id } = &event.event.body {
                     batch_revoked.insert(removed_device_id.clone());
+                } else if allow_reinvite
+                    && let Some(reinvited) = crate::trust_pins::reinvited_device_id(&event)
+                    && !history_index.is_removed_device(reinvited)
+                {
+                    batch_revoked.remove(reinvited);
                 }
-                let _ = history_index.authorize_and_apply(&event);
                 for snap_idx in &mut snapshot_indices {
                     let _ = snap_idx.authorize_and_apply(&event);
                 }
@@ -883,10 +905,16 @@ pub(crate) fn authorize_publish_batch_in_memory(
                 match check_channel_conflict(event, &conflicting_channels, &conflict_origin_events)
                 {
                     Err(err) => err.to_string(),
-                    Ok(()) => match history_index.authorize(event) {
-                        Err(err) => err.to_string(),
-                        Ok(()) => "authorization failed".to_owned(),
-                    },
+                    Ok(()) => {
+                        let snap_err = snapshot_indices
+                            .first()
+                            .and_then(|snap_idx| snap_idx.authorize(event).err());
+                        match (history_has_root, snap_err, history_index.authorize(event)) {
+                            (false, Some(err), _) => format!("snapshot: {err}"),
+                            (_, _, Err(err)) => err.to_string(),
+                            (_, _, Ok(())) => "authorization failed".to_owned(),
+                        }
+                    }
                 };
             return Err(NetError::Protocol(format!(
                 "event {} is not authorized by workspace history: {}",
@@ -915,6 +943,10 @@ pub(crate) fn authorize_publish_batch_in_memory(
     }
 
     let mut pending_publish = publish_events;
+    // Prioritize root, removals, role/policy updates, and governance (classes 0..=2)
+    // before general events while preserving topological/input order within class 3+.
+    pending_publish.sort_by_key(|event| bec_priority_class(&event.event.body).min(3));
+    let publish_removed_later = crate::trust_pins::max_removal_chronological_keys(&pending_publish);
     let mut authorized_to_store = Vec::with_capacity(pending_publish.len());
 
     loop {
@@ -925,7 +957,23 @@ pub(crate) fn authorize_publish_batch_in_memory(
                 progressed = true;
                 continue;
             }
-            crate::trust_pins::reject_if_event_uses_revoked_device(&event, &batch_revoked)?;
+            let allow_reinvite = history_has_root
+                && crate::trust_pins::event_is_reinvite_for_authorized_check(
+                    &event,
+                    &batch_revoked,
+                );
+            let allow_pre_removal_invite = !history_has_root
+                && crate::trust_pins::reinvited_device_id(&event).is_some_and(|target| {
+                    !initial_revoked.contains(target)
+                        && crate::trust_pins::event_targets_device_before_proof_removal(
+                            &event,
+                            &batch_revoked,
+                            &publish_removed_later,
+                        )
+                });
+            if !(allow_reinvite || allow_pre_removal_invite) {
+                crate::trust_pins::reject_if_event_uses_revoked_device(&event, &batch_revoked)?;
+            }
             let authorized =
                 check_channel_conflict(&event, &conflicting_channels, &conflict_origin_events)
                     .is_ok()
@@ -940,6 +988,7 @@ pub(crate) fn authorize_publish_batch_in_memory(
                 if matches!(event.event.body, EventBody::WorkspaceCreated { .. }) {
                     crate::formal_trace::record_workspace_root(&workspace_id.0, &event.event_id.0);
                 }
+                let _ = history_index.authorize_and_apply(&event);
                 if let EventBody::MemberRemoved { removed_device_id } = &event.event.body {
                     #[cfg(feature = "formal-trace")]
                     crate::formal_trace::emit(&serde_json::json!({
@@ -947,8 +996,12 @@ pub(crate) fn authorize_publish_batch_in_memory(
                         "revoked": "MemberM",
                     }));
                     batch_revoked.insert(removed_device_id.clone());
+                } else if allow_reinvite
+                    && let Some(reinvited) = crate::trust_pins::reinvited_device_id(&event)
+                    && !history_index.is_removed_device(reinvited)
+                {
+                    batch_revoked.remove(reinvited);
                 }
-                let _ = history_index.authorize_and_apply(&event);
                 for snap_idx in &mut snapshot_indices {
                     let _ = snap_idx.authorize_and_apply(&event);
                 }
@@ -975,10 +1028,16 @@ pub(crate) fn authorize_publish_batch_in_memory(
                 match check_channel_conflict(event, &conflicting_channels, &conflict_origin_events)
                 {
                     Err(err) => err.to_string(),
-                    Ok(()) => match history_index.authorize(event) {
-                        Err(err) => err.to_string(),
-                        Ok(()) => "authorization failed".to_owned(),
-                    },
+                    Ok(()) => {
+                        let snap_err = snapshot_indices
+                            .first()
+                            .and_then(|snap_idx| snap_idx.authorize(event).err());
+                        match (history_has_root, snap_err, history_index.authorize(event)) {
+                            (false, Some(err), _) => format!("snapshot: {err}"),
+                            (_, _, Err(err)) => err.to_string(),
+                            (_, _, Ok(())) => "authorization failed".to_owned(),
+                        }
+                    }
                 };
             return Err(NetError::Protocol(format!(
                 "event {} is not authorized by workspace history: {}",
@@ -1023,7 +1082,7 @@ fn bec_priority_class(body: &EventBody) -> u8 {
     }
 }
 
-fn bec_sort_key(event: &SignedEvent) -> (u8, i64, u32, &EventId) {
+pub(crate) fn bec_sort_key(event: &SignedEvent) -> (u8, i64, u32, &EventId) {
     (
         bec_priority_class(&event.event.body),
         event.event.timestamp.physical_ms,

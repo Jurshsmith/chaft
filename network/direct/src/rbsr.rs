@@ -9,7 +9,8 @@ use chaft_types::{EventId, is_canonical_event_id_str};
 use chaft_wire::{WireRbsrBound, WireRbsrRange, WireRbsrRangeResult, WireSyncResponse};
 
 use crate::{
-    MAX_INVENTORY_EVENT_IDS_PER_RESPONSE, MAX_RBSR_RANGES_PER_REQUEST, RBSR_FANOUT, RBSR_MAX_ROUNDS,
+    MAX_INVENTORY_EVENT_IDS_PER_PULL, MAX_INVENTORY_EVENT_IDS_PER_RESPONSE,
+    MAX_RBSR_PENDING_RANGES, MAX_RBSR_RANGES_PER_REQUEST, RBSR_FANOUT, RBSR_MAX_ROUNDS,
 };
 
 const RBSR_FINGERPRINT_DOMAIN: &[u8] = b"chaft-rbsr-fp-v1";
@@ -91,27 +92,16 @@ pub fn load_sorted_rbsr_items_from_store(
 }
 
 pub fn compute_rbsr_fingerprint(items: &[RbsrItem]) -> Vec<u8> {
-    let mut encoded =
-        Vec::with_capacity(RBSR_FINGERPRINT_DOMAIN.len() + 8 + items.len().saturating_mul(48));
-    encoded.extend_from_slice(RBSR_FINGERPRINT_DOMAIN);
-    encoded.extend_from_slice(&(items.len() as u64).to_le_bytes());
-    for item in items {
-        encoded.extend_from_slice(&item.physical_ms.to_le_bytes());
-        encoded.extend_from_slice(&(item.event_id.0.len() as u64).to_le_bytes());
-        encoded.extend_from_slice(item.event_id.0.as_bytes());
-    }
-    let hex_digest = chaft_media::blob_hash(&encoded);
-    let mut bytes = Vec::with_capacity(hex_digest.len() / 2);
-    for pair in hex_digest.as_bytes().chunks_exact(2) {
-        let hi = (pair[0] as char).to_digit(16);
-        let lo = (pair[1] as char).to_digit(16);
-        if let (Some(hi), Some(lo)) = (hi, lo) {
-            bytes.push(((hi << 4) | lo) as u8);
-        } else {
-            return hex_digest.into_bytes();
+    chaft_media::blake3_digest_stream(|hasher| {
+        hasher.update(RBSR_FINGERPRINT_DOMAIN);
+        hasher.update(&(items.len() as u64).to_le_bytes());
+        for item in items {
+            hasher.update(&item.physical_ms.to_le_bytes());
+            hasher.update(&(item.event_id.0.len() as u64).to_le_bytes());
+            hasher.update(item.event_id.0.as_bytes());
         }
-    }
-    bytes
+    })
+    .to_vec()
 }
 
 pub(crate) fn item_to_bound(item: &RbsrItem) -> WireRbsrBound {
@@ -178,7 +168,7 @@ pub(crate) fn slice_rbsr_items<'a>(
     }
 }
 
-pub(crate) fn validate_rbsr_request_ranges(ranges: &[WireRbsrRange]) -> Result<(), NetError> {
+pub fn validate_rbsr_request_ranges(ranges: &[WireRbsrRange]) -> Result<(), NetError> {
     if ranges.is_empty() {
         return Err(NetError::Protocol(
             "rbsr-reconcile requires at least one range".to_owned(),
@@ -191,12 +181,25 @@ pub(crate) fn validate_rbsr_request_ranges(ranges: &[WireRbsrRange]) -> Result<(
             MAX_RBSR_RANGES_PER_REQUEST
         )));
     }
-    for range in ranges {
+    for (idx, range) in ranges.iter().enumerate() {
         validate_rbsr_bounds_pair(range.lower_bound.as_ref(), range.upper_bound.as_ref())?;
         if range.fingerprint.len() > RBSR_MAX_FINGERPRINT_BYTES {
             return Err(NetError::Protocol(
                 "rbsr-reconcile fingerprint exceeds max length".to_owned(),
             ));
+        }
+        if idx > 0 {
+            let prev = &ranges[idx - 1];
+            match (&prev.upper_bound, &range.lower_bound) {
+                (Some(prev_upper), Some(next_lower))
+                    if compare_bound(prev_upper, next_lower) != Ordering::Greater => {}
+                _ => {
+                    return Err(NetError::Protocol(
+                        "rbsr-reconcile request ranges must be strictly sorted and non-overlapping"
+                            .to_owned(),
+                    ));
+                }
+            }
         }
     }
     Ok(())
@@ -318,6 +321,14 @@ impl RbsrClientSession {
         }
         self.rounds += 1;
 
+        self.pending_ranges.sort_by(|left, right| {
+            match (left.0.as_ref(), right.0.as_ref()) {
+                (None, None) => Ordering::Equal,
+                (None, Some(_)) => Ordering::Less,
+                (Some(_), None) => Ordering::Greater,
+                (Some(a), Some(b)) => compare_bound(a, b),
+            }
+        });
         let take_count = self.pending_ranges.len().min(MAX_RBSR_RANGES_PER_REQUEST);
         let batch = self
             .pending_ranges
@@ -389,15 +400,35 @@ impl RbsrClientSession {
             }
 
             if !result.subranges.is_empty() {
+                if result.subranges.len() > MAX_RBSR_RANGES_PER_REQUEST {
+                    return Err(NetError::Protocol(format!(
+                        "peer returned {} rbsr subranges exceeding max {}",
+                        result.subranges.len(),
+                        MAX_RBSR_RANGES_PER_REQUEST
+                    )));
+                }
                 validate_rbsr_subrange_partition(
                     sent.lower_bound.as_ref(),
                     sent.upper_bound.as_ref(),
                     &result.subranges,
                 )?;
+                let mut sum_counts = 0u64;
                 for sub in &result.subranges {
-                    if sub.fingerprint.len() > RBSR_MAX_FINGERPRINT_BYTES {
+                    sum_counts = sum_counts.checked_add(sub.count).ok_or_else(|| {
+                        NetError::Protocol("rbsr subrange count sum overflow".to_owned())
+                    })?;
+                }
+                if sum_counts != result.count {
+                    return Err(NetError::Protocol(
+                        "peer returned rbsr subranges whose counts do not sum to range count"
+                            .to_owned(),
+                    ));
+                }
+                for sub in &result.subranges {
+                    if sub.fingerprint.is_empty() || sub.fingerprint.len() > RBSR_MAX_FINGERPRINT_BYTES
+                    {
                         return Err(NetError::Protocol(
-                            "peer returned oversized rbsr subrange fingerprint".to_owned(),
+                            "peer returned invalid rbsr subrange fingerprint length".to_owned(),
                         ));
                     }
                     let sub_slice = slice_rbsr_items(
@@ -412,9 +443,19 @@ impl RbsrClientSession {
                     }
                     if sub.count == 0 {
                         for item in sub_slice {
+                            if self.local_only_event_ids.len() >= MAX_INVENTORY_EVENT_IDS_PER_PULL {
+                                return Err(NetError::Protocol(format!(
+                                    "rbsr local-only diff exceeds max {MAX_INVENTORY_EVENT_IDS_PER_PULL} events"
+                                )));
+                            }
                             self.local_only_event_ids.insert(item.event_id.clone());
                         }
                         continue;
+                    }
+                    if self.pending_ranges.len() >= MAX_RBSR_PENDING_RANGES {
+                        return Err(NetError::Protocol(format!(
+                            "rbsr pending range queue exceeded max {MAX_RBSR_PENDING_RANGES}"
+                        )));
                     }
                     self.pending_ranges
                         .push((sub.lower_bound.clone(), sub.upper_bound.clone()));
@@ -450,11 +491,21 @@ impl RbsrClientSession {
                     )));
                 }
                 if !self.local_id_set.contains(&event_id) {
+                    if self.remote_only_event_ids.len() >= MAX_INVENTORY_EVENT_IDS_PER_PULL {
+                        return Err(NetError::Protocol(format!(
+                            "rbsr remote-only diff exceeds max {MAX_INVENTORY_EVENT_IDS_PER_PULL} events"
+                        )));
+                    }
                     self.remote_only_event_ids.insert(event_id);
                 }
             }
             for item in local_slice {
                 if !remote_in_range.contains(&item.event_id) {
+                    if self.local_only_event_ids.len() >= MAX_INVENTORY_EVENT_IDS_PER_PULL {
+                        return Err(NetError::Protocol(format!(
+                            "rbsr local-only diff exceeds max {MAX_INVENTORY_EVENT_IDS_PER_PULL} events"
+                        )));
+                    }
                     self.local_only_event_ids.insert(item.event_id.clone());
                 }
             }
@@ -511,4 +562,57 @@ fn validate_rbsr_subrange_partition(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rbsr_client_session_keeps_batches_strictly_sorted_past_128_pending_ranges() {
+        let count = 2000usize;
+        let server_items: Vec<RbsrItem> = (0..count)
+            .map(|i| RbsrItem {
+                physical_ms: (i as i64) * 10,
+                event_id: EventId(format!("evt_{i:064x}")),
+            })
+            .collect();
+        let client_items: Vec<RbsrItem> = server_items
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| i % 7 != 0)
+            .map(|(_, item)| item.clone())
+            .collect();
+
+        let mut session = RbsrClientSession::new(client_items);
+        let mut saw_multi_batch = false;
+        while let Some(batch) = session.next_batch().unwrap() {
+            if session.pending_ranges.len() > MAX_RBSR_RANGES_PER_REQUEST {
+                saw_multi_batch = true;
+            }
+            validate_rbsr_request_ranges(&batch).unwrap();
+            let results = evaluate_rbsr_ranges(&server_items, &batch, 4).unwrap();
+            let response = WireSyncResponse {
+                event_ids: Vec::new(),
+                events: Vec::new(),
+                error: None,
+                blobs: Vec::new(),
+                blob_descriptors: Vec::new(),
+                blob_availability: Vec::new(),
+                event_envelopes: Vec::new(),
+                inventory_total_count: None,
+                inventory_next_cursor: None,
+                rbsr_results: results,
+            };
+            session.apply_batch_results(&batch, &response).unwrap();
+        }
+        assert!(
+            saw_multi_batch || session.rounds > 4,
+            "expected multi-batch fanout traversal"
+        );
+        let diff = session.finish().unwrap();
+        assert_eq!(diff.local_only_event_ids.len(), 0);
+        assert_eq!(diff.remote_only_event_ids.len(), count.div_ceil(7));
+    }
 }

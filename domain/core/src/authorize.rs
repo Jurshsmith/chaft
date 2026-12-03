@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 
 use chaft_types::{
     ChannelId, ContentKeyScope, DeviceId, EventBody, EventId, MessageId, PersonId, SignedEvent,
@@ -190,44 +190,92 @@ pub fn trust_snapshot_for_events_from_events(
         .filter(|event| !matches!(event.event.body, EventBody::WorkspaceCreated { .. }))
         .map(|event| event.event_id.clone())
         .collect::<HashSet<_>>();
-    let mut children_by_parent = HashMap::<EventId, Vec<EventId>>::new();
+    let events_by_id = events
+        .iter()
+        .map(|event| (&event.event_id, event))
+        .collect::<HashMap<_, _>>();
+    let mut memo = HashMap::<EventId, Vec<EventId>>::new();
+    let mut visiting = HashSet::<EventId>::new();
+    let mut pre_target_events = Vec::with_capacity(events.len());
     for event in events {
-        if event.event.workspace_id == workspace_id {
-            for parent_id in &event.event.parents {
-                children_by_parent
-                    .entry(parent_id.clone())
-                    .or_default()
-                    .push(event.event_id.clone());
-            }
+        if target_id_set.contains(&event.event_id) {
+            continue;
         }
-    }
-    let mut excluded_ids = target_id_set.clone();
-    let mut queue = target_id_set.into_iter().collect::<VecDeque<_>>();
-    while let Some(id) = queue.pop_front() {
-        if let Some(children) = children_by_parent.get(&id) {
-            for child_id in children {
-                if excluded_ids.insert(child_id.clone()) {
-                    queue.push_back(child_id.clone());
+        let mut adjusted = event.clone();
+        if adjusted
+            .event
+            .parents
+            .iter()
+            .any(|parent_id| target_id_set.contains(parent_id))
+        {
+            let mut flattened = Vec::new();
+            let mut seen_parents = HashSet::new();
+            for parent_id in &event.event.parents {
+                for retained in collect_retained_parent_ancestors(
+                    parent_id,
+                    &target_id_set,
+                    &events_by_id,
+                    &mut visiting,
+                    &mut memo,
+                ) {
+                    if seen_parents.insert(retained.clone()) {
+                        flattened.push(retained);
+                    }
                 }
             }
+            adjusted.event.parents = flattened;
         }
+        pre_target_events.push(adjusted);
     }
-    let pre_target_events = events
-        .iter()
-        .filter(|event| !excluded_ids.contains(&event.event_id))
-        .cloned()
-        .collect::<Vec<_>>();
 
     let mut state = WorkspaceState::new(workspace_id);
     let _report = state.apply_batch(&pre_target_events)?;
     let snapshot = state.access_index().to_trust_snapshot()?;
-    let root_event = pre_target_events
+    let root_event = events
         .iter()
         .find(|event| event.event_id == snapshot.root_event_id)
         .cloned()
         .ok_or(AuthorizationError::MissingWorkspaceRoot)?;
     let scoped = trust_snapshot_for_events(snapshot, target_events);
     Ok((scoped, root_event))
+}
+
+fn collect_retained_parent_ancestors(
+    parent_id: &EventId,
+    excluded_ids: &HashSet<EventId>,
+    events_by_id: &HashMap<&EventId, &SignedEvent>,
+    visiting: &mut HashSet<EventId>,
+    memo: &mut HashMap<EventId, Vec<EventId>>,
+) -> Vec<EventId> {
+    if !excluded_ids.contains(parent_id) {
+        return vec![parent_id.clone()];
+    }
+    if let Some(cached) = memo.get(parent_id) {
+        return cached.clone();
+    }
+    if !visiting.insert(parent_id.clone()) {
+        return Vec::new();
+    }
+    let mut result = Vec::new();
+    let mut seen = HashSet::new();
+    if let Some(parent_event) = events_by_id.get(parent_id) {
+        for gp in &parent_event.event.parents {
+            for ancestor in collect_retained_parent_ancestors(
+                gp,
+                excluded_ids,
+                events_by_id,
+                visiting,
+                memo,
+            ) {
+                if seen.insert(ancestor.clone()) {
+                    result.push(ancestor);
+                }
+            }
+        }
+    }
+    visiting.remove(parent_id);
+    memo.insert(parent_id.clone(), result.clone());
+    result
 }
 
 #[derive(Default)]

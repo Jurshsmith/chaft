@@ -761,3 +761,112 @@ async fn mirror_workspace_recovers_chunked_blob_lag_across_peers_and_empty_delta
     partial_task.await.unwrap().unwrap();
     fallback_task.await.unwrap().unwrap();
 }
+
+#[tokio::test]
+async fn net_r06_mirror_skips_non_canonical_attachment_blob_hash_without_failing() {
+    let peer_store = EventStore::open_in_memory().unwrap();
+    let peer_dir = tempfile::tempdir().unwrap();
+    let peer_blobs = BlobStore::open(peer_dir.path().join("blobs")).unwrap();
+
+    let workspace_id = WorkspaceId::new();
+    let channel_id = ChannelId::new();
+    let bad_message_id = MessageId::new();
+    let good_message_id = MessageId::new();
+    let (_unused_bytes, bad_encryption) = sealed_attachment_fixture(
+        &workspace_id,
+        &channel_id,
+        &bad_message_id,
+        b"bad-hash-fixture",
+    );
+    let (good_bytes, good_encryption) = sealed_attachment_fixture(
+        &workspace_id,
+        &channel_id,
+        &good_message_id,
+        b"good-canonical-blob",
+    );
+    let good_descriptor = peer_blobs.put_bytes(&good_bytes).unwrap();
+
+    let owner = DeviceIdentity::generate();
+    let root = workspace_root(&owner, workspace_id.clone());
+    let mut channel = SignableEvent::new(
+        workspace_id.clone(),
+        None,
+        owner.device_id().clone(),
+        EventBody::ChannelCreated {
+            channel_id: channel_id.clone(),
+            name: "general".to_owned(),
+            is_private: false,
+        },
+    );
+    channel.parents = vec![root.event_id.clone()];
+    let channel = owner.sign_event(channel);
+    let mut bad_message = SignableEvent::new(
+        workspace_id.clone(),
+        Some(channel_id.clone()),
+        owner.device_id().clone(),
+        encrypted_message_body(
+            &workspace_id,
+            &channel_id,
+            bad_message_id,
+            Some(encrypted_attachment_ref(
+                "not-a-canonical-64-hex-hash",
+                16,
+                bad_encryption,
+            )),
+        ),
+    );
+    bad_message.parents = vec![channel.event_id.clone()];
+    let bad_message = owner.sign_event(bad_message);
+
+    let mut good_message = SignableEvent::new(
+        workspace_id.clone(),
+        Some(channel_id.clone()),
+        owner.device_id().clone(),
+        encrypted_message_body(
+            &workspace_id,
+            &channel_id,
+            good_message_id,
+            Some(encrypted_attachment_ref(
+                &good_descriptor.hash,
+                good_bytes.len() as u64,
+                good_encryption,
+            )),
+        ),
+    );
+    good_message.parents = vec![bad_message.event_id.clone()];
+    let good_message = owner.sign_event(good_message);
+
+    for event in [&root, &channel, &bad_message, &good_message] {
+        peer_store.append_event(event).unwrap();
+    }
+
+    let server = DirectPeerServer::bind_with_blobs("127.0.0.1:0", peer_store, peer_blobs)
+        .await
+        .unwrap();
+    let endpoint = server.local_addr().unwrap().to_string();
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let server_task = tokio::spawn(async move { server.serve_until_shutdown(shutdown_rx).await });
+
+    let node_dir = tempfile::tempdir().unwrap();
+    let node_store_path = node_dir.path().join("events.db");
+    let node_blob_path = node_dir.path().join("blobs");
+    let status_file = node_dir.path().join("mirror-status.json");
+
+    mirror_workspace(
+        EventStore::open(&node_store_path).unwrap(),
+        BlobStore::open(&node_blob_path).unwrap(),
+        workspace_id,
+        vec![endpoint],
+        MirrorWorkspaceRunOptions::new(1, true, Some(status_file.clone())),
+    )
+    .await
+    .unwrap();
+
+    let status: serde_json::Value = serde_json::from_slice(&fs::read(&status_file).unwrap()).unwrap();
+    assert_eq!(status["health"].as_str(), Some("healthy"));
+    assert_eq!(status["lastReport"]["fetchedBlobCount"].as_u64(), Some(1));
+    assert_eq!(status["lastReport"]["missingBlobCount"].as_u64(), Some(0));
+
+    shutdown_tx.send(()).unwrap();
+    server_task.await.unwrap().unwrap();
+}

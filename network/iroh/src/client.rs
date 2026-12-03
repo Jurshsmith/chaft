@@ -15,7 +15,7 @@ use chaft_net_direct::{
     MAX_BLOB_UPLOAD_ENVELOPES_PER_REQUEST, MAX_CHUNK_UPLOAD_BATCH_BYTES,
     MAX_FETCH_BLOB_HASHES_PER_REQUEST, MAX_FETCH_EVENT_IDS_PER_REQUEST, MAX_FRAME_LEN,
     MAX_INVENTORY_EVENT_IDS_PER_PULL, MAX_INVENTORY_EVENT_IDS_PER_RESPONSE,
-    MAX_RBSR_RANGES_PER_REQUEST, MAX_WHOLE_BLOB_UPLOAD_BATCH_BYTES, PreparedAccessEnvelopeExchange,
+    MAX_WHOLE_BLOB_UPLOAD_BATCH_BYTES, PreparedAccessEnvelopeExchange,
     RbsrTransport, build_publish_events_requests, prepare_join_request_fetch,
     prepare_join_request_submission, prepare_join_response_fetch, prepare_join_response_submission,
     prepare_scoped_join_response_fetch, rbsr_reconcile_request, request_sync_stream,
@@ -673,6 +673,13 @@ impl IrohTransport {
                     pending.push(batch[mid..].to_vec());
                     pending.push(batch[..mid].to_vec());
                 }
+                Err(error)
+                    if batch.len() == 1 && response_error_may_be_oversized_response(&error) =>
+                {
+                    // Single oversized whole blob: let chunked blob fetch handle it without
+                    // dropping the other blobs in this batch.
+                    continue;
+                }
                 Err(error) => return Err(error),
             }
         }
@@ -735,6 +742,13 @@ impl IrohTransport {
                     let mid = batch.len() / 2;
                     pending.push(batch[mid..].to_vec());
                     pending.push(batch[..mid].to_vec());
+                }
+                Err(error)
+                    if batch.len() == 1 && response_error_may_be_oversized_response(&error) =>
+                {
+                    // Single oversized whole blob: let chunked blob fetch handle it without
+                    // dropping the other blobs in this batch.
+                    continue;
                 }
                 Err(error) => return Err(error),
             }
@@ -1447,13 +1461,7 @@ impl RbsrTransport for IrohTransport {
         workspace_id: Option<&WorkspaceId>,
         ranges: Vec<WireRbsrRange>,
     ) -> Result<Vec<WireRbsrRangeResult>, NetError> {
-        if ranges.len() > MAX_RBSR_RANGES_PER_REQUEST {
-            return Err(NetError::Protocol(format!(
-                "rbsr range count {} exceeds max {}",
-                ranges.len(),
-                MAX_RBSR_RANGES_PER_REQUEST
-            )));
-        }
+        chaft_net_direct::validate_rbsr_request_ranges(&ranges)?;
         match self.resolve_peer(peer)? {
             ResolvedPeer::DirectTcp(peer) => {
                 self.direct

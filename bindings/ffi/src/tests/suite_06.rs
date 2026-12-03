@@ -1170,3 +1170,42 @@ fn runtime_direct_network_ffi_classifies_peer_protocol_error() {
     );
     server_thread.join().unwrap();
 }
+
+#[test]
+fn net_r16_join_response_outbox_rejects_workspace_id_mismatch() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let peer_endpoint = format!("direct+tcp://{}", listener.local_addr().unwrap());
+    drop(listener);
+
+    let data_dir_c = CString::new(tempdir.path().to_string_lossy().as_bytes()).unwrap();
+    let endpoint_c = CString::new(peer_endpoint).unwrap();
+    let ws_a = CString::new("wrk_alpha").unwrap();
+    let payload_c = CString::new(
+        serde_json::to_string(&json!({
+            "kind": "chaft.workspace-invite.v1",
+            "schemaVersion": 1,
+            "requestId": "req_mismatch_1",
+            "workspaceId": "wrk_beta",
+            "inviteId": "inv_mismatch_1",
+            "inviteeDeviceId": "dev_mismatch_1",
+            "role": "member"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let json = unsafe {
+        take_ffi_string(chaft_runtime_queue_join_response_outbox_result_json(
+            data_dir_c.as_ptr(),
+            endpoint_c.as_ptr(),
+            ws_a.as_ptr(),
+            payload_c.as_ptr(),
+        ))
+    };
+    let value = serde_json::from_str::<Value>(&json).unwrap();
+    assert_eq!(value["ok"], false);
+    assert_eq!(
+        value["error"]["code"],
+        "join_response_outbox_workspace_id_mismatch"
+    );
+}

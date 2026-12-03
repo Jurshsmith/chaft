@@ -247,10 +247,36 @@ pub(crate) fn timeline_item_for_applied_event(
                     state,
                     body_overrides_by_event_id,
                 );
-            let my_reactions = reader_device_id
-                .map(|device_id| message.reactions_for_device(device_id))
-                .unwrap_or_default();
-            let reactions = reaction_preview_map(&message.reactions, &my_reactions);
+            let (attachment_count, attachments, reaction_count, reactions, my_reactions) =
+                if deleted {
+                    (0, Vec::new(), 0, BTreeMap::new(), Vec::new())
+                } else {
+                    let my_reactions = reader_device_id
+                        .map(|device_id| message.reactions_for_device(device_id))
+                        .unwrap_or_default();
+                    let reactions = reaction_preview_map(&message.reactions, &my_reactions);
+                    let attachments = message
+                        .attachments
+                        .iter()
+                        .take(MAX_TIMELINE_ATTACHMENT_SNAPSHOT_ROWS)
+                        .map(|attachment| AttachmentSnapshot {
+                            blob_hash: attachment.blob_hash.clone(),
+                            attachment_id: attachment.attachment_id.clone(),
+                            media_type: attachment.media_type.clone(),
+                            byte_len: attachment.byte_len,
+                            display_name: attachment.display_name.clone(),
+                            encrypted: attachment.encryption.is_some(),
+                            local_blob_available: None,
+                        })
+                        .collect();
+                    (
+                        message.attachments.len(),
+                        attachments,
+                        message.reactions.len(),
+                        reactions,
+                        my_reactions,
+                    )
+                };
             Some(TimelineItem {
                 kind: if encrypted {
                     TimelineItemKind::EncryptedMessage
@@ -281,22 +307,9 @@ pub(crate) fn timeline_item_for_applied_event(
                 author_avatar_id: profile_avatar_id(state, &event.event.author_device_id),
                 physical_ms: Some(event.event.timestamp.physical_ms),
                 body,
-                attachment_count: message.attachments.len(),
-                attachments: message
-                    .attachments
-                    .iter()
-                    .take(MAX_TIMELINE_ATTACHMENT_SNAPSHOT_ROWS)
-                    .map(|attachment| AttachmentSnapshot {
-                        blob_hash: attachment.blob_hash.clone(),
-                        attachment_id: attachment.attachment_id.clone(),
-                        media_type: attachment.media_type.clone(),
-                        byte_len: attachment.byte_len,
-                        display_name: attachment.display_name.clone(),
-                        encrypted: attachment.encryption.is_some(),
-                        local_blob_available: None,
-                    })
-                    .collect(),
-                reaction_count: message.reactions.len(),
+                attachment_count,
+                attachments,
+                reaction_count,
                 reactions,
                 my_reactions,
                 encrypted,

@@ -437,7 +437,16 @@ impl LocalRuntime {
     where
         T: BlobSyncTransport,
     {
-        let blob_hashes = attachment_blob_hashes(events);
+        let blob_hashes = attachment_blob_hashes(events)
+            .into_iter()
+            .filter(|hash| {
+                let valid = chaft_media::is_canonical_blob_hash(hash);
+                if !valid {
+                    tracing::warn!("skipping non-canonical attachment blob hash during publish");
+                }
+                valid
+            })
+            .collect::<Vec<_>>();
         if blob_hashes.is_empty() {
             return Ok(());
         }

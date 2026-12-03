@@ -223,6 +223,21 @@ impl EventStore {
         expected_event_ids: &[EventId],
         events: &[SignedEvent],
     ) -> Result<(), StoreError> {
+        self.append_events_and_local_state_atomically_if_workspace_history_matches(
+            workspace_id,
+            expected_event_ids,
+            events,
+            None,
+        )
+    }
+
+    pub fn append_events_and_local_state_atomically_if_workspace_history_matches(
+        &self,
+        workspace_id: &str,
+        expected_event_ids: &[EventId],
+        events: &[SignedEvent],
+        local_state_entry: Option<(&str, &str, u32, &[u8])>,
+    ) -> Result<(), StoreError> {
         let serialized = events
             .iter()
             .map(|event| {
@@ -246,6 +261,15 @@ impl EventStore {
         }
         for event in &serialized {
             insert_serialized_event(&transaction, event)?;
+        }
+        if let Some((namespace, key, schema_version, value_json)) = local_state_entry {
+            migrations::put_local_state_entry(
+                &transaction,
+                namespace,
+                key,
+                schema_version,
+                value_json,
+            )?;
         }
         transaction.commit()?;
         Ok(())
