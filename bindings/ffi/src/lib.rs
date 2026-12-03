@@ -1,8 +1,9 @@
 #![allow(unsafe_code)]
 
-use std::ffi::{CString, c_char};
+use std::ffi::c_char;
 
-use zeroize::Zeroize;
+#[cfg(test)]
+use std::ffi::CString;
 
 #[cfg(test)]
 use chaft_app::MAX_TIMELINE_WINDOW_ROWS;
@@ -169,18 +170,11 @@ pub unsafe extern "C" fn chaft_runtime_clear_identity_passphrase(data_dir: *cons
 /// undefined behavior.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn chaft_string_free(value: *mut c_char) {
-    if value.is_null() {
-        return;
+    // SAFETY: Caller contract requires `value` to be either null or a pointer previously
+    // allocated via `CString::into_raw` by a Chaft FFI function, freed at most once.
+    unsafe {
+        chaft_ffi_abi::free_zeroized_c_string(value);
     }
-
-    // SAFETY: Caller contract requires `value` to be a pointer previously allocated
-    // via `CString::into_raw` by a Chaft FFI function, freed at most once.
-    // `CString::from_raw` recovers the exact allocation length by scanning to the
-    // terminating NUL; `into_bytes_with_nul` transfers ownership of that same heap
-    // buffer without copying so `zeroize()` overwrites every byte via volatile
-    // writes before the buffer is dropped and freed.
-    let mut bytes = unsafe { CString::from_raw(value) }.into_bytes_with_nul();
-    bytes.zeroize();
 }
 
 #[cfg(test)]
@@ -219,28 +213,6 @@ mod miri_tests {
             .to_owned();
         assert!(text.contains("miri_probe_error"));
         // SAFETY: `raw` was returned by `into_c_string` and is freed exactly once.
-        unsafe {
-            chaft_string_free(raw);
-        }
-    }
-}
-
-#[cfg(kani)]
-mod kani_proofs {
-    use super::*;
-
-    #[kani::proof]
-    fn kani_chaft_string_free_handles_null_pointer() {
-        // SAFETY: Null pointer is explicitly permitted by `chaft_string_free`.
-        unsafe {
-            chaft_string_free(std::ptr::null_mut());
-        }
-    }
-
-    #[kani::proof]
-    fn kani_chaft_string_free_handles_valid_cstring() {
-        let raw = CString::new("ok").expect("cstring").into_raw();
-        // SAFETY: `raw` was allocated by `CString::into_raw` and is freed once.
         unsafe {
             chaft_string_free(raw);
         }

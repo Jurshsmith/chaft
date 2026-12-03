@@ -6,6 +6,7 @@ members = [
     "apps/chaft-node",
     "benchmarks",
     "bindings/ffi",
+    "bindings/ffi/c-abi",
     "domain/core",
     "domain/types",
     "network/direct",
