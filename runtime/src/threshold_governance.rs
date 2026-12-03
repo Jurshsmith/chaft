@@ -1,11 +1,11 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chaft_core::{
     AuthorizationError, ThresholdGovernancePolicyView, ThresholdGovernanceProposalView,
     WorkspaceState,
 };
 use chaft_crypto::{
-    CryptoError, FrostCommitmentAndShare, FrostNonceCommitment, FrostSignatureShare,
+    FrostCommitmentAndShare, FrostNonceCommitment, FrostSignatureShare,
     frost_aggregate, frost_verify_share, threshold_governance_proposal_signing_bytes,
 };
 use chaft_types::{
@@ -213,6 +213,7 @@ impl LocalRuntime {
 
         let mut guardian_public_shares = Vec::with_capacity(policy.guardian_device_ids.len());
         let mut guardian_index_map = BTreeMap::new();
+        let mut active_guardian_indices = BTreeSet::new();
         for (pos, (guardian_id, pk_bytes)) in policy
             .guardian_device_ids
             .iter()
@@ -231,11 +232,26 @@ impl LocalRuntime {
                 }
             })?;
             guardian_public_shares.push((index, pk_arr));
-            guardian_index_map.insert(guardian_id.0.clone(), (index, pk_arr));
+            if context.state.members.contains_key(guardian_id) {
+                active_guardian_indices.insert(index);
+                guardian_index_map.insert(guardian_id.0.clone(), (index, pk_arr));
+            }
         }
 
-        let mut shares = Vec::<FrostSignatureShare>::new();
-        let mut session_commitments: Option<Vec<FrostNonceCommitment>> = None;
+        let threshold = u16::try_from(policy.threshold).map_err(|_| {
+            AuthorizationError::ThresholdGovernanceInvalidThreshold {
+                threshold: policy.threshold,
+                guardian_count: policy.guardian_device_ids.len(),
+            }
+        })?;
+        let threshold_usize = usize::from(threshold);
+
+        type SessionKey = Vec<(u16, [u8; 32], [u8; 32])>;
+        type SessionBucket = (
+            Vec<FrostNonceCommitment>,
+            BTreeMap<u16, FrostSignatureShare>,
+        );
+        let mut sessions: BTreeMap<SessionKey, SessionBucket> = BTreeMap::new();
 
         for event in &context.events {
             let EventBody::ThresholdGovernanceShareSubmitted {
@@ -253,48 +269,83 @@ impl LocalRuntime {
             let Some(&(index, public_share)) = guardian_index_map.get(&guardian_device_id.0) else {
                 continue;
             };
-            let decoded = FrostCommitmentAndShare::from_bytes(commitment_and_share)?;
+            let Ok(decoded) = FrostCommitmentAndShare::from_bytes(commitment_and_share) else {
+                tracing::warn!(
+                    proposal_id = %proposal_id,
+                    guardian = %guardian_device_id.0,
+                    "ignoring malformed FROST commitment/share event during aggregation"
+                );
+                continue;
+            };
             if decoded.commitment.index != index || decoded.signature_share.index != index {
-                return Err(CryptoError::ThresholdShareVerificationFailed(index).into());
+                tracing::warn!(
+                    proposal_id = %proposal_id,
+                    guardian = %guardian_device_id.0,
+                    "ignoring FROST share with mismatched guardian index"
+                );
+                continue;
             }
-            frost_verify_share(
+            if !decoded
+                .signing_commitments
+                .iter()
+                .all(|c| active_guardian_indices.contains(&c.index))
+            {
+                tracing::warn!(
+                    proposal_id = %proposal_id,
+                    guardian = %guardian_device_id.0,
+                    "ignoring FROST share referencing inactive/revoked commitment index"
+                );
+                continue;
+            }
+            if frost_verify_share(
                 index,
                 &public_share,
                 &group_vk,
                 &message,
                 &decoded.signing_commitments,
                 &decoded.signature_share,
-            )?;
+            )
+            .is_err()
+            {
+                tracing::warn!(
+                    proposal_id = %proposal_id,
+                    guardian = %guardian_device_id.0,
+                    "ignoring invalid FROST signature share during aggregation"
+                );
+                continue;
+            }
             let mut normalized_commitments = decoded.signing_commitments;
             normalized_commitments.sort_by_key(|commitment| commitment.index);
-            match &session_commitments {
-                Some(expected) if expected != &normalized_commitments => {
-                    return Err(CryptoError::InvalidThresholdParameters(
-                        "submitted share signing commitments do not match session",
-                    )
-                    .into());
-                }
-                None => {
-                    session_commitments = Some(normalized_commitments);
-                }
-                _ => {}
-            }
-            shares.push(decoded.signature_share);
+            let session_key: SessionKey = normalized_commitments
+                .iter()
+                .map(|c| (c.index, c.hiding, c.binding))
+                .collect();
+            let bucket = sessions
+                .entry(session_key)
+                .or_insert_with(|| (normalized_commitments, BTreeMap::new()));
+            bucket
+                .1
+                .entry(index)
+                .or_insert(decoded.signature_share);
         }
 
-        let commitments = session_commitments.ok_or_else(|| {
-            AuthorizationError::ThresholdGovernanceInsufficientShares {
+        let mut max_valid_shares = 0usize;
+        let mut quorum_session: Option<(Vec<FrostNonceCommitment>, Vec<FrostSignatureShare>)> = None;
+        for (_, (commitments, shares_by_index)) in sessions {
+            max_valid_shares = max_valid_shares.max(shares_by_index.len());
+            if quorum_session.is_none() && shares_by_index.len() >= threshold_usize {
+                quorum_session = Some((commitments, shares_by_index.into_values().collect()));
+            }
+        }
+
+        let Some((commitments, shares)) = quorum_session else {
+            return Err(AuthorizationError::ThresholdGovernanceInsufficientShares {
                 proposal_id: proposal_id.to_owned(),
-                actual: 0,
+                actual: max_valid_shares,
                 required: policy.threshold,
             }
-        })?;
-        let threshold = u16::try_from(policy.threshold).map_err(|_| {
-            AuthorizationError::ThresholdGovernanceInvalidThreshold {
-                threshold: policy.threshold,
-                guardian_count: policy.guardian_device_ids.len(),
-            }
-        })?;
+            .into());
+        };
 
         let signature = frost_aggregate(
             threshold,

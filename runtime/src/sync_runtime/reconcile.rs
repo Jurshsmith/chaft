@@ -17,7 +17,7 @@ use crate::{
     DIRECT_WHOLE_BLOB_SYNC_LIMIT, LocalRuntime, OpenMlsAutoProvisionIndex, PublishedWorkspace,
     PulledOpenMlsCatchup, PulledOpenMlsChannelCatchup, RuntimeError, attachment_blob_hashes,
     planned_chunk_upload, read_local_metadata_file_with_limit, validate_workspace_id_reference,
-    workspace_creator_device_id_from_events, write_derived_cache_file,
+    write_derived_cache_file,
 };
 
 use super::*;
@@ -85,10 +85,14 @@ impl LocalRuntime {
         if state.apply_batch(&events).is_err() {
             return false;
         }
-        if !state.members.contains_key(self.identity.device_id())
-            || workspace_creator_device_id_from_events(&events).as_ref()
-                != Some(self.identity.device_id())
-        {
+        let is_admin = matches!(
+            state
+                .members
+                .get(self.identity.device_id())
+                .map(|member| member.role),
+            Some(chaft_types::WorkspaceRole::Owner | chaft_types::WorkspaceRole::Admin)
+        );
+        if !is_admin {
             return true;
         }
         let Ok(Some(local_group_id)) = self.local_openmls_workspace_group_id(workspace_id) else {

@@ -94,6 +94,8 @@ pub(crate) struct CompromiseEventWatermark {
 pub(crate) struct WorkspaceCompromiseWatermarkState {
     pub(crate) workspace_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) watermark_rowid: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) watermark: Option<CompromiseEventWatermark>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) recent_signal_event_ids: Vec<String>,
@@ -134,6 +136,7 @@ impl CompromiseResponseLedger {
                 } else {
                     watermarks.push(WorkspaceCompromiseWatermarkState {
                         workspace_id: entry.workspace_id.clone(),
+                        watermark_rowid: None,
                         watermark: None,
                         recent_signal_event_ids: Vec::new(),
                     });
@@ -155,8 +158,7 @@ impl CompromiseResponseLedger {
     pub(crate) fn is_signal_handled(
         &self,
         workspace_id: &str,
-        physical_ms: i64,
-        logical: u32,
+        event_rowid: Option<i64>,
         event_id: &str,
     ) -> bool {
         if let Some(state) = self
@@ -171,9 +173,8 @@ impl CompromiseResponseLedger {
             {
                 return true;
             }
-            if let Some(wm) = &state.watermark
-                && (physical_ms, logical, event_id)
-                    <= (wm.physical_ms, wm.logical, wm.event_id.as_str())
+            if let (Some(rowid), Some(wm_rowid)) = (event_rowid, state.watermark_rowid)
+                && rowid <= wm_rowid
             {
                 return true;
             }
@@ -221,7 +222,7 @@ impl CompromiseResponseLedger {
     pub(crate) fn record_response_with_watermark(
         &mut self,
         workspace_id: String,
-        responded_signals: &[(i64, u32, String)],
+        responded_signals: &[(Option<i64>, String)],
         rotated_event_ids: Vec<String>,
         responded_at_unix_ms: u64,
     ) {
@@ -235,6 +236,7 @@ impl CompromiseResponseLedger {
         } else {
             self.watermarks.push(WorkspaceCompromiseWatermarkState {
                 workspace_id: workspace_id.clone(),
+                watermark_rowid: None,
                 watermark: None,
                 recent_signal_event_ids: Vec::new(),
             });
@@ -242,22 +244,17 @@ impl CompromiseResponseLedger {
             &mut self.watermarks[last_idx]
         };
 
-        for (physical_ms, logical, event_id) in responded_signals {
-            let candidate = CompromiseEventWatermark {
-                physical_ms: *physical_ms,
-                logical: *logical,
-                event_id: event_id.clone(),
-            };
-            match &state.watermark {
-                Some(current) if &candidate <= current => {}
-                _ => state.watermark = Some(candidate),
+        for (event_rowid, event_id) in responded_signals {
+            if let Some(rowid) = event_rowid {
+                state.watermark_rowid =
+                    Some(state.watermark_rowid.map_or(*rowid, |cur| cur.max(*rowid)));
             }
             push_bounded_recent_id(&mut state.recent_signal_event_ids, event_id);
         }
 
         let signal_event_ids = responded_signals
             .iter()
-            .map(|(_, _, event_id)| event_id.clone())
+            .map(|(_, event_id)| event_id.clone())
             .collect();
         self.entries.push(CompromiseResponseLedgerEntry {
             workspace_id,
@@ -281,7 +278,7 @@ impl CompromiseResponseLedger {
     ) {
         let responded = signal_event_ids
             .into_iter()
-            .map(|event_id| (0i64, 0u32, event_id))
+            .map(|event_id| (None, event_id))
             .collect::<Vec<_>>();
         self.record_response_with_watermark(
             workspace_id,

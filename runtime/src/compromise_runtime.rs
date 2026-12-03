@@ -37,7 +37,7 @@ struct InProcessCompromiseLockEntry {
 
 type CompromiseLockKey = (PathBuf, String);
 type CompromiseLockMap = Mutex<HashMap<CompromiseLockKey, Arc<InProcessCompromiseLockEntry>>>;
-type CompromiseSignalTimestamps = HashMap<String, (i64, u32)>;
+type CompromiseSignalRowids = HashMap<String, i64>;
 
 fn in_process_compromise_locks() -> &'static CompromiseLockMap {
     static LOCKS: OnceLock<CompromiseLockMap> = OnceLock::new();
@@ -45,28 +45,31 @@ fn in_process_compromise_locks() -> &'static CompromiseLockMap {
 }
 
 struct InProcessCompromiseGuard {
-    key: (PathBuf, String),
+    key: CompromiseLockKey,
     entry: Arc<InProcessCompromiseLockEntry>,
 }
 
 impl InProcessCompromiseGuard {
-    fn acquire(data_dir: &Path, workspace_id: &WorkspaceId) -> Self {
-        let dir_key = fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
-        let key = (dir_key, workspace_id.0.clone());
-        let entry = {
-            let mut map = in_process_compromise_locks()
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            Arc::clone(
-                map.entry(key.clone())
-                    .or_insert_with(|| Arc::new(InProcessCompromiseLockEntry::default())),
-            )
-        };
+    fn acquire_key(key: CompromiseLockKey) -> Self {
+        let mut map = in_process_compromise_locks()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let entry = Arc::clone(
+            map.entry(key.clone())
+                .or_insert_with(|| Arc::new(InProcessCompromiseLockEntry::default())),
+        );
         let mut state = entry
             .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !state.locked {
+            state.locked = true;
+            drop(state);
+            drop(map);
+            return Self { key, entry };
+        }
         state.waiters += 1;
+        drop(map);
         while state.locked {
             state = entry
                 .cvar
@@ -77,6 +80,16 @@ impl InProcessCompromiseGuard {
         state.locked = true;
         drop(state);
         Self { key, entry }
+    }
+
+    fn acquire(data_dir: &Path, workspace_id: &WorkspaceId) -> Self {
+        let dir_key = fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
+        Self::acquire_key((dir_key, workspace_id.0.clone()))
+    }
+
+    fn acquire_ledger(data_dir: &Path) -> Self {
+        let dir_key = fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
+        Self::acquire_key((dir_key, "__global_compromise_ledger__".to_owned()))
     }
 }
 
@@ -102,19 +115,18 @@ impl Drop for InProcessCompromiseGuard {
     }
 }
 
-struct CompromiseWorkspaceLockGuard {
+struct CompromiseFileLockGuard {
     file: fs::File,
     _in_process: InProcessCompromiseGuard,
 }
 
-impl CompromiseWorkspaceLockGuard {
-    fn acquire(data_dir: &Path, workspace_id: &WorkspaceId) -> Result<Self, RuntimeError> {
+impl CompromiseFileLockGuard {
+    fn open_locked(
+        data_dir: &Path,
+        lock_name: &str,
+        in_process: InProcessCompromiseGuard,
+    ) -> Result<Self, RuntimeError> {
         fs::create_dir_all(data_dir)?;
-        let in_process = InProcessCompromiseGuard::acquire(data_dir, workspace_id);
-        let lock_name = format!(
-            ".compromise-{}.lock",
-            blake3::hash(workspace_id.0.as_bytes()).to_hex()
-        );
         let lock_path = data_dir.join(lock_name);
         let mut options = OpenOptions::new();
         options.read(true).write(true).create(true);
@@ -131,9 +143,43 @@ impl CompromiseWorkspaceLockGuard {
     }
 }
 
-impl Drop for CompromiseWorkspaceLockGuard {
+impl Drop for CompromiseFileLockGuard {
     fn drop(&mut self) {
         let _ = self.file.unlock();
+    }
+}
+
+struct CompromiseWorkspaceLockGuard {
+    _guard: CompromiseFileLockGuard,
+}
+
+impl CompromiseWorkspaceLockGuard {
+    fn acquire(data_dir: &Path, workspace_id: &WorkspaceId) -> Result<Self, RuntimeError> {
+        let in_process = InProcessCompromiseGuard::acquire(data_dir, workspace_id);
+        let lock_name = format!(
+            ".compromise-{}.lock",
+            blake3::hash(workspace_id.0.as_bytes()).to_hex()
+        );
+        Ok(Self {
+            _guard: CompromiseFileLockGuard::open_locked(data_dir, &lock_name, in_process)?,
+        })
+    }
+}
+
+struct CompromiseLedgerLockGuard {
+    _guard: CompromiseFileLockGuard,
+}
+
+impl CompromiseLedgerLockGuard {
+    fn acquire(data_dir: &Path) -> Result<Self, RuntimeError> {
+        let in_process = InProcessCompromiseGuard::acquire_ledger(data_dir);
+        Ok(Self {
+            _guard: CompromiseFileLockGuard::open_locked(
+                data_dir,
+                ".compromise-ledger.lock",
+                in_process,
+            )?,
+        })
     }
 }
 
@@ -186,30 +232,24 @@ impl LocalRuntime {
         workspace_id: WorkspaceId,
     ) -> Result<WorkspaceCompromiseReport, RuntimeError> {
         Ok(self
-            .detect_workspace_compromise_signals_with_logical(workspace_id)?
+            .detect_workspace_compromise_signals_with_rowids(workspace_id)?
             .0)
     }
 
-    fn detect_workspace_compromise_signals_with_logical(
+    fn detect_workspace_compromise_signals_with_rowids(
         &self,
         workspace_id: WorkspaceId,
-    ) -> Result<(WorkspaceCompromiseReport, CompromiseSignalTimestamps), RuntimeError> {
+    ) -> Result<(WorkspaceCompromiseReport, CompromiseSignalRowids), RuntimeError> {
         let events = self
             .store
-            .list_parseable_events_for_workspace(&workspace_id.0)?;
+            .list_parseable_events_with_rowids_for_workspace(&workspace_id.0)?;
         let mut signals = Vec::new();
-        let mut timestamps_by_event_id = HashMap::new();
-        for event in &events {
+        let mut rowids_by_event_id = HashMap::new();
+        for (rowid, event) in &events {
             if let Some(signal) =
                 workspace_compromise_signal_from_event(event, self.identity.device_id())
             {
-                timestamps_by_event_id.insert(
-                    signal.event_id.clone(),
-                    (
-                        event.event.timestamp.physical_ms,
-                        event.event.timestamp.logical,
-                    ),
-                );
+                rowids_by_event_id.insert(signal.event_id.clone(), *rowid);
                 signals.push(signal);
             }
         }
@@ -237,7 +277,7 @@ impl LocalRuntime {
             recommended_action,
             signals,
         };
-        Ok((report, timestamps_by_event_id))
+        Ok((report, rowids_by_event_id))
     }
 
     pub fn respond_to_workspace_compromise_signals(
@@ -245,12 +285,12 @@ impl LocalRuntime {
         workspace_id: WorkspaceId,
     ) -> Result<WorkspaceCompromiseResponse, RuntimeError> {
         let _lock = CompromiseWorkspaceLockGuard::acquire(&self.paths.data_dir, &workspace_id)?;
-        let (report, timestamps_by_event_id) =
-            self.detect_workspace_compromise_signals_with_logical(workspace_id.clone())?;
+        let (report, rowids_by_event_id) =
+            self.detect_workspace_compromise_signals_with_rowids(workspace_id.clone())?;
         self.respond_to_workspace_compromise_report_locked(
             workspace_id,
             report,
-            &timestamps_by_event_id,
+            &rowids_by_event_id,
         )
     }
 
@@ -259,8 +299,8 @@ impl LocalRuntime {
         workspace_id: &WorkspaceId,
     ) -> Result<Option<WorkspaceCompromiseResponse>, RuntimeError> {
         let _lock = CompromiseWorkspaceLockGuard::acquire(&self.paths.data_dir, workspace_id)?;
-        let (report, timestamps_by_event_id) =
-            self.detect_workspace_compromise_signals_with_logical(workspace_id.clone())?;
+        let (report, rowids_by_event_id) =
+            self.detect_workspace_compromise_signals_with_rowids(workspace_id.clone())?;
         if !report.has_signals {
             return Ok(None);
         }
@@ -268,7 +308,7 @@ impl LocalRuntime {
         self.respond_to_workspace_compromise_report_locked(
             workspace_id.clone(),
             report,
-            &timestamps_by_event_id,
+            &rowids_by_event_id,
         )
         .map(Some)
     }
@@ -277,25 +317,25 @@ impl LocalRuntime {
         &self,
         workspace_id: WorkspaceId,
         report: WorkspaceCompromiseReport,
-        timestamps_by_event_id: &HashMap<String, (i64, u32)>,
+        rowids_by_event_id: &CompromiseSignalRowids,
     ) -> Result<WorkspaceCompromiseResponse, RuntimeError> {
-        let mut ledger = self.read_compromise_response_ledger()?;
-
-        let mut already_handled_signal_event_ids = Vec::new();
-        let mut responded_signal_keys = Vec::new();
-        let mut responded_signal_event_ids = Vec::new();
-        for signal in report.signals.iter().filter(|signal| signal.local_device) {
-            let (physical_ms, logical) = timestamps_by_event_id
-                .get(&signal.event_id)
-                .copied()
-                .unwrap_or((signal.physical_ms, 0));
-            if ledger.is_signal_handled(&workspace_id.0, physical_ms, logical, &signal.event_id) {
-                already_handled_signal_event_ids.push(signal.event_id.clone());
-            } else {
-                responded_signal_keys.push((physical_ms, logical, signal.event_id.clone()));
-                responded_signal_event_ids.push(signal.event_id.clone());
+        let (already_handled_signal_event_ids, responded_signal_keys, mut responded_signal_event_ids) = {
+            let _ledger_lock = CompromiseLedgerLockGuard::acquire(&self.paths.data_dir)?;
+            let ledger = self.read_compromise_response_ledger()?;
+            let mut already_handled = Vec::new();
+            let mut keys = Vec::new();
+            let mut ids = Vec::new();
+            for signal in report.signals.iter().filter(|signal| signal.local_device) {
+                let rowid = rowids_by_event_id.get(&signal.event_id).copied();
+                if ledger.is_signal_handled(&workspace_id.0, rowid, &signal.event_id) {
+                    already_handled.push(signal.event_id.clone());
+                } else {
+                    keys.push((rowid, signal.event_id.clone()));
+                    ids.push(signal.event_id.clone());
+                }
             }
-        }
+            (already_handled, keys, ids)
+        };
 
         let mut action_taken = None;
         let mut rotated_local_secret_state = false;
@@ -313,6 +353,8 @@ impl LocalRuntime {
         } else {
             match self.rotate_workspace_for_suspected_compromise_locked(workspace_id.clone()) {
                 Ok(rotated) => {
+                    let _ledger_lock = CompromiseLedgerLockGuard::acquire(&self.paths.data_dir)?;
+                    let mut ledger = self.read_compromise_response_ledger()?;
                     ledger.record_response_with_watermark(
                         workspace_id.0.clone(),
                         &responded_signal_keys,
@@ -388,6 +430,7 @@ impl LocalRuntime {
         signal_event_ids: Vec<String>,
         rotated_event_ids: Vec<String>,
     ) -> Result<(), RuntimeError> {
+        let _ledger_lock = CompromiseLedgerLockGuard::acquire(&self.paths.data_dir)?;
         let mut ledger = self.read_compromise_response_ledger()?;
         ledger.record_response(
             workspace_id.0.clone(),

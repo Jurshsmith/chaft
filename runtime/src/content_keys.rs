@@ -15,7 +15,7 @@ use crate::{CONTENT_KEY_ALGORITHM_AES_256_GCM_SIV, LocalRuntime, RuntimeError};
 pub(crate) const WORKSPACE_KEY_LEN: usize = 32;
 pub(crate) const CONTENT_KEY_EXPORT_SCHEMA_VERSION: u32 = 2;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceKeyExport {
     pub schema_version: u32,
@@ -27,6 +27,20 @@ pub struct WorkspaceKeyExport {
     pub aes_256_gcm_siv_key: Vec<u8>,
     #[serde(default)]
     pub previous_keys: Vec<ExportedContentKeyMaterial>,
+}
+
+impl fmt::Debug for WorkspaceKeyExport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WorkspaceKeyExport")
+            .field("schema_version", &self.schema_version)
+            .field("workspace_id", &self.workspace_id)
+            .field("epoch", &self.epoch)
+            .field("key_id", &self.key_id)
+            .field("exporter_device_id", &self.exporter_device_id)
+            .field("aes_256_gcm_siv_key", &"[REDACTED]")
+            .field("previous_keys", &self.previous_keys)
+            .finish()
+    }
 }
 
 impl Drop for WorkspaceKeyExport {
@@ -53,7 +67,7 @@ pub struct RotatedWorkspaceKey {
     pub event_id: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChannelKeyExport {
     pub schema_version: u32,
@@ -66,6 +80,21 @@ pub struct ChannelKeyExport {
     pub aes_256_gcm_siv_key: Vec<u8>,
     #[serde(default)]
     pub previous_keys: Vec<ExportedContentKeyMaterial>,
+}
+
+impl fmt::Debug for ChannelKeyExport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ChannelKeyExport")
+            .field("schema_version", &self.schema_version)
+            .field("workspace_id", &self.workspace_id)
+            .field("channel_id", &self.channel_id)
+            .field("epoch", &self.epoch)
+            .field("key_id", &self.key_id)
+            .field("exporter_device_id", &self.exporter_device_id)
+            .field("aes_256_gcm_siv_key", &"[REDACTED]")
+            .field("previous_keys", &self.previous_keys)
+            .finish()
+    }
 }
 
 impl Drop for ChannelKeyExport {
@@ -107,11 +136,20 @@ pub struct RotatedWorkspaceManualKeys {
     pub rotated_event_ids: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportedContentKeyMaterial {
     pub key_id: String,
     pub aes_256_gcm_siv_key: Vec<u8>,
+}
+
+impl fmt::Debug for ExportedContentKeyMaterial {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ExportedContentKeyMaterial")
+            .field("key_id", &self.key_id)
+            .field("aes_256_gcm_siv_key", &"[REDACTED]")
+            .finish()
+    }
 }
 
 impl Drop for ExportedContentKeyMaterial {

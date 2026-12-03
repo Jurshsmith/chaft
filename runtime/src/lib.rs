@@ -1026,6 +1026,24 @@ impl LocalRuntime {
     where
         F: FnOnce(&Self) -> Result<(), RuntimeError>,
     {
+        self.sign_authorize_save_key_with_event_id_and_append_with_history(
+            event,
+            history,
+            target_key_path,
+            |runtime, _| save_key(runtime),
+        )
+    }
+
+    fn sign_authorize_save_key_with_event_id_and_append_with_history<F>(
+        &self,
+        event: SignableEvent,
+        history: &[SignedEvent],
+        target_key_path: &Path,
+        save_key: F,
+    ) -> Result<SignedEvent, RuntimeError>
+    where
+        F: FnOnce(&Self, &EventId) -> Result<(), RuntimeError>,
+    {
         let signed = self.identity.sign_event(event);
         authorize_event_with_history(history, &signed)?;
         let guard = pending_commit::PendingKeyCommitGuard::begin(
@@ -1033,7 +1051,7 @@ impl LocalRuntime {
             &signed.event_id,
             target_key_path,
         )?;
-        if let Err(error) = save_key(self) {
+        if let Err(error) = save_key(self, &signed.event_id) {
             guard.rollback();
             return Err(error);
         }

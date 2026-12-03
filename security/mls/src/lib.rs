@@ -520,6 +520,7 @@ fn join_group_from_welcome(
     if !group_id_matches_protocol(group.group_id().as_slice(), group_protocol) {
         return Err(MlsError::ProtocolGroupMismatch);
     }
+    commit_policy::ensure_unique_member_identities(&group)?;
 
     let group_id = hex_lower(group.group_id().as_slice());
     let epoch = group.epoch().as_u64();

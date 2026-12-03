@@ -1,19 +1,25 @@
 use chaft_crypto::encode_length_prefixed_aad;
 use chaft_types::{
     DeviceId, EVENT_AUTHOR_PUBLIC_KEY_MAX_BYTES, EVENT_SIGNATURE_MAX_BYTES, EventBody,
-    SignableEvent, SignedEvent, SignedTrustSnapshot, TrustSnapshot,
+    SIGNABLE_EVENT_SCHEMA_VERSION_V2, SignableEvent, SignedEvent, SignedTrustSnapshot,
+    TrustSnapshot,
 };
 use ed25519_dalek::{Signature, VerifyingKey};
 
 use crate::IdentityError;
 
-const SIG_DOMAIN_EVENT_V2: &[u8] = b"chaft:v2:event_sig";
 const SIG_DOMAIN_TRUST_SNAPSHOT_V2: &[u8] = b"chaft:v2:trust_snapshot_sig";
 const SIG_DOMAIN_DETACHED_V2: &[u8] = b"chaft:v2:detached_sig";
 
 pub fn event_signing_bytes_v2(event: &SignableEvent) -> Vec<u8> {
-    let payload = event.signing_bytes();
-    encode_length_prefixed_aad(SIG_DOMAIN_EVENT_V2, &[&payload])
+    if event.schema_version >= SIGNABLE_EVENT_SCHEMA_VERSION_V2 {
+        event.signing_bytes()
+    } else {
+        event
+            .clone()
+            .with_schema_version(SIGNABLE_EVENT_SCHEMA_VERSION_V2)
+            .signing_bytes()
+    }
 }
 
 pub fn trust_snapshot_signing_bytes_v2(snapshot: &TrustSnapshot) -> Vec<u8> {
@@ -40,9 +46,12 @@ pub fn verify_event_v2(
     event: &SignedEvent,
     verifying_key_bytes: &[u8; 32],
 ) -> Result<(), IdentityError> {
+    if event.event.schema_version < SIGNABLE_EVENT_SCHEMA_VERSION_V2 {
+        return Err(IdentityError::InvalidSignature);
+    }
     verify_raw_signature(
         verifying_key_bytes,
-        &event_signing_bytes_v2(&event.event),
+        &event.event.signing_bytes(),
         &event.signature,
     )
 }

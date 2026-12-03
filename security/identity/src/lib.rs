@@ -319,14 +319,11 @@ impl DeviceIdentity {
         )
     }
 
-    pub fn sign_event_v2(&self, event: SignableEvent) -> SignedEvent {
-        let message = event_signing_bytes_v2(&event);
-        let signature = self.signing_key.sign(&message);
-        SignedEvent::from_author_signature(
-            event,
-            self.verifying_key_bytes().to_vec(),
-            signature.to_bytes().to_vec(),
-        )
+    pub fn sign_event_v2(&self, mut event: SignableEvent) -> SignedEvent {
+        if event.schema_version < chaft_types::SIGNABLE_EVENT_SCHEMA_VERSION_V2 {
+            event.schema_version = chaft_types::SIGNABLE_EVENT_SCHEMA_VERSION_V2;
+        }
+        self.sign_event(event)
     }
 
     pub fn sign_trust_snapshot(

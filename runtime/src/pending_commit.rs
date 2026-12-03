@@ -142,13 +142,27 @@ impl Drop for PendingCommitLockGuard {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PendingKeyCommitRecord {
     schema_version: u32,
     event_id: String,
     target_relative_path: String,
     previous_bytes: Option<Vec<u8>>,
+}
+
+impl std::fmt::Debug for PendingKeyCommitRecord {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PendingKeyCommitRecord")
+            .field("schema_version", &self.schema_version)
+            .field("event_id", &self.event_id)
+            .field("target_relative_path", &self.target_relative_path)
+            .field(
+                "previous_bytes_len",
+                &self.previous_bytes.as_ref().map(Vec::len),
+            )
+            .finish()
+    }
 }
 
 impl Zeroize for PendingKeyCommitRecord {

@@ -3,9 +3,9 @@ mod commit_sync;
 mod lock_and_epoch;
 
 pub(crate) use lock_and_epoch::{
-    OpenMlsGroupLockGuard, validate_openmls_key_package_for_publisher,
-    validate_openmls_key_package_view, verify_monotonic_epoch_write,
-    warn_if_mls_content_keys_pruned,
+    OpenMlsGroupLockGuard, actor_privilege_rank, select_welcome_join_candidate,
+    validate_openmls_key_package_for_publisher, validate_openmls_key_package_view,
+    verify_monotonic_epoch_write, warn_if_mls_content_keys_pruned,
 };
 
 use chaft_mls::{MlsError, OPENMLS_KEY_PACKAGE_PROTOCOL, OPENMLS_WORKSPACE_GROUP_PROTOCOL};
@@ -292,9 +292,9 @@ impl LocalRuntime {
             workspace_id: workspace_id.0,
             device_id: self.identity.device_id().0.clone(),
             key_package_id: key_package_id.0,
-            protocol: generated.protocol,
-            ciphersuite: generated.ciphersuite,
-            key_package_ref: generated.key_package_ref,
+            protocol: generated.protocol.clone(),
+            ciphersuite: generated.ciphersuite.clone(),
+            key_package_ref: generated.key_package_ref.clone(),
             byte_len: generated.key_package.len(),
             private_bundle_path: private_bundle_path.to_string_lossy().into_owned(),
             event_id: event.event_id.0,
@@ -333,9 +333,9 @@ impl LocalRuntime {
         Ok(CreatedOpenMlsWorkspaceGroup {
             workspace_id: workspace_id.0,
             device_id: self.identity.device_id().0.clone(),
-            protocol: created.protocol,
-            ciphersuite: created.ciphersuite,
-            group_id: created.group_id,
+            protocol: created.protocol.clone(),
+            ciphersuite: created.ciphersuite.clone(),
+            group_id: created.group_id.clone(),
             epoch: created.epoch,
             member_count: created.member_count,
             private_group_state_path: private_group_state_path.to_string_lossy().into_owned(),
@@ -420,44 +420,39 @@ impl LocalRuntime {
             },
         );
         event.parents = context.head_event_ids.clone();
-        let event = self.sign_authorize_save_key_and_append_with_history(
+        let event = self.sign_authorize_save_key_with_event_id_and_append_with_history(
             event,
             &context.events,
             &private_group_state_path,
-            |runtime| {
+            |runtime, event_id| {
+                let bound_state = chaft_mls::bind_commit_event_id(
+                    &added.updated_private_group_state,
+                    &event_id.0,
+                )?;
                 verify_monotonic_epoch_write(
                     runtime,
                     &private_group_state_path,
                     LOCAL_SECRET_KIND_OPENMLS_WORKSPACE_GROUP,
-                    &added.updated_private_group_state,
+                    &bound_state,
                     false,
                 )?;
                 runtime.write_openmls_secret_file(
                     &private_group_state_path,
                     LOCAL_SECRET_KIND_OPENMLS_WORKSPACE_GROUP,
-                    &added.updated_private_group_state,
+                    &bound_state,
                 )
             },
         )?;
-        if let Ok(bound_state) =
-            chaft_mls::bind_commit_event_id(&added.updated_private_group_state, &event.event_id.0)
-        {
-            let _ = self.write_openmls_secret_file(
-                &private_group_state_path,
-                LOCAL_SECRET_KIND_OPENMLS_WORKSPACE_GROUP,
-                &bound_state,
-            );
-        }
 
         Ok(AddedOpenMlsWorkspaceGroupMember {
             workspace_id: workspace_id.0,
             device_id: self.identity.device_id().0.clone(),
             invitee_device_id: key_package.device_id.0.clone(),
             invitee_key_package_id: key_package_id.0,
-            invitee_key_package_ref: added.invitee_key_package_ref,
-            protocol: added.protocol,
-            ciphersuite: added.ciphersuite,
-            group_id: added.group_id,
+            invitee_key_package_ref: added.invitee_key_package_ref.clone(),
+            protocol: added.protocol.clone(),
+            ciphersuite: added.ciphersuite.clone(),
+            group_id: added.group_id.clone(),
             epoch: added.epoch,
             member_count: added.member_count,
             commit_byte_len: added.commit.len(),
@@ -518,14 +513,14 @@ impl LocalRuntime {
             pruned_previous_content_keys,
         ) = match chaft_mls::remove_member_from_group(&private_group_state, &removed_device_id.0) {
             Ok(removed) => (
-                removed.protocol,
-                removed.ciphersuite,
-                removed.group_id,
+                removed.protocol.clone(),
+                removed.ciphersuite.clone(),
+                removed.group_id.clone(),
                 removed.epoch,
                 removed.member_count,
-                removed.commit,
-                removed.ratchet_tree,
-                removed.updated_private_group_state,
+                removed.commit.clone(),
+                removed.ratchet_tree.clone(),
+                zeroize::Zeroizing::new(removed.updated_private_group_state.clone()),
                 removed.pruned_previous_content_keys,
             ),
             Err(MlsError::GroupMemberNotFound { .. }) => {
@@ -533,14 +528,14 @@ impl LocalRuntime {
                 // rotate the group epoch key instead of deadlocking revocation.
                 let updated = chaft_mls::update_own_leaf_in_group(&private_group_state)?;
                 (
-                    updated.protocol,
-                    updated.ciphersuite,
-                    updated.group_id,
+                    updated.protocol.clone(),
+                    updated.ciphersuite.clone(),
+                    updated.group_id.clone(),
                     updated.epoch,
                     updated.member_count,
-                    updated.commit,
-                    updated.ratchet_tree,
-                    updated.updated_private_group_state,
+                    updated.commit.clone(),
+                    updated.ratchet_tree.clone(),
+                    zeroize::Zeroizing::new(updated.updated_private_group_state.clone()),
                     updated.pruned_previous_content_keys,
                 )
             }
@@ -564,34 +559,27 @@ impl LocalRuntime {
             },
         );
         event.parents = context.head_event_ids.clone();
-        let event = self.sign_authorize_save_key_and_append_with_history(
+        let event = self.sign_authorize_save_key_with_event_id_and_append_with_history(
             event,
             &context.events,
             &private_group_state_path,
-            |runtime| {
+            |runtime, event_id| {
+                let bound_state =
+                    chaft_mls::bind_commit_event_id(&updated_private_group_state, &event_id.0)?;
                 verify_monotonic_epoch_write(
                     runtime,
                     &private_group_state_path,
                     LOCAL_SECRET_KIND_OPENMLS_WORKSPACE_GROUP,
-                    &updated_private_group_state,
+                    &bound_state,
                     false,
                 )?;
                 runtime.write_openmls_secret_file(
                     &private_group_state_path,
                     LOCAL_SECRET_KIND_OPENMLS_WORKSPACE_GROUP,
-                    &updated_private_group_state,
+                    &bound_state,
                 )
             },
         )?;
-        if let Ok(bound_state) =
-            chaft_mls::bind_commit_event_id(&updated_private_group_state, &event.event_id.0)
-        {
-            let _ = self.write_openmls_secret_file(
-                &private_group_state_path,
-                LOCAL_SECRET_KIND_OPENMLS_WORKSPACE_GROUP,
-                &bound_state,
-            );
-        }
 
         Ok(RemovedOpenMlsWorkspaceGroupMember {
             workspace_id: workspace_id.0,
@@ -632,44 +620,42 @@ impl LocalRuntime {
                 } if removed_device_id == self.identity.device_id()
             )
         });
-        let selected = events.iter().enumerate().rev().find_map(|(index, event)| {
-            if last_self_removal_index.is_some_and(|removal_index| index <= removal_index) {
-                return None;
-            }
-            if source_event_id
-                .as_ref()
-                .is_some_and(|source_event_id| source_event_id != &event.event_id)
-            {
-                return None;
-            }
-            match &event.event.body {
+        let Some((candidate, has_competing_same_ref)) = select_welcome_join_candidate(
+            self,
+            &workspace_id,
+            &events,
+            last_self_removal_index,
+            source_event_id.as_ref(),
+            |event| match &event.event.body {
                 EventBody::OpenMlsWorkspaceGroupMemberAdded {
                     invitee_device_id,
                     invitee_key_package_ref,
+                    epoch,
                     welcome,
                     ratchet_tree,
                     ..
                 } if invitee_device_id == self.identity.device_id() => Some((
-                    event.event_id.clone(),
                     invitee_key_package_ref.clone(),
+                    *epoch,
                     welcome.clone(),
                     ratchet_tree.clone(),
                 )),
                 _ => None,
-            }
-        });
-        let Some((event_id, key_package_ref, welcome, ratchet_tree)) = selected else {
+            },
+        )?
+        else {
             return Err(RuntimeError::OpenMlsWorkspaceGroupInviteNotFound {
                 workspace_id,
                 device_id: self.identity.device_id().clone(),
             });
         };
 
-        let private_bundle_path = self.openmls_key_package_path(&workspace_id, &key_package_ref);
+        let private_bundle_path =
+            self.openmls_key_package_path(&workspace_id, &candidate.key_package_ref);
         if !private_bundle_path.exists() {
             return Err(RuntimeError::OpenMlsPrivateKeyPackageMissing {
                 workspace_id,
-                key_package_ref,
+                key_package_ref: candidate.key_package_ref,
             });
         }
 
@@ -678,30 +664,33 @@ impl LocalRuntime {
                 &private_bundle_path,
                 LOCAL_SECRET_KIND_OPENMLS_KEY_PACKAGE,
             )?,
-            &welcome,
-            &ratchet_tree,
+            &candidate.welcome,
+            &candidate.ratchet_tree,
         )?;
         debug_assert_eq!(joined.protocol, OPENMLS_WORKSPACE_GROUP_PROTOCOL);
         let bound_state =
-            chaft_mls::bind_commit_event_id(&joined.private_group_state, &event_id.0)?;
+            chaft_mls::bind_commit_event_id(&joined.private_group_state, &candidate.event_id.0)?;
         self.write_openmls_secret_file(
             &private_group_state_path,
             LOCAL_SECRET_KIND_OPENMLS_WORKSPACE_GROUP,
             &bound_state,
         )?;
-        // RUN-02: delete consumed KeyPackage private bundle cleanly after joining.
-        let _ = remove_secret_file(&private_bundle_path);
+        // RUN-02 / SEC-R09: delete consumed KeyPackage bundle only when no competing Welcome
+        // shares the same KeyPackage reference.
+        if !has_competing_same_ref {
+            let _ = remove_secret_file(&private_bundle_path);
+        }
 
         Ok(JoinedOpenMlsWorkspaceGroup {
             workspace_id: workspace_id.0,
             device_id: self.identity.device_id().0.clone(),
-            protocol: joined.protocol,
-            ciphersuite: joined.ciphersuite,
-            group_id: joined.group_id,
+            protocol: joined.protocol.clone(),
+            ciphersuite: joined.ciphersuite.clone(),
+            group_id: joined.group_id.clone(),
             epoch: joined.epoch,
             member_count: joined.member_count,
             private_group_state_path: private_group_state_path.to_string_lossy().into_owned(),
-            source_event_id: event_id.0,
+            source_event_id: candidate.event_id.0,
         })
     }
 
@@ -751,41 +740,36 @@ impl LocalRuntime {
             },
         );
         event.parents = context.head_event_ids.clone();
-        let event = self.sign_authorize_save_key_and_append_with_history(
+        let event = self.sign_authorize_save_key_with_event_id_and_append_with_history(
             event,
             &context.events,
             &private_group_state_path,
-            |runtime| {
+            |runtime, event_id| {
+                let bound_state = chaft_mls::bind_commit_event_id(
+                    &updated.updated_private_group_state,
+                    &event_id.0,
+                )?;
                 verify_monotonic_epoch_write(
                     runtime,
                     &private_group_state_path,
                     LOCAL_SECRET_KIND_OPENMLS_WORKSPACE_GROUP,
-                    &updated.updated_private_group_state,
+                    &bound_state,
                     false,
                 )?;
                 runtime.write_openmls_secret_file(
                     &private_group_state_path,
                     LOCAL_SECRET_KIND_OPENMLS_WORKSPACE_GROUP,
-                    &updated.updated_private_group_state,
+                    &bound_state,
                 )
             },
         )?;
-        if let Ok(bound_state) =
-            chaft_mls::bind_commit_event_id(&updated.updated_private_group_state, &event.event_id.0)
-        {
-            let _ = self.write_openmls_secret_file(
-                &private_group_state_path,
-                LOCAL_SECRET_KIND_OPENMLS_WORKSPACE_GROUP,
-                &bound_state,
-            );
-        }
 
         Ok(UpdatedOpenMlsWorkspaceGroup {
             workspace_id: workspace_id.0,
             device_id: self.identity.device_id().0.clone(),
-            protocol: updated.protocol,
-            ciphersuite: updated.ciphersuite,
-            group_id: updated.group_id,
+            protocol: updated.protocol.clone(),
+            ciphersuite: updated.ciphersuite.clone(),
+            group_id: updated.group_id.clone(),
             epoch: updated.epoch,
             member_count: updated.member_count,
             commit_byte_len: updated.commit.len(),

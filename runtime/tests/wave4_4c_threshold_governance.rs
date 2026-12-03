@@ -441,3 +441,153 @@ fn runtime_end_to_end_async_frost_transfer_root_ownership_and_recovery() {
     );
     assert_eq!(owner_rt.list_workspaces().unwrap().len(), 1);
 }
+
+#[test]
+fn sec_r06_malicious_share_does_not_dos_aggregation() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner_rt = LocalRuntime::open(dir.path(), None).unwrap();
+    let created = owner_rt
+        .create_workspace("SEC-R06 Threshold DoS", "general")
+        .unwrap();
+    let workspace_id = WorkspaceId(created.workspace_id);
+
+    let g1_id = owner_rt.device_id().clone();
+    let g2_identity = DeviceIdentity::generate();
+    let g3_identity = DeviceIdentity::generate();
+    let g2_id = g2_identity.device_id().clone();
+    let g3_id = g3_identity.device_id().clone();
+
+    owner_rt
+        .invite_member(workspace_id.clone(), g2_id.clone(), WorkspaceRole::Admin)
+        .unwrap();
+    owner_rt
+        .invite_member(workspace_id.clone(), g3_id.clone(), WorkspaceRole::Admin)
+        .unwrap();
+
+    let pkg = frost_keygen_dealer(2, 3).unwrap();
+    let guardians = vec![g1_id.clone(), g2_id.clone(), g3_id.clone()];
+    owner_rt
+        .configure_threshold_governance_policy(
+            workspace_id.clone(),
+            "policy_sec_r06".to_owned(),
+            2,
+            guardians.clone(),
+            pkg.group_verifying_key.to_vec(),
+            pkg.shares.iter().map(|s| s.public_share.to_vec()).collect(),
+            1,
+        )
+        .unwrap();
+
+    let target_new_owner = g2_id.clone();
+    let action = ThresholdGovernanceAction::TransferRootOwnership {
+        new_owner_device_id: target_new_owner,
+    };
+    let proposal_id = "prop_sec_r06".to_owned();
+    let proposal = owner_rt
+        .create_threshold_governance_proposal(
+            workspace_id.clone(),
+            proposal_id.clone(),
+            action.clone(),
+            1,
+            i64::MAX / 2,
+        )
+        .unwrap();
+
+    // 1. Inject malformed share bytes from guardian 1 AND a competing mismatched session from guardian 2.
+    let owner_store = EventStore::open(&owner_rt.paths().event_store).unwrap();
+    let g1_identity = DeviceIdentity::load_from_file(&owner_rt.paths().identity_file).unwrap();
+    let bad_bytes_ev = sign_v2_event(
+        &g1_identity,
+        &workspace_id,
+        vec![chaft_types::EventId(proposal.event_id.clone())],
+        EventBody::ThresholdGovernanceShareSubmitted {
+            proposal_id: proposal_id.clone(),
+            guardian_device_id: g1_id,
+            commitment_and_share: vec![1, 2, 3, 4],
+            governance_epoch: 1,
+        },
+    );
+    owner_store.append_event(&bad_bytes_ev).unwrap();
+
+    let msg = threshold_governance_proposal_signing_bytes(&workspace_id, &proposal_id, 1, &action);
+    let (rogue_n, rogue_c) = frost_commit(2).unwrap();
+    let rogue_share = frost_sign_share(
+        &pkg.shares[1],
+        rogue_n,
+        &pkg.group_verifying_key,
+        &msg,
+        std::slice::from_ref(&rogue_c),
+    )
+    .unwrap();
+    let rogue_ev = sign_v2_event(
+        &g2_identity,
+        &workspace_id,
+        vec![bad_bytes_ev.event_id.clone()],
+        EventBody::ThresholdGovernanceShareSubmitted {
+            proposal_id: proposal_id.clone(),
+            guardian_device_id: g2_id.clone(),
+            commitment_and_share: FrostCommitmentAndShare {
+                commitment: rogue_c.clone(),
+                signature_share: rogue_share,
+                signing_commitments: vec![rogue_c],
+            }
+            .to_bytes()
+            .unwrap(),
+            governance_epoch: 1,
+        },
+    );
+    owner_store.append_event(&rogue_ev).unwrap();
+
+    // 2. Submit two honest shares from g2 and g3 in the canonical signing session.
+    let (n2, c2) = frost_commit(2).unwrap();
+    let (n3, c3) = frost_commit(3).unwrap();
+    let comms = vec![c2.clone(), c3.clone()];
+    let s2 = frost_sign_share(&pkg.shares[1], n2, &pkg.group_verifying_key, &msg, &comms).unwrap();
+    let s3 = frost_sign_share(&pkg.shares[2], n3, &pkg.group_verifying_key, &msg, &comms).unwrap();
+
+    let s2_ev = sign_v2_event(
+        &g2_identity,
+        &workspace_id,
+        vec![chaft_types::EventId(proposal.event_id.clone())],
+        EventBody::ThresholdGovernanceShareSubmitted {
+            proposal_id: proposal_id.clone(),
+            guardian_device_id: g2_id,
+            commitment_and_share: FrostCommitmentAndShare {
+                commitment: c2,
+                signature_share: s2,
+                signing_commitments: comms.clone(),
+            }
+            .to_bytes()
+            .unwrap(),
+            governance_epoch: 1,
+        },
+    );
+    let s3_ev = sign_v2_event(
+        &g3_identity,
+        &workspace_id,
+        vec![chaft_types::EventId(proposal.event_id)],
+        EventBody::ThresholdGovernanceShareSubmitted {
+            proposal_id: proposal_id.clone(),
+            guardian_device_id: g3_id,
+            commitment_and_share: FrostCommitmentAndShare {
+                commitment: c3,
+                signature_share: s3,
+                signing_commitments: comms,
+            }
+            .to_bytes()
+            .unwrap(),
+            governance_epoch: 1,
+        },
+    );
+    owner_store.append_event(&s2_ev).unwrap();
+    owner_store.append_event(&s3_ev).unwrap();
+
+    // Aggregation succeeds despite malformed and mismatched shares in the history.
+    let sig = owner_rt
+        .aggregate_threshold_governance_shares(workspace_id.clone(), &proposal_id)
+        .unwrap();
+    let finalized = owner_rt
+        .finalize_threshold_governance_proposal(workspace_id, proposal_id, action, sig, 1)
+        .unwrap();
+    assert_eq!(finalized.next_governance_epoch, 2);
+}

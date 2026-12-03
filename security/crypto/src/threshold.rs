@@ -13,7 +13,7 @@ use getrandom::SysRng;
 use rand_core::{Rng, UnwrapErr};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha512};
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::{CryptoError, encode_length_prefixed_aad};
 
@@ -75,7 +75,7 @@ pub struct FrostKeyPackage {
     pub shares: Vec<FrostParticipantShare>,
 }
 
-#[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
+#[derive(PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub struct FrostSigningNonces {
     pub index: u16,
     d: [u8; 32],
@@ -143,8 +143,12 @@ impl FrostCommitmentAndShare {
         offset += 66;
         let share_index = u16::from_le_bytes([bytes[offset], bytes[offset + 1]]);
         offset += 2;
+        if share_index == 0 || commitment.index != share_index {
+            return Err(CryptoError::InvalidThresholdParticipant(share_index));
+        }
         let mut z = [0u8; 32];
         z.copy_from_slice(&bytes[offset..offset + 32]);
+        let _ = decode_canonical_scalar(&z)?;
         offset += 32;
         let count = usize::from(u16::from_le_bytes([bytes[offset], bytes[offset + 1]]));
         offset += 2;
@@ -159,6 +163,10 @@ impl FrostCommitmentAndShare {
         for _ in 0..count {
             signing_commitments.push(decode_commitment(&bytes[offset..offset + 66])?);
             offset += 66;
+        }
+        let _ = normalize_commitments(&signing_commitments)?;
+        if !signing_commitments.iter().any(|c| c == &commitment) {
+            return Err(CryptoError::InvalidThresholdShareEncoding);
         }
         Ok(Self {
             commitment,
@@ -216,7 +224,7 @@ fn decode_torsion_free_point(bytes: &[u8; 32]) -> Result<EdwardsPoint, CryptoErr
     let point = compressed
         .decompress()
         .ok_or(CryptoError::InvalidThresholdPoint)?;
-    if point.is_small_order() || !point.is_torsion_free() {
+    if point.compress().as_bytes() != bytes || point.is_small_order() || !point.is_torsion_free() {
         return Err(CryptoError::InvalidThresholdPoint);
     }
     Ok(point)
@@ -256,13 +264,13 @@ pub fn frost_keygen_dealer(threshold: u16, total: u16) -> Result<FrostKeyPackage
         ));
     }
 
-    let mut coeffs = Vec::with_capacity(usize::from(threshold));
+    let mut coeffs = Zeroizing::new(Vec::with_capacity(usize::from(threshold)));
     for _ in 0..threshold {
         coeffs.push(random_nonzero_scalar());
     }
 
     let mut commitments = Vec::with_capacity(usize::from(threshold));
-    for coeff in &coeffs {
+    for coeff in coeffs.iter() {
         commitments.push(EdwardsPoint::mul_base(coeff).compress().to_bytes());
     }
     let group_verifying_key = commitments[0];
@@ -271,23 +279,18 @@ pub fn frost_keygen_dealer(threshold: u16, total: u16) -> Result<FrostKeyPackage
     let mut shares = Vec::with_capacity(usize::from(total));
     for idx in 1..=total {
         let x = Scalar::from(idx);
-        let mut eval = Scalar::ZERO;
+        let mut eval = Zeroizing::new(Scalar::ZERO);
         for coeff in coeffs.iter().rev() {
-            eval = eval * x + coeff;
+            *eval = *eval * x + coeff;
         }
         let secret_share = eval.to_bytes();
         let public_share = EdwardsPoint::mul_base(&eval).compress().to_bytes();
-        eval.zeroize();
         frost_verify_vss_share(idx, &public_share, &commitments)?;
         shares.push(FrostParticipantShare {
             index: idx,
             secret_share,
             public_share,
         });
-    }
-
-    for coeff in &mut coeffs {
-        coeff.zeroize();
     }
 
     Ok(FrostKeyPackage {
@@ -510,6 +513,23 @@ pub fn frost_sign_share(
     }
     validate_ed25519_verifying_key(group_verifying_key)?;
     let sorted = normalize_commitments(commitments)?;
+    let own_commitment = sorted
+        .iter()
+        .find(|c| c.index == share.index)
+        .ok_or(CryptoError::InvalidThresholdParticipant(share.index))?;
+    let s_i = Zeroizing::new(decode_canonical_scalar(&share.secret_share)?);
+    if EdwardsPoint::mul_base(&s_i).compress().to_bytes() != share.public_share {
+        return Err(CryptoError::InvalidThresholdPoint);
+    }
+    let d_i = Zeroizing::new(decode_canonical_scalar(&nonces.d)?);
+    let e_i = Zeroizing::new(decode_canonical_scalar(&nonces.e)?);
+    if EdwardsPoint::mul_base(&d_i).compress().to_bytes() != own_commitment.raw.hiding
+        || EdwardsPoint::mul_base(&e_i).compress().to_bytes() != own_commitment.raw.binding
+    {
+        return Err(CryptoError::InvalidThresholdParameters(
+            "signing nonces do not match participant commitment",
+        ));
+    }
     let ctx = compute_group_commitment_and_challenge(group_verifying_key, message, &sorted)?;
     let (rho_i, _) = ctx
         .per_participant
@@ -517,14 +537,7 @@ pub fn frost_sign_share(
         .ok_or(CryptoError::InvalidThresholdParticipant(share.index))?;
     let lambda_i = compute_lagrange_coefficient(share.index, &sorted)?;
 
-    let mut s_i = decode_canonical_scalar(&share.secret_share)?;
-    let mut d_i = decode_canonical_scalar(&nonces.d)?;
-    let mut e_i = decode_canonical_scalar(&nonces.e)?;
-
-    let z_i = d_i + (e_i * rho_i) + (lambda_i * s_i * ctx.challenge);
-    s_i.zeroize();
-    d_i.zeroize();
-    e_i.zeroize();
+    let z_i = *d_i + (*e_i * rho_i) + (lambda_i * *s_i * ctx.challenge);
 
     Ok(FrostSignatureShare {
         index: share.index,
@@ -610,10 +623,14 @@ pub fn frost_aggregate(
     }
 
     if let Some(public_shares) = public_shares {
-        let pk_map = public_shares
-            .iter()
-            .copied()
-            .collect::<BTreeMap<u16, [u8; 32]>>();
+        let mut pk_map = BTreeMap::new();
+        for &(index, pk) in public_shares {
+            if pk_map.insert(index, pk).is_some() {
+                return Err(CryptoError::InvalidThresholdParameters(
+                    "duplicate public share index",
+                ));
+            }
+        }
         for (index, (sig_share, _)) in &shares_by_index {
             let public_share = pk_map
                 .get(index)
@@ -996,5 +1013,88 @@ mod tests {
         let decoded = FrostCommitmentAndShare::from_bytes(&encoded).unwrap();
         assert_eq!(decoded, payload);
         assert!(FrostCommitmentAndShare::from_bytes(&encoded[..encoded.len() - 1]).is_err());
+    }
+
+    #[test]
+    fn frost_hardening_rejects_mismatched_nonces_duplicate_shares_and_bad_points() {
+        let pkg = frost_keygen_dealer(2, 3).unwrap();
+        let msg = sample_proposal_message("prop_harden", 2);
+        let (n1, c1) = frost_commit(1).unwrap();
+        let (_n2, c2) = frost_commit(2).unwrap();
+        let (n1_other, _c1_other) = frost_commit(1).unwrap();
+
+        // Nonce from a different commitment must fail frost_sign_share.
+        assert!(
+            frost_sign_share(
+                &pkg.shares[0],
+                n1_other,
+                &pkg.group_verifying_key,
+                &msg,
+                &[c1.clone(), c2.clone()],
+            )
+            .is_err()
+        );
+
+        let commitments = vec![c1.clone(), c2.clone()];
+        let s1 = frost_sign_share(&pkg.shares[0], n1, &pkg.group_verifying_key, &msg, &commitments)
+            .unwrap();
+        let (n2_ok, c2_ok) = frost_commit(2).unwrap();
+        let commitments_ok = [c1, c2_ok];
+        let (n1_ok, c1_ok) = frost_commit(1).unwrap();
+        let commitments_ok2 = vec![c1_ok, c2_ok_clone(&commitments_ok[1])];
+        let s1_ok = frost_sign_share(
+            &pkg.shares[0],
+            n1_ok,
+            &pkg.group_verifying_key,
+            &msg,
+            &commitments_ok2,
+        )
+        .unwrap();
+        let s2_ok = frost_sign_share(
+            &pkg.shares[1],
+            n2_ok,
+            &pkg.group_verifying_key,
+            &msg,
+            &commitments_ok2,
+        )
+        .unwrap();
+
+        // Duplicate public share indices in frost_aggregate must fail.
+        let dup_public_shares = [
+            (pkg.shares[0].index, pkg.shares[0].public_share),
+            (pkg.shares[0].index, pkg.shares[1].public_share),
+        ];
+        assert!(
+            frost_aggregate(
+                2,
+                &pkg.group_verifying_key,
+                &msg,
+                &commitments_ok2,
+                &[s1_ok, s2_ok],
+                Some(&dup_public_shares),
+            )
+            .is_err()
+        );
+
+        // Tampering z in FrostCommitmentAndShare::from_bytes to non-canonical scalar must fail.
+        let mut payload = FrostCommitmentAndShare {
+            commitment: commitments[0].clone(),
+            signature_share: s1,
+            signing_commitments: commitments,
+        }
+        .to_bytes()
+        .unwrap();
+        let z_offset = 8 + 66 + 2;
+        payload[z_offset..z_offset + 32].copy_from_slice(&[0xff; 32]);
+        assert!(FrostCommitmentAndShare::from_bytes(&payload).is_err());
+
+        // Non-torsion-free / identity point (all zeros or small-order) must fail validation.
+        let mut bad_bytes = [0u8; 32];
+        bad_bytes[0] = 1; // Ed25519 identity point
+        assert!(decode_torsion_free_point(&bad_bytes).is_err());
+    }
+
+    fn c2_ok_clone(c: &FrostNonceCommitment) -> FrostNonceCommitment {
+        c.clone()
     }
 }

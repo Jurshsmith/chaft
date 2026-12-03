@@ -778,8 +778,8 @@ impl LocalRuntime {
     ) -> BTreeSet<String> {
         let mut pending = BTreeSet::new();
         let own_device_id = self.identity.device_id();
-        let mut pending_ws_ref: Option<String> = None;
-        let mut pending_chan_refs: BTreeMap<String, Option<String>> = BTreeMap::new();
+        let mut pending_ws_refs: BTreeSet<String> = BTreeSet::new();
+        let mut pending_chan_refs: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
 
         for event in events {
             match &event.event.body {
@@ -788,12 +788,12 @@ impl LocalRuntime {
                     invitee_key_package_ref,
                     ..
                 } if invitee_device_id == own_device_id => {
-                    pending_ws_ref = Some(invitee_key_package_ref.clone());
+                    pending_ws_refs.insert(invitee_key_package_ref.clone());
                 }
                 EventBody::OpenMlsWorkspaceGroupMemberRemoved {
                     removed_device_id, ..
                 } if removed_device_id == own_device_id => {
-                    pending_ws_ref = None;
+                    pending_ws_refs.clear();
                 }
                 EventBody::OpenMlsChannelGroupMemberAdded {
                     channel_id,
@@ -802,31 +802,30 @@ impl LocalRuntime {
                     ..
                 } if invitee_device_id == own_device_id => {
                     pending_chan_refs
-                        .insert(channel_id.0.clone(), Some(invitee_key_package_ref.clone()));
+                        .entry(channel_id.0.clone())
+                        .or_default()
+                        .insert(invitee_key_package_ref.clone());
                 }
                 EventBody::OpenMlsChannelGroupMemberRemoved {
                     channel_id,
                     removed_device_id,
                     ..
                 } if removed_device_id == own_device_id => {
-                    pending_chan_refs.insert(channel_id.0.clone(), None);
+                    pending_chan_refs.remove(&channel_id.0);
                 }
                 _ => {}
             }
         }
 
-        if !self.openmls_workspace_group_path(workspace_id).exists()
-            && let Some(ws_ref) = pending_ws_ref
-        {
-            pending.insert(ws_ref);
+        if !self.openmls_workspace_group_path(workspace_id).exists() {
+            pending.extend(pending_ws_refs);
         }
-        for (channel_id, maybe_ref) in pending_chan_refs {
-            if let Some(chan_ref) = maybe_ref
-                && !self
-                    .openmls_channel_group_path(workspace_id, &ChannelId(channel_id))
-                    .exists()
+        for (channel_id, chan_refs) in pending_chan_refs {
+            if !self
+                .openmls_channel_group_path(workspace_id, &ChannelId(channel_id))
+                .exists()
             {
-                pending.insert(chan_ref);
+                pending.extend(chan_refs);
             }
         }
         pending

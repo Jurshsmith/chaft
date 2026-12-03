@@ -639,23 +639,34 @@ impl EventStore {
         &self,
         workspace_id: &str,
     ) -> Result<Vec<SignedEvent>, StoreError> {
+        Ok(self
+            .list_parseable_events_with_rowids_for_workspace(workspace_id)?
+            .into_iter()
+            .map(|(_, event)| event)
+            .collect())
+    }
+
+    pub fn list_parseable_events_with_rowids_for_workspace(
+        &self,
+        workspace_id: &str,
+    ) -> Result<Vec<(i64, SignedEvent)>, StoreError> {
         let mut statement = self.connection.prepare(
             "
-            SELECT event_json FROM events
+            SELECT rowid, event_json FROM events
             WHERE workspace_id = ?1
               AND length(event_json) <= ?2
             ORDER BY rowid ASC
             ",
         )?;
         let rows = statement.query_map(params![workspace_id, EVENT_JSON_MAX_BYTES_SQL], |row| {
-            row.get::<_, Vec<u8>>(0)
+            Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?))
         })?;
         let mut events = Vec::new();
 
         for row in rows {
-            let bytes = row?;
+            let (rowid, bytes) = row?;
             if let Ok(event) = serde_json::from_slice(&bytes) {
-                events.push(event);
+                events.push((rowid, event));
             }
         }
 

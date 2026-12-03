@@ -736,15 +736,32 @@ fn v2_domain_separated_signatures_prevent_cross_domain_replay() {
         },
     );
 
-    let signed_v2 = identity.sign_event_v2(event.clone());
-    verify_event_v2(&signed_v2, &identity.verifying_key_bytes()).unwrap();
-    verify_event_v1_or_v2(&signed_v2, &identity.verifying_key_bytes()).unwrap();
-    verify_self_contained_event_v2(&signed_v2).unwrap();
-    // V2 signature must NOT verify as raw v1 event signature.
+    let signed_v1 = identity.sign_event(event.clone());
     assert!(matches!(
-        verify_event(&signed_v2, &identity.verifying_key_bytes()),
+        verify_event_v2(&signed_v1, &identity.verifying_key_bytes()),
         Err(IdentityError::InvalidSignature)
     ));
+
+    let signed_v2 = identity.sign_event_v2(event.clone());
+    assert_eq!(
+        signed_v2.event.schema_version,
+        chaft_types::SIGNABLE_EVENT_SCHEMA_VERSION_V2
+    );
+    verify_event_v2(&signed_v2, &identity.verifying_key_bytes()).unwrap();
+    verify_event_v1_or_v2(&signed_v2, &identity.verifying_key_bytes()).unwrap();
+    verify_self_contained_event(&signed_v2).unwrap();
+    verify_self_contained_event_v2(&signed_v2).unwrap();
+    // V2 signature must NOT verify as raw JSON without EVENT_V2_SIGNING_DOMAIN.
+    let raw_v1_bytes = serde_json::to_vec(&signed_v2.event).unwrap();
+    assert!(
+        ed25519_dalek::VerifyingKey::from_bytes(&identity.verifying_key_bytes())
+            .unwrap()
+            .verify_strict(
+                &raw_v1_bytes,
+                &ed25519_dalek::Signature::from_slice(&signed_v2.signature).unwrap()
+            )
+            .is_err()
+    );
 
     // Detached v2 signatures are domain-bound.
     let detached_sig = identity.sign_detached_v2("invite.accept", b"payload");

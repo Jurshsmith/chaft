@@ -124,6 +124,10 @@ pub(crate) fn validate_loaded_group_state(
     {
         return Err(MlsError::PersistedWorkspaceGroupMismatch);
     }
+    let member_identities = group_member_identities(group)?;
+    if !member_identities.contains(&identity) {
+        return Err(MlsError::PersistedWorkspaceGroupMismatch);
+    }
 
     Ok(ValidatedMlsWorkspaceGroup {
         protocol: persisted.protocol.clone(),
@@ -474,11 +478,26 @@ pub fn rollback_group_to_epoch(
         return Err(MlsError::PersistedWorkspaceGroupMismatch);
     }
 
+    let dead_commit_ids: Vec<String> = persisted.branch_snapshots[snapshot_pos..]
+        .iter()
+        .map(|snap| snap.commit_event_id.clone())
+        .collect();
+    persisted.branch_snapshots.truncate(snapshot_pos);
     persisted.active_commit_event_id = snapshot.active_commit_event_id.clone();
-    if let Some(prev_applied) = persisted.applied_commit_event_ids.last().cloned()
-        && Some(&prev_applied) != persisted.active_commit_event_id.as_ref()
-    {
-        persisted.applied_commit_event_ids.pop();
+    if let Some(target_commit) = persisted.active_commit_event_id.as_deref() {
+        if let Some(pos) = persisted
+            .applied_commit_event_ids
+            .iter()
+            .rposition(|id| id == target_commit)
+        {
+            persisted.applied_commit_event_ids.truncate(pos + 1);
+        } else {
+            persisted
+                .applied_commit_event_ids
+                .retain(|id| !dead_commit_ids.contains(id));
+        }
+    } else {
+        persisted.applied_commit_event_ids.clear();
     }
     let (bytes, _) =
         persist_workspace_group_state(&mut persisted, &restored_provider, &restored_group)?;
@@ -549,6 +568,22 @@ pub fn apply_group_commit_with_policy(
     let previous_commit_event_id = persisted.active_commit_event_id.clone();
     validate_payload_size("commit", commit, OPENMLS_COMMIT_MAX_BYTES)?;
 
+    // Capture the pre-commit snapshot BEFORE `process_message` mutates OpenMLS storage.
+    let snapshot_tag = commit_event_id
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("epoch:{}", group.epoch().as_u64()));
+    let pre_commit_epoch = group.epoch().as_u64();
+    let pre_commit_context_hash = compute_group_context_hash(&provider, &group)?;
+    let pre_commit_entries = storage_entries_v2(provider.storage())?;
+    let pre_commit_snapshot = PersistedMlsBranchSnapshot {
+        epoch: pre_commit_epoch,
+        group_context_hash: pre_commit_context_hash,
+        commit_event_id: snapshot_tag,
+        active_commit_event_id: previous_commit_event_id.clone(),
+        own_proposal: None,
+        storage_entries: pre_commit_entries,
+    };
+
     let commit_msg = tls_deserialize_exact::<MlsMessageIn>(commit, "commit")?
         .try_into_protocol_message()
         .map_err(|error| MlsError::Group(error.to_string()))?;
@@ -613,10 +648,17 @@ pub fn apply_group_commit_with_policy(
         }
     })?;
 
-    let snapshot_tag = commit_event_id
-        .map(str::to_owned)
-        .unwrap_or_else(|| format!("epoch:{}", group.epoch().as_u64()));
-    record_pre_commit_snapshot(&mut persisted, &provider, &group, &snapshot_tag, None)?;
+    if let Some(pos) = persisted.branch_snapshots.iter().position(|snap| {
+        snap.group_context_hash == pre_commit_snapshot.group_context_hash
+            && snap.commit_event_id == pre_commit_snapshot.commit_event_id
+    }) {
+        persisted.branch_snapshots.remove(pos);
+    }
+    persisted.branch_snapshots.push(pre_commit_snapshot);
+    if persisted.branch_snapshots.len() > MAX_RETAINED_BRANCH_SNAPSHOTS {
+        let excess = persisted.branch_snapshots.len() - MAX_RETAINED_BRANCH_SNAPSHOTS;
+        persisted.branch_snapshots.drain(..excess);
+    }
 
     let self_removed = staged_commit.self_removed();
     group
@@ -708,7 +750,15 @@ pub fn resolve_concurrent_commits(
                 let pre = if metadata.epoch == parent_epoch {
                     private_group_state.to_vec()
                 } else {
-                    rollback_group_to_epoch(private_group_state, parent_epoch)?
+                    match rollback_group_to_epoch(private_group_state, parent_epoch) {
+                        Ok(pre) => pre,
+                        Err(error) => {
+                            if first_error.is_none() {
+                                first_error = Some(error);
+                            }
+                            continue;
+                        }
+                    }
                 };
                 pre_commit_state_opt = Some(pre.clone());
                 pre
@@ -742,7 +792,7 @@ pub fn resolve_concurrent_commits(
     let (state_after_winner, rolled_back, self_removed, epoch, member_count) =
         if let Some(applied) = applied_outcome {
             (
-                applied.updated_private_group_state,
+                applied.updated_private_group_state.clone(),
                 metadata.epoch >= target_epoch,
                 applied.self_removed,
                 applied.epoch,

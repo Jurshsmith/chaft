@@ -72,6 +72,17 @@ pub(crate) fn group_member_identities(group: &MlsGroup) -> Result<Vec<String>, M
     Ok(identities.into_iter().collect())
 }
 
+pub(crate) fn ensure_unique_member_identities(group: &MlsGroup) -> Result<(), MlsError> {
+    let mut identities = BTreeSet::new();
+    for member in group.members() {
+        let identity = credential_identity(&member.credential)?;
+        if !identities.insert(identity.clone()) {
+            return Err(MlsError::MemberAlreadyInGroup { identity });
+        }
+    }
+    Ok(())
+}
+
 fn member_identity_at_leaf(
     group: &MlsGroup,
     leaf_index: LeafNodeIndex,

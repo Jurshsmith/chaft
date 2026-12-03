@@ -144,14 +144,14 @@ fn sec01_runtime_rejects_mismatched_inner_mls_commit_sender_and_proposals() {
         EventBody::OpenMlsWorkspaceGroupMemberAdded {
             invitee_device_id: charlie.device_id().clone(),
             invitee_key_package_id: DeviceKeyPackageId(charlie_kp.key_package_id),
-            invitee_key_package_ref: forged_inner.invitee_key_package_ref,
+            invitee_key_package_ref: forged_inner.invitee_key_package_ref.clone(),
             protocol: OPENMLS_WORKSPACE_GROUP_PROTOCOL.to_owned(),
             ciphersuite: DEFAULT_OPENMLS_CIPHERSUITE.to_owned(),
-            group_id: forged_inner.group_id,
+            group_id: forged_inner.group_id.clone(),
             epoch: forged_inner.epoch,
-            commit: forged_inner.commit,
-            welcome: forged_inner.welcome,
-            ratchet_tree: forged_inner.ratchet_tree,
+            commit: forged_inner.commit.clone(),
+            welcome: forged_inner.welcome.clone(),
+            ratchet_tree: forged_inner.ratchet_tree.clone(),
         },
     );
     forged_outer.parents = vec![alice_events.last().unwrap().event_id.clone()];
@@ -746,4 +746,80 @@ fn sec03_private_channel_concurrent_commits_converge_and_allow_removal() {
         .apply_openmls_channel_group_commits(workspace_id, channel_id, None)
         .unwrap();
     assert!(bob_after_remove.self_removed);
+}
+
+#[test]
+fn sec_r05_compromise_ledger_ignores_forged_high_hlc_timestamp() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let runtime = LocalRuntime::open(tempdir.path(), None).unwrap();
+    let created = runtime
+        .create_workspace("SEC-R05 Compromise HLC", "general")
+        .unwrap();
+    let workspace_id = WorkspaceId(created.workspace_id);
+    let channel_id = ChannelId(created.channel_id);
+    runtime
+        .create_openmls_workspace_group(workspace_id.clone())
+        .unwrap();
+
+    let sent = runtime
+        .send_message(workspace_id.clone(), channel_id, "seed")
+        .unwrap();
+    let base_event = runtime
+        .workspace_events(&workspace_id)
+        .unwrap()
+        .into_iter()
+        .find(|event| event.event_id.0 == sent.event_id)
+        .unwrap();
+    let store = EventStore::open(&runtime.paths().event_store).unwrap();
+
+    // Inject first local invalid-signature signal claiming physical_ms = i64::MAX.
+    let mut future_event = base_event.event.clone();
+    future_event.timestamp.physical_ms = i64::MAX;
+    future_event.timestamp.logical = u32::MAX;
+    future_event.body = EventBody::MessageCreated {
+        message_id: MessageId::new(),
+        markdown: "forged future hlc".to_owned(),
+        attachments: Vec::new(),
+    };
+    let mut future_sig = base_event.signature.clone();
+    future_sig[0] ^= 0xAA;
+    let forged_future = SignedEvent::from_author_signature(
+        future_event,
+        base_event.author_public_key.clone(),
+        future_sig,
+    );
+    store.append_event(&forged_future).unwrap();
+
+    let first_resp = runtime
+        .respond_to_workspace_compromise_signals(workspace_id.clone())
+        .unwrap();
+    assert!(first_resp.rotated_local_secret_state);
+    assert_eq!(first_resp.responded_signal_count, 1);
+
+    // Inject a second local invalid-signature signal with normal earlier HLC timestamp.
+    let mut normal_event = base_event.event.clone();
+    normal_event.timestamp.physical_ms += 500;
+    normal_event.body = EventBody::MessageCreated {
+        message_id: MessageId::new(),
+        markdown: "later normal compromise signal".to_owned(),
+        attachments: Vec::new(),
+    };
+    let mut normal_sig = base_event.signature.clone();
+    normal_sig[1] ^= 0xBB;
+    let second_signal = SignedEvent::from_author_signature(
+        normal_event,
+        base_event.author_public_key,
+        normal_sig,
+    );
+    store.append_event(&second_signal).unwrap();
+
+    let second_resp = runtime
+        .respond_to_workspace_compromise_signals(workspace_id)
+        .unwrap();
+    assert!(
+        second_resp.rotated_local_secret_state,
+        "forged i64::MAX HLC must not suppress later newly appended compromise signals"
+    );
+    assert_eq!(second_resp.responded_signal_count, 1);
+    assert_eq!(second_resp.already_handled_signal_count, 1);
 }

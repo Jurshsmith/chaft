@@ -1,6 +1,7 @@
 use argon2::{Algorithm, Argon2, Params, Version};
 use chaft_crypto::{
-    ContentKey, SealedPayload, open_aes_256_gcm_siv_with_aad_zeroizing, seal_aes_256_gcm_siv,
+    ContentKey, SealedPayload, encode_length_prefixed_aad,
+    open_aes_256_gcm_siv_with_aad_zeroizing, seal_aes_256_gcm_siv,
 };
 use chaft_types::{
     CHANNEL_ID_MAX_BYTES, DEVICE_ID_MAX_BYTES, DeviceId, WORKSPACE_ID_MAX_BYTES, WorkspaceId,
@@ -62,13 +63,23 @@ pub struct ImportedWorkspaceRecoveryBundle {
     pub importer_device_id: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct WorkspaceRecoveryBundlePlaintext {
     pub(crate) schema_version: u32,
     pub(crate) workspace_key: WorkspaceKeyExport,
     #[serde(default)]
     pub(crate) channel_keys: Vec<ChannelKeyExport>,
+}
+
+impl std::fmt::Debug for WorkspaceRecoveryBundlePlaintext {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WorkspaceRecoveryBundlePlaintext")
+            .field("schema_version", &self.schema_version)
+            .field("workspace_key", &self.workspace_key)
+            .field("channel_keys", &self.channel_keys)
+            .finish()
+    }
 }
 
 impl WorkspaceRecoveryBundlePlaintext {
@@ -129,13 +140,7 @@ impl LocalRuntime {
             recovery_bundle_key_id(&workspace_id),
             &wrapping_key,
             &plaintext,
-            &recovery_bundle_aad(
-                &workspace_id,
-                self.identity.device_id(),
-                kdf.name.as_str(),
-                kdf.context.as_str(),
-                &kdf.salt,
-            ),
+            &recovery_bundle_aad_v2(&workspace_id, self.identity.device_id(), &kdf),
         )?;
 
         Ok(WorkspaceRecoveryBundle {
@@ -177,16 +182,21 @@ impl LocalRuntime {
         let workspace_id = WorkspaceId(bundle.workspace_id.clone());
         let exporter_device_id = DeviceId(bundle.exporter_device_id.clone());
         let wrapping_key = derive_recovery_bundle_key(passphrase, &bundle.kdf)?;
-        let aad = recovery_bundle_aad(
+        let aad_v2 = recovery_bundle_aad_v2(&workspace_id, &exporter_device_id, &bundle.kdf);
+        let aad_v1 = recovery_bundle_aad(
             &workspace_id,
             &exporter_device_id,
             bundle.kdf.name.as_str(),
             bundle.kdf.context.as_str(),
             &bundle.kdf.salt,
         );
-        if bundle.sealed_payload.aad != aad {
+        let aad = if bundle.sealed_payload.aad == aad_v2 {
+            aad_v2
+        } else if bundle.sealed_payload.aad == aad_v1 {
+            aad_v1
+        } else {
             return Err(RuntimeError::InvalidWorkspaceRecoveryBundle);
-        }
+        };
         let mut plaintext = {
             let plaintext = open_aes_256_gcm_siv_with_aad_zeroizing(
                 &wrapping_key,
@@ -364,6 +374,34 @@ pub(crate) fn recovery_bundle_key_id(workspace_id: &WorkspaceId) -> String {
     format!(
         "{}:recovery:v{}",
         workspace_id.0, RECOVERY_BUNDLE_SCHEMA_VERSION
+    )
+}
+
+pub(crate) fn recovery_bundle_aad_v2(
+    workspace_id: &WorkspaceId,
+    exporter_device_id: &DeviceId,
+    kdf: &WorkspaceRecoveryBundleKdf,
+) -> Vec<u8> {
+    let schema = RECOVERY_BUNDLE_SCHEMA_VERSION.to_le_bytes();
+    let salt_hash = blake3::hash(&kdf.salt);
+    let mem = kdf.memory_cost_kib.to_le_bytes();
+    let time = kdf.time_cost.to_le_bytes();
+    let par = kdf.parallelism.to_le_bytes();
+    let out = kdf.output_len.to_le_bytes();
+    encode_length_prefixed_aad(
+        b"chaft:v2:workspace_recovery_bundle",
+        &[
+            workspace_id.0.as_bytes(),
+            exporter_device_id.0.as_bytes(),
+            &schema,
+            kdf.name.as_bytes(),
+            kdf.context.as_bytes(),
+            salt_hash.as_bytes(),
+            &mem,
+            &time,
+            &par,
+            &out,
+        ],
     )
 }
 

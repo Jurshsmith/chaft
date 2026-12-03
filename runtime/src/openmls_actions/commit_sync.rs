@@ -8,7 +8,7 @@ use chaft_types::{
 };
 
 use super::{
-    AppliedOpenMlsChannelGroupCommits, AppliedOpenMlsWorkspaceGroupCommits,
+    AppliedOpenMlsChannelGroupCommits, AppliedOpenMlsWorkspaceGroupCommits, actor_privilege_rank,
     verify_monotonic_epoch_write, warn_if_mls_content_keys_pruned,
 };
 use crate::{
@@ -64,16 +64,6 @@ impl CommitSpec {
                 expected_sender: &self.author_device_id,
             },
         }
-    }
-}
-
-fn actor_privilege_rank(role: Option<WorkspaceRole>) -> u8 {
-    match role {
-        Some(WorkspaceRole::Owner) => 0,
-        Some(WorkspaceRole::Admin) => 1,
-        Some(WorkspaceRole::Member) => 2,
-        Some(WorkspaceRole::Guest) => 3,
-        None => 4,
     }
 }
 
@@ -293,12 +283,12 @@ fn sync_commits_with_dmls(
                 applied.epoch,
                 applied.pruned_previous_content_keys,
             );
-            private_group_state = applied.updated_private_group_state;
+            private_group_state = applied.updated_private_group_state.clone();
             self_removed = applied.self_removed;
             applied_event_ids.push(spec.event_id.clone());
-            validated.protocol = applied.protocol;
-            validated.ciphersuite = applied.ciphersuite;
-            validated.group_id = applied.group_id;
+            validated.protocol = applied.protocol.clone();
+            validated.ciphersuite = applied.ciphersuite.clone();
+            validated.group_id = applied.group_id.clone();
             validated.epoch = applied.epoch;
             validated.member_count = applied.member_count;
             if self_removed {
@@ -338,6 +328,7 @@ fn sync_commits_with_dmls(
     let mut applied_event_ids = Vec::new();
     let mut self_removed = false;
     let mut state_modified = false;
+    let mut first_skipped_error: Option<RuntimeError> = None;
     let mut pending_recovered = Vec::new();
     let epoch_keys = commits_by_epoch.keys().copied().collect::<Vec<_>>();
 
@@ -355,24 +346,39 @@ fn sync_commits_with_dmls(
             if target_epoch <= meta.epoch {
                 continue;
             }
-            let applied = chaft_mls::apply_group_commit_with_policy(
+            let applied = match chaft_mls::apply_group_commit_with_policy(
                 &private_group_state,
                 &spec.commit,
                 Some(&spec.event_id),
                 spec.expected(),
-            )?;
+            ) {
+                Ok(applied) => applied,
+                Err(error) => {
+                    tracing::warn!(
+                        group_id = %validated.group_id,
+                        epoch = target_epoch,
+                        event_id = %spec.event_id,
+                        %error,
+                        "skipping invalid or orphaned OpenMLS commit during catch-up"
+                    );
+                    if first_skipped_error.is_none() {
+                        first_skipped_error = Some(error.into());
+                    }
+                    continue;
+                }
+            };
             warn_if_mls_content_keys_pruned(
                 &applied.group_id,
                 applied.epoch,
                 applied.pruned_previous_content_keys,
             );
-            private_group_state = applied.updated_private_group_state;
+            private_group_state = applied.updated_private_group_state.clone();
             state_modified = true;
             self_removed |= applied.self_removed;
             applied_event_ids.push(spec.event_id.clone());
-            validated.protocol = applied.protocol;
-            validated.ciphersuite = applied.ciphersuite;
-            validated.group_id = applied.group_id;
+            validated.protocol = applied.protocol.clone();
+            validated.ciphersuite = applied.ciphersuite.clone();
+            validated.group_id = applied.group_id.clone();
             validated.epoch = applied.epoch;
             validated.member_count = applied.member_count;
             if applied.self_removed {
@@ -400,8 +406,24 @@ fn sync_commits_with_dmls(
                 expected: spec.expected(),
             })
             .collect::<Vec<_>>();
-        let resolved = chaft_mls::resolve_concurrent_commits(&private_group_state, &candidates)?;
-        private_group_state = resolved.updated_private_group_state;
+        let resolved = match chaft_mls::resolve_concurrent_commits(&private_group_state, &candidates)
+        {
+            Ok(resolved) => resolved,
+            Err(error) => {
+                tracing::warn!(
+                    group_id = %validated.group_id,
+                    epoch = target_epoch,
+                    candidate_count = candidates.len(),
+                    %error,
+                    "skipping unresolvable OpenMLS fork epoch during catch-up"
+                );
+                if first_skipped_error.is_none() {
+                    first_skipped_error = Some(error.into());
+                }
+                continue;
+            }
+        };
+        private_group_state = resolved.updated_private_group_state.clone();
         state_modified = true;
         if resolved.rolled_back || !applied_event_ids.contains(&resolved.winner_event_id) {
             applied_event_ids.push(resolved.winner_event_id.clone());
@@ -413,8 +435,8 @@ fn sync_commits_with_dmls(
             break;
         }
 
-        for proposal in resolved.recovered_proposals {
-            let sender_id = match &proposal {
+        for proposal in &resolved.recovered_proposals {
+            let sender_id = match proposal {
                 RecoveredMlsProposal::Add {
                     sender_identity, ..
                 }
@@ -437,7 +459,7 @@ fn sync_commits_with_dmls(
                 })
             });
             if needs_reapply {
-                pending_recovered.push(proposal);
+                pending_recovered.push(proposal.clone());
             }
         }
     }
@@ -463,6 +485,8 @@ fn sync_commits_with_dmls(
         validated.group_id = reloaded.group_id;
         validated.epoch = reloaded.epoch;
         validated.member_count = reloaded.member_count;
+    } else if let Some(error) = first_skipped_error {
+        return Err(error);
     }
 
     Ok(SyncedCommitResult {

@@ -945,3 +945,64 @@ fn sec04_domain_isolation_exact_tls_compact_v2_8192_keys_and_redacted_debug() {
     );
     let _ = group_v2;
 }
+
+#[test]
+fn multi_epoch_rollback_prunes_snapshots_and_applied_ids_and_welcome_rejects_dup_identity() {
+    let alice = create_workspace_group("dev_alice", "wrk_sec_r01_r04").unwrap();
+    let bob_kp1 = generate_device_key_package("dev_bob").unwrap();
+    let bob_kp2 = generate_device_key_package("dev_bob").unwrap();
+    let carol_kp = generate_device_key_package("dev_carol").unwrap();
+
+    // Advance epoch 0 -> 1 -> 2 -> 3 with bound commit event IDs.
+    let s1 = add_member_to_workspace_group(&alice.private_group_state, &bob_kp1.key_package)
+        .unwrap();
+    let e1 = bind_commit_event_id(&s1.updated_private_group_state, "evt_e1").unwrap();
+    let s2 = add_member_to_workspace_group(&e1, &carol_kp.key_package).unwrap();
+    let e2 = bind_commit_event_id(&s2.updated_private_group_state, "evt_e2").unwrap();
+    let s3 = update_own_leaf_in_group(&e2).unwrap();
+    let e3 = bind_commit_event_id(&s3.updated_private_group_state, "evt_e3").unwrap();
+
+    // Rolling back across multiple epochs (3 -> 1) must remove ALL dead snapshots >= target
+    // and prune ALL applied_commit_event_ids past evt_e1.
+    let rolled_back = fork_resolution::rollback_group_to_epoch(&e3, 1).unwrap();
+    let meta = inspect_group_state_metadata(&rolled_back).unwrap();
+    assert_eq!(meta.epoch, 1);
+    assert_eq!(meta.active_commit_event_id.as_deref(), Some("evt_e1"));
+    assert_eq!(meta.applied_commit_event_ids, vec!["evt_e1".to_owned()]);
+    assert!(meta.branch_snapshot_epochs.iter().all(|&ep| ep < 1));
+
+    // SEC-R13: Welcome from a crafted group with duplicate leaves for "dev_bob" must be rejected.
+    let (persisted, provider, mut dup_group) =
+        fork_resolution::load_persisted_workspace_group(&s1.updated_private_group_state).unwrap();
+    let kp2 = codec::tls_deserialize_exact::<openmls::prelude::KeyPackageIn>(
+        &bob_kp2.key_package,
+        "key package",
+    )
+    .unwrap()
+    .validate(
+        openmls::prelude::OpenMlsProvider::crypto(&provider),
+        openmls::prelude::ProtocolVersion::Mls10,
+    )
+    .unwrap();
+    let dave_kp = generate_device_key_package("dev_dave").unwrap();
+    let dave_kp_in = codec::tls_deserialize_exact::<openmls::prelude::KeyPackageIn>(
+        &dave_kp.key_package,
+        "key package",
+    )
+    .unwrap()
+    .validate(
+        openmls::prelude::OpenMlsProvider::crypto(&provider),
+        openmls::prelude::ProtocolVersion::Mls10,
+    )
+    .unwrap();
+    let (_commit, welcome, _) = dup_group
+        .add_members(&provider, &persisted.signature_key_pair, &[kp2, dave_kp_in])
+        .unwrap();
+    dup_group.merge_pending_commit(&provider).unwrap();
+    use openmls::prelude::tls_codec::Serialize as _;
+    let welcome_bytes = welcome.tls_serialize_detached().unwrap();
+    let tree_bytes = dup_group.export_ratchet_tree().tls_serialize_detached().unwrap();
+    let err = join_workspace_group_from_welcome(&dave_kp.private_bundle, &welcome_bytes, &tree_bytes)
+        .unwrap_err();
+    assert!(matches!(err, MlsError::MemberAlreadyInGroup { ref identity } if identity == "dev_bob"));
+}

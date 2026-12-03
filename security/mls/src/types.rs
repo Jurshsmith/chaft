@@ -89,13 +89,18 @@ fn is_zero(value: &usize) -> bool {
     *value == 0
 }
 
-#[derive(Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+#[derive(Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize, Zeroize, ZeroizeOnDrop)]
 #[serde(rename_all = "camelCase")]
 pub struct GeneratedMlsKeyPackage {
+    #[zeroize(skip)]
     pub protocol: String,
+    #[zeroize(skip)]
     pub ciphersuite: String,
+    #[zeroize(skip)]
     pub key_package_ref: String,
+    #[zeroize(skip)]
     pub identity: String,
+    #[zeroize(skip)]
     pub key_package: Vec<u8>,
     pub private_bundle: Vec<u8>,
 }
@@ -124,14 +129,20 @@ pub struct ValidatedMlsKeyPackage {
     pub byte_len: usize,
 }
 
-#[derive(Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+#[derive(Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize, Zeroize, ZeroizeOnDrop)]
 #[serde(rename_all = "camelCase")]
 pub struct CreatedMlsWorkspaceGroup {
+    #[zeroize(skip)]
     pub protocol: String,
+    #[zeroize(skip)]
     pub ciphersuite: String,
+    #[zeroize(skip)]
     pub group_id: String,
+    #[zeroize(skip)]
     pub epoch: u64,
+    #[zeroize(skip)]
     pub identity: String,
+    #[zeroize(skip)]
     pub member_count: usize,
     pub private_group_state: Vec<u8>,
 }
@@ -162,21 +173,32 @@ pub struct ValidatedMlsWorkspaceGroup {
     pub storage_entry_count: usize,
 }
 
-#[derive(Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+#[derive(Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize, Zeroize, ZeroizeOnDrop)]
 #[serde(rename_all = "camelCase")]
 pub struct AddedMlsWorkspaceGroupMember {
+    #[zeroize(skip)]
     pub protocol: String,
+    #[zeroize(skip)]
     pub ciphersuite: String,
+    #[zeroize(skip)]
     pub group_id: String,
+    #[zeroize(skip)]
     pub epoch: u64,
+    #[zeroize(skip)]
     pub member_count: usize,
+    #[zeroize(skip)]
     pub invitee_identity: String,
+    #[zeroize(skip)]
     pub invitee_key_package_ref: String,
+    #[zeroize(skip)]
     pub commit: Vec<u8>,
+    #[zeroize(skip)]
     pub welcome: Vec<u8>,
+    #[zeroize(skip)]
     pub ratchet_tree: Vec<u8>,
     pub updated_private_group_state: Vec<u8>,
     #[serde(default, skip_serializing_if = "is_zero")]
+    #[zeroize(skip)]
     pub pruned_previous_content_keys: usize,
 }
 
@@ -202,19 +224,28 @@ impl fmt::Debug for AddedMlsWorkspaceGroupMember {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+#[derive(Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize, Zeroize, ZeroizeOnDrop)]
 #[serde(rename_all = "camelCase")]
 pub struct RemovedMlsWorkspaceGroupMember {
+    #[zeroize(skip)]
     pub protocol: String,
+    #[zeroize(skip)]
     pub ciphersuite: String,
+    #[zeroize(skip)]
     pub group_id: String,
+    #[zeroize(skip)]
     pub epoch: u64,
+    #[zeroize(skip)]
     pub member_count: usize,
+    #[zeroize(skip)]
     pub removed_identity: String,
+    #[zeroize(skip)]
     pub commit: Vec<u8>,
+    #[zeroize(skip)]
     pub ratchet_tree: Vec<u8>,
     pub updated_private_group_state: Vec<u8>,
     #[serde(default, skip_serializing_if = "is_zero")]
+    #[zeroize(skip)]
     pub pruned_previous_content_keys: usize,
 }
 
@@ -238,14 +269,20 @@ impl fmt::Debug for RemovedMlsWorkspaceGroupMember {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+#[derive(Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize, Zeroize, ZeroizeOnDrop)]
 #[serde(rename_all = "camelCase")]
 pub struct JoinedMlsWorkspaceGroup {
+    #[zeroize(skip)]
     pub protocol: String,
+    #[zeroize(skip)]
     pub ciphersuite: String,
+    #[zeroize(skip)]
     pub group_id: String,
+    #[zeroize(skip)]
     pub epoch: u64,
+    #[zeroize(skip)]
     pub identity: String,
+    #[zeroize(skip)]
     pub member_count: usize,
     pub private_group_state: Vec<u8>,
 }
@@ -264,18 +301,26 @@ impl fmt::Debug for JoinedMlsWorkspaceGroup {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+#[derive(Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize, Zeroize, ZeroizeOnDrop)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdatedMlsWorkspaceGroup {
+    #[zeroize(skip)]
     pub protocol: String,
+    #[zeroize(skip)]
     pub ciphersuite: String,
+    #[zeroize(skip)]
     pub group_id: String,
+    #[zeroize(skip)]
     pub epoch: u64,
+    #[zeroize(skip)]
     pub member_count: usize,
+    #[zeroize(skip)]
     pub commit: Vec<u8>,
+    #[zeroize(skip)]
     pub ratchet_tree: Vec<u8>,
     pub updated_private_group_state: Vec<u8>,
     #[serde(default, skip_serializing_if = "is_zero")]
+    #[zeroize(skip)]
     pub pruned_previous_content_keys: usize,
 }
 
@@ -298,18 +343,26 @@ impl fmt::Debug for UpdatedMlsWorkspaceGroup {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
+#[derive(Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize, Zeroize, ZeroizeOnDrop)]
 #[serde(rename_all = "camelCase")]
 pub struct AppliedMlsWorkspaceGroupCommit {
+    #[zeroize(skip)]
     pub protocol: String,
+    #[zeroize(skip)]
     pub ciphersuite: String,
+    #[zeroize(skip)]
     pub group_id: String,
+    #[zeroize(skip)]
     pub epoch: u64,
+    #[zeroize(skip)]
     pub identity: String,
+    #[zeroize(skip)]
     pub member_count: usize,
+    #[zeroize(skip)]
     pub self_removed: bool,
     pub updated_private_group_state: Vec<u8>,
     #[serde(default, skip_serializing_if = "is_zero")]
+    #[zeroize(skip)]
     pub pruned_previous_content_keys: usize,
 }
 
@@ -423,16 +476,24 @@ impl fmt::Debug for RecoveredMlsProposal {
     }
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, Zeroize, ZeroizeOnDrop)]
 pub struct ResolvedMlsFork {
+    #[zeroize(skip)]
     pub winner_event_id: String,
+    #[zeroize(skip)]
     pub rolled_back: bool,
+    #[zeroize(skip)]
     pub self_removed: bool,
+    #[zeroize(skip)]
     pub epoch: u64,
+    #[zeroize(skip)]
     pub member_count: usize,
     pub updated_private_group_state: Vec<u8>,
+    #[zeroize(skip)]
     pub recovered_proposals: Vec<RecoveredMlsProposal>,
+    #[zeroize(skip)]
     pub resolved_losing_event_ids: Vec<String>,
+    #[zeroize(skip)]
     pub rejected_losing_event_ids: Vec<String>,
 }
 

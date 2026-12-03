@@ -8,9 +8,9 @@ use std::{
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
-use chaft_core::DeviceKeyPackageView;
+use chaft_core::{DeviceKeyPackageView, WorkspaceState};
 use chaft_mls::{MlsError, OPENMLS_KEY_PACKAGE_PROTOCOL};
-use chaft_types::{DeviceId, DeviceKeyPackageId, WorkspaceId};
+use chaft_types::{DeviceId, DeviceKeyPackageId, EventId, SignedEvent, WorkspaceId, WorkspaceRole};
 
 use crate::{LocalRuntime, RuntimeError};
 
@@ -41,20 +41,25 @@ struct InProcessOpenMlsGuard {
 impl InProcessOpenMlsGuard {
     fn acquire(data_dir: &Path) -> Self {
         let key = fs::canonicalize(data_dir).unwrap_or_else(|_| data_dir.to_path_buf());
-        let entry = {
-            let mut map = in_process_openmls_locks()
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            Arc::clone(
-                map.entry(key.clone())
-                    .or_insert_with(|| Arc::new(InProcessLockEntry::default())),
-            )
-        };
+        let mut map = in_process_openmls_locks()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let entry = Arc::clone(
+            map.entry(key.clone())
+                .or_insert_with(|| Arc::new(InProcessLockEntry::default())),
+        );
         let mut state = entry
             .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !state.locked {
+            state.locked = true;
+            drop(state);
+            drop(map);
+            return Self { key, entry };
+        }
         state.waiters += 1;
+        drop(map);
         while state.locked {
             state = entry
                 .cvar
@@ -138,10 +143,16 @@ pub(crate) fn verify_monotonic_epoch_write(
     if new_meta.group_id != disk_meta.group_id {
         return Err(MlsError::PersistedWorkspaceGroupMismatch.into());
     }
+    let has_new_resolved = new_meta
+        .resolved_commit_event_ids
+        .iter()
+        .any(|id| !disk_meta.resolved_commit_event_ids.contains(id));
     let valid = if allow_same_epoch_fork_resolution {
         new_meta.epoch > disk_meta.epoch
             || (new_meta.epoch == disk_meta.epoch
-                && new_meta.active_commit_event_id != disk_meta.active_commit_event_id)
+                && (new_meta.active_commit_event_id != disk_meta.active_commit_event_id
+                    || has_new_resolved))
+            || (new_meta.epoch < disk_meta.epoch && has_new_resolved)
     } else {
         new_meta.epoch > disk_meta.epoch
     };
@@ -194,4 +205,102 @@ pub(crate) fn warn_if_mls_content_keys_pruned(group_id: &str, epoch: u64, pruned
             "pruned oldest retained OpenMLS content keys; historical messages from pruned epochs may require backup recovery"
         );
     }
+}
+
+pub(crate) fn actor_privilege_rank(role: Option<WorkspaceRole>) -> u8 {
+    match role {
+        Some(WorkspaceRole::Owner) => 0,
+        Some(WorkspaceRole::Admin) => 1,
+        Some(WorkspaceRole::Member) => 2,
+        Some(WorkspaceRole::Guest) => 3,
+        None => 4,
+    }
+}
+
+pub(crate) struct WelcomeJoinCandidate {
+    pub(crate) event_id: EventId,
+    pub(crate) key_package_ref: String,
+    pub(crate) welcome: Vec<u8>,
+    pub(crate) ratchet_tree: Vec<u8>,
+    pub(crate) epoch: u64,
+    pub(crate) precedence_rank: (u8, u8, i64, u32),
+}
+
+/// Selects the canonical Welcome to join using DMLS commit precedence, and reports whether
+/// another competing invite references the same `key_package_ref`.
+pub(crate) fn select_welcome_join_candidate(
+    runtime: &LocalRuntime,
+    workspace_id: &WorkspaceId,
+    events: &[SignedEvent],
+    last_self_removal_index: Option<usize>,
+    source_event_id: Option<&EventId>,
+    mut extract: impl FnMut(&SignedEvent) -> Option<(String, u64, Vec<u8>, Vec<u8>)>,
+) -> Result<Option<(WelcomeJoinCandidate, bool)>, RuntimeError> {
+    let mut state = WorkspaceState::new(workspace_id.clone());
+    let mut candidates = Vec::new();
+    for (index, event) in events.iter().enumerate() {
+        let author_role = state
+            .members
+            .get(&event.event.author_device_id)
+            .map(|member| member.role);
+        let precedence_rank = (
+            3u8,
+            actor_privilege_rank(author_role),
+            event.event.timestamp.physical_ms,
+            event.event.timestamp.logical,
+        );
+        if !last_self_removal_index.is_some_and(|removal_index| index <= removal_index)
+            && source_event_id
+                .as_ref()
+                .is_none_or(|target_id| *target_id == &event.event_id)
+            && let Some((key_package_ref, epoch, welcome, ratchet_tree)) = extract(event)
+        {
+            candidates.push(WelcomeJoinCandidate {
+                event_id: event.event_id.clone(),
+                key_package_ref,
+                welcome,
+                ratchet_tree,
+                epoch,
+                precedence_rank,
+            });
+        }
+        let _ = state.apply_batch(std::slice::from_ref(event));
+    }
+    if candidates.is_empty() {
+        return Ok(None);
+    }
+
+    if source_event_id.is_some() {
+        let chosen = candidates.swap_remove(0);
+        return Ok(Some((chosen, false)));
+    }
+
+    // Prefer candidates whose private KeyPackage bundle still exists on disk, then sort by DMLS
+    // canonical precedence: earliest epoch, highest author privilege, oldest timestamp/ID.
+    type WelcomeSortKey<'a> = (bool, u64, (u8, u8, i64, u32), &'a str);
+    let mut chosen_idx = None;
+    let mut best_sort_key: Option<WelcomeSortKey<'_>> = None;
+    for (idx, candidate) in candidates.iter().enumerate() {
+        let has_bundle = runtime
+            .openmls_key_package_path(workspace_id, &candidate.key_package_ref)
+            .exists();
+        let sort_key = (
+            !has_bundle,
+            candidate.epoch,
+            candidate.precedence_rank,
+            candidate.event_id.0.as_str(),
+        );
+        if best_sort_key.as_ref().is_none_or(|best| sort_key < *best) {
+            best_sort_key = Some(sort_key);
+            chosen_idx = Some(idx);
+        }
+    }
+    let idx = chosen_idx.unwrap_or(0);
+    let selected_ref = candidates[idx].key_package_ref.clone();
+    let has_competing_same_ref = candidates
+        .iter()
+        .enumerate()
+        .any(|(other_idx, other)| other_idx != idx && other.key_package_ref == selected_ref);
+    let chosen = candidates.swap_remove(idx);
+    Ok(Some((chosen, has_competing_same_ref)))
 }
