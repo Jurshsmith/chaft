@@ -24,9 +24,28 @@ pub(crate) async fn read_frame_with_timeout<S>(
 where
     S: AsyncRead + Unpin,
 {
-    let len = timeout(timeout_duration, stream.read_u32())
-        .await
-        .map_err(|_| frame_timeout_error("length read", timeout_duration))?? as usize;
+    let mut len_buf = [0u8; 4];
+    let mut len_read = 0usize;
+    timeout(timeout_duration, async {
+        while len_read < 4 {
+            let read = stream.read(&mut len_buf[len_read..]).await?;
+            if read == 0 {
+                return Err(if len_read == 0 {
+                    std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "early eof")
+                } else {
+                    std::io::Error::new(
+                        std::io::ErrorKind::UnexpectedEof,
+                        "truncated sync frame length header",
+                    )
+                });
+            }
+            len_read += read;
+        }
+        Ok::<(), std::io::Error>(())
+    })
+    .await
+    .map_err(|_| frame_timeout_error("length read", timeout_duration))??;
+    let len = u32::from_be_bytes(len_buf) as usize;
     if len > MAX_FRAME_LEN {
         return Err(NetError::Protocol(format!(
             "frame length {len} exceeds max {MAX_FRAME_LEN}"

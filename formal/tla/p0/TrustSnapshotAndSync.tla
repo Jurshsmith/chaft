@@ -26,13 +26,22 @@ ServerRootAuthor == "Owner"
 SyncPeers == {"PeerA", "PeerB", "PeerC"}
 TableRowIds == 1..5
 PageLimit == 2
+RbsrBuckets == {"b1", "b2"}
+RbsrRemoteSet == {"b1", "b2"}
+RbsrLocalBase == {"b1"}
 
 VARIABLES
-    \* NET-01 / NET-02: Direct PublishEvents server history & forged snapshot state
+    \* NET-01 / NET-02: Direct PublishEvents server history, pinned root & revocation state
     serverEvents,
     forgedSnapshotMinted,
+    pinnedRoot,
+    monotonicRevoked,
     \* NET-03: Pull sync servable event sets per peer
     peerServable,
+    \* RBSR: Range-Based Set Reconciliation state
+    rbsrRanges,
+    rbsrDiscovered,
+    rbsrDone,
     \* STO-02: SQLite events table servable flags and pagination cursor/offset state
     rowServable,
     alwaysServable,
@@ -44,7 +53,12 @@ VARIABLES
 vars == <<
     serverEvents,
     forgedSnapshotMinted,
+    pinnedRoot,
+    monotonicRevoked,
     peerServable,
+    rbsrRanges,
+    rbsrDiscovered,
+    rbsrDone,
     rowServable,
     alwaysServable,
     pageDone,
@@ -59,7 +73,12 @@ vars == <<
 TypeOK ==
     /\ serverEvents \subseteq {"e_root", "e_invite_m", "e_remove_m", "e_atk_pub", "e_rev_pub"}
     /\ forgedSnapshotMinted \in BOOLEAN
+    /\ pinnedRoot \in {"NONE", "r_victim", "r_forged"}
+    /\ monotonicRevoked \subseteq {"MemberM"}
     /\ peerServable \in [SyncPeers -> SUBSET {"e_sync_root", "e_unauth_bad"}]
+    /\ rbsrRanges \subseteq (RbsrBuckets \cup {"ALL"})
+    /\ rbsrDiscovered \subseteq RbsrBuckets
+    /\ rbsrDone \in BOOLEAN
     /\ rowServable \in [TableRowIds -> BOOLEAN]
     /\ alwaysServable \subseteq TableRowIds
     /\ pageDone \in BOOLEAN
@@ -85,20 +104,20 @@ SnapshotRootAuthor(s) == IF s = "s_legit" THEN "Owner" ELSE "Attacker"
 SnapshotRoles(s) == IF s = "s_legit" THEN {"Owner", "MemberM"} ELSE {"Attacker"}
 
 \* Models authorize_with_history_or_snapshot (network/direct/src/validation.rs)
-AuthorizeWithHistoryOrSnapshot(hist, snap, author) ==
-    IF HistoryAuthorizes(hist, author) THEN
-        TRUE
-    ELSE IF MODE = "RED" THEN
+AuthorizeWithHistoryOrSnapshot(hist, pinRoot, revokedSet, snap, author) ==
+    IF MODE = "RED" THEN
+        IF HistoryAuthorizes(hist, author) THEN TRUE
         \* RED: self-contained snapshot signature passed, falls back without pinning
         \* snapshot root to local history root (NET-01) or rejecting revoked authors (NET-02).
-        author \in SnapshotRoles(snap)
+        ELSE author \in SnapshotRoles(snap)
     ELSE
-        \* GREEN (Contract C.3): pin snapshot root to local history root and forbid
-        \* stale snapshot authority for any device revoked in local history.
-        /\ SnapshotRootId(snap) = ServerRootId
-        /\ SnapshotRootAuthor(snap) = ServerRootAuthor
+        \* GREEN: always enforce pinned root AND monotonic revocation before
+        \* accepting either history or snapshot authority.
+        /\ author \notin revokedSet
         /\ ~HistoryRevoked(hist, author)
-        /\ author \in SnapshotRoles(snap)
+        /\ SnapshotRootId(snap) = pinRoot
+        /\ SnapshotRootAuthor(snap) = ServerRootAuthor
+        /\ (HistoryAuthorizes(hist, author) \/ author \in SnapshotRoles(snap))
 
 -----------------------------------------------------------------------------
 (* NET-03: Pull sync WorkspaceState preview & persistence *)
@@ -133,9 +152,14 @@ KeysetSlice(rServ, cur, lim) ==
 Init ==
     /\ serverEvents = {"e_root", "e_invite_m"}
     /\ forgedSnapshotMinted = FALSE
+    /\ pinnedRoot = ServerRootId
+    /\ monotonicRevoked = {}
     /\ peerServable = [p \in SyncPeers |->
            IF p = "PeerB" THEN {"e_sync_root", "e_unauth_bad"}
                           ELSE {"e_sync_root"}]
+    /\ rbsrRanges = {"ALL"}
+    /\ rbsrDiscovered = {}
+    /\ rbsrDone = FALSE
     /\ rowServable = [r \in TableRowIds |-> IF r = 2 THEN FALSE ELSE TRUE]
     /\ alwaysServable = {r \in TableRowIds : r # 2}
     /\ pageDone = FALSE
@@ -148,30 +172,37 @@ Init ==
 OwnerRevokesMemberM ==
     /\ "e_remove_m" \notin serverEvents
     /\ serverEvents' = serverEvents \cup {"e_remove_m"}
-    /\ UNCHANGED <<forgedSnapshotMinted, peerServable, rowServable,
-                 alwaysServable, pageDone, pageOffset, pageCursor, observedRowIds>>
+    /\ monotonicRevoked' = IF MODE = "GREEN"
+                           THEN monotonicRevoked \cup {"MemberM"}
+                           ELSE monotonicRevoked
+    /\ UNCHANGED <<forgedSnapshotMinted, pinnedRoot, peerServable, rbsrRanges,
+                 rbsrDiscovered, rbsrDone, rowServable, alwaysServable, pageDone,
+                 pageOffset, pageCursor, observedRowIds>>
 
 AttackerForgesSnapshot ==
     /\ ~forgedSnapshotMinted
     /\ forgedSnapshotMinted' = TRUE
-    /\ UNCHANGED <<serverEvents, peerServable, rowServable,
+    /\ UNCHANGED <<serverEvents, pinnedRoot, monotonicRevoked, peerServable,
+                 rbsrRanges, rbsrDiscovered, rbsrDone, rowServable,
                  alwaysServable, pageDone, pageOffset, pageCursor, observedRowIds>>
 
 AttackerPublishesWithSnapshot ==
     /\ "e_atk_pub" \notin serverEvents
     /\ \E s \in AvailableSnapshots :
-           AuthorizeWithHistoryOrSnapshot(serverEvents, s, "Attacker")
+           AuthorizeWithHistoryOrSnapshot(serverEvents, pinnedRoot, monotonicRevoked, s, "Attacker")
     /\ serverEvents' = serverEvents \cup {"e_atk_pub"}
-    /\ UNCHANGED <<forgedSnapshotMinted, peerServable, rowServable,
+    /\ UNCHANGED <<forgedSnapshotMinted, pinnedRoot, monotonicRevoked, peerServable,
+                 rbsrRanges, rbsrDiscovered, rbsrDone, rowServable,
                  alwaysServable, pageDone, pageOffset, pageCursor, observedRowIds>>
 
 RevokedMemberPublishesWithSnapshot ==
     /\ "e_remove_m" \in serverEvents
     /\ "e_rev_pub" \notin serverEvents
     /\ \E s \in AvailableSnapshots :
-           AuthorizeWithHistoryOrSnapshot(serverEvents, s, "MemberM")
+           AuthorizeWithHistoryOrSnapshot(serverEvents, pinnedRoot, monotonicRevoked, s, "MemberM")
     /\ serverEvents' = serverEvents \cup {"e_rev_pub"}
-    /\ UNCHANGED <<forgedSnapshotMinted, peerServable, rowServable,
+    /\ UNCHANGED <<forgedSnapshotMinted, pinnedRoot, monotonicRevoked, peerServable,
+                 rbsrRanges, rbsrDiscovered, rbsrDone, rowServable,
                  alwaysServable, pageDone, pageOffset, pageCursor, observedRowIds>>
 
 \* --- NET-03 actions ---
@@ -183,7 +214,8 @@ PullPeerAFromPeerB ==
     /\ missing # {}
     /\ toPersist # {}
     /\ peerServable' = [peerServable EXCEPT !["PeerA"] = @ \cup toPersist]
-    /\ UNCHANGED <<serverEvents, forgedSnapshotMinted, rowServable,
+    /\ UNCHANGED <<serverEvents, forgedSnapshotMinted, pinnedRoot, monotonicRevoked,
+                 rbsrRanges, rbsrDiscovered, rbsrDone, rowServable,
                  alwaysServable, pageDone, pageOffset, pageCursor, observedRowIds>>
 
 PullPeerCFromPeerA ==
@@ -193,8 +225,30 @@ PullPeerCFromPeerA ==
     /\ missing # {}
     /\ toPersist # {}
     /\ peerServable' = [peerServable EXCEPT !["PeerC"] = @ \cup toPersist]
-    /\ UNCHANGED <<serverEvents, forgedSnapshotMinted, rowServable,
+    /\ UNCHANGED <<serverEvents, forgedSnapshotMinted, pinnedRoot, monotonicRevoked,
+                 rbsrRanges, rbsrDiscovered, rbsrDone, rowServable,
                  alwaysServable, pageDone, pageOffset, pageCursor, observedRowIds>>
+
+\* --- RBSR actions ---
+
+RbsrStep ==
+    /\ ~rbsrDone
+    /\ IF "ALL" \in rbsrRanges
+       THEN /\ rbsrRanges' = (rbsrRanges \ {"ALL"}) \cup RbsrBuckets
+            /\ UNCHANGED <<rbsrDiscovered, rbsrDone>>
+       ELSE \E b \in rbsrRanges :
+            LET nextRanges == rbsrRanges \ {b}
+                inRemote == b \in RbsrRemoteSet
+                inLocal == b \in RbsrLocalBase
+            IN
+            /\ rbsrRanges' = nextRanges
+            /\ rbsrDiscovered' = IF inRemote /\ ~inLocal
+                                 THEN rbsrDiscovered \cup {b}
+                                 ELSE rbsrDiscovered
+            /\ rbsrDone' = (nextRanges = {})
+    /\ UNCHANGED <<serverEvents, forgedSnapshotMinted, pinnedRoot, monotonicRevoked,
+                 peerServable, rowServable, alwaysServable, pageDone, pageOffset,
+                 pageCursor, observedRowIds>>
 
 \* --- STO-02 actions ---
 
@@ -210,12 +264,15 @@ FetchNextPage ==
        /\ pageDone' = isDone
        /\ pageOffset' = IF MODE = "RED" /\ ~isDone THEN pageOffset + PageLimit ELSE pageOffset
        /\ pageCursor' = IF MODE = "GREEN" THEN newCursor ELSE pageCursor
-    /\ UNCHANGED <<serverEvents, forgedSnapshotMinted, peerServable, rowServable, alwaysServable>>
+    /\ UNCHANGED <<serverEvents, forgedSnapshotMinted, pinnedRoot, monotonicRevoked,
+                 peerServable, rbsrRanges, rbsrDiscovered, rbsrDone,
+                 rowServable, alwaysServable>>
 
 PromoteLowerRow ==
     /\ ~rowServable[2]
     /\ rowServable' = [rowServable EXCEPT ![2] = TRUE]
-    /\ UNCHANGED <<serverEvents, forgedSnapshotMinted, peerServable,
+    /\ UNCHANGED <<serverEvents, forgedSnapshotMinted, pinnedRoot, monotonicRevoked,
+                 peerServable, rbsrRanges, rbsrDiscovered, rbsrDone,
                  alwaysServable, pageDone, pageOffset, pageCursor, observedRowIds>>
 
 RepairDowngradeRow ==
@@ -223,7 +280,8 @@ RepairDowngradeRow ==
     /\ rowServable[1]
     /\ rowServable' = [rowServable EXCEPT ![1] = FALSE]
     /\ alwaysServable' = alwaysServable \ {1}
-    /\ UNCHANGED <<serverEvents, forgedSnapshotMinted, peerServable,
+    /\ UNCHANGED <<serverEvents, forgedSnapshotMinted, pinnedRoot, monotonicRevoked,
+                 peerServable, rbsrRanges, rbsrDiscovered, rbsrDone,
                  pageDone, pageOffset, pageCursor, observedRowIds>>
 
 Stutter == UNCHANGED vars
@@ -235,6 +293,7 @@ Next ==
     \/ RevokedMemberPublishesWithSnapshot
     \/ PullPeerAFromPeerB
     \/ PullPeerCFromPeerA
+    \/ RbsrStep
     \/ FetchNextPage
     \/ PromoteLowerRow
     \/ RepairDowngradeRow
@@ -247,15 +306,21 @@ Spec == Init /\ [][Next]_vars
 
 \* NET-01: Attacker without history membership cannot inject events via forged-root snapshot.
 InvNET01 == "e_atk_pub" \notin serverEvents
+InvNET01_PinnedRoot == pinnedRoot = ServerRootId
 
-\* NET-02: Once MemberM is revoked in history, stale snapshots cannot authorize MemberM.
+\* NET-02: Once MemberM is revoked in history, monotonic state records it and stale snapshots cannot authorize MemberM.
 InvNET02 == ("e_remove_m" \in serverEvents) => ("e_rev_pub" \notin serverEvents)
+InvNET02_MonotonicRevoked == ("e_remove_m" \in serverEvents) => ("MemberM" \in monotonicRevoked)
 
 \* NET-03: Unauthorized events never persist as servable on PeerA or propagate virally to PeerC.
 InvNET03 == "e_unauth_bad" \notin peerServable["PeerC"]
 InvNET03_NoHonestPersist ==
     /\ "e_unauth_bad" \notin peerServable["PeerA"]
     /\ "e_unauth_bad" \notin peerServable["PeerC"]
+
+\* RBSR: Completed range-based set reconciliation discovers exact symmetric delta.
+InvRbsrConvergence ==
+    rbsrDone => ((RbsrLocalBase \cup rbsrDiscovered) = RbsrRemoteSet)
 
 \* STO-02: Pagination never observes duplicate rowids and never skips any always-servable row.
 NoDuplicateObserved ==

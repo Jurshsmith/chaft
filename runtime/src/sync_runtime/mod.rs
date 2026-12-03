@@ -23,6 +23,7 @@ use crate::{
     write_derived_cache_file,
 };
 
+mod rbsr;
 mod reconcile;
 use reconcile::*;
 
@@ -622,7 +623,7 @@ impl LocalRuntime {
             .await
     }
 
-    async fn pull_workspace_direct_with_plan<T>(
+    pub(super) async fn pull_workspace_direct_with_plan<T>(
         &self,
         transport: &T,
         peer: &PeerAddress,
@@ -984,6 +985,20 @@ impl LocalRuntime {
             .fetch_workspace_inventory(peer, &workspace_id)
             .await?;
         let initial_plan = plan_workspace_sync(&self.store, &workspace_id, remote_event_ids)?;
+        self.sync_workspace_direct_with_initial_plan(transport, peer, workspace_id, initial_plan)
+            .await
+    }
+
+    pub(super) async fn sync_workspace_direct_with_initial_plan<T>(
+        &self,
+        transport: &T,
+        peer: &PeerAddress,
+        workspace_id: WorkspaceId,
+        initial_plan: WorkspaceSyncPlan,
+    ) -> Result<SyncedWorkspace, RuntimeError>
+    where
+        T: ChaftTransport + AuthorizedPublishTransport + BlobSyncTransport,
+    {
         let outbound_blob_repair_due =
             self.outbound_blob_full_repair_due(&workspace_id, peer, initial_plan.local_event_ids());
         let ran_outbound_blob_scan =

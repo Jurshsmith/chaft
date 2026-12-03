@@ -275,3 +275,283 @@ async fn direct_tcp_bridge_can_be_disabled() {
         NetError::Unavailable("direct TCP bridge is disabled")
     ));
 }
+
+#[tokio::test]
+async fn native_iroh_lru_eviction_and_stream_error_do_not_close_active_streams() {
+    let identity = DeviceIdentity::generate();
+    let workspace_id = WorkspaceId::new();
+    let root = identity.sign_event(SignableEvent::new(
+        workspace_id.clone(),
+        None,
+        identity.device_id().clone(),
+        EventBody::WorkspaceCreated {
+            name: "Eviction Safety".to_owned(),
+        },
+    ));
+    let store1 = EventStore::open_in_memory().unwrap();
+    store1.append_event(&root).unwrap();
+    let server1 = IrohSyncPeer::bind(SyncPeerStore::new(store1), IrohTransportConfig::default())
+        .await
+        .unwrap();
+    let server2 = IrohSyncPeer::bind(
+        SyncPeerStore::new(EventStore::open_in_memory().unwrap()),
+        IrohTransportConfig::default(),
+    )
+    .await
+    .unwrap();
+
+    let config = IrohTransportConfig::default();
+    let parsed1 = parse_native_endpoint(&server1.endpoint_url(), &config).unwrap();
+    let parsed2 = parse_native_endpoint(&server2.endpoint_url(), &config).unwrap();
+    let key1 = parsed1.endpoint.clone();
+    let key2 = parsed2.endpoint.clone();
+    let transport = IrohTransport::default();
+
+    let conn1 = transport
+        .native_connection_with_cache_limit(parsed1, 1)
+        .await
+        .unwrap();
+    let old_stable_id = conn1.stable_id();
+
+    // Evict conn1 from the cache by dialing server2 with cache limit = 1.
+    let conn2 = transport
+        .native_connection_with_cache_limit(parsed2, 1)
+        .await
+        .unwrap();
+    assert_ne!(conn1.stable_id(), conn2.stable_id());
+
+    // Evicted connection must remain open for any in-flight streams!
+    assert!(
+        conn1.close_reason().is_none(),
+        "LRU eviction must never close conn1 mid-flight"
+    );
+    let stream_sem = std::sync::Arc::new(tokio::sync::Semaphore::new(
+        MAX_ACTIVE_IROH_STREAMS_PER_CONNECTION,
+    ));
+    let inv_response = transport
+        .request_native_connection_stream(
+            &conn1,
+            &stream_sem,
+            inventory_request(None, Some(0), Some(10)),
+        )
+        .await
+        .unwrap();
+    assert_eq!(inv_response.event_ids, vec![root.event_id.0.clone()]);
+
+    // Evicted key1 gate must be cleaned up while cached key2 gate remains.
+    assert!(
+        !transport
+            .native_connection_gates
+            .lock()
+            .await
+            .contains_key(&key1)
+    );
+    assert_eq!(transport.native_connection_gates.lock().await.len(), 1);
+
+    // CAS stale removal with a mismatched stable_id must NOT remove conn2's gate or cache.
+    transport
+        .remove_native_connection_if_same(&key2, old_stable_id)
+        .await;
+    assert_eq!(
+        transport.native_connections.lock().await.connections.len(),
+        1
+    );
+    assert_eq!(transport.native_connection_gates.lock().await.len(), 1);
+
+    // CAS removal with matching stable_id removes entry and gate without closing conn2.
+    transport
+        .remove_native_connection_if_same(&key2, conn2.stable_id())
+        .await;
+    assert_eq!(
+        transport.native_connections.lock().await.connections.len(),
+        0
+    );
+    assert_eq!(transport.native_connection_gates.lock().await.len(), 0);
+    assert!(conn2.close_reason().is_none());
+
+    server1.close().await.unwrap();
+    server2.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn native_iroh_async_cancel_cleans_up_gate_entry() {
+    // Point to an unreachable local UDP port so local.connect() stalls briefly until dropped.
+    let fake_key = iroh::SecretKey::generate();
+    let fake_id = fake_key.public();
+    let unreachable_url = format!("iroh://{fake_id}?addr=127.0.0.1:1");
+    let config = IrohTransportConfig::default();
+    let parsed = parse_native_endpoint(&unreachable_url, &config).unwrap();
+    let key = parsed.endpoint.clone();
+    let transport = IrohTransport::default();
+
+    {
+        let connect_fut = transport.native_connection_with_cache_limit(parsed, 4);
+        tokio::pin!(connect_fut);
+        tokio::select! {
+            _ = &mut connect_fut => {}
+            _ = tokio::time::sleep(Duration::from_millis(25)) => {}
+        }
+    }
+    // Give any async fallback drop task a scheduling turn.
+    tokio::task::yield_now().await;
+    tokio::time::sleep(Duration::from_millis(10)).await;
+
+    assert!(
+        !transport
+            .native_connection_gates
+            .lock()
+            .await
+            .contains_key(&key),
+        "dropped/cancelled connection future must not leak gate entry"
+    );
+}
+
+#[tokio::test]
+async fn native_iroh_verifies_peer_id_and_server_remote_allowlist() {
+    let server = IrohSyncPeer::bind(
+        SyncPeerStore::new(EventStore::open_in_memory().unwrap()),
+        IrohTransportConfig::default(),
+    )
+    .await
+    .unwrap();
+    let wrong_id = iroh::SecretKey::generate().public();
+    let transport = IrohTransport::default();
+    let bad_peer = PeerAddress {
+        peer_id: PeerId(wrong_id.to_string()),
+        endpoint: server.endpoint_url(),
+    };
+    let mismatch_err = transport.fetch_inventory(&bad_peer).await.unwrap_err();
+    assert!(
+        mismatch_err.to_string().contains("does not match"),
+        "unexpected error: {mismatch_err}"
+    );
+    server.close().await.unwrap();
+
+    // Server allowlist accepts matching client EndpointId and rejects another EndpointId.
+    let client_transport = IrohTransport::default();
+    let client_ep = client_transport.native_client_endpoint().await.unwrap();
+    let allowed_id = client_ep.id();
+    let allowed_server = IrohSyncPeer::bind_with_allowed_remote_peers(
+        SyncPeerStore::new(EventStore::open_in_memory().unwrap()),
+        IrohTransportConfig::default(),
+        [allowed_id],
+    )
+    .await
+    .unwrap();
+    let allowed_peer = PeerAddress {
+        peer_id: PeerId(allowed_server.endpoint_url()),
+        endpoint: allowed_server.endpoint_url(),
+    };
+    assert_eq!(
+        client_transport
+            .fetch_inventory(&allowed_peer)
+            .await
+            .unwrap(),
+        Vec::<EventId>::new()
+    );
+
+    let unauthorized_transport = IrohTransport::default();
+    assert!(
+        unauthorized_transport
+            .fetch_inventory(&allowed_peer)
+            .await
+            .is_err()
+    );
+
+    allowed_server.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn native_iroh_supports_rbsr_reconciliation_and_keyset_pagination() {
+    let identity = DeviceIdentity::generate();
+    let workspace_id = WorkspaceId::new();
+    let channel_id = ChannelId::new();
+    let root = identity.sign_event(SignableEvent::new(
+        workspace_id.clone(),
+        None,
+        identity.device_id().clone(),
+        EventBody::WorkspaceCreated {
+            name: "Iroh RBSR".to_owned(),
+        },
+    ));
+    let mut signable_channel = SignableEvent::new(
+        workspace_id.clone(),
+        None,
+        identity.device_id().clone(),
+        EventBody::ChannelCreated {
+            channel_id: channel_id.clone(),
+            name: "general".to_owned(),
+            is_private: false,
+        },
+    );
+    signable_channel.parents = vec![root.event_id.clone()];
+    let channel = identity.sign_event(signable_channel);
+
+    let remote_store = EventStore::open_in_memory().unwrap();
+    remote_store.append_event(&root).unwrap();
+    remote_store.append_event(&channel).unwrap();
+    let mut prev_id = channel.event_id.clone();
+    let mut all_msgs = Vec::new();
+    for i in 0..80 {
+        let mut signable = SignableEvent::new(
+            workspace_id.clone(),
+            None,
+            identity.device_id().clone(),
+            EventBody::ChannelCreated {
+                channel_id: ChannelId::new(),
+                name: format!("chan-{i}"),
+                is_private: false,
+            },
+        );
+        signable.parents = vec![prev_id.clone()];
+        let msg = identity.sign_event(signable);
+        prev_id = msg.event_id.clone();
+        remote_store.append_event(&msg).unwrap();
+        all_msgs.push(msg);
+    }
+
+    let local_store = EventStore::open_in_memory().unwrap();
+    local_store.append_event(&root).unwrap();
+    local_store.append_event(&channel).unwrap();
+    for msg in all_msgs.iter().take(20) {
+        local_store.append_event(msg).unwrap();
+    }
+
+    let server = IrohSyncPeer::bind(
+        SyncPeerStore::new(remote_store),
+        IrohTransportConfig::default(),
+    )
+    .await
+    .unwrap();
+    let peer = PeerAddress {
+        peer_id: PeerId("iroh-rbsr".to_owned()),
+        endpoint: server.endpoint_url(),
+    };
+    let transport = IrohTransport::default();
+
+    let local_items =
+        chaft_net_direct::load_sorted_rbsr_items_from_store(&local_store, Some(&workspace_id.0))
+            .unwrap();
+    let diff = chaft_net_direct::reconcile_rbsr_with_transport(
+        &transport,
+        &peer,
+        Some(&workspace_id),
+        local_items,
+    )
+    .await
+    .unwrap();
+
+    assert!(diff.rounds >= 2);
+    assert!(diff.local_only_event_ids.is_empty());
+    assert_eq!(diff.remote_only_event_ids.len(), 60);
+    assert_eq!(
+        transport
+            .fetch_workspace_inventory(&peer, &workspace_id)
+            .await
+            .unwrap()
+            .len(),
+        82
+    );
+
+    server.close().await.unwrap();
+}

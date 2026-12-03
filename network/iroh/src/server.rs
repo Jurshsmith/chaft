@@ -1,6 +1,8 @@
 use std::{
+    collections::HashSet,
     net::SocketAddr,
     pin::Pin,
+    sync::Arc,
     task::{Context, Poll},
 };
 
@@ -21,6 +23,7 @@ use iroh::{
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite, ReadBuf},
+    sync::Semaphore,
     task::{JoinHandle, JoinSet},
     time::timeout,
 };
@@ -38,7 +41,16 @@ impl IrohSyncPeer {
         sync_store: SyncPeerStore,
         config: IrohTransportConfig,
     ) -> Result<Self, NetError> {
-        Self::bind_inner(sync_store, config, None).await
+        Self::bind_inner(sync_store, config, None, None).await
+    }
+
+    pub async fn bind_with_allowed_remote_peers(
+        sync_store: SyncPeerStore,
+        config: IrohTransportConfig,
+        allowed_remote_peers: impl IntoIterator<Item = EndpointId>,
+    ) -> Result<Self, NetError> {
+        let allowed = Arc::new(allowed_remote_peers.into_iter().collect::<HashSet<_>>());
+        Self::bind_inner(sync_store, config, None, Some(allowed)).await
     }
 
     pub async fn bind_with_secret_key_bytes(
@@ -46,30 +58,29 @@ impl IrohSyncPeer {
         config: IrohTransportConfig,
         secret_key_bytes: [u8; 32],
     ) -> Result<Self, NetError> {
-        Self::bind_inner(sync_store, config, Some(secret_key_bytes)).await
+        Self::bind_inner(sync_store, config, Some(secret_key_bytes), None).await
     }
 
     async fn bind_inner(
         sync_store: SyncPeerStore,
         config: IrohTransportConfig,
         secret_key_bytes: Option<[u8; 32]>,
+        allowed_remote_peers: Option<Arc<HashSet<EndpointId>>>,
     ) -> Result<Self, NetError> {
         let endpoint = bind_native_endpoint_with_secret(&config, secret_key_bytes).await?;
-        if config.allow_public_relays
-            && timeout(NATIVE_IROH_RELAY_READY_TIMEOUT, endpoint.online())
-                .await
-                .is_err()
-        {
-            endpoint.close().await;
-            return Err(NetError::Unavailable(
-                "Iroh relay did not become reachable before timeout",
-            ));
-        }
         let endpoint_id = endpoint.id();
         tracing::info!(%endpoint_id, allow_public_discovery = config.allow_public_discovery, "iroh sync peer listening");
         let accept_endpoint = endpoint.clone();
-        let task =
-            tokio::spawn(async move { serve_native_endpoint(accept_endpoint, sync_store).await });
+        let task = tokio::spawn(async move {
+            serve_native_endpoint_with_policy(
+                accept_endpoint,
+                sync_store,
+                MAX_ACTIVE_IROH_CONNECTIONS,
+                MAX_ACTIVE_IROH_STREAMS_PER_CONNECTION,
+                allowed_remote_peers,
+            )
+            .await
+        });
         Ok(Self {
             endpoint,
             advertise_by_discovery: config.allow_public_discovery,
@@ -178,6 +189,31 @@ pub(crate) fn inventory_request(
         inventory_start_index: inventory_start_index.map(|value| value as u64),
         inventory_limit: inventory_limit.map(|value| value as u64),
         inventory_after_rowid: None,
+        rbsr_ranges: Vec::new(),
+    }
+}
+
+pub(crate) fn inventory_after_rowid_request(
+    workspace_id: Option<&WorkspaceId>,
+    inventory_after_rowid: u64,
+    inventory_limit: usize,
+) -> WireSyncRequest {
+    WireSyncRequest {
+        kind: WireSyncRequestKind::Inventory as i32,
+        event_ids: Vec::new(),
+        events: Vec::new(),
+        authorization_events: Vec::new(),
+        authorization_snapshots: Vec::new(),
+        blob_hashes: Vec::new(),
+        blobs: Vec::new(),
+        blob_descriptors: Vec::new(),
+        workspace_id: workspace_id.map(|id| id.0.clone()),
+        event_envelopes: Vec::new(),
+        authorization_event_envelopes: Vec::new(),
+        authorization_snapshot_envelopes: Vec::new(),
+        inventory_start_index: None,
+        inventory_limit: Some(inventory_limit as u64),
+        inventory_after_rowid: Some(inventory_after_rowid),
         rbsr_ranges: Vec::new(),
     }
 }
@@ -505,7 +541,7 @@ pub(crate) async fn bind_native_endpoint_with_secret(
     } else {
         Endpoint::builder(presets::Minimal)
     };
-    builder
+    let endpoint = builder
         .secret_key(
             secret_key_bytes
                 .map(|bytes| SecretKey::from_bytes(&bytes))
@@ -519,9 +555,21 @@ pub(crate) async fn bind_native_endpoint_with_secret(
         })
         .bind()
         .await
-        .map_err(|error| NetError::Io(error.to_string()))
+        .map_err(|error| NetError::Io(error.to_string()))?;
+    if config.allow_public_relays
+        && timeout(NATIVE_IROH_RELAY_READY_TIMEOUT, endpoint.online())
+            .await
+            .is_err()
+    {
+        endpoint.close().await;
+        return Err(NetError::Unavailable(
+            "Iroh relay did not become reachable before timeout",
+        ));
+    }
+    Ok(endpoint)
 }
 
+#[allow(dead_code)]
 pub(crate) async fn serve_native_endpoint(
     endpoint: Endpoint,
     sync_store: SyncPeerStore,
@@ -530,6 +578,7 @@ pub(crate) async fn serve_native_endpoint(
         .await
 }
 
+#[allow(dead_code)]
 pub(crate) async fn serve_native_endpoint_with_connection_limit(
     endpoint: Endpoint,
     sync_store: SyncPeerStore,
@@ -550,6 +599,23 @@ pub(crate) async fn serve_native_endpoint_with_limits(
     max_active_connections: usize,
     max_active_streams_per_connection: usize,
 ) -> Result<(), NetError> {
+    serve_native_endpoint_with_policy(
+        endpoint,
+        sync_store,
+        max_active_connections,
+        max_active_streams_per_connection,
+        None,
+    )
+    .await
+}
+
+pub(crate) async fn serve_native_endpoint_with_policy(
+    endpoint: Endpoint,
+    sync_store: SyncPeerStore,
+    max_active_connections: usize,
+    max_active_streams_per_connection: usize,
+    allowed_remote_peers: Option<Arc<HashSet<EndpointId>>>,
+) -> Result<(), NetError> {
     if max_active_connections == 0 {
         return Err(NetError::Protocol(
             "native Iroh connection limit must be greater than zero".to_owned(),
@@ -562,57 +628,73 @@ pub(crate) async fn serve_native_endpoint_with_limits(
     }
 
     let mut connections = JoinSet::new();
-    let mut active_connections = 0usize;
+    let connection_semaphore = Arc::new(Semaphore::new(max_active_connections));
 
     loop {
-        tokio::select! {
-            incoming = endpoint.accept(), if active_connections < max_active_connections => {
-                let Some(incoming) = incoming else {
-                    break;
-                };
-                let sync_store = sync_store.clone();
-                connections.spawn(async move {
-                    let result = async {
-                        let mut accepting = incoming
-                            .accept()
-                            .map_err(|error| NetError::Io(error.to_string()))?;
-                        let alpn = accepting
-                            .alpn();
-                        let alpn = timeout(NATIVE_IROH_HANDSHAKE_TIMEOUT, alpn)
-                            .await
-                            .map_err(|_| native_iroh_timeout_error("accept ALPN"))?
-                            .map_err(|error| NetError::Io(error.to_string()))?;
-                        if alpn != CHAFT_SYNC_ALPN {
-                            return Err(NetError::Protocol(format!(
-                                "unsupported iroh ALPN: {}",
-                                String::from_utf8_lossy(&alpn)
-                            )));
-                        }
-                        let connection = timeout(NATIVE_IROH_HANDSHAKE_TIMEOUT, accepting)
-                            .await
-                            .map_err(|_| native_iroh_timeout_error("accept connection"))?
-                            .map_err(|error| NetError::Io(error.to_string()))?;
-                        serve_native_connection(
-                            connection,
-                            sync_store,
-                            max_active_streams_per_connection,
-                        )
-                        .await
+        while connections.try_join_next().is_some() {}
+
+        let permit = loop {
+            tokio::select! {
+                permit = connection_semaphore.clone().acquire_owned() => {
+                    match permit {
+                        Ok(permit) => break permit,
+                        Err(_) => return Ok(()),
                     }
-                    .await;
-                    let _ = result;
-                });
-                active_connections += 1;
-            }
-            result = connections.join_next(), if active_connections > 0 => {
-                if result.is_some() {
-                    active_connections -= 1;
-                } else {
-                    active_connections = 0;
                 }
+                _ = connections.join_next(), if !connections.is_empty() => {}
             }
-        }
+        };
+
+        let incoming = loop {
+            tokio::select! {
+                incoming = endpoint.accept() => break incoming,
+                _ = connections.join_next(), if !connections.is_empty() => {}
+            }
+        };
+        let Some(incoming) = incoming else {
+            drop(permit);
+            break;
+        };
+
+        let sync_store = sync_store.clone();
+        let allowed_remote_peers = allowed_remote_peers.clone();
+        connections.spawn(async move {
+            let _permit = permit;
+            let result = async {
+                let mut accepting = incoming
+                    .accept()
+                    .map_err(|error| NetError::Io(error.to_string()))?;
+                let alpn = timeout(NATIVE_IROH_HANDSHAKE_TIMEOUT, accepting.alpn())
+                    .await
+                    .map_err(|_| native_iroh_timeout_error("accept ALPN"))?
+                    .map_err(|error| NetError::Io(error.to_string()))?;
+                if alpn != CHAFT_SYNC_ALPN {
+                    return Err(NetError::Protocol(format!(
+                        "unsupported iroh ALPN: {}",
+                        String::from_utf8_lossy(&alpn)
+                    )));
+                }
+                let connection = timeout(NATIVE_IROH_HANDSHAKE_TIMEOUT, accepting)
+                    .await
+                    .map_err(|_| native_iroh_timeout_error("accept connection"))?
+                    .map_err(|error| NetError::Io(error.to_string()))?;
+                let remote_id = connection.remote_id();
+                if let Some(allowed) = &allowed_remote_peers
+                    && !allowed.contains(&remote_id)
+                {
+                    connection.close(0u8.into(), b"unauthorized peer");
+                    return Err(NetError::Protocol(format!(
+                        "rejected unauthorized iroh remote peer {remote_id}"
+                    )));
+                }
+                serve_native_connection(connection, sync_store, max_active_streams_per_connection)
+                    .await
+            }
+            .await;
+            let _ = result;
+        });
     }
+    while connections.join_next().await.is_some() {}
     Ok(())
 }
 
@@ -628,23 +710,41 @@ pub(crate) async fn serve_native_connection(
     }
 
     let mut streams = JoinSet::new();
+    let stream_semaphore = Arc::new(Semaphore::new(max_active_streams));
 
     loop {
-        tokio::select! {
-            accepted = connection.accept_bi(), if streams.len() < max_active_streams => {
-                match accepted {
-                    Ok((send, recv)) => {
-                        let sync_store = sync_store.clone();
-                        streams.spawn(async move {
-                            let mut stream = IrohBiStream::new(send, recv);
-                            sync_store.serve_stream(&mut stream).await
-                        });
+        while streams.try_join_next().is_some() {}
+
+        let permit = loop {
+            tokio::select! {
+                permit = stream_semaphore.clone().acquire_owned() => {
+                    match permit {
+                        Ok(permit) => break permit,
+                        Err(_) => return Ok(()),
                     }
-                    Err(_) => break,
                 }
+                _ = streams.join_next(), if !streams.is_empty() => {}
             }
-            result = streams.join_next(), if !streams.is_empty() => {
-                let _ = result;
+        };
+
+        let accepted = loop {
+            tokio::select! {
+                accepted = connection.accept_bi() => break accepted,
+                _ = streams.join_next(), if !streams.is_empty() => {}
+            }
+        };
+        match accepted {
+            Ok((send, recv)) => {
+                let sync_store = sync_store.clone();
+                streams.spawn(async move {
+                    let _stream_permit = permit;
+                    let mut stream = IrohBiStream::new(send, recv);
+                    sync_store.serve_stream(&mut stream).await
+                });
+            }
+            Err(_) => {
+                drop(permit);
+                break;
             }
         }
     }

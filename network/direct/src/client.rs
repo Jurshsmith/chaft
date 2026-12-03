@@ -11,8 +11,8 @@ use chaft_types::{
     direct_tcp_peer_endpoint_address_is_valid,
 };
 use chaft_wire::{
-    WireBlobEnvelope, WireSyncRequest, WireSyncRequestKind, WireSyncResponse,
-    encode_event_envelope, encode_sync_request,
+    WireBlobEnvelope, WireRbsrRange, WireRbsrRangeResult, WireSyncRequest, WireSyncRequestKind,
+    WireSyncResponse, encode_event_envelope, encode_sync_request,
 };
 use prost::Message as _;
 use tokio::{net::TcpStream, time::timeout};
@@ -290,7 +290,7 @@ impl DirectTransport {
         exchange.validate_response(response)
     }
 
-    async fn fetch_inventory_page(
+    pub async fn fetch_inventory_page(
         peer: &PeerAddress,
         workspace_id: Option<&WorkspaceId>,
         start_index: usize,
@@ -318,6 +318,44 @@ impl DirectTransport {
         response_error(response.error.take())?;
         validate_inventory_response(&response)?;
         Ok(response)
+    }
+
+    async fn fetch_inventory_after_rowid_page(
+        peer: &PeerAddress,
+        workspace_id: Option<&WorkspaceId>,
+        after_rowid: u64,
+        limit: usize,
+    ) -> Result<WireSyncResponse, NetError> {
+        let request = WireSyncRequest {
+            kind: WireSyncRequestKind::Inventory as i32,
+            event_ids: Vec::new(),
+            events: Vec::new(),
+            authorization_events: Vec::new(),
+            authorization_snapshots: Vec::new(),
+            blob_hashes: Vec::new(),
+            blobs: Vec::new(),
+            blob_descriptors: Vec::new(),
+            workspace_id: workspace_id.map(|id| id.0.clone()),
+            event_envelopes: Vec::new(),
+            authorization_event_envelopes: Vec::new(),
+            authorization_snapshot_envelopes: Vec::new(),
+            inventory_start_index: None,
+            inventory_limit: Some(limit as u64),
+            inventory_after_rowid: Some(after_rowid),
+            rbsr_ranges: Vec::new(),
+        };
+        let mut response = request_peer(peer, request).await?;
+        response_error(response.error.take())?;
+        validate_inventory_response(&response)?;
+        Ok(response)
+    }
+
+    pub async fn fetch_workspace_inventory_keyset(
+        &self,
+        peer: &PeerAddress,
+        workspace_id: &WorkspaceId,
+    ) -> Result<Vec<EventId>, NetError> {
+        fetch_inventory_keyset_paged(peer, Some(workspace_id)).await
     }
 
     pub async fn publish_events_with_proof(
@@ -759,6 +797,56 @@ impl BlobSyncTransport for DirectTransport {
     }
 }
 
+#[async_trait]
+impl RbsrTransport for DirectTransport {
+    async fn reconcile_rbsr_ranges(
+        &self,
+        peer: &PeerAddress,
+        workspace_id: Option<&WorkspaceId>,
+        ranges: Vec<WireRbsrRange>,
+    ) -> Result<Vec<WireRbsrRangeResult>, NetError> {
+        if let Some(workspace_id) = workspace_id {
+            validate_wire_workspace_id("rbsr-reconcile", &workspace_id.0)?;
+        }
+        crate::rbsr::validate_rbsr_request_ranges(&ranges)?;
+        let mut response = request_peer(peer, rbsr_reconcile_request(workspace_id, ranges)).await?;
+        response_error(response.error.take())?;
+        validate_rbsr_reconcile_response(&response)?;
+        Ok(response.rbsr_results)
+    }
+}
+
+pub async fn reconcile_rbsr_with_transport<T: RbsrTransport + ?Sized>(
+    transport: &T,
+    peer: &PeerAddress,
+    workspace_id: Option<&WorkspaceId>,
+    local_items: Vec<RbsrItem>,
+) -> Result<RbsrReconcileDiff, NetError> {
+    if let Some(workspace_id) = workspace_id {
+        validate_wire_workspace_id("rbsr-reconcile", &workspace_id.0)?;
+    }
+    let mut session = RbsrClientSession::new(local_items);
+    while let Some(ranges) = session.next_batch()? {
+        let rbsr_results = transport
+            .reconcile_rbsr_ranges(peer, workspace_id, ranges.clone())
+            .await?;
+        let response = WireSyncResponse {
+            event_ids: Vec::new(),
+            events: Vec::new(),
+            error: None,
+            blobs: Vec::new(),
+            blob_descriptors: Vec::new(),
+            blob_availability: Vec::new(),
+            event_envelopes: Vec::new(),
+            inventory_total_count: None,
+            inventory_next_cursor: None,
+            rbsr_results,
+        };
+        session.apply_batch_results(&ranges, &response)?;
+    }
+    session.finish()
+}
+
 pub(crate) async fn request_peer(
     peer: &PeerAddress,
     request: WireSyncRequest,
@@ -791,31 +879,67 @@ pub(crate) async fn fetch_inventory_paged(
     peer: &PeerAddress,
     workspace_id: Option<&WorkspaceId>,
 ) -> Result<Vec<EventId>, NetError> {
+    fetch_inventory_paged_inner(peer, workspace_id, false).await
+}
+
+pub(crate) async fn fetch_inventory_keyset_paged(
+    peer: &PeerAddress,
+    workspace_id: Option<&WorkspaceId>,
+) -> Result<Vec<EventId>, NetError> {
+    fetch_inventory_paged_inner(peer, workspace_id, true).await
+}
+
+async fn fetch_inventory_paged_inner(
+    peer: &PeerAddress,
+    workspace_id: Option<&WorkspaceId>,
+    start_with_keyset_cursor: bool,
+) -> Result<Vec<EventId>, NetError> {
     if let Some(workspace_id) = workspace_id {
         validate_wire_workspace_id("inventory", &workspace_id.0)?;
     }
 
     let mut start_index = 0usize;
+    let mut cursor: Option<u64> = start_with_keyset_cursor.then_some(0);
     let mut event_ids = Vec::new();
     let mut seen = BTreeSet::new();
 
     loop {
-        let response = DirectTransport::fetch_inventory_page(
-            peer,
-            workspace_id,
-            start_index,
-            MAX_INVENTORY_EVENT_IDS_PER_RESPONSE,
-        )
-        .await?;
+        let response = match cursor {
+            Some(after_rowid) => {
+                DirectTransport::fetch_inventory_after_rowid_page(
+                    peer,
+                    workspace_id,
+                    after_rowid,
+                    MAX_INVENTORY_EVENT_IDS_PER_RESPONSE,
+                )
+                .await?
+            }
+            None => {
+                DirectTransport::fetch_inventory_page(
+                    peer,
+                    workspace_id,
+                    start_index,
+                    MAX_INVENTORY_EVENT_IDS_PER_RESPONSE,
+                )
+                .await?
+            }
+        };
         let Some(total_count) = response.inventory_total_count else {
             return Ok(response.event_ids.into_iter().map(EventId).collect());
         };
         let total_count = validate_inventory_total_count(total_count)?;
         validate_inventory_page_response(&response, MAX_INVENTORY_EVENT_IDS_PER_RESPONSE)?;
-        if start_index.saturating_add(response.event_ids.len()) > total_count {
+        if cursor.is_none() && start_index.saturating_add(response.event_ids.len()) > total_count {
             return Err(NetError::Protocol(
                 "peer returned inventory page past total count".to_owned(),
             ));
+        }
+        if event_ids.len().saturating_add(response.event_ids.len())
+            > MAX_INVENTORY_EVENT_IDS_PER_PULL
+        {
+            return Err(NetError::Protocol(format!(
+                "peer returned inventory exceeding max pull budget {MAX_INVENTORY_EVENT_IDS_PER_PULL}"
+            )));
         }
 
         let page_len = response.event_ids.len();
@@ -828,7 +952,24 @@ pub(crate) async fn fetch_inventory_paged(
             event_ids.push(EventId(event_id));
         }
 
-        if event_ids.len() >= total_count {
+        if let Some(next_cursor) = response.inventory_next_cursor {
+            if page_len == 0 {
+                return Err(NetError::Protocol(
+                    "peer returned empty inventory page with next cursor".to_owned(),
+                ));
+            }
+            if let Some(prev_cursor) = cursor
+                && next_cursor <= prev_cursor
+            {
+                return Err(NetError::Protocol(
+                    "peer returned non-advancing inventory cursor".to_owned(),
+                ));
+            }
+            cursor = Some(next_cursor);
+            continue;
+        }
+
+        if cursor.is_some() || event_ids.len() >= total_count {
             return Ok(event_ids);
         }
         if page_len == 0 {

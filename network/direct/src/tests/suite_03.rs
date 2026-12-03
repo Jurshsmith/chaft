@@ -370,3 +370,129 @@ async fn read_frame_rejects_short_body_without_preallocating_full_declared_len()
         .unwrap_err();
     assert!(matches!(error, NetError::Io(_)));
 }
+
+#[tokio::test]
+async fn truncated_frame_header_and_body_are_distinguished_from_clean_eof() {
+    let mut eof_cursor = std::io::Cursor::new(Vec::<u8>::new());
+    let eof_err = read_frame_with_timeout(&mut eof_cursor, Duration::from_secs(1))
+        .await
+        .unwrap_err();
+    assert!(eof_err.to_string().contains("early eof"));
+    assert!(response_error_may_be_oversized_response(&eof_err));
+
+    let mut short_hdr_cursor = std::io::Cursor::new(vec![0u8, 0u8]);
+    let hdr_err = read_frame_with_timeout(&mut short_hdr_cursor, Duration::from_secs(1))
+        .await
+        .unwrap_err();
+    assert!(
+        hdr_err
+            .to_string()
+            .contains("truncated sync frame length header"),
+        "unexpected error: {hdr_err}"
+    );
+    assert!(!response_error_may_be_oversized_response(&hdr_err));
+
+    let mut short_body = Vec::new();
+    short_body.extend_from_slice(&(32u32).to_be_bytes());
+    short_body.extend_from_slice(b"abc");
+    let mut short_body_cursor = std::io::Cursor::new(short_body);
+    let body_err = read_frame_with_timeout(&mut short_body_cursor, Duration::from_secs(1))
+        .await
+        .unwrap_err();
+    assert!(
+        body_err
+            .to_string()
+            .contains("unexpected EOF while reading sync frame body"),
+        "unexpected error: {body_err}"
+    );
+    assert!(!response_error_may_be_oversized_response(&body_err));
+}
+
+#[test]
+fn conflicting_blob_manifest_overwrite_is_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let blob_store = Arc::new(BlobStore::open(dir.path()).unwrap());
+    let store = Arc::new(Mutex::new(EventStore::open_in_memory().unwrap()));
+
+    let bytes_a = b"alpha-chunked-blob".to_vec();
+    let desc_a = chaft_media::describe_blob(&bytes_a, 6);
+    let mut conflicting_desc = desc_a.clone();
+    conflicting_desc.chunk_hashes.reverse();
+
+    let first_req = WireSyncRequest {
+        kind: WireSyncRequestKind::PutBlobs as i32,
+        event_ids: Vec::new(),
+        events: Vec::new(),
+        authorization_events: Vec::new(),
+        authorization_snapshots: Vec::new(),
+        blob_hashes: Vec::new(),
+        blobs: Vec::new(),
+        blob_descriptors: vec![WireBlobDescriptor {
+            hash: desc_a.hash.clone(),
+            byte_len: desc_a.byte_len,
+            chunk_size: desc_a.chunk_size as u64,
+            chunk_hashes: desc_a.chunk_hashes.clone(),
+        }],
+        workspace_id: None,
+        event_envelopes: Vec::new(),
+        authorization_event_envelopes: Vec::new(),
+        authorization_snapshot_envelopes: Vec::new(),
+        inventory_start_index: None,
+        inventory_limit: None,
+        inventory_after_rowid: None,
+        rbsr_ranges: Vec::new(),
+    };
+    let first_resp = handle_request(first_req, store.clone(), Some(blob_store.clone())).unwrap();
+    assert_eq!(first_resp.error, None);
+
+    let conflict_req = WireSyncRequest {
+        kind: WireSyncRequestKind::PutBlobs as i32,
+        event_ids: Vec::new(),
+        events: Vec::new(),
+        authorization_events: Vec::new(),
+        authorization_snapshots: Vec::new(),
+        blob_hashes: Vec::new(),
+        blobs: Vec::new(),
+        blob_descriptors: vec![WireBlobDescriptor {
+            hash: conflicting_desc.hash.clone(),
+            byte_len: conflicting_desc.byte_len,
+            chunk_size: conflicting_desc.chunk_size as u64,
+            chunk_hashes: conflicting_desc.chunk_hashes,
+        }],
+        workspace_id: None,
+        event_envelopes: Vec::new(),
+        authorization_event_envelopes: Vec::new(),
+        authorization_snapshot_envelopes: Vec::new(),
+        inventory_start_index: None,
+        inventory_limit: None,
+        inventory_after_rowid: None,
+        rbsr_ranges: Vec::new(),
+    };
+    let err = handle_request(conflict_req, store, Some(blob_store))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("conflicting blob manifest"),
+        "unexpected error: {err}"
+    );
+}
+
+#[test]
+fn fetch_join_responses_skips_malformed_poison_entries() {
+    let entries = vec![
+        b"{not valid json".to_vec(),
+        br#"{"requestId":"req-1","payload":"ok"}"#.to_vec(),
+    ];
+    let requested = BTreeSet::from(["req-1".to_owned()]);
+    let filtered = crate::validation::filter_join_responses_for_requests(
+        entries,
+        &requested,
+        MAX_FETCH_JOIN_RESPONSES_PER_REQUEST,
+    )
+    .unwrap();
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(
+        filtered[0],
+        br#"{"requestId":"req-1","payload":"ok"}"#.to_vec()
+    );
+}
