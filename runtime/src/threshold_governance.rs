@@ -63,7 +63,7 @@ pub struct ThresholdGovernanceStateSummary {
     pub active_governance_epoch: u64,
     pub policy: Option<ThresholdGovernancePolicyView>,
     pub proposals: BTreeMap<String, ThresholdGovernanceProposalView>,
-    pub recovery_keys: BTreeMap<DeviceId, Vec<u8>>,
+    pub recovery_keys: BTreeMap<String, Vec<u8>>,
 }
 
 impl LocalRuntime {
@@ -100,10 +100,7 @@ impl LocalRuntime {
             workspace_id: workspace_id.0,
             policy_id,
             threshold,
-            guardian_device_ids: guardian_device_ids
-                .into_iter()
-                .map(|id| id.0)
-                .collect(),
+            guardian_device_ids: guardian_device_ids.into_iter().map(|id| id.0).collect(),
             governance_epoch,
             event_id: signed.event_id.0,
         })
@@ -203,13 +200,16 @@ impl LocalRuntime {
             proposal.governance_epoch,
             &proposal.action,
         );
-        let group_vk: [u8; 32] = policy
-            .group_verifying_key
-            .as_slice()
-            .try_into()
-            .map_err(|_| AuthorizationError::ThresholdGovernanceInvalidCryptographicMaterial {
-                label: "group verifying key",
-            })?;
+        let group_vk: [u8; 32] =
+            policy
+                .group_verifying_key
+                .as_slice()
+                .try_into()
+                .map_err(|_| {
+                    AuthorizationError::ThresholdGovernanceInvalidCryptographicMaterial {
+                        label: "group verifying key",
+                    }
+                })?;
 
         let mut guardian_public_shares = Vec::with_capacity(policy.guardian_device_ids.len());
         let mut guardian_index_map = BTreeMap::new();
@@ -247,13 +247,10 @@ impl LocalRuntime {
             else {
                 continue;
             };
-            if event_proposal_id != proposal_id
-                || *governance_epoch != proposal.governance_epoch
-            {
+            if event_proposal_id != proposal_id || *governance_epoch != proposal.governance_epoch {
                 continue;
             }
-            let Some(&(index, public_share)) = guardian_index_map.get(&guardian_device_id.0)
-            else {
+            let Some(&(index, public_share)) = guardian_index_map.get(&guardian_device_id.0) else {
                 continue;
             };
             let decoded = FrostCommitmentAndShare::from_bytes(commitment_and_share)?;
@@ -359,6 +356,7 @@ impl LocalRuntime {
         let recovery_keys = state
             .threshold_recovery_keys
             .into_iter()
+            .map(|(device_id, key)| (device_id.0, key))
             .collect::<BTreeMap<_, _>>();
 
         Ok(ThresholdGovernanceStateSummary {

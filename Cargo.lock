@@ -660,6 +660,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "blake3",
+ "chaft-access-queue",
  "chaft-core",
  "chaft-crypto",
  "chaft-identity",
@@ -672,6 +673,7 @@ dependencies = [
  "chaft-types",
  "clap",
  "rusqlite",
+ "serde",
  "serde_json",
  "tempfile",
  "tokio",

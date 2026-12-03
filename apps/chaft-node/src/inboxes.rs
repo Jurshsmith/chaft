@@ -1,16 +1,110 @@
 use std::{
-    fs,
-    io::{ErrorKind, Write},
     path::{Path, PathBuf},
     sync::atomic::Ordering,
 };
 
 use anyhow::{Result, bail};
+use chaft_access_queue::{AccessInbox, AccessInboxConfig, AccessQueueError, InboxRecord};
 use chaft_net_direct::{JoinRequestInbox, JoinResponseInbox};
 use chaft_types::validate_workspace_id_str;
-use serde_json::json;
+use serde::{Deserialize, Serialize};
 
 use crate::*;
+
+const NODE_ACCESS_INBOX_MAX_ENTRIES: usize = 1024;
+const NODE_ACCESS_INBOX_ENTRY_ID_MAX_BYTES: usize = 192;
+const NODE_ACCESS_INBOX_SCHEMA_VERSION: u32 = 1;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NodeJoinRequestInboxEntry {
+    schema_version: u32,
+    entry_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workspace_id: Option<String>,
+    received_at_unix_ms: u64,
+    request_text: String,
+}
+
+impl InboxRecord for NodeJoinRequestInboxEntry {
+    fn entry_id(&self) -> &str {
+        &self.entry_id
+    }
+
+    fn workspace_id(&self) -> Option<&str> {
+        self.workspace_id.as_deref()
+    }
+
+    fn received_at_unix_ms(&self) -> u64 {
+        self.received_at_unix_ms
+    }
+
+    fn payload_text(&self) -> &str {
+        &self.request_text
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NodeJoinResponseInboxEntry {
+    schema_version: u32,
+    entry_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workspace_id: Option<String>,
+    received_at_unix_ms: u64,
+    response_text: String,
+}
+
+impl InboxRecord for NodeJoinResponseInboxEntry {
+    fn entry_id(&self) -> &str {
+        &self.entry_id
+    }
+
+    fn workspace_id(&self) -> Option<&str> {
+        self.workspace_id.as_deref()
+    }
+
+    fn received_at_unix_ms(&self) -> u64 {
+        self.received_at_unix_ms
+    }
+
+    fn payload_text(&self) -> &str {
+        &self.response_text
+    }
+}
+
+fn node_inbox_dir_name(inbox_dir_name: &str) -> Result<&'static str> {
+    if inbox_dir_name == JOIN_REQUEST_INBOX_DIR {
+        Ok(JOIN_REQUEST_INBOX_DIR)
+    } else if inbox_dir_name == JOIN_RESPONSE_INBOX_DIR {
+        Ok(JOIN_RESPONSE_INBOX_DIR)
+    } else {
+        bail!("unsupported access inbox directory {inbox_dir_name}");
+    }
+}
+
+fn open_node_access_inbox(data_dir: &Path, dir_name: &'static str) -> Result<AccessInbox> {
+    AccessInbox::new(
+        data_dir,
+        AccessInboxConfig {
+            dir_name,
+            max_entries: NODE_ACCESS_INBOX_MAX_ENTRIES,
+            max_entry_bytes: ACCESS_ENVELOPE_ENTRY_MAX_BYTES,
+            max_entry_id_bytes: NODE_ACCESS_INBOX_ENTRY_ID_MAX_BYTES,
+        },
+    )
+    .map_err(|error| anyhow::anyhow!(error.to_string()))
+}
+
+fn validate_node_entry_record<T: InboxRecord>(record: &T) -> Result<(), AccessQueueError> {
+    if record.payload_text().trim().is_empty() {
+        return Err(AccessQueueError::InvalidEntry {
+            code: "access_envelope_empty",
+            message: "access envelope payload is empty".to_owned(),
+        });
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone)]
 pub(crate) struct NodeJoinRequestInbox {
@@ -118,8 +212,8 @@ pub(crate) fn write_access_envelope_entry(
     }
     let parsed: serde_json::Value = serde_json::from_str(envelope_text)?;
     let workspace_id = access_envelope_workspace_id(workspace_id, &parsed)?;
-    let inbox_dir = data_dir.join(inbox_dir_name);
-    fs::create_dir_all(&inbox_dir)?;
+    let dir_name = node_inbox_dir_name(inbox_dir_name)?;
+    let inbox = open_node_access_inbox(data_dir, dir_name)?;
     let entry_id = access_envelope_entry_id(&workspace_id, &parsed).unwrap_or_else(|| {
         format!(
             "access_{}_{}",
@@ -127,41 +221,51 @@ pub(crate) fn write_access_envelope_entry(
             ACCESS_ENVELOPE_SEQUENCE.fetch_add(1, Ordering::Relaxed)
         )
     });
-    let final_path = inbox_dir.join(format!("{entry_id}.json"));
-    if final_path.exists() {
-        return Ok(());
+    let received_at_unix_ms = current_unix_millis();
+
+    match text_key {
+        "requestText" => {
+            inbox
+                .submit(
+                    &entry_id,
+                    Some(&workspace_id),
+                    envelope_text,
+                    || {
+                        Ok(NodeJoinRequestInboxEntry {
+                            schema_version: NODE_ACCESS_INBOX_SCHEMA_VERSION,
+                            entry_id: entry_id.clone(),
+                            workspace_id: Some(workspace_id.clone()),
+                            received_at_unix_ms,
+                            request_text: envelope_text.to_owned(),
+                        })
+                    },
+                    validate_node_entry_record,
+                )
+                .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+            Ok(())
+        }
+        "responseText" => {
+            inbox
+                .submit(
+                    &entry_id,
+                    Some(&workspace_id),
+                    envelope_text,
+                    || {
+                        Ok(NodeJoinResponseInboxEntry {
+                            schema_version: NODE_ACCESS_INBOX_SCHEMA_VERSION,
+                            entry_id: entry_id.clone(),
+                            workspace_id: Some(workspace_id.clone()),
+                            received_at_unix_ms,
+                            response_text: envelope_text.to_owned(),
+                        })
+                    },
+                    validate_node_entry_record,
+                )
+                .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+            Ok(())
+        }
+        other => bail!("unsupported access envelope text key {other}"),
     }
-    let entry = json!({
-        "schemaVersion": 1,
-        "entryId": entry_id,
-        "workspaceId": workspace_id,
-        "receivedAtUnixMs": current_unix_millis(),
-        text_key: envelope_text,
-    });
-    let bytes = serde_json::to_vec_pretty(&entry)?;
-    if bytes.len() > ACCESS_ENVELOPE_ENTRY_MAX_BYTES {
-        bail!(
-            "access envelope entry is too large ({} bytes, max {})",
-            bytes.len(),
-            ACCESS_ENVELOPE_ENTRY_MAX_BYTES
-        );
-    }
-    let temp_path = inbox_dir.join(format!(".{entry_id}.tmp"));
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp_path)?;
-    let result = (|| -> Result<()> {
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&temp_path, &final_path)?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temp_path);
-    }
-    result
 }
 
 pub(crate) fn access_envelope_entry_id(
@@ -172,15 +276,21 @@ pub(crate) fn access_envelope_entry_id(
     if request_id.is_empty() || request_id.len() > 128 {
         return None;
     }
-    if !request_id
+    let hash = blake3::hash(format!("{workspace_id}\0{request_id}").as_bytes());
+    let hash_hex = hash.to_hex();
+    if request_id
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    {
+        Some(format!("access_{}_{}", &hash_hex[..16], request_id))
+    } else if request_id
         .bytes()
         .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
     {
-        return None;
+        Some(format!("access_{}", &hash_hex[..32]))
+    } else {
+        None
     }
-    let hash = blake3::hash(format!("{workspace_id}\0{request_id}").as_bytes());
-    let hash_hex = hash.to_hex();
-    Some(format!("access_{}_{}", &hash_hex[..16], request_id))
 }
 
 pub(crate) fn access_envelope_workspace_id(
@@ -219,39 +329,40 @@ pub(crate) fn list_access_envelope_entries(
     max_entries: usize,
 ) -> Result<Vec<Vec<u8>>> {
     validate_workspace_id_str(workspace_id).map_err(|error| anyhow::anyhow!(error.to_string()))?;
-    let inbox_dir = data_dir.join(inbox_dir_name);
-    let mut paths = match fs::read_dir(&inbox_dir) {
-        Ok(entries) => entries
-            .filter_map(Result::ok)
-            .map(|entry| entry.path())
-            .filter(|path| {
-                path.extension()
-                    .is_some_and(|extension| extension == "json")
-            })
-            .collect::<Vec<_>>(),
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => return Err(error.into()),
-    };
-    paths.sort();
+    let dir_name = node_inbox_dir_name(inbox_dir_name)?;
+    let inbox = open_node_access_inbox(data_dir, dir_name)?;
 
-    let mut envelopes = Vec::new();
-    for path in paths {
-        if envelopes.len() >= max_entries {
-            break;
+    match text_key {
+        "requestText" => {
+            let entries: Vec<NodeJoinRequestInboxEntry> = inbox
+                .list_matching(
+                    max_entries,
+                    validate_node_entry_record::<NodeJoinRequestInboxEntry>,
+                    |entry: &NodeJoinRequestInboxEntry| {
+                        Ok(entry.workspace_id.as_deref() == Some(workspace_id))
+                    },
+                )
+                .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+            Ok(entries
+                .into_iter()
+                .map(|entry| entry.request_text.into_bytes())
+                .collect())
         }
-        let metadata = fs::metadata(&path)?;
-        if metadata.len() > ACCESS_ENVELOPE_ENTRY_MAX_BYTES as u64 {
-            bail!("access envelope entry is too large: {}", path.display());
+        "responseText" => {
+            let entries: Vec<NodeJoinResponseInboxEntry> = inbox
+                .list_matching(
+                    max_entries,
+                    validate_node_entry_record::<NodeJoinResponseInboxEntry>,
+                    |entry: &NodeJoinResponseInboxEntry| {
+                        Ok(entry.workspace_id.as_deref() == Some(workspace_id))
+                    },
+                )
+                .map_err(|error| anyhow::anyhow!(error.to_string()))?;
+            Ok(entries
+                .into_iter()
+                .map(|entry| entry.response_text.into_bytes())
+                .collect())
         }
-        let text = fs::read_to_string(&path)?;
-        let entry: serde_json::Value = serde_json::from_str(&text)?;
-        if entry.get("workspaceId").and_then(serde_json::Value::as_str) != Some(workspace_id) {
-            continue;
-        }
-        let Some(envelope) = entry.get(text_key).and_then(serde_json::Value::as_str) else {
-            continue;
-        };
-        envelopes.push(envelope.as_bytes().to_vec());
+        other => bail!("unsupported access envelope text key {other}"),
     }
-    Ok(envelopes)
 }

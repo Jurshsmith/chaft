@@ -8,4 +8,5 @@ import ChaftFormal.CryptoDomainSeparation
 import ChaftFormal.MlsRetentionAlgebra
 import ChaftFormal.PortableExportNonInterference
 import ChaftFormal.BackupAndPathSafety
+import ChaftFormal.ThresholdGovernance
 import ChaftFormal.RedCounterexamplesWireMediaCrypto

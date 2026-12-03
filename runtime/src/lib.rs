@@ -55,6 +55,7 @@ mod storage_diagnostics;
 mod storage_format;
 mod sync_results;
 mod sync_runtime;
+mod threshold_governance;
 mod trust_snapshot;
 mod workspace_actions;
 mod workspace_invites;
@@ -181,6 +182,11 @@ pub(crate) use sync_results::merge_published_workspace;
 pub use sync_results::{
     PublishedWorkspace, PulledOpenMlsCatchup, PulledOpenMlsChannelCatchup, PulledWorkspace,
     PulledWorkspaceGap, SyncedWorkspace,
+};
+pub use threshold_governance::{
+    ConfiguredThresholdGovernancePolicy, CreatedThresholdGovernanceProposal,
+    FinalizedThresholdGovernanceProposal, SubmittedThresholdGovernanceShare,
+    ThresholdGovernanceStateSummary,
 };
 pub use workspace_actions::{
     AddedChannelMember, AddedReaction, CreatedChannel, CreatedMessage, CreatedWorkspace,
