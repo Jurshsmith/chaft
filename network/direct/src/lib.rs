@@ -3,6 +3,8 @@ use std::time::Duration;
 mod client;
 mod client_wire;
 pub use client_wire::*;
+#[cfg(feature = "formal-trace")]
+pub mod formal_trace;
 mod framing;
 mod rbsr;
 mod server;

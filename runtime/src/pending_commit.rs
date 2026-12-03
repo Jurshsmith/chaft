@@ -203,6 +203,10 @@ struct PendingKeyCommitState {
     record_path: PathBuf,
     target_path: PathBuf,
     previous_bytes: Option<Zeroizing<Vec<u8>>>,
+    #[cfg(feature = "formal-trace")]
+    trace_writer: String,
+    #[cfg(feature = "formal-trace")]
+    trace_op_id: u64,
 }
 
 impl PendingKeyCommitState {
@@ -244,16 +248,38 @@ impl PendingKeyCommitState {
         };
         let encoded = Zeroizing::new(serde_json::to_vec(&record)?);
         write_secret_file(&record_path, &encoded)?;
+        #[cfg(feature = "formal-trace")]
+        let (trace_writer, trace_op_id) = {
+            let writer = crate::formal_trace::current_writer_id();
+            let op_id = crate::formal_trace::next_op_id();
+            crate::formal_trace::emit(&serde_json::json!({
+                "action": "AcquireLockReadAndBegin",
+                "writer": writer,
+                "op": op_id,
+                "hasPrevious": previous_bytes.is_some(),
+            }));
+            (writer, op_id)
+        };
         Ok(Self {
             event_id: event_id.clone(),
             record_path,
             target_path: target_path.to_path_buf(),
             previous_bytes,
+            #[cfg(feature = "formal-trace")]
+            trace_writer,
+            #[cfg(feature = "formal-trace")]
+            trace_op_id,
         })
     }
 
     fn commit(&self) {
         let _ = remove_secret_file(&self.record_path);
+        #[cfg(feature = "formal-trace")]
+        crate::formal_trace::emit(&serde_json::json!({
+            "action": "CommitGuard",
+            "writer": self.trace_writer,
+            "op": self.trace_op_id,
+        }));
     }
 
     fn rollback(&self) {
@@ -264,6 +290,12 @@ impl PendingKeyCommitState {
         .is_ok()
         {
             let _ = remove_secret_file(&self.record_path);
+            #[cfg(feature = "formal-trace")]
+            crate::formal_trace::emit(&serde_json::json!({
+                "action": "RollbackGuard",
+                "writer": self.trace_writer,
+                "op": self.trace_op_id,
+            }));
         }
     }
 
@@ -272,6 +304,12 @@ impl PendingKeyCommitState {
             Ok(Some(_)) => {
                 // SQLite already contains the committed event: disarm instead of rolling back!
                 let _ = remove_secret_file(&self.record_path);
+                #[cfg(feature = "formal-trace")]
+                crate::formal_trace::emit(&serde_json::json!({
+                    "action": "CommitGuard",
+                    "writer": self.trace_writer,
+                    "op": self.trace_op_id,
+                }));
             }
             Ok(None) => {
                 self.rollback();
@@ -401,6 +439,11 @@ impl PendingKeyCommitGuard {
     pub(crate) fn rollback_if_uncommitted(mut self, store: &EventStore) {
         self.committed = true;
         self.state.rollback_if_uncommitted(store);
+    }
+
+    #[cfg(feature = "formal-trace")]
+    pub(crate) fn trace_context(&self) -> (&str, u64) {
+        (&self.state.trace_writer, self.state.trace_op_id)
     }
 }
 

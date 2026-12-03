@@ -255,12 +255,16 @@ impl IrohTransport {
         if let Some((connection, semaphore)) =
             self.cached_live_native_connection(&parsed.endpoint).await
         {
+            #[cfg(feature = "formal-trace")]
+            crate::formal_trace::emit_start_request(&parsed.endpoint, true);
             verify_connection_remote_id(&connection, expected_id)?;
             return Ok((connection, semaphore));
         }
+        #[cfg(feature = "formal-trace")]
+        crate::formal_trace::emit_start_request(&parsed.endpoint, false);
 
         let endpoint_key = parsed.endpoint.clone();
-        let _gate_guard = ConnectionGateGuard::acquire(
+        let mut _gate_guard = ConnectionGateGuard::acquire(
             endpoint_key.clone(),
             self.native_connection_gates.clone(),
             self.native_connections.clone(),
@@ -269,9 +273,16 @@ impl IrohTransport {
         if let Some((connection, semaphore)) =
             self.cached_live_native_connection(&endpoint_key).await
         {
+            #[cfg(feature = "formal-trace")]
+            {
+                _gate_guard.disarm_trace();
+                crate::formal_trace::emit_acquire_gate(&endpoint_key, true);
+            }
             verify_connection_remote_id(&connection, expected_id)?;
             return Ok((connection, semaphore));
         }
+        #[cfg(feature = "formal-trace")]
+        crate::formal_trace::emit_acquire_gate(&endpoint_key, false);
 
         let local = self.native_client_endpoint().await?;
         let connection = match timeout(
@@ -282,21 +293,49 @@ impl IrohTransport {
         {
             Ok(Ok(connection)) => connection,
             Ok(Err(error)) => {
+                #[cfg(feature = "formal-trace")]
+                {
+                    _gate_guard.disarm_trace();
+                    crate::formal_trace::emit_connect_fail(&endpoint_key);
+                }
                 return Err(NetError::Io(error.to_string()));
             }
             Err(_) => {
+                #[cfg(feature = "formal-trace")]
+                {
+                    _gate_guard.disarm_trace();
+                    crate::formal_trace::emit_connect_fail(&endpoint_key);
+                }
                 return Err(native_iroh_timeout_error("connect"));
             }
         };
         if let Err(error) = verify_connection_remote_id(&connection, expected_id) {
+            #[cfg(feature = "formal-trace")]
+            {
+                _gate_guard.disarm_trace();
+                crate::formal_trace::emit_connect_fail(&endpoint_key);
+            }
             connection.close(0u8.into(), b"remote id mismatch");
             return Err(error);
         }
 
         let (semaphore, evicted_endpoints) = {
             let mut connections = self.native_connections.lock().await;
-            connections.insert(endpoint_key, connection.clone(), max_cached_connections)
+            connections.insert(
+                endpoint_key.clone(),
+                connection.clone(),
+                max_cached_connections,
+            )
         };
+        #[cfg(feature = "formal-trace")]
+        {
+            _gate_guard.disarm_trace();
+            crate::formal_trace::emit_connect_success(
+                &endpoint_key,
+                connection.stable_id(),
+                &evicted_endpoints,
+            );
+        }
         for endpoint in evicted_endpoints {
             self.remove_native_connection_gate(&endpoint).await;
         }
@@ -322,6 +361,8 @@ impl IrohTransport {
             let mut connections = self.native_connections.lock().await;
             connections.remove_if_stable_id(endpoint, stable_id)
         };
+        #[cfg(feature = "formal-trace")]
+        crate::formal_trace::emit_remove_if_same(endpoint, stable_id, removed);
         if removed {
             self.remove_native_connection_gate(endpoint).await;
         }
@@ -342,27 +383,68 @@ impl IrohTransport {
         stream_semaphore: &Arc<Semaphore>,
         request: WireSyncRequest,
     ) -> Result<WireSyncResponse, NetError> {
-        let _stream_permit = timeout(
-            NATIVE_IROH_HANDSHAKE_TIMEOUT,
-            stream_semaphore.clone().acquire_owned(),
-        )
-        .await
-        .map_err(|_| native_iroh_timeout_error("acquire stream permit"))?
-        .map_err(|error| NetError::Io(error.to_string()))?;
-
-        let (send, recv) = timeout(NATIVE_IROH_HANDSHAKE_TIMEOUT, connection.open_bi())
+        let result = async {
+            let _stream_permit = timeout(
+                NATIVE_IROH_HANDSHAKE_TIMEOUT,
+                stream_semaphore.clone().acquire_owned(),
+            )
             .await
-            .map_err(|_| native_iroh_timeout_error("open bidirectional stream"))?
+            .map_err(|_| native_iroh_timeout_error("acquire stream permit"))?
             .map_err(|error| NetError::Io(error.to_string()))?;
-        let mut stream = IrohBiStream::new(send, recv);
-        let response = request_sync_stream(&mut stream, request).await;
-        if response.is_ok() {
-            stream
-                .shutdown()
+
+            let (send, recv) = timeout(NATIVE_IROH_HANDSHAKE_TIMEOUT, connection.open_bi())
                 .await
+                .map_err(|_| native_iroh_timeout_error("open bidirectional stream"))?
                 .map_err(|error| NetError::Io(error.to_string()))?;
+            let mut stream = IrohBiStream::new(send, recv);
+            let response = request_sync_stream(&mut stream, request).await;
+            if response.is_ok() {
+                stream
+                    .shutdown()
+                    .await
+                    .map_err(|error| NetError::Io(error.to_string()))?;
+            }
+            response
         }
-        response
+        .await;
+        #[cfg(feature = "formal-trace")]
+        crate::formal_trace::emit_stream_outcome(connection.stable_id(), result.is_ok());
+        result
+    }
+
+    #[cfg(feature = "formal-trace")]
+    pub async fn trace_acquire_connection(
+        &self,
+        endpoint: &str,
+        max_cached_connections: usize,
+    ) -> Result<crate::formal_trace::TraceConnectionHandle, NetError> {
+        let parsed = parse_native_endpoint(endpoint, &self.config)?;
+        let ep = parsed.endpoint.clone();
+        let (conn, sem) = self
+            .native_connection_with_semaphore_and_limit(parsed, max_cached_connections)
+            .await?;
+        Ok(crate::formal_trace::TraceConnectionHandle {
+            conn,
+            sem,
+            endpoint: ep,
+        })
+    }
+
+    #[cfg(feature = "formal-trace")]
+    pub async fn trace_request_inventory_on_connection(
+        &self,
+        handle: &crate::formal_trace::TraceConnectionHandle,
+    ) -> Result<Vec<String>, NetError> {
+        let req = inventory_after_rowid_request(None, 0, 10);
+        self.request_native_connection_stream(&handle.conn, &handle.sem, req)
+            .await
+            .map(|resp| resp.event_ids)
+    }
+
+    #[cfg(feature = "formal-trace")]
+    pub async fn trace_remove_connection_if_same(&self, endpoint: &str, stable_id: usize) {
+        self.remove_native_connection_if_same(endpoint, stable_id)
+            .await;
     }
 
     async fn native_fetch_inventory_paged(

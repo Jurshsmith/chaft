@@ -562,14 +562,56 @@ pub fn apply_group_commit_with_policy(
         return Err(MlsError::ExpectedCommitMessage);
     };
 
-    let _ = verify_and_extract_staged_commit(
+    verify_and_extract_staged_commit(
         &provider,
         &group,
         &processed_sender,
         &processed_credential,
         &staged_commit,
         expected,
-    )?;
+    )
+    .inspect_err(|_| {
+        #[cfg(feature = "formal-trace")]
+        if let Ok(inner_sender) = credential_identity(&processed_credential) {
+            let (outer_author, target) = match expected {
+                ExpectedMlsCommitOperation::AddMember {
+                    expected_sender,
+                    invitee_identity,
+                    ..
+                } => (expected_sender, invitee_identity),
+                ExpectedMlsCommitOperation::RemoveMember {
+                    expected_sender,
+                    removed_identity,
+                    ..
+                }
+                | ExpectedMlsCommitOperation::RemoveMemberOrAlreadyAbsent {
+                    expected_sender,
+                    removed_identity,
+                    ..
+                } => (expected_sender, removed_identity),
+                ExpectedMlsCommitOperation::SelfUpdate { expected_sender } => {
+                    (expected_sender, inner_sender.as_str())
+                }
+                ExpectedMlsCommitOperation::AnyAuthorized { .. } => {
+                    (inner_sender.as_str(), inner_sender.as_str())
+                }
+            };
+            if outer_author != inner_sender {
+                crate::formal_trace::emit(&serde_json::json!({
+                    "action": "PublishMismatchedCommit",
+                    "outerAuthor": outer_author,
+                    "innerSender": inner_sender,
+                    "target": target,
+                }));
+                crate::formal_trace::emit(&serde_json::json!({
+                    "action": "ApplyGroupCommit",
+                    "reader": persisted.identity,
+                    "accepted": false,
+                    "epoch": persisted.epoch,
+                }));
+            }
+        }
+    })?;
 
     let snapshot_tag = commit_event_id
         .map(str::to_owned)
@@ -777,6 +819,14 @@ pub fn resolve_concurrent_commits(
         let (bytes, _) = persist_workspace_group_state(&mut persisted, &provider, &group)?;
         bytes
     };
+
+    #[cfg(feature = "formal-trace")]
+    crate::formal_trace::emit(&serde_json::json!({
+        "action": "ConcurrentCommitsAtSameEpoch",
+        "winner": winner.event_id,
+        "resolvedEpoch": epoch,
+        "wsForked": false,
+    }));
 
     Ok(ResolvedMlsFork {
         winner_event_id: winner.event_id.to_owned(),

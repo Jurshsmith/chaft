@@ -695,6 +695,15 @@ pub(crate) fn decode_and_verify_trust_snapshots(
             .map_err(|error| NetError::Protocol(error.to_string()))?;
         verify_self_contained_trust_snapshot(&snapshot)
             .map_err(|error| NetError::Protocol(error.to_string()))?;
+        #[cfg(feature = "formal-trace")]
+        if crate::formal_trace::is_forged_root(
+            &snapshot.snapshot.workspace_id.0,
+            &snapshot.snapshot.root_event_id.0,
+        ) {
+            crate::formal_trace::emit(&serde_json::json!({
+                "action": "AttackerForgesSnapshot",
+            }));
+        }
         snapshots.push(snapshot);
     }
     for bytes in snapshot_bytes {
@@ -702,6 +711,15 @@ pub(crate) fn decode_and_verify_trust_snapshots(
             decode_trust_snapshot(&bytes).map_err(|error| NetError::Protocol(error.to_string()))?;
         verify_self_contained_trust_snapshot(&snapshot)
             .map_err(|error| NetError::Protocol(error.to_string()))?;
+        #[cfg(feature = "formal-trace")]
+        if crate::formal_trace::is_forged_root(
+            &snapshot.snapshot.workspace_id.0,
+            &snapshot.snapshot.root_event_id.0,
+        ) {
+            crate::formal_trace::emit(&serde_json::json!({
+                "action": "AttackerForgesSnapshot",
+            }));
+        }
         snapshots.push(snapshot);
     }
     Ok(snapshots)
@@ -774,6 +792,10 @@ pub(crate) fn authorize_publish_batch_in_memory(
     let mut conflicting_channels = HashSet::<ChannelId>::new();
     let mut conflict_origin_events = HashSet::<EventId>::new();
     for event in history {
+        #[cfg(feature = "formal-trace")]
+        if matches!(event.event.body, EventBody::WorkspaceCreated { .. }) {
+            crate::formal_trace::record_workspace_root(&workspace_id.0, &event.event_id.0);
+        }
         record_channel_creation_conflict(
             event,
             &mut channel_creations,
@@ -914,7 +936,16 @@ pub(crate) fn authorize_publish_batch_in_memory(
 
             if authorized {
                 validate_replica_event_privacy_policy(&event)?;
+                #[cfg(feature = "formal-trace")]
+                if matches!(event.event.body, EventBody::WorkspaceCreated { .. }) {
+                    crate::formal_trace::record_workspace_root(&workspace_id.0, &event.event_id.0);
+                }
                 if let EventBody::MemberRemoved { removed_device_id } = &event.event.body {
+                    #[cfg(feature = "formal-trace")]
+                    crate::formal_trace::emit(&serde_json::json!({
+                        "action": "OwnerRevokesMemberM",
+                        "revoked": "MemberM",
+                    }));
                     batch_revoked.insert(removed_device_id.clone());
                 }
                 let _ = history_index.authorize_and_apply(&event);
