@@ -520,6 +520,10 @@ class CiWorkflowContractTests(unittest.TestCase):
                 "shared-key": "rust",
                 "save-if": '"false"',
             },
+            "formal_verification": {
+                "shared-key": "rust",
+                "save-if": '"false"',
+            },
             "benchmark_compile": {
                 "shared-key": "rust",
                 "save-if": '"false"',
@@ -547,7 +551,7 @@ class CiWorkflowContractTests(unittest.TestCase):
             path.read_text(encoding="utf-8")
             for path in sorted(WORKFLOWS.glob("*.yml"))
         )
-        self.assertEqual(all_workflows.count(f"uses: {RUST_CACHE_ACTION}"), 10)
+        self.assertEqual(all_workflows.count(f"uses: {RUST_CACHE_ACTION}"), 11)
         self.assertEqual(self.ci.count(f"save-if: {MAIN_CACHE_WRITER}"), 1)
         self.assertEqual(self.platform.count(f"save-if: {MAIN_CACHE_WRITER}"), 1)
         for job, save in (("debug", '\"false\"'), ("package", MAIN_CACHE_WRITER)):
@@ -562,6 +566,7 @@ class CiWorkflowContractTests(unittest.TestCase):
             "rust_tests_runtime",
             "rust_tests_workspace",
             "rust_smokes",
+            "formal_verification",
             "benchmark_compile",
             "desktop_package",
             "build",

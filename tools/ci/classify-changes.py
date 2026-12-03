@@ -40,6 +40,7 @@ SCOPE_NAMES = (
     "rust",
     "rust_test",
     "rust_smoke",
+    "formal",
     "benchmark",
     "desktop_contract",
     "desktop",
@@ -54,6 +55,7 @@ MANUAL_SCOPES = {
     "full": ALL_RUNNABLE_SCOPES,
     "website": frozenset({"website"}),
     "rust": frozenset({"rust", "rust_test", "rust_smoke"}),
+    "formal": frozenset({"formal"}),
     "desktop": frozenset({"desktop_contract", "desktop"}),
     "local-install": frozenset({"local_install"}),
     "release-contract": frozenset({"release_contract"}),
@@ -294,6 +296,9 @@ def classify_path(path: str) -> PathImpact:
     if path == "LICENSE":
         return PathImpact(frozenset({"release_contract", "package"}))
 
+    if path.startswith(("formal/", "tools/formal/", "fuzz/")):
+        return PathImpact(frozenset({"formal"}))
+
     if path in ROOT_RUST_RELEASE_INPUTS:
         return PathImpact(
             frozenset(
@@ -301,6 +306,7 @@ def classify_path(path: str) -> PathImpact:
                     "rust",
                     "rust_test",
                     "rust_smoke",
+                    "formal",
                     "benchmark",
                     "desktop_contract",
                     "desktop",
@@ -318,10 +324,12 @@ def classify_path(path: str) -> PathImpact:
         return PathImpact(frozenset({"rust", "benchmark"}))
 
     if _is_rust_test_only(path):
+        if "/tests/formal_trace_" in path or "/tests/lean_oracle_" in path:
+            return PathImpact(frozenset({"rust", "rust_test", "formal"}))
         return PathImpact(frozenset({"rust", "rust_test"}))
 
     if _has_prefix(path, RUST_WORKSPACE_PREFIXES):
-        scopes = {"rust", "rust_test", "rust_smoke"}
+        scopes = {"rust", "rust_test", "rust_smoke", "formal"}
         if _has_prefix(path, DESKTOP_RUST_PREFIXES):
             scopes.update({"desktop_contract", "desktop"})
         return PathImpact(frozenset(scopes))

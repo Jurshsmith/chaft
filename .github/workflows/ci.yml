@@ -18,6 +18,7 @@ on:
           - full
           - website
           - rust
+          - formal
           - desktop
           - local-install
           - release-contract
@@ -46,6 +47,7 @@ jobs:
       rust: ${{ steps.classify.outputs.rust }}
       rust_test: ${{ steps.classify.outputs.rust_test }}
       rust_smoke: ${{ steps.classify.outputs.rust_smoke }}
+      formal: ${{ steps.classify.outputs.formal }}
       benchmark: ${{ steps.classify.outputs.benchmark }}
       desktop_contract: ${{ steps.classify.outputs.desktop_contract }}
       desktop: ${{ steps.classify.outputs.desktop }}
@@ -353,6 +355,50 @@ jobs:
       - name: Run visual workspace smoke
         run: tools/smoke/visual-workspace.sh --locked
 
+  formal_verification:
+    name: Formal verification and conformance bridges
+    needs: classify
+    if: needs.classify.outputs.formal == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout exact source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install 1.97.1 --profile minimal --component rust-src
+          rustup default 1.97.1
+
+      - name: Cache cargo registry and build output
+        uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+        with:
+          shared-key: rust
+          save-if: "false"
+
+      - name: Install formal toolchains (TLC, Lean 4, protoc)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler openjdk-21-jre-headless
+          mkdir -p "$HOME/.local/share/tla" "$HOME/.local/bin"
+          curl --fail --silent --show-error -L \
+            "https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar" \
+            -o "$HOME/.local/share/tla/tla2tools.jar"
+          echo "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  $HOME/.local/share/tla/tla2tools.jar" | sha256sum -c -
+          curl --fail --silent --show-error -L \
+            "https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh" \
+            -o /tmp/elan-init.sh
+          sh /tmp/elan-init.sh -y --no-modify-path --default-toolchain none
+          "$HOME/.elan/bin/elan" toolchain install "$(tr -d '[:space:]' < formal/lean/lean-toolchain)"
+
+      - name: Run TLA+, Lean 4, oracle, trace validation, proto parity, and C-ABI checks
+        run: tools/formal/run-formal-ci.sh
+
   benchmark_compile:
     name: Benchmark compile
     needs: classify
@@ -585,6 +631,7 @@ jobs:
       - rust_tests_runtime
       - rust_tests_workspace
       - rust_smokes
+      - formal_verification
       - benchmark_compile
       - macos_local_source
       - release_contracts

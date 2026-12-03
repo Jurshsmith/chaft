@@ -85,6 +85,7 @@ class PathClassificationTests(unittest.TestCase):
                         "rust",
                         "rust_test",
                         "rust_smoke",
+                        "formal",
                         "desktop_contract",
                         "desktop",
                     },
@@ -98,6 +99,7 @@ class PathClassificationTests(unittest.TestCase):
                 "rust",
                 "rust_test",
                 "rust_smoke",
+                "formal",
                 "desktop_contract",
                 "desktop",
             },
@@ -111,6 +113,7 @@ class PathClassificationTests(unittest.TestCase):
                 "rust",
                 "rust_test",
                 "rust_smoke",
+                "formal",
                 "desktop_contract",
                 "desktop",
             },
@@ -119,6 +122,31 @@ class PathClassificationTests(unittest.TestCase):
     def test_benchmark_change_has_dedicated_coverage(self) -> None:
         result = self.classify("benchmarks/benches/hot_paths.rs")
         self.assertEqual(enabled(result), {"rust", "benchmark"})
+
+    def test_formal_tools_and_fuzz_paths_trigger_formal_scope(self) -> None:
+        for path in (
+            "formal/VERIFICATION_LEDGER.md",
+            "formal/tla/p0/PendingCommitCrash.tla",
+            "formal/lean/Oracle/Main.lean",
+            "tools/formal/run-tlc.sh",
+            "tools/formal/run-formal-ci.sh",
+            "fuzz/Cargo.toml",
+            "fuzz/fuzz_targets/wire_proto_diff.rs",
+        ):
+            with self.subTest(path=path):
+                result = self.classify(path)
+                self.assertEqual(enabled(result), {"formal"})
+                self.assertFalse(result.scopes["full"])
+                self.assertEqual(result.unknown_paths, ())
+
+        for path in (
+            "runtime/tests/formal_trace_pending_commit.rs",
+            "domain/core/tests/lean_oracle_diff.rs",
+        ):
+            with self.subTest(path=path):
+                result = self.classify(path)
+                self.assertEqual(enabled(result), {"rust", "rust_test", "formal"})
+                self.assertFalse(result.scopes["desktop"])
 
     def test_workspace_test_change_runs_quality_and_tests_without_smokes(self) -> None:
         result = self.classify("tests/protocol-golden/new-vector.json")
@@ -159,6 +187,7 @@ class PathClassificationTests(unittest.TestCase):
                         "rust",
                         "rust_test",
                         "rust_smoke",
+                        "formal",
                         "desktop_contract",
                         "desktop",
                     },
@@ -308,6 +337,7 @@ class PathClassificationTests(unittest.TestCase):
                         "rust",
                         "rust_test",
                         "rust_smoke",
+                        "formal",
                         "benchmark",
                         "desktop_contract",
                         "desktop",
@@ -325,6 +355,7 @@ class PathClassificationTests(unittest.TestCase):
                 "rust",
                 "rust_test",
                 "rust_smoke",
+                "formal",
                 "desktop_contract",
                 "desktop",
             },
@@ -422,7 +453,7 @@ class PathClassificationTests(unittest.TestCase):
             "runtime/src/runtime.rs", event_name="push", ref="refs/heads/main"
         )
         self.assertEqual(enabled(result), {
-            "rust", "rust_test", "rust_smoke", "desktop_contract", "desktop",
+            "rust", "rust_test", "rust_smoke", "formal", "desktop_contract", "desktop",
             "benchmark", "release_contract", "package",
         })
         self.assertFalse(result.scopes["full"])
@@ -473,6 +504,7 @@ class PathClassificationTests(unittest.TestCase):
         expected = {
             "website": {"website"},
             "rust": {"rust", "rust_test", "rust_smoke"},
+            "formal": {"formal"},
             "desktop": {"desktop_contract", "desktop"},
             "local-install": {"local_install"},
             "release-contract": {"release_contract"},
@@ -548,6 +580,7 @@ class GitDiffParsingTests(unittest.TestCase):
                 "rust",
                 "rust_test",
                 "rust_smoke",
+                "formal",
                 "desktop_contract",
                 "desktop",
                 "release_contract",
