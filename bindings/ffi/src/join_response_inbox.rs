@@ -1,15 +1,10 @@
 use std::{
     collections::HashSet,
-    fs,
-    io::Write,
     path::{Path, PathBuf},
-    sync::{
-        Mutex,
-        atomic::{AtomicU64, Ordering},
-    },
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use chaft_access_queue::{AccessInbox, AccessInboxConfig, AccessQueueError, InboxRecord};
 use chaft_net::NetError;
 use chaft_net_direct::{JoinResponseInbox, MAX_JOIN_RESPONSE_SUBMISSION_BYTES};
 use chaft_runtime::WorkspaceInviteResponse;
@@ -30,9 +25,6 @@ pub(crate) const JOIN_RESPONSE_INBOX_MAX_ENTRIES: usize = 1024;
 const JOIN_RESPONSE_INBOX_SCOPE_MAX_REQUEST_IDS: usize = JOIN_RESPONSE_INBOX_LIST_MAX_ENTRIES;
 const JOIN_RESPONSE_INBOX_SCOPE_JSON_MAX_BYTES: usize =
     JOIN_RESPONSE_INBOX_SCOPE_MAX_REQUEST_IDS * (JOIN_RESPONSE_INBOX_ENTRY_ID_MAX_BYTES + 3) + 2;
-
-static JOIN_RESPONSE_INBOX_SEQUENCE: AtomicU64 = AtomicU64::new(1);
-static JOIN_RESPONSE_INBOX_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone)]
 pub(crate) struct FileJoinResponseInbox {
@@ -126,6 +118,24 @@ pub(crate) struct JoinResponseInboxEntry {
     workspace_id: Option<String>,
     received_at_unix_ms: u64,
     response_text: String,
+}
+
+impl InboxRecord for JoinResponseInboxEntry {
+    fn entry_id(&self) -> &str {
+        &self.entry_id
+    }
+
+    fn workspace_id(&self) -> Option<&str> {
+        self.workspace_id.as_deref()
+    }
+
+    fn received_at_unix_ms(&self) -> u64 {
+        self.received_at_unix_ms
+    }
+
+    fn payload_text(&self) -> &str {
+        &self.response_text
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -223,19 +233,29 @@ pub(crate) fn runtime_ack_join_response_inbox_entry_result(
         let data_dir = read_c_string(data_dir, "data_dir")?;
         let entry_id = read_c_string(entry_id, "entry_id")?;
         validate_join_response_entry_id(&entry_id)?;
-        let path = inbox_entry_path(&PathBuf::from(data_dir), &entry_id);
-        match fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(ffi_error(
-                    "join_response_inbox_ack_failed",
-                    format!("could not acknowledge join response inbox entry: {error}"),
-                ));
-            }
-        }
+        let inbox =
+            open_join_response_inbox(Path::new(&data_dir), "join_response_inbox_ack_failed")?;
+        inbox
+            .ack(&entry_id)
+            .map_err(|error| map_queue_error(error, "join_response_inbox_ack_failed"))?;
         Ok(AcknowledgedJoinResponseInboxEntry { entry_id })
     })
+}
+
+fn open_join_response_inbox(
+    data_dir: &Path,
+    io_code: &'static str,
+) -> Result<AccessInbox, FfiError> {
+    AccessInbox::new(
+        data_dir,
+        AccessInboxConfig {
+            dir_name: JOIN_RESPONSE_INBOX_DIR,
+            max_entries: JOIN_RESPONSE_INBOX_MAX_ENTRIES,
+            max_entry_bytes: JOIN_RESPONSE_INBOX_ENTRY_MAX_BYTES,
+            max_entry_id_bytes: JOIN_RESPONSE_INBOX_ENTRY_ID_MAX_BYTES,
+        },
+    )
+    .map_err(|error| map_queue_error(error, io_code))
 }
 
 fn write_join_response_inbox_entry(
@@ -245,98 +265,27 @@ fn write_join_response_inbox_entry(
 ) -> Result<JoinResponseInboxEntry, FfiError> {
     let metadata = validate_join_response_payload(response_text)?;
     let workspace_id = resolve_join_response_workspace_id(workspace_id, metadata.workspace_id)?;
-    let _write_guard = JOIN_RESPONSE_INBOX_WRITE_LOCK.lock().map_err(|_| {
-        ffi_error(
-            "join_response_inbox_write_failed",
-            "join response inbox write lock is unavailable",
-        )
-    })?;
-    let inbox_dir = inbox_dir(data_dir);
-    fs::create_dir_all(&inbox_dir).map_err(|error| {
-        ffi_error(
-            "join_response_inbox_write_failed",
-            format!("could not create join response inbox: {error}"),
-        )
-    })?;
     let entry_id = metadata.request_id;
-    let existing_path = inbox_entry_path(data_dir, &entry_id);
-    if existing_path.exists() {
-        let existing = read_join_response_inbox_entry(data_dir, &entry_id)?;
-        if existing.workspace_id == workspace_id && existing.response_text == response_text {
-            return Ok(existing);
-        }
-        return Err(ffi_error(
-            "join_response_inbox_entry_conflict",
-            format!("join response inbox entry {entry_id} conflicts with an existing response"),
-        ));
-    }
-    let entry = JoinResponseInboxEntry {
-        schema_version: JOIN_RESPONSE_INBOX_SCHEMA_VERSION,
-        entry_id: entry_id.clone(),
-        request_id: entry_id,
-        workspace_id,
-        received_at_unix_ms: current_unix_ms(),
-        response_text: response_text.to_owned(),
-    };
-    let bytes = encode_join_response_inbox_entry(&entry)?;
-    let sequence = JOIN_RESPONSE_INBOX_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    let temp_path = inbox_dir.join(format!(
-        ".{}.{}.{}.tmp",
-        entry.entry_id,
-        std::process::id(),
-        sequence
-    ));
-    let final_path = inbox_entry_path(data_dir, &entry.entry_id);
-    if let Err(error) = write_private_file(&temp_path, &bytes) {
-        let _ = fs::remove_file(&temp_path);
-        return Err(error);
-    }
-    let capacity_result = (|| {
-        let entry_count = inbox_json_entry_count(&inbox_dir)?;
-        let prune_count = entry_count
-            .saturating_sub(JOIN_RESPONSE_INBOX_MAX_ENTRIES)
-            .saturating_add(1);
-        if entry_count >= JOIN_RESPONSE_INBOX_MAX_ENTRIES {
-            for _ in 0..prune_count {
-                prune_oldest_valid_join_response_inbox_entry(data_dir)?;
-            }
-        }
-        Ok::<(), FfiError>(())
-    })();
-    if let Err(error) = capacity_result {
-        let _ = fs::remove_file(&temp_path);
-        return Err(error);
-    }
-    match fs::hard_link(&temp_path, &final_path) {
-        Ok(()) => {
-            let _ = fs::remove_file(&temp_path);
-            Ok(entry)
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            let _ = fs::remove_file(&temp_path);
-            let existing = read_join_response_inbox_entry(data_dir, &entry.entry_id)?;
-            if existing.workspace_id == entry.workspace_id
-                && existing.response_text == entry.response_text
-            {
-                Ok(existing)
-            } else {
-                Err(ffi_error(
-                    "join_response_inbox_entry_conflict",
-                    format!(
-                        "join response inbox entry {} conflicts with an existing response",
-                        entry.entry_id
-                    ),
-                ))
-            }
-        }
-        Err(error) => {
-            let _ = fs::remove_file(&temp_path);
-            Err(ffi_error(
-                "join_response_inbox_write_failed",
-                format!("could not commit join response inbox entry: {error}"),
-            ))
-        }
-    }
+    let inbox = open_join_response_inbox(data_dir, "join_response_inbox_write_failed")?;
+
+    inbox
+        .submit(
+            &entry_id,
+            workspace_id.as_deref(),
+            response_text,
+            || {
+                Ok(JoinResponseInboxEntry {
+                    schema_version: JOIN_RESPONSE_INBOX_SCHEMA_VERSION,
+                    entry_id: entry_id.clone(),
+                    request_id: entry_id.clone(),
+                    workspace_id: workspace_id.clone(),
+                    received_at_unix_ms: current_unix_ms(),
+                    response_text: response_text.to_owned(),
+                })
+            },
+            validate_for_queue,
+        )
+        .map_err(|error| map_write_error(error, &entry_id))
 }
 
 fn list_join_response_inbox_entries(
@@ -359,95 +308,55 @@ fn list_join_response_inbox_entries_matching(
     if max_entries == 0 {
         return Ok(Vec::new());
     }
-    let inbox_dir = inbox_dir(data_dir);
-    let paths = match fs::read_dir(&inbox_dir) {
-        Ok(entries) => entries
-            .filter_map(Result::ok)
-            .map(|entry| entry.path())
-            .filter(|path| {
-                path.extension()
-                    .is_some_and(|extension| extension == "json")
+    let inbox = open_join_response_inbox(data_dir, "join_response_inbox_read_failed")?;
+    inbox
+        .list_matching(max_entries, validate_for_queue, |entry| {
+            matches(entry).map_err(|error| AccessQueueError::InvalidEntry {
+                code: error.code,
+                message: error.message,
             })
-            .collect::<Vec<_>>(),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => {
-            return Err(ffi_error(
-                "join_response_inbox_read_failed",
-                format!("could not read join response inbox: {error}"),
-            ));
-        }
-    };
-    let mut entries = Vec::with_capacity(max_entries.min(JOIN_RESPONSE_INBOX_MAX_ENTRIES));
-    for path in paths {
-        let entry = read_join_response_inbox_entry_path(&path)?;
-        if !matches(&entry)? {
-            continue;
-        }
-        entries.push(entry);
-        if entries.len() > max_entries {
-            sort_join_response_inbox_entries_newest_first(&mut entries);
-            entries.truncate(max_entries);
-        }
+        })
+        .map_err(|error| map_queue_error(error, "join_response_inbox_read_failed"))
+}
+
+fn validate_for_queue(entry: &JoinResponseInboxEntry) -> Result<(), AccessQueueError> {
+    validate_join_response_inbox_entry(entry).map_err(|error| AccessQueueError::InvalidEntry {
+        code: error.code,
+        message: error.message,
+    })
+}
+
+fn map_write_error(error: AccessQueueError, entry_id: &str) -> FfiError {
+    match error {
+        AccessQueueError::EntryConflict { .. } => ffi_error(
+            "join_response_inbox_entry_conflict",
+            format!("join response inbox entry {entry_id} conflicts with an existing response"),
+        ),
+        other => map_queue_error(other, "join_response_inbox_write_failed"),
     }
-    sort_join_response_inbox_entries_newest_first(&mut entries);
-    Ok(entries)
 }
 
-fn read_join_response_inbox_entry(
-    data_dir: &Path,
-    entry_id: &str,
-) -> Result<JoinResponseInboxEntry, FfiError> {
-    validate_join_response_entry_id(entry_id)?;
-    read_join_response_inbox_entry_path(&inbox_entry_path(data_dir, entry_id))
-}
-
-fn read_join_response_inbox_entry_path(path: &Path) -> Result<JoinResponseInboxEntry, FfiError> {
-    let metadata = fs::metadata(path).map_err(|error| {
-        ffi_error(
-            "join_response_inbox_read_failed",
-            format!("could not inspect join response inbox entry: {error}"),
-        )
-    })?;
-    if metadata.len() as usize > JOIN_RESPONSE_INBOX_ENTRY_MAX_BYTES {
-        return Err(ffi_error(
+fn map_queue_error(error: AccessQueueError, default_code: &'static str) -> FfiError {
+    match error {
+        AccessQueueError::EmptyEntryId => ffi_error(
+            "join_response_entry_id_required",
+            "join response entry ID is required",
+        ),
+        AccessQueueError::InvalidEntryId => ffi_error(
+            "join_response_entry_id_invalid",
+            "join response entry ID is invalid",
+        ),
+        AccessQueueError::EntryTooLarge { actual_bytes, .. } => ffi_error(
             "join_response_inbox_entry_too_large",
-            format!("join response inbox entry {} is too large", path.display()),
-        ));
+            format!("join response inbox entry is too large: {actual_bytes} bytes"),
+        ),
+        AccessQueueError::QueueFull { .. } => ffi_error(
+            "join_response_inbox_full",
+            "join response inbox is full and has no valid entry to prune",
+        ),
+        AccessQueueError::InvalidEntry { code, message } => ffi_error(code, message),
+        other => ffi_error(default_code, other.to_string()),
     }
-    let text = fs::read_to_string(path).map_err(|error| {
-        ffi_error(
-            "join_response_inbox_read_failed",
-            format!("could not read join response inbox entry: {error}"),
-        )
-    })?;
-    let entry: JoinResponseInboxEntry = serde_json::from_str(&text).map_err(|error| {
-        ffi_error(
-            "join_response_inbox_read_failed",
-            format!("could not parse join response inbox entry: {error}"),
-        )
-    })?;
-    validate_join_response_inbox_entry(&entry)?;
-    Ok(entry)
-}
-
-fn encode_join_response_inbox_entry(entry: &JoinResponseInboxEntry) -> Result<Vec<u8>, FfiError> {
-    validate_join_response_inbox_entry(entry)?;
-    let bytes = serde_json::to_vec_pretty(entry).map_err(|error| {
-        ffi_error(
-            "join_response_inbox_write_failed",
-            format!("could not encode join response inbox entry: {error}"),
-        )
-    })?;
-    if bytes.len() > JOIN_RESPONSE_INBOX_ENTRY_MAX_BYTES {
-        return Err(ffi_error(
-            "join_response_inbox_entry_too_large",
-            format!(
-                "join response inbox entry is too large: {} bytes",
-                bytes.len()
-            ),
-        ));
-    }
-    Ok(bytes)
 }
 
 fn validate_join_response_inbox_entry(entry: &JoinResponseInboxEntry) -> Result<(), FfiError> {
@@ -695,58 +604,6 @@ fn resolve_join_response_workspace_id(
     Ok(transport_workspace_id.or(payload_workspace_id))
 }
 
-fn sort_join_response_inbox_entries_newest_first(entries: &mut [JoinResponseInboxEntry]) {
-    entries.sort_by(|left, right| {
-        right
-            .received_at_unix_ms
-            .cmp(&left.received_at_unix_ms)
-            .then_with(|| right.entry_id.cmp(&left.entry_id))
-    });
-}
-
-fn prune_oldest_valid_join_response_inbox_entry(data_dir: &Path) -> Result<(), FfiError> {
-    let inbox_dir = inbox_dir(data_dir);
-    let paths = fs::read_dir(&inbox_dir).map_err(|error| {
-        ffi_error(
-            "join_response_inbox_read_failed",
-            format!("could not read join response inbox: {error}"),
-        )
-    })?;
-    let mut oldest: Option<(u64, String, PathBuf)> = None;
-    for path in paths
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|extension| extension == "json")
-        })
-    {
-        let Ok(entry) = read_join_response_inbox_entry_path(&path) else {
-            continue;
-        };
-        let replace = oldest.as_ref().is_none_or(|(received_at, entry_id, _)| {
-            (entry.received_at_unix_ms, entry.entry_id.as_str()) < (*received_at, entry_id.as_str())
-        });
-        if replace {
-            oldest = Some((entry.received_at_unix_ms, entry.entry_id, path));
-        }
-    }
-    let (_, _, path) = oldest.ok_or_else(|| {
-        ffi_error(
-            "join_response_inbox_full",
-            "join response inbox is full and has no valid entry to prune",
-        )
-    })?;
-    match fs::remove_file(path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(ffi_error(
-            "join_response_inbox_prune_failed",
-            format!("could not prune the oldest join response inbox entry: {error}"),
-        )),
-    }
-}
-
 pub(crate) fn validate_join_response_entry_id(entry_id: &str) -> Result<(), FfiError> {
     if entry_id.is_empty() {
         return Err(ffi_error(
@@ -767,39 +624,6 @@ pub(crate) fn validate_join_response_entry_id(entry_id: &str) -> Result<(), FfiE
     Ok(())
 }
 
-fn inbox_dir(data_dir: &Path) -> PathBuf {
-    data_dir.join(JOIN_RESPONSE_INBOX_DIR)
-}
-
-fn inbox_entry_path(data_dir: &Path, entry_id: &str) -> PathBuf {
-    inbox_dir(data_dir).join(format!("{entry_id}.json"))
-}
-
-fn inbox_json_entry_count(inbox_dir: &Path) -> Result<usize, FfiError> {
-    let mut count = 0;
-    for entry in fs::read_dir(inbox_dir).map_err(|error| {
-        ffi_error(
-            "join_response_inbox_read_failed",
-            format!("could not read join response inbox: {error}"),
-        )
-    })? {
-        let entry = entry.map_err(|error| {
-            ffi_error(
-                "join_response_inbox_read_failed",
-                format!("could not inspect join response inbox: {error}"),
-            )
-        })?;
-        if entry
-            .path()
-            .extension()
-            .is_some_and(|extension| extension == "json")
-        {
-            count += 1;
-        }
-    }
-    Ok(count)
-}
-
 fn current_unix_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -807,32 +631,4 @@ fn current_unix_ms() -> u64 {
         .as_millis()
         .try_into()
         .unwrap_or(u64::MAX)
-}
-
-fn write_private_file(path: &Path, bytes: &[u8]) -> Result<(), FfiError> {
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(path).map_err(|error| {
-        ffi_error(
-            "join_response_inbox_write_failed",
-            format!("could not create join response inbox entry: {error}"),
-        )
-    })?;
-    file.write_all(bytes).map_err(|error| {
-        ffi_error(
-            "join_response_inbox_write_failed",
-            format!("could not write join response inbox entry: {error}"),
-        )
-    })?;
-    file.sync_all().map_err(|error| {
-        ffi_error(
-            "join_response_inbox_write_failed",
-            format!("could not flush join response inbox entry: {error}"),
-        )
-    })
 }

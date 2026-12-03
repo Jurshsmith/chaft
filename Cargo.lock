@@ -447,6 +447,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "chaft-access-queue"
+version = "0.1.0"
+dependencies = [
+ "chaft-types",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.19",
+ "tracing",
+]
+
+[[package]]
 name = "chaft-app"
 version = "0.1.0"
 dependencies = [
@@ -522,6 +535,7 @@ dependencies = [
 name = "chaft-ffi"
 version = "0.1.0"
 dependencies = [
+ "chaft-access-queue",
  "chaft-app",
  "chaft-core",
  "chaft-crypto",
