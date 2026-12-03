@@ -1,6 +1,7 @@
 use chaft_types::{
     AttachmentRef, ChannelId, ContentKeyScope, DeviceId, DeviceKeyPackageId, EncryptedBlobRef,
     EventBody, EventId, MessageId, PersonId, ReplicaStorageClass, SealedPayload,
+    ThresholdGovernanceAction,
 };
 
 use super::enums::{
@@ -109,6 +110,52 @@ fn decode_attachments(
     attachments: Vec<WireAttachmentRef>,
 ) -> Result<Vec<AttachmentRef>, WireError> {
     attachments.into_iter().map(decode_attachment).collect()
+}
+
+fn encode_threshold_governance_action(
+    action: &ThresholdGovernanceAction,
+) -> WireThresholdGovernanceAction {
+    let kind = match action {
+        ThresholdGovernanceAction::TransferRootOwnership {
+            new_owner_device_id,
+        } => wire_threshold_governance_action::Kind::TransferRootOwnership(
+            WireTransferRootOwnershipAction {
+                new_owner_device_id: new_owner_device_id.0.clone(),
+            },
+        ),
+        ThresholdGovernanceAction::EmergencyGuardianRecovery {
+            target_device_id,
+            recovery_public_key,
+        } => wire_threshold_governance_action::Kind::EmergencyGuardianRecovery(
+            WireEmergencyGuardianRecoveryAction {
+                target_device_id: target_device_id.0.clone(),
+                recovery_public_key: recovery_public_key.clone(),
+            },
+        ),
+    };
+    WireThresholdGovernanceAction { kind: Some(kind) }
+}
+
+fn decode_threshold_governance_action(
+    action: Option<WireThresholdGovernanceAction>,
+) -> Result<ThresholdGovernanceAction, WireError> {
+    let action = action.ok_or(WireError::ThresholdGovernanceActionMissing)?;
+    match action
+        .kind
+        .ok_or(WireError::ThresholdGovernanceActionMissing)?
+    {
+        wire_threshold_governance_action::Kind::TransferRootOwnership(inner) => {
+            Ok(ThresholdGovernanceAction::TransferRootOwnership {
+                new_owner_device_id: DeviceId(inner.new_owner_device_id),
+            })
+        }
+        wire_threshold_governance_action::Kind::EmergencyGuardianRecovery(inner) => {
+            Ok(ThresholdGovernanceAction::EmergencyGuardianRecovery {
+                target_device_id: DeviceId(inner.target_device_id),
+                recovery_public_key: inner.recovery_public_key,
+            })
+        }
+    }
 }
 
 pub(crate) fn encode_event_body(body: &EventBody) -> WireEventBody {
@@ -535,6 +582,57 @@ pub(crate) fn encode_event_body(body: &EventBody) -> WireEventBody {
             channel_id: channel_id.0.clone(),
             event_id: event_id.0.clone(),
         }),
+        EventBody::ThresholdGovernancePolicyConfigured {
+            policy_id,
+            threshold,
+            guardian_device_ids,
+            group_verifying_key,
+            guardian_public_shares,
+            governance_epoch,
+        } => Kind::ThresholdGovernancePolicyConfigured(WireThresholdGovernancePolicyConfigured {
+            policy_id: policy_id.clone(),
+            threshold: *threshold,
+            guardian_device_ids: guardian_device_ids
+                .iter()
+                .map(|device_id| device_id.0.clone())
+                .collect(),
+            group_verifying_key: group_verifying_key.clone(),
+            guardian_public_shares: guardian_public_shares.clone(),
+            governance_epoch: *governance_epoch,
+        }),
+        EventBody::ThresholdGovernanceProposalCreated {
+            proposal_id,
+            action,
+            governance_epoch,
+            expires_at_ms,
+        } => Kind::ThresholdGovernanceProposalCreated(WireThresholdGovernanceProposalCreated {
+            proposal_id: proposal_id.clone(),
+            action: Some(encode_threshold_governance_action(action)),
+            governance_epoch: *governance_epoch,
+            expires_at_ms: *expires_at_ms,
+        }),
+        EventBody::ThresholdGovernanceShareSubmitted {
+            proposal_id,
+            guardian_device_id,
+            commitment_and_share,
+            governance_epoch,
+        } => Kind::ThresholdGovernanceShareSubmitted(WireThresholdGovernanceShareSubmitted {
+            proposal_id: proposal_id.clone(),
+            guardian_device_id: guardian_device_id.0.clone(),
+            commitment_and_share: commitment_and_share.clone(),
+            governance_epoch: *governance_epoch,
+        }),
+        EventBody::ThresholdGovernanceFinalized {
+            proposal_id,
+            action,
+            aggregate_signature,
+            governance_epoch,
+        } => Kind::ThresholdGovernanceFinalized(WireThresholdGovernanceFinalized {
+            proposal_id: proposal_id.clone(),
+            action: Some(encode_threshold_governance_action(action)),
+            aggregate_signature: aggregate_signature.clone(),
+            governance_epoch: *governance_epoch,
+        }),
     };
 
     WireEventBody { kind: Some(kind) }
@@ -803,6 +901,38 @@ pub(crate) fn decode_event_body(body: WireEventBody) -> Result<EventBody, WireEr
         Kind::ReadMarkerUpdated(body) => Ok(EventBody::ReadMarkerUpdated {
             channel_id: ChannelId(body.channel_id),
             event_id: EventId(body.event_id),
+        }),
+        Kind::ThresholdGovernancePolicyConfigured(body) => {
+            Ok(EventBody::ThresholdGovernancePolicyConfigured {
+                policy_id: body.policy_id,
+                threshold: body.threshold,
+                guardian_device_ids: body.guardian_device_ids.into_iter().map(DeviceId).collect(),
+                group_verifying_key: body.group_verifying_key,
+                guardian_public_shares: body.guardian_public_shares,
+                governance_epoch: body.governance_epoch,
+            })
+        }
+        Kind::ThresholdGovernanceProposalCreated(body) => {
+            Ok(EventBody::ThresholdGovernanceProposalCreated {
+                proposal_id: body.proposal_id,
+                action: decode_threshold_governance_action(body.action)?,
+                governance_epoch: body.governance_epoch,
+                expires_at_ms: body.expires_at_ms,
+            })
+        }
+        Kind::ThresholdGovernanceShareSubmitted(body) => {
+            Ok(EventBody::ThresholdGovernanceShareSubmitted {
+                proposal_id: body.proposal_id,
+                guardian_device_id: DeviceId(body.guardian_device_id),
+                commitment_and_share: body.commitment_and_share,
+                governance_epoch: body.governance_epoch,
+            })
+        }
+        Kind::ThresholdGovernanceFinalized(body) => Ok(EventBody::ThresholdGovernanceFinalized {
+            proposal_id: body.proposal_id,
+            action: decode_threshold_governance_action(body.action)?,
+            aggregate_signature: body.aggregate_signature,
+            governance_epoch: body.governance_epoch,
         }),
     }
 }

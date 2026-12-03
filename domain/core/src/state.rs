@@ -2,8 +2,8 @@ use std::collections::{HashMap, HashSet};
 
 use chaft_types::{
     ChannelId, DeviceId, DeviceKeyPackageId, EventBody, EventId, MessageId, PersonId, SignedEvent,
-    WorkspaceAccessPolicy, WorkspaceId, WorkspaceInviteResolution, WorkspaceRole,
-    effective_workspace_invite_max_claims,
+    ThresholdGovernanceAction, WorkspaceAccessPolicy, WorkspaceId, WorkspaceInviteResolution,
+    WorkspaceRole, effective_workspace_invite_max_claims,
 };
 
 use crate::{
@@ -13,7 +13,8 @@ use crate::{
     state_views::{
         ChannelView, DeviceKeyPackageView, DeviceProfileView, EquivocationEvidence,
         MaterializationReport, MessageView, MissingHistoryGap, PeerEndpointView,
-        PersonDeviceLinkView, PersonProfileView, WorkspaceInviteStatus, WorkspaceInviteView,
+        PersonDeviceLinkView, PersonProfileView, ThresholdGovernancePolicyView,
+        ThresholdGovernanceProposalView, WorkspaceInviteStatus, WorkspaceInviteView,
         WorkspaceJoinRequestStatus, WorkspaceJoinRequestView, WorkspaceMemberView,
         join_request_status_for_resolution,
     },
@@ -36,6 +37,10 @@ pub struct WorkspaceState {
     pub invites: HashMap<String, WorkspaceInviteView>,
     pub join_requests: HashMap<String, WorkspaceJoinRequestView>,
     pub read_markers: HashMap<DeviceId, HashMap<ChannelId, EventId>>,
+    pub threshold_governance_epoch: u64,
+    pub threshold_governance_policy: Option<ThresholdGovernancePolicyView>,
+    pub threshold_governance_proposals: HashMap<String, ThresholdGovernanceProposalView>,
+    pub threshold_recovery_keys: HashMap<DeviceId, Vec<u8>>,
     pub applied_events: Vec<EventId>,
     pub equivocations: Vec<EquivocationEvidence>,
     pub equivocating_authors: HashSet<DeviceId>,
@@ -63,6 +68,10 @@ impl WorkspaceState {
             invites: HashMap::new(),
             join_requests: HashMap::new(),
             read_markers: HashMap::new(),
+            threshold_governance_epoch: 0,
+            threshold_governance_policy: None,
+            threshold_governance_proposals: HashMap::new(),
+            threshold_recovery_keys: HashMap::new(),
             applied_events: Vec::new(),
             equivocations: Vec::new(),
             equivocating_authors: HashSet::new(),
@@ -568,6 +577,14 @@ impl WorkspaceState {
             EventBody::MemberRemoved { removed_device_id } => {
                 self.members.remove(removed_device_id);
                 self.person_device_links.remove(removed_device_id);
+                self.threshold_recovery_keys.remove(removed_device_id);
+                for proposal in self.threshold_governance_proposals.values_mut() {
+                    if !proposal.finalized {
+                        proposal
+                            .submitted_guardian_device_ids
+                            .retain(|device_id| device_id != removed_device_id);
+                    }
+                }
                 for channel in self.channels.values_mut() {
                     channel
                         .member_device_ids
@@ -915,6 +932,103 @@ impl WorkspaceState {
                         .member_device_ids
                         .retain(|device_id| device_id != member_device_id);
                 }
+            }
+            EventBody::ThresholdGovernancePolicyConfigured {
+                policy_id,
+                threshold,
+                guardian_device_ids,
+                group_verifying_key,
+                guardian_public_shares,
+                governance_epoch,
+            } => {
+                self.threshold_governance_epoch = *governance_epoch;
+                self.threshold_governance_policy = Some(ThresholdGovernancePolicyView {
+                    policy_id: policy_id.clone(),
+                    threshold: *threshold,
+                    guardian_device_ids: guardian_device_ids.clone(),
+                    group_verifying_key: group_verifying_key.clone(),
+                    guardian_public_shares: guardian_public_shares.clone(),
+                    governance_epoch: *governance_epoch,
+                    configured_event_id: signed.event_id.clone(),
+                    configured_by_device_id: signed.event.author_device_id.clone(),
+                    configured_physical_ms: signed.event.timestamp.physical_ms,
+                });
+            }
+            EventBody::ThresholdGovernanceProposalCreated {
+                proposal_id,
+                action,
+                governance_epoch,
+                expires_at_ms,
+            } => {
+                self.threshold_governance_proposals.insert(
+                    proposal_id.clone(),
+                    ThresholdGovernanceProposalView {
+                        proposal_id: proposal_id.clone(),
+                        action: action.clone(),
+                        governance_epoch: *governance_epoch,
+                        expires_at_ms: *expires_at_ms,
+                        created_event_id: signed.event_id.clone(),
+                        created_by_device_id: signed.event.author_device_id.clone(),
+                        created_physical_ms: signed.event.timestamp.physical_ms,
+                        submitted_guardian_device_ids: Vec::new(),
+                        finalized: false,
+                        finalized_event_id: None,
+                        finalized_by_device_id: None,
+                        finalized_physical_ms: None,
+                    },
+                );
+            }
+            EventBody::ThresholdGovernanceShareSubmitted {
+                proposal_id,
+                guardian_device_id,
+                ..
+            } => {
+                if let Some(proposal) = self.threshold_governance_proposals.get_mut(proposal_id)
+                    && !proposal
+                        .submitted_guardian_device_ids
+                        .contains(guardian_device_id)
+                {
+                    proposal
+                        .submitted_guardian_device_ids
+                        .push(guardian_device_id.clone());
+                    proposal
+                        .submitted_guardian_device_ids
+                        .sort_by(|left, right| left.0.cmp(&right.0));
+                }
+            }
+            EventBody::ThresholdGovernanceFinalized {
+                proposal_id,
+                action,
+                ..
+            } => {
+                if let Some(proposal) = self.threshold_governance_proposals.get_mut(proposal_id) {
+                    proposal.finalized = true;
+                    proposal.finalized_event_id = Some(signed.event_id.clone());
+                    proposal.finalized_by_device_id = Some(signed.event.author_device_id.clone());
+                    proposal.finalized_physical_ms = Some(signed.event.timestamp.physical_ms);
+                }
+                match action {
+                    ThresholdGovernanceAction::TransferRootOwnership {
+                        new_owner_device_id,
+                    } => {
+                        self.members.insert(
+                            new_owner_device_id.clone(),
+                            WorkspaceMemberView {
+                                device_id: new_owner_device_id.clone(),
+                                role: WorkspaceRole::Owner,
+                                membership_event_id: signed.event_id.clone(),
+                            },
+                        );
+                    }
+                    ThresholdGovernanceAction::EmergencyGuardianRecovery {
+                        target_device_id,
+                        recovery_public_key,
+                    } => {
+                        self.threshold_recovery_keys
+                            .insert(target_device_id.clone(), recovery_public_key.clone());
+                    }
+                }
+                self.threshold_governance_epoch = self.threshold_governance_epoch.saturating_add(1);
             }
         }
 

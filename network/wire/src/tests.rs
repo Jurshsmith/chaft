@@ -352,6 +352,41 @@ fn all_event_body_variants() -> Vec<EventBody> {
             channel_id: ChannelId("chn_created".to_owned()),
             event_id: EventId("evt_read".to_owned()),
         },
+        EventBody::ThresholdGovernancePolicyConfigured {
+            policy_id: "pol_wire".to_owned(),
+            threshold: 2,
+            guardian_device_ids: vec![
+                DeviceId("dev_g1".to_owned()),
+                DeviceId("dev_g2".to_owned()),
+                DeviceId("dev_g3".to_owned()),
+            ],
+            group_verifying_key: vec![1; 32],
+            guardian_public_shares: vec![vec![2; 32], vec![3; 32], vec![4; 32]],
+            governance_epoch: 1,
+        },
+        EventBody::ThresholdGovernanceProposalCreated {
+            proposal_id: "prop_wire_1".to_owned(),
+            action: chaft_types::ThresholdGovernanceAction::TransferRootOwnership {
+                new_owner_device_id: DeviceId("dev_g2".to_owned()),
+            },
+            governance_epoch: 1,
+            expires_at_ms: 1_800_000_000_000,
+        },
+        EventBody::ThresholdGovernanceShareSubmitted {
+            proposal_id: "prop_wire_1".to_owned(),
+            guardian_device_id: DeviceId("dev_g1".to_owned()),
+            commitment_and_share: vec![7; 96],
+            governance_epoch: 1,
+        },
+        EventBody::ThresholdGovernanceFinalized {
+            proposal_id: "prop_wire_2".to_owned(),
+            action: chaft_types::ThresholdGovernanceAction::EmergencyGuardianRecovery {
+                target_device_id: DeviceId("dev_root".to_owned()),
+                recovery_public_key: vec![8; 32],
+            },
+            aggregate_signature: vec![9; 64],
+            governance_epoch: 1,
+        },
     ]
 }
 

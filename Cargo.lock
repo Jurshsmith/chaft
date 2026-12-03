@@ -513,6 +513,7 @@ dependencies = [
 name = "chaft-core"
 version = "0.1.0"
 dependencies = [
+ "chaft-crypto",
  "chaft-types",
  "thiserror 2.0.19",
 ]
@@ -523,10 +524,13 @@ version = "0.1.0"
 dependencies = [
  "aes-gcm-siv",
  "chaft-types",
+ "curve25519-dalek 5.0.0",
+ "ed25519-dalek 3.0.0",
  "getrandom 0.4.3",
  "rand_core 0.10.1",
  "serde",
  "serde_json",
+ "sha2 0.11.0",
  "thiserror 2.0.19",
  "zeroize",
 ]

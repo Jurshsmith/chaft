@@ -103,7 +103,11 @@ pub(crate) fn event_timeline_message_id(event: &SignedEvent) -> Option<&chaft_ty
         | EventBody::MessageDeleted { .. }
         | EventBody::ReactionAdded { .. }
         | EventBody::ReactionRemoved { .. }
-        | EventBody::ReadMarkerUpdated { .. } => None,
+        | EventBody::ReadMarkerUpdated { .. }
+        | EventBody::ThresholdGovernancePolicyConfigured { .. }
+        | EventBody::ThresholdGovernanceProposalCreated { .. }
+        | EventBody::ThresholdGovernanceShareSubmitted { .. }
+        | EventBody::ThresholdGovernanceFinalized { .. } => None,
     }
 }
 
@@ -175,7 +179,11 @@ pub(crate) fn channel_activity_body_override_event_id(
         | EventBody::ChannelDetailsUpdated { .. }
         | EventBody::ChannelMemberAdded { .. }
         | EventBody::ChannelMemberRemoved { .. }
-        | EventBody::ReadMarkerUpdated { .. } => return None,
+        | EventBody::ReadMarkerUpdated { .. }
+        | EventBody::ThresholdGovernancePolicyConfigured { .. }
+        | EventBody::ThresholdGovernanceProposalCreated { .. }
+        | EventBody::ThresholdGovernanceShareSubmitted { .. }
+        | EventBody::ThresholdGovernanceFinalized { .. } => return None,
     };
 
     let message = state.messages.get(message_id)?;
@@ -240,7 +248,11 @@ pub(crate) fn collect_applied_timeline_body_override_event_ids(
         | EventBody::MessageDeleted { .. }
         | EventBody::ReactionAdded { .. }
         | EventBody::ReactionRemoved { .. }
-        | EventBody::ReadMarkerUpdated { .. } => return,
+        | EventBody::ReadMarkerUpdated { .. }
+        | EventBody::ThresholdGovernancePolicyConfigured { .. }
+        | EventBody::ThresholdGovernanceProposalCreated { .. }
+        | EventBody::ThresholdGovernanceShareSubmitted { .. }
+        | EventBody::ThresholdGovernanceFinalized { .. } => return,
     };
     let Some(message) = state.messages.get(message_id) else {
         return;

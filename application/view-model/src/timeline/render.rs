@@ -346,7 +346,11 @@ pub(crate) fn timeline_item_for_applied_event(
         | EventBody::MessageDeleted { .. }
         | EventBody::ReactionAdded { .. }
         | EventBody::ReactionRemoved { .. }
-        | EventBody::ReadMarkerUpdated { .. } => None,
+        | EventBody::ReadMarkerUpdated { .. }
+        | EventBody::ThresholdGovernancePolicyConfigured { .. }
+        | EventBody::ThresholdGovernanceProposalCreated { .. }
+        | EventBody::ThresholdGovernanceShareSubmitted { .. }
+        | EventBody::ThresholdGovernanceFinalized { .. } => None,
     }
 }
 

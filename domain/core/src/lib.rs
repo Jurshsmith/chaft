@@ -6,6 +6,7 @@ mod authorize;
 mod bec;
 mod state;
 mod state_views;
+mod threshold_governance;
 mod validation;
 
 pub use access_index::WorkspaceAccessIndex;
@@ -18,7 +19,8 @@ pub use state::WorkspaceState;
 pub use state_views::{
     ChannelView, DeviceKeyPackageView, DeviceProfileView, EquivocationEvidence,
     MaterializationReport, MessageView, MissingHistoryGap, PeerEndpointView, PersonDeviceLinkView,
-    PersonProfileView, WorkspaceInviteStatus, WorkspaceInviteView, WorkspaceJoinRequestStatus,
+    PersonProfileView, ThresholdGovernancePolicyView, ThresholdGovernanceProposalView,
+    WorkspaceInviteStatus, WorkspaceInviteView, WorkspaceJoinRequestStatus,
     WorkspaceJoinRequestView, WorkspaceMemberView,
 };
 
@@ -195,6 +197,51 @@ pub enum AuthorizationError {
         actual_count: usize,
         max_count: usize,
     },
+    #[error("no active threshold governance policy is configured")]
+    ThresholdGovernancePolicyMissing,
+    #[error("invalid threshold {threshold} for {guardian_count} guardians")]
+    ThresholdGovernanceInvalidThreshold {
+        threshold: u32,
+        guardian_count: usize,
+    },
+    #[error("duplicate guardian device {device_id:?} in threshold governance policy")]
+    ThresholdGovernanceDuplicateGuardian { device_id: DeviceId },
+    #[error("invalid threshold governance cryptographic material: {label}")]
+    ThresholdGovernanceInvalidCryptographicMaterial { label: &'static str },
+    #[error(
+        "threshold governance epoch {actual} is invalid or stale (expected {expected_min_or_exact})"
+    )]
+    ThresholdGovernanceEpochStaleOrInvalid {
+        expected_min_or_exact: u64,
+        actual: u64,
+    },
+    #[error("device {device_id:?} is not authorized for this threshold governance action")]
+    ThresholdGovernanceUnauthorizedActor { device_id: DeviceId },
+    #[error("threshold governance proposal {proposal_id:?} already exists")]
+    ThresholdGovernanceProposalAlreadyExists { proposal_id: String },
+    #[error("threshold governance proposal {proposal_id:?} was not found")]
+    ThresholdGovernanceProposalNotFound { proposal_id: String },
+    #[error("threshold governance proposal {proposal_id:?} is already finalized")]
+    ThresholdGovernanceProposalAlreadyFinalized { proposal_id: String },
+    #[error("threshold governance proposal {proposal_id:?} has expired or has invalid expiry")]
+    ThresholdGovernanceProposalExpired { proposal_id: String },
+    #[error("threshold governance proposal {proposal_id:?} action does not match creation")]
+    ThresholdGovernanceProposalActionMismatch { proposal_id: String },
+    #[error(
+        "guardian {guardian_device_id:?} already submitted a share for proposal {proposal_id:?}"
+    )]
+    ThresholdGovernanceDuplicateShare {
+        proposal_id: String,
+        guardian_device_id: DeviceId,
+    },
+    #[error("threshold governance proposal {proposal_id:?} has {actual} shares, needs {required}")]
+    ThresholdGovernanceInsufficientShares {
+        proposal_id: String,
+        actual: usize,
+        required: u32,
+    },
+    #[error("threshold governance aggregate signature is invalid for proposal {proposal_id:?}")]
+    ThresholdGovernanceInvalidAggregateSignature { proposal_id: String },
 }
 
 #[cfg(test)]

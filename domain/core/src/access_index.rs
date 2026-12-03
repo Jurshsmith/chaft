@@ -8,7 +8,15 @@ use chaft_types::{
     WorkspaceRole, effective_workspace_invite_max_claims,
 };
 
-use crate::{AuthorizationError, validation::*};
+use crate::{
+    AuthorizationError,
+    threshold_governance::{
+        GovernanceValidationContext, ThresholdGovernanceIndex,
+        apply_authorized_threshold_governance, apply_member_removed_to_governance,
+        authorize_threshold_governance_event,
+    },
+    validation::*,
+};
 
 #[derive(Debug, Clone)]
 pub struct WorkspaceAccessIndex {
@@ -24,6 +32,7 @@ pub struct WorkspaceAccessIndex {
     root_device_id: Option<DeviceId>,
     root_event_id: Option<EventId>,
     root_seen: bool,
+    threshold_governance: ThresholdGovernanceIndex,
 }
 
 #[derive(Debug, Clone)]
@@ -70,6 +79,7 @@ impl WorkspaceAccessIndex {
             root_device_id: None,
             root_event_id: None,
             root_seen: false,
+            threshold_governance: ThresholdGovernanceIndex::default(),
         }
     }
 
@@ -211,6 +221,8 @@ impl WorkspaceAccessIndex {
         index.root_seen = true;
         index.root_device_id = Some(snapshot.root_author_device_id.clone());
         index.root_event_id = Some(snapshot.root_event_id.clone());
+        index.threshold_governance.effective_root_owner_device_id =
+            Some(snapshot.root_author_device_id.clone());
         index
             .roles
             .insert(snapshot.root_author_device_id.clone(), WorkspaceRole::Owner);
@@ -339,6 +351,31 @@ impl WorkspaceAccessIndex {
         self.removed_device_ids.contains(device_id)
     }
 
+    pub fn threshold_governance_epoch(&self) -> u64 {
+        self.threshold_governance.active_epoch
+    }
+
+    pub fn threshold_governance_policy_id(&self) -> Option<&str> {
+        self.threshold_governance
+            .policy
+            .as_ref()
+            .map(|policy| policy.policy_id.as_str())
+    }
+
+    pub fn recovery_authorization_for(&self, device_id: &DeviceId) -> Option<&[u8]> {
+        self.threshold_governance
+            .recovery_authorizations
+            .get(device_id)
+            .map(Vec::as_slice)
+    }
+
+    pub fn effective_root_owner_device_id(&self) -> Option<&DeviceId> {
+        self.threshold_governance
+            .effective_root_owner_device_id
+            .as_ref()
+            .or(self.root_device_id.as_ref())
+    }
+
     pub fn channel_accessible_to(&self, channel_id: &ChannelId, device_id: &DeviceId) -> bool {
         if !self.root_seen || !self.roles.contains_key(device_id) {
             return false;
@@ -391,7 +428,7 @@ impl WorkspaceAccessIndex {
             } => {
                 let author_role = self.require_rooted_member(&event.event.author_device_id)?;
                 let existing_role = self.require_rooted_member(member_device_id)?;
-                if self.root_device_id.as_ref() == Some(member_device_id) {
+                if self.effective_root_owner_device_id() == Some(member_device_id) {
                     return Err(AuthorizationError::WorkspaceRootRoleCannotBeChanged {
                         device_id: member_device_id.clone(),
                     });
@@ -551,7 +588,7 @@ impl WorkspaceAccessIndex {
             EventBody::MemberRemoved { removed_device_id } => {
                 let author_role = self.require_rooted_member(&event.event.author_device_id)?;
                 let removed_role = self.require_rooted_member(removed_device_id)?;
-                if self.root_device_id.as_ref() == Some(removed_device_id) {
+                if self.effective_root_owner_device_id() == Some(removed_device_id) {
                     return Err(AuthorizationError::WorkspaceRootCannotBeRemoved {
                         device_id: removed_device_id.clone(),
                     });
@@ -632,7 +669,7 @@ impl WorkspaceAccessIndex {
             } => {
                 let author_role = self.require_rooted_member(&event.event.author_device_id)?;
                 let removed_role = self.require_rooted_member(removed_device_id)?;
-                if self.root_device_id.as_ref() == Some(removed_device_id) {
+                if self.effective_root_owner_device_id() == Some(removed_device_id) {
                     return Err(AuthorizationError::WorkspaceRootCannotBeRemoved {
                         device_id: removed_device_id.clone(),
                     });
@@ -877,6 +914,20 @@ impl WorkspaceAccessIndex {
                 }
                 Ok(())
             }
+            EventBody::ThresholdGovernancePolicyConfigured { .. }
+            | EventBody::ThresholdGovernanceProposalCreated { .. }
+            | EventBody::ThresholdGovernanceShareSubmitted { .. }
+            | EventBody::ThresholdGovernanceFinalized { .. } => {
+                authorize_threshold_governance_event(
+                    &self.threshold_governance,
+                    &GovernanceValidationContext {
+                        workspace_id: &self.workspace_id,
+                        roles: &self.roles,
+                        root_seen: self.root_seen,
+                    },
+                    event,
+                )
+            }
         }
     }
 
@@ -886,6 +937,8 @@ impl WorkspaceAccessIndex {
                 self.root_seen = true;
                 self.root_device_id = Some(event.event.author_device_id.clone());
                 self.root_event_id = Some(event.event_id.clone());
+                self.threshold_governance.effective_root_owner_device_id =
+                    Some(event.event.author_device_id.clone());
                 self.roles
                     .insert(event.event.author_device_id.clone(), WorkspaceRole::Owner);
             }
@@ -1011,6 +1064,10 @@ impl WorkspaceAccessIndex {
                 for channel in self.channels.values_mut() {
                     channel.members.remove(removed_device_id);
                 }
+                apply_member_removed_to_governance(
+                    &mut self.threshold_governance,
+                    removed_device_id,
+                );
             }
             EventBody::ChannelCreated {
                 channel_id,
@@ -1138,6 +1195,16 @@ impl WorkspaceAccessIndex {
             EventBody::ReadMarkerUpdated { channel_id, .. } => {
                 self.event_channels
                     .insert(event.event_id.clone(), channel_id.clone());
+            }
+            EventBody::ThresholdGovernancePolicyConfigured { .. }
+            | EventBody::ThresholdGovernanceProposalCreated { .. }
+            | EventBody::ThresholdGovernanceShareSubmitted { .. }
+            | EventBody::ThresholdGovernanceFinalized { .. } => {
+                apply_authorized_threshold_governance(
+                    &mut self.threshold_governance,
+                    &mut self.roles,
+                    event,
+                );
             }
         }
 

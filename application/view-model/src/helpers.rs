@@ -49,7 +49,11 @@ pub(crate) fn event_body_channel_id(body: &EventBody) -> Option<&ChannelId> {
         | EventBody::MessageEditedEncrypted { .. }
         | EventBody::MessageDeleted { .. }
         | EventBody::ReactionAdded { .. }
-        | EventBody::ReactionRemoved { .. } => None,
+        | EventBody::ReactionRemoved { .. }
+        | EventBody::ThresholdGovernancePolicyConfigured { .. }
+        | EventBody::ThresholdGovernanceProposalCreated { .. }
+        | EventBody::ThresholdGovernanceShareSubmitted { .. }
+        | EventBody::ThresholdGovernanceFinalized { .. } => None,
     }
 }
 

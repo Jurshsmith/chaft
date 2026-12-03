@@ -360,6 +360,52 @@ message ReadMarkerUpdated {
   string event_id = 2;
 }
 
+message TransferRootOwnershipAction {
+  string new_owner_device_id = 1;
+}
+
+message EmergencyGuardianRecoveryAction {
+  string target_device_id = 1;
+  bytes recovery_public_key = 2;
+}
+
+message ThresholdGovernanceAction {
+  oneof kind {
+    TransferRootOwnershipAction transfer_root_ownership = 1;
+    EmergencyGuardianRecoveryAction emergency_guardian_recovery = 2;
+  }
+}
+
+message ThresholdGovernancePolicyConfigured {
+  string policy_id = 1;
+  uint32 threshold = 2;
+  repeated string guardian_device_ids = 3;
+  bytes group_verifying_key = 4;
+  repeated bytes guardian_public_shares = 5;
+  uint64 governance_epoch = 6;
+}
+
+message ThresholdGovernanceProposalCreated {
+  string proposal_id = 1;
+  ThresholdGovernanceAction action = 2;
+  uint64 governance_epoch = 3;
+  int64 expires_at_ms = 4;
+}
+
+message ThresholdGovernanceShareSubmitted {
+  string proposal_id = 1;
+  string guardian_device_id = 2;
+  bytes commitment_and_share = 3;
+  uint64 governance_epoch = 4;
+}
+
+message ThresholdGovernanceFinalized {
+  string proposal_id = 1;
+  ThresholdGovernanceAction action = 2;
+  bytes aggregate_signature = 3;
+  uint64 governance_epoch = 4;
+}
+
 message EventBody {
   oneof kind {
     WorkspaceCreated workspace_created = 1;
@@ -400,6 +446,10 @@ message EventBody {
     PersonProfileUpdated person_profile_updated = 36;
     WorkspaceInviteCapabilityCreated workspace_invite_capability_created = 37;
     WorkspaceInviteClaimed workspace_invite_claimed = 38;
+    ThresholdGovernancePolicyConfigured threshold_governance_policy_configured = 39;
+    ThresholdGovernanceProposalCreated threshold_governance_proposal_created = 40;
+    ThresholdGovernanceShareSubmitted threshold_governance_share_submitted = 41;
+    ThresholdGovernanceFinalized threshold_governance_finalized = 42;
   }
 }
 

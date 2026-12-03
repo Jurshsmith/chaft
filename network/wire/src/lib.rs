@@ -31,6 +31,8 @@ pub enum WireError {
     InvalidRawSignableBytes(String),
     #[error("content key scope missing")]
     ContentKeyScopeMissing,
+    #[error("threshold governance action missing")]
+    ThresholdGovernanceActionMissing,
     #[error("unknown payload encryption mode {0}")]
     PayloadEncryption(i32),
     #[error("unknown workspace role {0}")]
