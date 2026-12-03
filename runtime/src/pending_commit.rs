@@ -9,14 +9,15 @@ use std::{
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
 use chaft_store::EventStore;
-use chaft_types::EventId;
+use chaft_types::{EventId, SignedEvent};
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
     RuntimeError, RuntimePaths,
     local_file_io::{
-        read_local_metadata_file_with_limit, write_secret_bytes_exact, write_secret_file,
+        read_local_metadata_file_with_limit, remove_secret_file, write_secret_bytes_exact,
+        write_secret_file,
     },
 };
 
@@ -166,29 +167,46 @@ impl Drop for PendingKeyCommitRecord {
     }
 }
 
-/// Captures a crash-recovery intent record before mutating a key/MLS file and appending its
-/// corresponding signed event to `events.db`.
-///
-/// - Holds both an in-process per-`data_dir` lock and a cross-process exclusive lock on
-///   `data_dir/.pending-commits.lock` for the full duration of the key+event mutation so a
-///   concurrent `LocalRuntime::open` never rolls back an in-flight write.
-/// - If `store.append_event(&signed)` fails, `rollback()` immediately restores the target file
-///   to its exact previous bytes (or removes it if newly created) and deletes the intent record
-///   only if restoration succeeds.
-/// - If the process crashes between mutating the key file and committing `events.db`,
-///   `reconcile_pending_key_commits()` runs on the next `LocalRuntime::open`:
-///   - If `event_id` is present in `events.db`, the mutated key file is kept and the record removed.
-///   - If `event_id` is absent from `events.db`, the target file is rolled back to `previous_bytes`.
-pub(crate) struct PendingKeyCommitGuard {
-    record_path: PathBuf,
-    target_path: PathBuf,
-    previous_bytes: Option<Zeroizing<Vec<u8>>>,
-    committed: bool,
+/// Exclusive workspace/data-dir commit lock (in-process Condvar + cross-process advisory file
+/// lock on `.pending-commits.lock`). Callers MUST acquire this lock BEFORE reading workspace heads,
+/// key state, or event history when performing a dual-store (key/MLS + SQLite) mutation.
+#[allow(dead_code)]
+pub(crate) struct WorkspaceCommitLock {
     _lock: PendingCommitLockGuard,
 }
 
-impl PendingKeyCommitGuard {
-    pub(crate) fn begin(
+#[allow(dead_code)]
+impl WorkspaceCommitLock {
+    pub(crate) fn acquire(data_dir: &Path) -> Result<Self, RuntimeError> {
+        Ok(Self {
+            _lock: PendingCommitLockGuard::acquire(data_dir)?,
+        })
+    }
+
+    pub(crate) fn begin_key_commit(
+        &self,
+        paths: &RuntimePaths,
+        event_id: &EventId,
+        target_path: &Path,
+    ) -> Result<LockedPendingKeyCommitGuard<'_>, RuntimeError> {
+        let state = PendingKeyCommitState::create(paths, event_id, target_path)?;
+        Ok(LockedPendingKeyCommitGuard {
+            state,
+            committed: false,
+            _lock: self,
+        })
+    }
+}
+
+struct PendingKeyCommitState {
+    event_id: EventId,
+    record_path: PathBuf,
+    target_path: PathBuf,
+    previous_bytes: Option<Zeroizing<Vec<u8>>>,
+}
+
+impl PendingKeyCommitState {
+    fn create(
         paths: &RuntimePaths,
         event_id: &EventId,
         target_path: &Path,
@@ -209,8 +227,6 @@ impl PendingKeyCommitGuard {
                 "pending key commit target path is not a safe relative path",
             )));
         }
-
-        let lock = PendingCommitLockGuard::acquire(&paths.data_dir)?;
         let previous_bytes = match fs::read(target_path) {
             Ok(bytes) => Some(Zeroizing::new(bytes)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
@@ -229,9 +245,143 @@ impl PendingKeyCommitGuard {
         let encoded = Zeroizing::new(serde_json::to_vec(&record)?);
         write_secret_file(&record_path, &encoded)?;
         Ok(Self {
+            event_id: event_id.clone(),
             record_path,
             target_path: target_path.to_path_buf(),
             previous_bytes,
+        })
+    }
+
+    fn commit(&self) {
+        let _ = remove_secret_file(&self.record_path);
+    }
+
+    fn rollback(&self) {
+        if restore_target_bytes(
+            &self.target_path,
+            self.previous_bytes.as_deref().map(Vec::as_slice),
+        )
+        .is_ok()
+        {
+            let _ = remove_secret_file(&self.record_path);
+        }
+    }
+
+    fn rollback_if_uncommitted(&self, store: &EventStore) {
+        match store.get_event(&self.event_id) {
+            Ok(Some(_)) => {
+                // SQLite already contains the committed event: disarm instead of rolling back!
+                let _ = remove_secret_file(&self.record_path);
+            }
+            Ok(None) => {
+                self.rollback();
+            }
+            Err(_) => {
+                // Leave the journal marker intact for startup reconciliation when store status is
+                // ambiguous so neither committed keys nor rollback safety is clobbered.
+            }
+        }
+    }
+}
+
+/// Pending key commit guard tied to an already-acquired [`WorkspaceCommitLock`].
+#[allow(dead_code)]
+pub(crate) struct LockedPendingKeyCommitGuard<'a> {
+    state: PendingKeyCommitState,
+    committed: bool,
+    _lock: &'a WorkspaceCommitLock,
+}
+
+#[allow(dead_code)]
+impl LockedPendingKeyCommitGuard<'_> {
+    pub(crate) fn commit(mut self) {
+        self.committed = true;
+        self.state.commit();
+    }
+
+    pub(crate) fn rollback(mut self) {
+        self.committed = true;
+        self.state.rollback();
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn rollback_if_uncommitted(mut self, store: &EventStore) {
+        self.committed = true;
+        self.state.rollback_if_uncommitted(store);
+    }
+
+    pub(crate) fn append_events_cas_and_finalize(
+        mut self,
+        store: &EventStore,
+        workspace_id: &str,
+        expected_event_ids: &[EventId],
+        events: &[SignedEvent],
+    ) -> Result<(), RuntimeError> {
+        match store.append_events_atomically_if_workspace_history_matches(
+            workspace_id,
+            expected_event_ids,
+            events,
+        ) {
+            Ok(()) => {
+                self.committed = true;
+                self.state.commit();
+                Ok(())
+            }
+            Err(error) => {
+                let all_committed = !events.is_empty()
+                    && events
+                        .iter()
+                        .all(|event| store.get_event(&event.event_id).ok().flatten().is_some());
+                self.committed = true;
+                if all_committed {
+                    self.state.commit();
+                    Ok(())
+                } else {
+                    self.state.rollback_if_uncommitted(store);
+                    Err(error.into())
+                }
+            }
+        }
+    }
+}
+
+impl Drop for LockedPendingKeyCommitGuard<'_> {
+    fn drop(&mut self) {
+        if !self.committed {
+            self.state.rollback();
+        }
+    }
+}
+
+/// Captures a crash-recovery intent record before mutating a key/MLS file and appending its
+/// corresponding signed event to `events.db`.
+///
+/// - Holds both an in-process per-`data_dir` lock and a cross-process exclusive lock on
+///   `data_dir/.pending-commits.lock` for the full duration of the key+event mutation so a
+///   concurrent `LocalRuntime::open` never rolls back an in-flight write.
+/// - If `store.append_event(&signed)` fails, `rollback()` immediately restores the target file
+///   to its exact previous bytes (or removes it if newly created) and durably deletes the intent
+///   record (with parent-directory `fsync`) only if restoration succeeds.
+/// - If the process crashes between mutating the key file and committing `events.db`,
+///   `reconcile_pending_key_commits()` runs on the next `LocalRuntime::open`:
+///   - If `event_id` is present in `events.db`, the mutated key file is kept and the record removed.
+///   - If `event_id` is absent from `events.db`, the target file is rolled back to `previous_bytes`.
+pub(crate) struct PendingKeyCommitGuard {
+    state: PendingKeyCommitState,
+    committed: bool,
+    _lock: PendingCommitLockGuard,
+}
+
+impl PendingKeyCommitGuard {
+    pub(crate) fn begin(
+        paths: &RuntimePaths,
+        event_id: &EventId,
+        target_path: &Path,
+    ) -> Result<Self, RuntimeError> {
+        let lock = PendingCommitLockGuard::acquire(&paths.data_dir)?;
+        let state = PendingKeyCommitState::create(paths, event_id, target_path)?;
+        Ok(Self {
+            state,
             committed: false,
             _lock: lock,
         })
@@ -239,32 +389,25 @@ impl PendingKeyCommitGuard {
 
     pub(crate) fn commit(mut self) {
         self.committed = true;
-        let _ = fs::remove_file(&self.record_path);
+        self.state.commit();
     }
 
     pub(crate) fn rollback(mut self) {
         self.committed = true;
-        if restore_target_bytes(
-            &self.target_path,
-            self.previous_bytes.as_deref().map(Vec::as_slice),
-        )
-        .is_ok()
-        {
-            let _ = fs::remove_file(&self.record_path);
-        }
+        self.state.rollback();
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn rollback_if_uncommitted(mut self, store: &EventStore) {
+        self.committed = true;
+        self.state.rollback_if_uncommitted(store);
     }
 }
 
 impl Drop for PendingKeyCommitGuard {
     fn drop(&mut self) {
-        if !self.committed
-            && restore_target_bytes(
-                &self.target_path,
-                self.previous_bytes.as_deref().map(Vec::as_slice),
-            )
-            .is_ok()
-        {
-            let _ = fs::remove_file(&self.record_path);
+        if !self.committed {
+            self.state.rollback();
         }
     }
 }
@@ -295,11 +438,11 @@ pub(crate) fn reconcile_pending_key_commits(
         };
         let bytes = Zeroizing::new(bytes);
         let Ok(record) = serde_json::from_slice::<PendingKeyCommitRecord>(&bytes) else {
-            let _ = fs::remove_file(&path);
+            let _ = remove_secret_file(&path);
             continue;
         };
         if record.schema_version != PENDING_COMMIT_SCHEMA_VERSION {
-            let _ = fs::remove_file(&path);
+            let _ = remove_secret_file(&path);
             continue;
         }
         let event_present = store
@@ -320,7 +463,7 @@ pub(crate) fn reconcile_pending_key_commits(
                 "cleaned up committed pending key commit marker on startup"
             );
         }
-        let _ = fs::remove_file(&path);
+        remove_secret_file(&path)?;
         reconciled += 1;
     }
     Ok(reconciled)
@@ -356,11 +499,7 @@ fn restore_target_bytes(target_path: &Path, previous: Option<&[u8]>) -> Result<(
             }
             write_secret_bytes_exact(target_path, bytes)
         }
-        None => match fs::remove_file(target_path) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error.into()),
-        },
+        None => remove_secret_file(target_path),
     }
 }
 

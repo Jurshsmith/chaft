@@ -1,6 +1,7 @@
 use std::{collections::BTreeMap, path::Path};
 
 mod migrations;
+mod rbsr;
 
 use chaft_identity::verify_self_contained_event;
 use chaft_types::{EventId, SignedEvent};
@@ -11,6 +12,9 @@ use rusqlite::{
 use thiserror::Error;
 
 pub use migrations::{EVENT_STORE_APPLICATION_ID, EVENT_STORE_SCHEMA_VERSION};
+pub use rbsr::{
+    RbsrBound, RbsrRangeFingerprint, fingerprint_sorted_event_ids, fingerprint_sorted_rbsr_bounds,
+};
 
 #[derive(Debug, Error)]
 pub enum StoreError {
@@ -44,6 +48,10 @@ pub enum StoreError {
     UnsupportedNewerSchema { found: u32, max_supported: u32 },
     #[error("event store integrity check failed: {0}")]
     CorruptDatabase(String),
+    #[error(
+        "event store SQLite application_id 0x{found:08x} does not match expected 0x{expected:08x}"
+    )]
+    UnexpectedApplicationId { found: i32, expected: i32 },
 }
 
 pub const EVENT_JSON_MAX_BYTES: usize = 16 * 1024 * 1024;
@@ -82,10 +90,17 @@ pub struct WorkspaceEventStorageRepair {
     pub cleared_unservable_metadata_count: usize,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServableEventCursorPage {
+    pub event_ids: Vec<EventId>,
+    pub next_cursor: Option<u64>,
+}
+
 impl EventStore {
     pub fn open(path: impl AsRef<Path>) -> Result<Self, StoreError> {
         let path = path.as_ref();
         validate_event_store_path(path)?;
+        let pre_open_cache_key = migrations::verified_db_key(path);
         let connection = Connection::open(path)?;
         connection.pragma_update(None, "busy_timeout", 10_000)?;
         let current_version = migrations::read_user_version(&connection)?;
@@ -95,9 +110,10 @@ impl EventStore {
                 max_supported: EVENT_STORE_SCHEMA_VERSION,
             });
         }
+        migrations::verify_application_id(&connection, current_version)?;
         let store = Self { connection };
         store.configure()?;
-        store.migrate(Some(path))?;
+        store.migrate(Some(path), pre_open_cache_key)?;
         Ok(store)
     }
 
@@ -105,15 +121,14 @@ impl EventStore {
         let connection = Connection::open_in_memory()?;
         let store = Self { connection };
         store.configure()?;
-        store.migrate(None)?;
+        store.migrate(None, None)?;
         Ok(store)
     }
 
     fn configure(&self) -> Result<(), StoreError> {
         self.connection.pragma_update(None, "journal_mode", "WAL")?;
         self.connection.pragma_update(None, "foreign_keys", "ON")?;
-        self.connection
-            .pragma_update(None, "synchronous", "NORMAL")?;
+        self.connection.pragma_update(None, "synchronous", "FULL")?;
         self.connection
             .pragma_update(None, "busy_timeout", 10_000)?;
         self.connection.pragma_update(None, "secure_delete", "ON")?;
@@ -122,8 +137,12 @@ impl EventStore {
         Ok(())
     }
 
-    fn migrate(&self, db_path: Option<&Path>) -> Result<(), StoreError> {
-        migrations::run_migrations(&self.connection, db_path)
+    fn migrate(
+        &self,
+        db_path: Option<&Path>,
+        pre_configure_cache_key: Option<migrations::VerifiedDbKey>,
+    ) -> Result<(), StoreError> {
+        migrations::run_migrations(&self.connection, db_path, pre_configure_cache_key)
     }
 
     pub fn schema_version(&self) -> Result<u32, StoreError> {
@@ -519,7 +538,8 @@ impl EventStore {
         &self,
         workspace_id: &str,
     ) -> Result<WorkspaceEventStorageRepair, StoreError> {
-        let mut statement = self.connection.prepare(
+        let tx = Transaction::new_unchecked(&self.connection, TransactionBehavior::Immediate)?;
+        let mut statement = tx.prepare(
             "
             SELECT
                 event_id,
@@ -591,7 +611,7 @@ impl EventStore {
         drop(statement);
 
         for (event_id, repaired) in &updates {
-            self.connection.execute(
+            tx.execute(
                 "
                 UPDATE events
                 SET self_contained_signature_valid = ?2
@@ -600,6 +620,7 @@ impl EventStore {
                 params![event_id, bool_to_sqlite_integer(*repaired)],
             )?;
         }
+        tx.commit()?;
 
         Ok(WorkspaceEventStorageRepair {
             workspace_id: workspace_id.to_owned(),
@@ -839,6 +860,306 @@ impl EventStore {
         Ok(event_ids)
     }
 
+    /// Keyset-paginated listing of servable event IDs across all workspaces with `rowid > after_rowid`.
+    /// Eliminates `OFFSET` skip/duplicate drift under concurrent row promotion or repair.
+    pub fn list_servable_event_ids_after_cursor(
+        &self,
+        after_rowid: Option<u64>,
+        limit: usize,
+    ) -> Result<ServableEventCursorPage, StoreError> {
+        let effective_limit = limit.min(MAX_EVENT_STORE_PAGE_ROWS);
+        if effective_limit == 0 {
+            return Ok(ServableEventCursorPage {
+                event_ids: Vec::new(),
+                next_cursor: None,
+            });
+        }
+        let after_rowid_sql = match after_rowid {
+            None => 0i64,
+            Some(cursor) => match i64::try_from(cursor) {
+                Ok(value) => value,
+                Err(_) => {
+                    return Ok(ServableEventCursorPage {
+                        event_ids: Vec::new(),
+                        next_cursor: None,
+                    });
+                }
+            },
+        };
+        let mut statement = self.connection.prepare(
+            "
+            SELECT rowid, event_id FROM events
+            WHERE rowid > ?1
+              AND self_contained_signature_valid = 1
+              AND length(event_json) <= ?2
+            ORDER BY rowid ASC
+            LIMIT ?3
+            ",
+        )?;
+        let fetch_limit = sqlite_page_value(effective_limit.saturating_add(1));
+        let rows = statement.query_map(
+            params![after_rowid_sql, EVENT_JSON_MAX_BYTES_SQL, fetch_limit],
+            |row| Ok((row.get::<_, i64>(0)?, EventId(row.get::<_, String>(1)?))),
+        )?;
+        collect_cursor_page(rows, effective_limit)
+    }
+
+    /// Keyset-paginated listing of servable event IDs in `workspace_id` with `rowid > after_rowid`.
+    /// Eliminates `OFFSET` skip/duplicate drift under concurrent row promotion or repair.
+    pub fn list_servable_event_ids_for_workspace_after_cursor(
+        &self,
+        workspace_id: &str,
+        after_rowid: Option<u64>,
+        limit: usize,
+    ) -> Result<ServableEventCursorPage, StoreError> {
+        let effective_limit = limit.min(MAX_EVENT_STORE_PAGE_ROWS);
+        if effective_limit == 0 {
+            return Ok(ServableEventCursorPage {
+                event_ids: Vec::new(),
+                next_cursor: None,
+            });
+        }
+        let after_rowid_sql = match after_rowid {
+            None => 0i64,
+            Some(cursor) => match i64::try_from(cursor) {
+                Ok(value) => value,
+                Err(_) => {
+                    return Ok(ServableEventCursorPage {
+                        event_ids: Vec::new(),
+                        next_cursor: None,
+                    });
+                }
+            },
+        };
+        let mut statement = self.connection.prepare(
+            "
+            SELECT rowid, event_id FROM events
+            WHERE workspace_id = ?1
+              AND rowid > ?2
+              AND self_contained_signature_valid = 1
+              AND length(event_json) <= ?3
+            ORDER BY rowid ASC
+            LIMIT ?4
+            ",
+        )?;
+        let fetch_limit = sqlite_page_value(effective_limit.saturating_add(1));
+        let rows = statement.query_map(
+            params![
+                workspace_id,
+                after_rowid_sql,
+                EVENT_JSON_MAX_BYTES_SQL,
+                fetch_limit
+            ],
+            |row| Ok((row.get::<_, i64>(0)?, EventId(row.get::<_, String>(1)?))),
+        )?;
+        collect_cursor_page(rows, effective_limit)
+    }
+
+    /// Lists servable event IDs in `workspace_id` ordered lexicographically by `event_id` within
+    /// `[lower_inclusive, upper_exclusive)`.
+    pub fn list_servable_event_ids_in_id_range(
+        &self,
+        workspace_id: &str,
+        lower_inclusive: Option<&EventId>,
+        upper_exclusive: Option<&EventId>,
+        limit: usize,
+    ) -> Result<Vec<EventId>, StoreError> {
+        let effective_limit = limit.min(MAX_EVENT_STORE_PAGE_ROWS);
+        if effective_limit == 0 {
+            return Ok(Vec::new());
+        }
+        if let (Some(lower), Some(upper)) = (lower_inclusive, upper_exclusive)
+            && lower.0 >= upper.0
+        {
+            return Ok(Vec::new());
+        }
+        let mut statement = self.connection.prepare(
+            "
+            SELECT event_id FROM events
+            WHERE workspace_id = ?1
+              AND self_contained_signature_valid = 1
+              AND length(event_json) <= ?2
+              AND (?3 IS NULL OR event_id >= ?3)
+              AND (?4 IS NULL OR event_id < ?4)
+            ORDER BY event_id ASC
+            LIMIT ?5
+            ",
+        )?;
+        let rows = statement.query_map(
+            params![
+                workspace_id,
+                EVENT_JSON_MAX_BYTES_SQL,
+                lower_inclusive.map(|id| id.0.as_str()),
+                upper_exclusive.map(|id| id.0.as_str()),
+                sqlite_page_value(effective_limit),
+            ],
+            |row| row.get::<_, String>(0),
+        )?;
+        let mut event_ids = Vec::new();
+        for row in rows {
+            event_ids.push(EventId(row?));
+        }
+        Ok(event_ids)
+    }
+
+    /// Computes a deterministic RBSR range count and BLAKE3 fingerprint over sorted servable
+    /// `event_id`s in `workspace_id` within `[lower_inclusive, upper_exclusive)`.
+    pub fn fingerprint_servable_event_id_range(
+        &self,
+        workspace_id: &str,
+        lower_inclusive: Option<&EventId>,
+        upper_exclusive: Option<&EventId>,
+    ) -> Result<RbsrRangeFingerprint, StoreError> {
+        if let (Some(lower), Some(upper)) = (lower_inclusive, upper_exclusive)
+            && lower.0 >= upper.0
+        {
+            return Ok(fingerprint_sorted_event_ids(std::iter::empty()));
+        }
+        let mut statement = self.connection.prepare(
+            "
+            SELECT event_id FROM events
+            WHERE workspace_id = ?1
+              AND self_contained_signature_valid = 1
+              AND length(event_json) <= ?2
+              AND (?3 IS NULL OR event_id >= ?3)
+              AND (?4 IS NULL OR event_id < ?4)
+            ORDER BY event_id ASC
+            ",
+        )?;
+        let rows = statement.query_map(
+            params![
+                workspace_id,
+                EVENT_JSON_MAX_BYTES_SQL,
+                lower_inclusive.map(|id| id.0.as_str()),
+                upper_exclusive.map(|id| id.0.as_str()),
+            ],
+            |row| row.get::<_, String>(0),
+        )?;
+        let mut event_ids = Vec::new();
+        for row in rows {
+            event_ids.push(EventId(row?));
+        }
+        Ok(fingerprint_sorted_event_ids(event_ids.iter()))
+    }
+
+    /// Lists servable `(physical_ms, event_id)` bounds in `workspace_id` ordered by
+    /// `(physical_ms ASC, event_id ASC)` within `[lower_inclusive, upper_exclusive)`.
+    pub fn list_servable_events_in_rbsr_range(
+        &self,
+        workspace_id: &str,
+        lower_inclusive: Option<&RbsrBound>,
+        upper_exclusive: Option<&RbsrBound>,
+        limit: usize,
+    ) -> Result<Vec<RbsrBound>, StoreError> {
+        let effective_limit = limit.min(MAX_EVENT_STORE_PAGE_ROWS);
+        if effective_limit == 0 {
+            return Ok(Vec::new());
+        }
+        if let (Some(lower), Some(upper)) = (lower_inclusive, upper_exclusive)
+            && lower >= upper
+        {
+            return Ok(Vec::new());
+        }
+        let (lower_ms, lower_id) = match lower_inclusive {
+            Some(bound) => (Some(bound.physical_ms), Some(bound.event_id.0.as_str())),
+            None => (None, None),
+        };
+        let (upper_ms, upper_id) = match upper_exclusive {
+            Some(bound) => (Some(bound.physical_ms), Some(bound.event_id.0.as_str())),
+            None => (None, None),
+        };
+        let mut statement = self.connection.prepare(
+            "
+            SELECT physical_ms, event_id FROM events
+            WHERE workspace_id = ?1
+              AND self_contained_signature_valid = 1
+              AND length(event_json) <= ?2
+              AND (?3 IS NULL OR physical_ms > ?3 OR (physical_ms = ?3 AND event_id >= ?4))
+              AND (?5 IS NULL OR physical_ms < ?5 OR (physical_ms = ?5 AND event_id < ?6))
+            ORDER BY physical_ms ASC, event_id ASC
+            LIMIT ?7
+            ",
+        )?;
+        let rows = statement.query_map(
+            params![
+                workspace_id,
+                EVENT_JSON_MAX_BYTES_SQL,
+                lower_ms,
+                lower_id,
+                upper_ms,
+                upper_id,
+                sqlite_page_value(effective_limit),
+            ],
+            |row| {
+                Ok(RbsrBound {
+                    physical_ms: row.get(0)?,
+                    event_id: EventId(row.get(1)?),
+                })
+            },
+        )?;
+        let mut bounds = Vec::new();
+        for row in rows {
+            bounds.push(row?);
+        }
+        Ok(bounds)
+    }
+
+    /// Computes a deterministic RBSR range count and BLAKE3 fingerprint over servable events in
+    /// `workspace_id` ordered by `(physical_ms ASC, event_id ASC)` within
+    /// `[lower_inclusive, upper_exclusive)`.
+    pub fn fingerprint_servable_rbsr_range(
+        &self,
+        workspace_id: &str,
+        lower_inclusive: Option<&RbsrBound>,
+        upper_exclusive: Option<&RbsrBound>,
+    ) -> Result<RbsrRangeFingerprint, StoreError> {
+        if let (Some(lower), Some(upper)) = (lower_inclusive, upper_exclusive)
+            && lower >= upper
+        {
+            return Ok(fingerprint_sorted_rbsr_bounds(std::iter::empty()));
+        }
+        let (lower_ms, lower_id) = match lower_inclusive {
+            Some(bound) => (Some(bound.physical_ms), Some(bound.event_id.0.as_str())),
+            None => (None, None),
+        };
+        let (upper_ms, upper_id) = match upper_exclusive {
+            Some(bound) => (Some(bound.physical_ms), Some(bound.event_id.0.as_str())),
+            None => (None, None),
+        };
+        let mut statement = self.connection.prepare(
+            "
+            SELECT physical_ms, event_id FROM events
+            WHERE workspace_id = ?1
+              AND self_contained_signature_valid = 1
+              AND length(event_json) <= ?2
+              AND (?3 IS NULL OR physical_ms > ?3 OR (physical_ms = ?3 AND event_id >= ?4))
+              AND (?5 IS NULL OR physical_ms < ?5 OR (physical_ms = ?5 AND event_id < ?6))
+            ORDER BY physical_ms ASC, event_id ASC
+            ",
+        )?;
+        let rows = statement.query_map(
+            params![
+                workspace_id,
+                EVENT_JSON_MAX_BYTES_SQL,
+                lower_ms,
+                lower_id,
+                upper_ms,
+                upper_id,
+            ],
+            |row| {
+                Ok(RbsrBound {
+                    physical_ms: row.get(0)?,
+                    event_id: EventId(row.get(1)?),
+                })
+            },
+        )?;
+        let mut bounds = Vec::new();
+        for row in rows {
+            bounds.push(row?);
+        }
+        Ok(fingerprint_sorted_rbsr_bounds(bounds.iter()))
+    }
+
     pub fn list_servable_events_for_workspace(
         &self,
         workspace_id: &str,
@@ -1031,5 +1352,38 @@ fn bounded_event_json_or_none(actual_bytes: i64, bytes: Option<Vec<u8>>) -> Opti
     bytes.filter(|bytes| bytes.len() <= EVENT_JSON_MAX_BYTES)
 }
 
+fn collect_cursor_page<I>(
+    rows: I,
+    effective_limit: usize,
+) -> Result<ServableEventCursorPage, StoreError>
+where
+    I: Iterator<Item = Result<(i64, EventId), rusqlite::Error>>,
+{
+    let mut items = Vec::with_capacity(effective_limit.min(MAX_EVENT_STORE_PAGE_ROWS));
+    let mut has_more = false;
+    for row in rows {
+        let item = row?;
+        if items.len() == effective_limit {
+            has_more = true;
+            break;
+        }
+        items.push(item);
+    }
+    let next_cursor = if has_more {
+        items
+            .last()
+            .and_then(|(rowid, _)| u64::try_from(*rowid).ok())
+    } else {
+        None
+    };
+    let event_ids = items.into_iter().map(|(_, event_id)| event_id).collect();
+    Ok(ServableEventCursorPage {
+        event_ids,
+        next_cursor,
+    })
+}
+
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_hardening;
