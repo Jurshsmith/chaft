@@ -1,6 +1,6 @@
 use std::{fs, path::Path};
 
-use chaft_types::WorkspaceRole;
+use chaft_types::{ChannelId, WorkspaceRole};
 
 use super::*;
 
