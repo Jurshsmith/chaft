@@ -730,6 +730,20 @@ ApplicationWindow {
         return value.length > 220 ? value.slice(0, 217) + "..." : value
     }
 
+    function externalLinkHost(link) {
+        var value = String(link || "").trim()
+        if (value.toLowerCase().indexOf("mailto:") === 0) {
+            return value.slice(7).split("?")[0]
+        }
+        var schemeEnd = value.indexOf("://")
+        if (schemeEnd >= 0) {
+            var rest = value.slice(schemeEnd + 3)
+            var slash = rest.search(/[\/?#]/)
+            return slash >= 0 ? rest.slice(0, slash) : rest
+        }
+        return value
+    }
+
     function requestExternalLink(link) {
         var value = String(link || "").trim()
         if (value.length === 0) {

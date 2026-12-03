@@ -502,6 +502,7 @@ if(BUILD_TESTING)
         )
         set_tests_properties(ChaftTimelineMessageUx PROPERTIES
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
         )
     else()
         message(WARNING "qmltestrunner was not found; desktop QML tests are unavailable")

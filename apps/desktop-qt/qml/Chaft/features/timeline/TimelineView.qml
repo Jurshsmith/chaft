@@ -94,6 +94,7 @@ Item {
     signal proofPublishRequested(string eventId)
     signal historyRepairRequested(string eventId)
     signal cryptoBadgeRequested(string title, string message)
+    signal movementEnded()
 
     function authorLabel(authorDisplayName, authorDeviceId) {
         var displayName = String(authorDisplayName || "").trim()
@@ -598,6 +599,7 @@ Item {
 
         onMovementEnded: {
             root.updateFollowLatestFromPosition()
+            root.movementEnded()
         }
 
         delegate: Rectangle {
@@ -1262,6 +1264,7 @@ Item {
             }
 
             MenuItem {
+                objectName: "destructive"
                 text: "Delete message"
                 enabled: root.actionsEnabled && Boolean(row.modelData.canDelete)
                     && Boolean(row.modelData.messageId)

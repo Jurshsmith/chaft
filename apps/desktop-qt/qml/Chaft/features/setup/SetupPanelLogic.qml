@@ -38,7 +38,7 @@ QtObject {
         }
         if (chaftController.keyTransferJson.length > 0
                 && setupScroll.keyTransferIsCurrentWorkspaceRecoveryBundle()) {
-            setupScroll.app.openSaveKeyTransferDialog("decryption key kit")
+            setupScroll.app.openSaveKeyTransferDialog("recovery key backup")
             return true
         }
         if (setupScroll.addDeviceRecoveryPassphraseField.text.trim().length === 0) {
@@ -664,10 +664,10 @@ QtObject {
                 : "access request"
         }
         if (setupScroll.keyTransferIsWorkspaceCard()) {
-            return "request link"
+            return "workspace request link"
         }
         if (setupScroll.keyTransferIsRecoveryBundle()) {
-            return "decryption key kit"
+            return "recovery key backup"
         }
         if (setupScroll.keyTransferIsAccessFile()) {
             return "access file"
@@ -677,7 +677,7 @@ QtObject {
 
     function keyTransferDisplayLabel() {
         return setupScroll.keyTransferIsRecoveryBundle()
-            ? "decryption key kit"
+            ? "recovery key backup"
             : setupScroll.keyTransferCopyLabel()
     }
 

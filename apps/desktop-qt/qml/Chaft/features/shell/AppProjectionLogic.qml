@@ -754,14 +754,14 @@ QtObject {
         if (root.queuedPublishableEventCount > 0) {
             parts.push(root.queueCountLabel(
                 root.queuedPublishableEventCount,
-                "local event available to peers",
-                "local events available to peers"))
+                "update ready to share",
+                "updates ready to share"))
         }
         if (root.queuedBackupEventCount > 0) {
             parts.push(root.queueCountLabel(
                 root.queuedBackupEventCount,
-                "backup-eligible event",
-                "backup-eligible events"))
+                "update ready for backup",
+                "updates ready for backup"))
         }
         if (root.queuedMissingBlobCount > 0) {
             parts.push(root.queueCountLabel(root.queuedMissingBlobCount, "file to retry", "files to retry"))
@@ -769,7 +769,7 @@ QtObject {
         if (root.queuedSkippedGapCount > 0) {
             parts.push(root.queueCountLabel(root.queuedSkippedGapCount, "history item to fetch", "history items to fetch"))
         }
-        return parts.length > 0 ? parts.join(" | ") : "No publishable local events"
+        return parts.length > 0 ? parts.join(" · ") : "Everything is shared"
     }
 
     function storageHealthStatusText() {

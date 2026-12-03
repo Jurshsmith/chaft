@@ -17,8 +17,6 @@ T.Dialog {
     padding: Tokens.space5
     spacing: Tokens.space3
     margins: Tokens.space4
-    Accessible.role: Accessible.Dialog
-    Accessible.name: control.title
 
     background: Rectangle {
         radius: Tokens.radiusLg
@@ -26,6 +24,8 @@ T.Dialog {
         border.width: 1
         border.color: Tokens.cardBorder
         clip: true
+        Accessible.role: Accessible.Pane
+        Accessible.name: control.title
     }
 
     header: Text {

@@ -19,7 +19,7 @@ Rectangle {
     color: selected ? Tokens.accent : Tokens.railElevated
     opacity: railMouse.enabled ? 1 : 0.58
     border.width: root.activeFocus ? 2 : (selected ? 0 : 1)
-    border.color: root.activeFocus ? Tokens.railText : Tokens.sidebarDivider
+    border.color: root.activeFocus ? Tokens.accent : Tokens.sidebarDivider
     activeFocusOnTab: railMouse.enabled
 
     Behavior on radius {
@@ -75,7 +75,7 @@ Rectangle {
         anchors.centerIn: parent
         text: root.initial
         color: root.selected ? Tokens.textOnAccent : Tokens.railText
-        font.pixelSize: Tokens.fontSizeLg
+        font.pixelSize: root.initial.length > 1 ? Tokens.fontSizeMd : Tokens.fontSizeLg
         font.weight: Font.DemiBold
     }
 
@@ -99,7 +99,7 @@ Rectangle {
         width: Math.max(16, unreadBadgeText.implicitWidth + 8)
         height: 16
         radius: Tokens.radiusMd
-        color: Tokens.accent
+        color: root.selected ? Tokens.railText : Tokens.accent
         border.width: 1
         border.color: Tokens.rail
 
@@ -107,7 +107,7 @@ Rectangle {
             id: unreadBadgeText
             anchors.centerIn: parent
             text: root.unreadLabel
-            color: Tokens.textOnAccent
+            color: root.selected ? Tokens.rail : Tokens.textOnAccent
             font.pixelSize: Tokens.fontSizeXs
             font.weight: Font.DemiBold
         }

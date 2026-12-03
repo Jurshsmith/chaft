@@ -34,6 +34,59 @@ def require(condition: bool, message: str) -> None:
         raise AssertionError(message)
 
 
+def balanced_block(text: str, anchor: str, from_index: int = 0) -> str:
+    anchor_pos = text.index(anchor, from_index)
+    start = text.index("{", anchor_pos)
+    depth = 0
+    in_string: str | None = None
+    in_line_comment = False
+    in_block_comment = False
+    i = start
+    while i < len(text):
+        ch = text[i]
+        nxt = text[i + 1] if i + 1 < len(text) else ""
+        if in_line_comment:
+            if ch == "\n":
+                in_line_comment = False
+            i += 1
+            continue
+        if in_block_comment:
+            if ch == "*" and nxt == "/":
+                in_block_comment = False
+                i += 2
+                continue
+            i += 1
+            continue
+        if in_string is not None:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == in_string:
+                in_string = None
+            i += 1
+            continue
+        if ch == "/" and nxt == "/":
+            in_line_comment = True
+            i += 2
+            continue
+        if ch == "/" and nxt == "*":
+            in_block_comment = True
+            i += 2
+            continue
+        if ch in ('"', "'"):
+            in_string = ch
+            i += 1
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start : i + 1]
+        i += 1
+    raise AssertionError(f"unbalanced block starting at {anchor}")
+
+
 require("QFileSystemWatcher" in MAIN, "runtime event store changes must be watched")
 require('QStringLiteral("events.db-wal")' not in MAIN, "WAL path must derive from events.db")
 require('storePath + QStringLiteral("-wal")' in MAIN, "SQLite WAL changes must be watched")
@@ -41,9 +94,7 @@ require(
     "emit localWorkspaceMutationCommitted();" in MAIN,
     "confirmed local mutations must wake outbound sync",
 )
-watcher_start = MAIN.index("void ChaftController::handleRuntimeStorePathChanged(")
-watcher_end = MAIN.index("void ChaftController::acknowledgeRuntimeStoreSnapshot(", watcher_start)
-watcher = MAIN[watcher_start:watcher_end]
+watcher = balanced_block(MAIN, "void ChaftController::handleRuntimeStorePathChanged(")
 require(
     "emit localWorkspaceMutationCommitted();" not in watcher,
     "ambiguous filesystem notifications must not echo inbound writes to a peer",
@@ -58,8 +109,7 @@ require(
 )
 
 ffi_json_helpers = (SRC_DIR / "ffi/FfiJsonHelpers.cpp").read_text(encoding="utf-8")
-friendly_start = ffi_json_helpers.index("QString friendlyRuntimeStatusText(")
-friendly_status = ffi_json_helpers[friendly_start:]
+friendly_status = balanced_block(ffi_json_helpers, "QString friendlyRuntimeStatusText(")
 friendly_rendered = re.sub(r'"\s*"', "", friendly_status)
 for runtime_marker in (
     "openmlschannelrevocationpending",
@@ -100,9 +150,7 @@ require(
     "the controller mutation signal must reach the immediate-sync scheduler",
 )
 
-reconcile_start = MAIN.index("void ChaftController::runRuntimeSnapshotReconcile(")
-reconcile_end = MAIN.index("void ChaftController::runDeviceKeyPackagePublish(", reconcile_start)
-reconcile = MAIN[reconcile_start:reconcile_end]
+reconcile = balanced_block(MAIN, "void ChaftController::runRuntimeSnapshotReconcile(")
 require(
     "m_reconcileOpenMlsAccessJson" in reconcile,
     "hosted changes must reconcile private-room access",
@@ -138,11 +186,7 @@ require(
     "access maintenance status must state the actual retry timing",
 )
 
-peer_state_start = MAIN.index("void ChaftController::setPeerUpdateState(")
-peer_state_end = MAIN.index(
-    "void ChaftController::resetOpenMlsAccessReconcileBackoff(", peer_state_start
-)
-peer_state = MAIN[peer_state_start:peer_state_end]
+peer_state = balanced_block(MAIN, "void ChaftController::setPeerUpdateState(")
 require(
     "kPeerUpdateFinishedNotifyIntervalMs" in peer_state,
     "unchanged finished timestamps must be coalesced before notifying QML",
@@ -163,9 +207,7 @@ require(
     "composer operations must be represented optimistically in the timeline",
 )
 
-closing_start = APP.index("onClosing: function(closeEvent)")
-closing_end = APP.index("\n\n    ConfirmDialog", closing_start)
-closing = APP[closing_start:closing_end]
+closing = balanced_block(APP, "onClosing: function(closeEvent)")
 for fragment in (
     'String(exportJob.state || "idle") === "running"',
     "closeEvent.accepted = false",
@@ -190,13 +232,9 @@ require(
     "the deferred close notice must let the user keep Chaft open",
 )
 
-export_finished_start = APP.index(
-    "function onWorkspaceExportFinished(success, outputPath, message)"
+export_finished = balanced_block(
+    APP, "function onWorkspaceExportFinished(success, outputPath, message)"
 )
-export_finished_end = APP.index(
-    "function onPendingJoinRequestsChanged()", export_finished_start
-)
-export_finished = APP[export_finished_start:export_finished_end]
 for fragment in (
     "var closeWhenFinished = root.closeAfterWorkspaceExport",
     "root.closeAfterWorkspaceExport = false",
@@ -208,11 +246,7 @@ for fragment in (
         f"a deferred window close must resume after export completion: {fragment}",
     )
 
-review_action_start = APP.index(
-    'id.indexOf("review-workspace-export:") === 0'
-)
-review_action_end = APP.index("\n            }", review_action_start)
-review_action = APP[review_action_start:review_action_end]
+review_action = balanced_block(APP, 'id.indexOf("review-workspace-export:") === 0')
 for fragment in (
     "if (!root.selectWorkspaceId(workspaceId))",
     "Couldn’t switch to the export’s workspace.",

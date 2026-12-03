@@ -47,7 +47,7 @@ SetupSection {
         border.color: Tokens.borderSubtle
 
         Accessible.role: Accessible.Pane
-        Accessible.name: "Create decryption key kit"
+        Accessible.name: "Create recovery key backup"
 
         ColumnLayout {
             id: addAnotherDeviceRecoveryLayout
@@ -59,7 +59,7 @@ SetupSection {
 
             Text {
                 Layout.fillWidth: true
-                text: "Create decryption key kit"
+                text: "Create recovery key backup"
                 color: Tokens.textStrong
                 font.pixelSize: Tokens.fontSizeSm
                 font.weight: Font.DemiBold
@@ -139,11 +139,11 @@ SetupSection {
             Text {
                 Layout.fillWidth: true
                 text: chaftController.keyTransferInFlight
-                    ? "Creating decryption key kit..."
+                    ? "Creating recovery key backup..."
                     : (chaftController.keyTransferJson.length > 0
                         && setupScroll.keyTransferIsCurrentWorkspaceRecoveryBundle()
-                        ? "Key kit ready. Save a new one after key rotation or gaining access to another private room."
-                        : "The kit contains a point-in-time set of workspace and private-room decryption keys.")
+                        ? "Recovery key backup ready. Save a new one after key rotation or gaining access to another private room."
+                        : "The backup contains a point-in-time set of workspace and private-room decryption keys.")
                 color: Tokens.textMuted
                 font.pixelSize: Tokens.fontSizeXs
                 wrapMode: Text.WordWrap
@@ -155,7 +155,7 @@ SetupSection {
 
                 Button {
                     Layout.fillWidth: true
-                    text: "Save decryption key kit"
+                    text: "Save recovery key backup"
                     enabled: app && app.runtimeWorkReady
                         && !setupScroll.hasUnreturnedInviteResponse()
                         && !chaftController.keyTransferInFlight
@@ -456,7 +456,7 @@ SetupSection {
             && text !== recoveryPassphraseField.text
                 ? "Passphrases do not match."
                 : ""
-        supportText: "Required only when creating a decryption key kit."
+        supportText: "Required only when creating a recovery key backup."
     }
 
     RowLayout {
@@ -495,7 +495,7 @@ SetupSection {
         Button {
             Layout.fillWidth: true
             visible: chaftController.hasRuntimeWorkspace
-            text: "Save decryption key kit"
+            text: "Save recovery key backup"
             enabled: recoveryPassphraseField.text.trim().length > 0
                 && recoveryPassphraseField.text.length
                     >= setupScroll.decryptionKitPassphraseMinimumLength
@@ -536,7 +536,7 @@ SetupSection {
         Layout.fillWidth: true
         visible: !setupScroll.addAnotherDeviceGuideVisible
             && setupScroll.advancedAccessToolsOpen
-        text: "A decryption key kit imports only the keys it contains. It does not authorize this device, restore membership, or transfer ownership; without authorization, workspace content stays hidden."
+        text: "A recovery key backup imports only the keys it contains. It does not authorize this device, restore membership, or transfer ownership; without authorization, workspace content stays hidden."
         color: Tokens.warningText
         font.pixelSize: Tokens.fontSizeXs
         wrapMode: Text.WordWrap

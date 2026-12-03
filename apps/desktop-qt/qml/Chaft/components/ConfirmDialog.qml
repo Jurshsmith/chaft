@@ -91,27 +91,25 @@ Dialog {
                 background: Rectangle {
                     radius: Tokens.radiusSm
                     color: root.destructive
-                        ? (confirmButton.down
-                            ? Tokens.warning
-                            : (confirmButton.hovered
-                                ? Qt.rgba(Tokens.warning.r, Tokens.warning.g, Tokens.warning.b, 0.25)
-                                : Tokens.warningSurface))
+                        ? (confirmButton.down || confirmButton.hovered
+                            ? Qt.rgba(Tokens.danger.r, Tokens.danger.g, Tokens.danger.b, Tokens.isDark ? 0.28 : 0.20)
+                            : Tokens.dangerSurface)
                         : (confirmButton.down
-                            ? Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.4)
+                            ? Tokens.accentPressed
                             : (confirmButton.hovered
-                                ? Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.32)
-                                : Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.24)))
+                                ? Tokens.accentHover
+                                : Tokens.accent))
                     border.width: confirmButton.visualFocus ? 2 : 1
                     border.color: confirmButton.visualFocus
                         ? Tokens.accent
-                        : (root.destructive ? Tokens.warning : Tokens.accent)
+                        : (root.destructive ? Tokens.danger : Tokens.accent)
                 }
 
                 contentItem: Text {
                     text: confirmButton.text
-                    color: root.destructive ? Tokens.warningText : Tokens.textStrong
+                    color: root.destructive ? Tokens.dangerText : Tokens.textOnAccent
                     font.pixelSize: Tokens.fontSizeSm
-                    font.weight: Font.Medium
+                    font.weight: Font.DemiBold
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                 }

@@ -733,12 +733,14 @@ SetupSection {
                                     y: requestActionsButton.height
 
                                     MenuItem {
+                                        objectName: "destructive"
                                         text: "Decline"
                                         enabled: setupScroll.canResolveJoinRequest(modelData)
                                         onTriggered: setupScroll.confirmDeclineJoinRequest(modelData)
                                     }
 
                                     MenuItem {
+                                        objectName: "destructive"
                                         text: "Close as duplicate"
                                         enabled: setupScroll.canResolveJoinRequest(modelData)
                                         onTriggered: setupScroll.confirmRevokeJoinRequest(modelData)

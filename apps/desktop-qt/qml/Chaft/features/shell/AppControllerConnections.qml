@@ -84,7 +84,7 @@ Item {
             if (root.postCreateExportDialog.openRecoverySaveWhenReady
                     && root.postCreateExportDialog.keyKitReady) {
                 root.postCreateExportDialog.openRecoverySaveWhenReady = false
-                root.openSaveKeyTransferDialog("decryption key kit")
+                root.openSaveKeyTransferDialog("recovery key backup")
             }
             if (chaftController.keyTransferFromJoinResponseInbox
                     && (root.keyTransferIsInvitePackage()

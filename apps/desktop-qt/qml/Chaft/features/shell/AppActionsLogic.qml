@@ -603,10 +603,10 @@ QtObject {
                 : "access request"
         }
         if (root.keyTransferIsWorkspaceCard()) {
-            return "request card"
+            return "workspace request link"
         }
         if (root.keyTransferIsRecoveryBundle()) {
-            return "decryption key kit"
+            return "recovery key backup"
         }
         if (root.keyTransferIsAccessFile()) {
             return "access file"
@@ -789,10 +789,10 @@ QtObject {
                 : [ "Chaft access requests (*.chaftrequest)", olderSupportFilter, "All files (*)" ]
         }
         if (extension === ".chaftworkspace") {
-            return [ "Chaft request cards (*.chaftworkspace)", olderSupportFilter, "All files (*)" ]
+            return [ "Chaft workspace request links (*.chaftworkspace)", olderSupportFilter, "All files (*)" ]
         }
         if (extension === ".chaftrecovery") {
-            return [ "Chaft decryption key kits (*.chaftrecovery)", olderSupportFilter, "All files (*)" ]
+            return [ "Chaft recovery key backups (*.chaftrecovery)", olderSupportFilter, "All files (*)" ]
         }
         if (extension === ".chaftaccess") {
             return [ "Chaft access files (*.chaftaccess)", olderSupportFilter, "All files (*)" ]
@@ -805,7 +805,7 @@ QtObject {
         var olderSupportFilter = "Older support files (*.json)"
         if (restoreMode) {
             return [
-                "Chaft decryption key kits (*.chaftrecovery)",
+                "Chaft recovery key backups (*.chaftrecovery)",
                 allChaft,
                 olderSupportFilter,
                 "All files (*)"
@@ -814,9 +814,9 @@ QtObject {
         return [
             allChaft,
             "Chaft invites (*.chaftinvite)",
-            "Chaft request cards (*.chaftworkspace)",
+            "Chaft workspace request links (*.chaftworkspace)",
             "Chaft access requests (*.chaftrequest)",
-            "Chaft decryption key kits (*.chaftrecovery)",
+            "Chaft recovery key backups (*.chaftrecovery)",
             "Chaft access files (*.chaftaccess)",
             olderSupportFilter,
             "All files (*)"

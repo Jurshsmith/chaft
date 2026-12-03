@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 import Chaft
 
 Item {
@@ -19,7 +20,7 @@ Item {
     property bool actionable: true
     readonly property bool hasSecondaryLabel: secondaryLabel.length > 0
     readonly property bool showPrivateAffordance: privateChannel && !directMessage
-    readonly property string itemPrefix: directMessage ? "@ " : "# "
+    readonly property string itemPrefix: directMessage ? "" : "# "
     readonly property string channelKindLabel: archived
         ? "Archived room"
         : (directMessage ? "Direct message" : (privateChannel ? "Private room" : "Room"))
@@ -28,14 +29,16 @@ Item {
         : (directMessage ? "Open direct message" : "Open room")
     readonly property string unreadLabel: unreadCount > 0 ? String(unreadCount) + " unread" : "No unread messages"
     readonly property string mutedLabel: muted ? ". Muted" : ""
-    height: hasSecondaryLabel ? 50 : 36
-    width: parent ? parent.width : 220
+    implicitWidth: 220
+    implicitHeight: hasSecondaryLabel ? 50 : 36
+    Layout.fillWidth: true
+    Layout.preferredHeight: implicitHeight
     activeFocusOnTab: root.actionable
     opacity: channelMouse.enabled ? (root.muted || root.archived ? 0.78 : 1) : 0.58
     signal activated
 
     Accessible.role: Accessible.Button
-    Accessible.name: itemPrefix + label
+    Accessible.name: (directMessage ? "Direct message with " : "# ") + label
     Accessible.description: channelKindLabel + ". " + selectedLabel + ". " + unreadLabel + mutedLabel + (hasDraft ? ". Draft saved" : "")
     Accessible.onPressAction: {
         if (channelMouse.enabled) {

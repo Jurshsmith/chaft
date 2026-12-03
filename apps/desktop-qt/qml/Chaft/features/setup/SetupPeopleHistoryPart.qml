@@ -182,6 +182,7 @@ ColumnLayout {
                                     }
 
                                     MenuItem {
+                                        objectName: "destructive"
                                         text: "Revoke invite"
                                         enabled: setupScroll.canRevokeWorkspaceInvite(modelData)
                                         onTriggered: setupScroll.confirmRevokeWorkspaceInvite(modelData)

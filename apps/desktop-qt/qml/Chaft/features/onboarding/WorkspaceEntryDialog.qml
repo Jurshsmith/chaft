@@ -299,10 +299,10 @@ Dialog {
 
     function selectedCredentialReplacementText() {
         if (root.restoreMode || root.restoreCredentialSelected) {
-            return "Open another decryption key kit or drop one here to replace it."
+            return "Open another recovery key backup or drop one here to replace it."
         }
         if (root.workspaceCard !== null) {
-            return "Open another request link or drop one here to replace it."
+            return "Open another workspace request link or drop one here to replace it."
         }
         if (root.secureInviteClaim) {
             return "Review this invite, then join from this device."
@@ -405,7 +405,7 @@ Dialog {
             ? root.app.credentialImportFailureSummary(source, status)
             : ({
                 title: "Couldn't open this item",
-                message: "Check the invite, request link, decryption key kit, or access file and try again.",
+                message: "Check the invite, workspace request link, recovery key backup, or access file and try again.",
                 detail: String(status || "")
             })
         root.credentialImportFailureTitle = String(summary.title || "")
@@ -590,7 +590,7 @@ Dialog {
                     text: root.createMode
                         ? "Create a workspace"
                         : (root.restoreCredentialSelected || root.restoreMode
-                            ? "Import a decryption key kit"
+                            ? "Restore a recovery key backup"
                             : "Join a workspace")
                     color: Tokens.textStrong
                     font.pixelSize: Tokens.fontSizeXl
@@ -701,14 +701,14 @@ Dialog {
 
                     Button {
                         text: root.restoreMode || root.restoreCredentialSelected
-                            ? "Open key kit"
+                            ? "Open backup"
                             : "Open file"
                         enabled: root.app.runtimeAccessReady
                         Accessible.name: text
                         Accessible.description: root.restoreMode
                                 || root.restoreCredentialSelected
-                            ? "Choose a decryption key kit file"
-                            : "Choose an invite, key kit, request link, or access file"
+                            ? "Choose a recovery key backup file"
+                            : "Choose an invite, recovery key backup, workspace request link, or access file"
                         onClicked: root.app.openWorkspaceCredentialFile()
                     }
                 }
@@ -725,12 +725,12 @@ Dialog {
                         visible: !root.credentialTextSummaryVisible
                         placeholderText: root.restoreMode
                                 || root.restoreCredentialSelected
-                            ? "Paste a decryption key kit"
-                            : "Paste an invite, key kit, or request link"
+                            ? "Paste a recovery key backup"
+                            : "Paste an invite, recovery key backup, or workspace request link"
                         Accessible.name: root.restoreMode
                                 || root.restoreCredentialSelected
-                            ? "Decryption key kit"
-                            : "Workspace invite or request link"
+                            ? "Recovery key backup"
+                            : "Workspace invite or workspace request link"
                         color: Tokens.textStrong
                         placeholderTextColor: Tokens.textMuted
                         font.family: Tokens.fontMono
@@ -780,8 +780,8 @@ Dialog {
                             anchors.centerIn: parent
                             width: parent.width - Tokens.space4 * 2
                             text: root.restoreMode
-                                ? "Drop decryption key kit"
-                                : "Drop invite, request link, or access file"
+                                ? "Drop recovery key backup"
+                                : "Drop invite, workspace request link, or access file"
                             color: Tokens.textStrong
                             font.pixelSize: Tokens.fontSizeSm
                             font.weight: Font.DemiBold
@@ -1269,7 +1269,7 @@ Dialog {
 
                 Text {
                     Layout.fillWidth: true
-                    text: "You can start chatting now, then invite teammates or save a private decryption key kit."
+                    text: "You can start chatting now, then invite teammates or save a recovery key backup."
                     color: Tokens.textMuted
                     font.pixelSize: Tokens.fontSizeXs
                     wrapMode: Text.WordWrap

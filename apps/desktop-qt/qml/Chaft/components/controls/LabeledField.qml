@@ -11,6 +11,7 @@ ColumnLayout {
     property string errorText: ""
     property string cleanText: ""
     property bool requiredField: false
+    property bool reserveHelperSpace: false
     property alias text: field.text
     property alias placeholderText: field.placeholderText
     property alias echoMode: field.echoMode
@@ -48,6 +49,7 @@ ColumnLayout {
     TextField {
         id: field
         Layout.fillWidth: true
+        objectName: root.errorText.length > 0 ? "invalid" : ""
         Accessible.name: (root.label.length > 0 ? root.label : field.placeholderText)
             + (root.requiredField ? ", required" : "")
         Accessible.description: root.errorText.length > 0
@@ -59,12 +61,12 @@ ColumnLayout {
 
     Text {
         Layout.fillWidth: true
-        visible: root.errorText.length > 0 || root.supportText.length > 0
-        text: root.errorText.length > 0 ? root.errorText : root.supportText
-        color: root.errorText.length > 0 ? Tokens.warningText : Tokens.textMuted
+        visible: root.reserveHelperSpace || root.errorText.length > 0 || root.supportText.length > 0
+        text: root.errorText.length > 0 ? root.errorText : (root.supportText.length > 0 ? root.supportText : " ")
+        color: root.errorText.length > 0 ? Tokens.dangerText : Tokens.textMuted
         font.pixelSize: Tokens.fontSizeXs
         wrapMode: Text.WordWrap
         Accessible.role: Accessible.StaticText
-        Accessible.name: text
+        Accessible.name: root.errorText.length > 0 ? root.errorText : root.supportText
     }
 }

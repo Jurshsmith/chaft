@@ -439,6 +439,100 @@ private slots:
     QVERIFY(updater.latestReleasePageUrl().isEmpty());
     QVERIFY(updater.latestSha256().isEmpty());
   }
+
+  void windowGeometrySanitizerClampsBoundsAndPerWorkspaceEndpointsPersist() {
+    const auto undersized = sanitizedWindowGeometry(
+        {{QStringLiteral("width"), 320},
+         {QStringLiteral("height"), 240},
+         {QStringLiteral("x"), 100},
+         {QStringLiteral("y"), 120}});
+    QVERIFY(!undersized.contains(QStringLiteral("width")));
+    QVERIFY(!undersized.contains(QStringLiteral("height")));
+    QCOMPARE(undersized.value(QStringLiteral("x")).toInt(), 100);
+
+    const auto outOfScreen = sanitizedWindowGeometry(
+        {{QStringLiteral("width"), 1280},
+         {QStringLiteral("height"), 720},
+         {QStringLiteral("x"), 999999},
+         {QStringLiteral("y"), 40}});
+    QCOMPARE(outOfScreen.value(QStringLiteral("width")).toInt(), 1280);
+    QCOMPARE(outOfScreen.value(QStringLiteral("height")).toInt(), 720);
+    QVERIFY(!outOfScreen.contains(QStringLiteral("x")));
+
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    const QVariantMap workspaceEndpoints{
+        {QStringLiteral("wrk_alpha"),
+         QStringLiteral("direct+tcp://127.0.0.1:4101")},
+        {QStringLiteral("wrk_beta"),
+         QStringLiteral("direct+tcp://127.0.0.1:4102")},
+    };
+    QVERIFY(saveDesktopConfig(
+        tempDir.path(), QStringLiteral("wrk_alpha"),
+        QStringLiteral("direct+tcp://127.0.0.1:4101"), workspaceEndpoints, {},
+        {}, false, QStringLiteral("chaft-signal"), QStringLiteral("manual"),
+        QStringLiteral("chaft-signal"), QStringLiteral("chaft-canvas"), false,
+        false, true, true, false, true, {}, {}, {}, {}, {}));
+    const auto snapshot = loadDesktopConfigSnapshot(tempDir.path());
+    QCOMPARE(snapshot.defaultPeerEndpointsByWorkspace
+                 .value(QStringLiteral("wrk_alpha"))
+                 .toString(),
+             QStringLiteral("direct+tcp://127.0.0.1:4101"));
+    QCOMPARE(snapshot.defaultPeerEndpointsByWorkspace
+                 .value(QStringLiteral("wrk_beta"))
+                 .toString(),
+             QStringLiteral("direct+tcp://127.0.0.1:4102"));
+  }
+
+  void peerEndpointValidationDistinguishesPolicyFromUnsupportedSyntax() {
+    const auto prevRelays = qEnvironmentVariable("CHAFT_IROH_ALLOW_PUBLIC_RELAYS");
+    qputenv("CHAFT_IROH_ALLOW_PUBLIC_RELAYS", "0");
+    QString policyErr;
+    QVERIFY(!validatePeerEndpointForUse(
+        QStringLiteral("iroh://0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef?relay=https://relay.example"),
+        &policyErr));
+    QVERIFY(policyErr.contains(QStringLiteral("policy"), Qt::CaseInsensitive));
+
+    QString syntaxErr;
+    QVERIFY(!validatePeerEndpointForUse(QStringLiteral("ftp://bad.host"),
+                                        &syntaxErr));
+    QVERIFY(syntaxErr.contains(QStringLiteral("not supported"),
+                               Qt::CaseInsensitive));
+
+    if (prevRelays.isEmpty()) {
+      qunsetenv("CHAFT_IROH_ALLOW_PUBLIC_RELAYS");
+    } else {
+      qputenv("CHAFT_IROH_ALLOW_PUBLIC_RELAYS", prevRelays.toUtf8());
+    }
+  }
+
+  void updateControllerClearMetadataResetsCachedUpdate() {
+    UpdateController updater;
+    const auto target = updater.releaseTarget();
+    const auto channel = updater.releaseChannel();
+    const QJsonObject validEntry{
+        {QStringLiteral("version"), QStringLiteral("9.9.9")},
+        {QStringLiteral("signingStatus"), QStringLiteral("notarized")},
+        {QStringLiteral("downloadUrl"),
+         QStringLiteral("https://chaft.ai/releases/download/v9.9.9/Chaft.dmg")},
+    };
+    const auto payload =
+        QJsonDocument(QJsonObject{
+                          {QStringLiteral("schemaVersion"), 1},
+                          {QStringLiteral("channel"), channel},
+                          {QStringLiteral("targets"),
+                           QJsonObject{{target, validEntry}}}})
+            .toJson(QJsonDocument::Compact);
+    QString parseError;
+    QVERIFY(updater.applyUpdateFeedPayload(payload, &parseError));
+    QVERIFY(updater.updateAvailable());
+    QCOMPARE(updater.latestVersion(), QStringLiteral("9.9.9"));
+
+    updater.clearLatestReleaseMetadata();
+    QVERIFY(!updater.updateAvailable());
+    QVERIFY(updater.latestVersion().isEmpty());
+    QVERIFY(updater.latestDownloadUrl().isEmpty());
+  }
 };
 
 QTEST_MAIN(DesktopCoreTests)

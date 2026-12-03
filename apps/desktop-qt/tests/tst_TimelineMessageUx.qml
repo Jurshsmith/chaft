@@ -26,6 +26,8 @@ TestCase {
 
         InspectorThreadPanel {
             width: 320
+            messageId: "parent-msg-1"
+            runtimeReady: true
             replyCount: 1
             replyPreviews: [{
                 messageId: "thread-reply",
@@ -47,20 +49,44 @@ TestCase {
         signalName: "replySelected"
     }
 
+    SignalSpy {
+        id: reactionAddSpy
+        signalName: "reactionRequested"
+    }
+
+    SignalSpy {
+        id: reactionRemoveSpy
+        signalName: "reactionRemoveRequested"
+    }
+
+    SignalSpy {
+        id: threadReplySendSpy
+        signalName: "sendThreadReplyRequested"
+    }
+
     function init() {
         timelineView = timelineComponent.createObject(testCase)
         verify(timelineView !== null)
         parentReplySpy.target = timelineView
+        reactionAddSpy.target = timelineView
+        reactionRemoveSpy.target = timelineView
         inspectorPanel = inspectorComponent.createObject(testCase)
         verify(inspectorPanel !== null)
         threadReplySpy.target = inspectorPanel
+        threadReplySendSpy.target = inspectorPanel
     }
 
     function cleanup() {
         parentReplySpy.clear()
         parentReplySpy.target = null
+        reactionAddSpy.clear()
+        reactionAddSpy.target = null
+        reactionRemoveSpy.clear()
+        reactionRemoveSpy.target = null
         threadReplySpy.clear()
         threadReplySpy.target = null
+        threadReplySendSpy.clear()
+        threadReplySendSpy.target = null
         timelineView.destroy()
         timelineView = null
         inspectorPanel.destroy()
@@ -203,5 +229,32 @@ TestCase {
         replyRow.activate()
         compare(threadReplySpy.count, 1)
         compare(threadReplySpy.signalArguments[0][0], "thread-reply")
+    }
+
+    function test_narrow_width_and_zero_reply_thread_panel_and_reaction_toggle() {
+        timelineView.width = 360
+        var msg = message("Narrow viewport wrapping check for timeline rows.", null)
+        msg.reactions = ({ "👍": 2, "🎉": 1 })
+        msg.myReactions = ["👍"]
+        timelineView.timelineModel = [msg]
+        timelineView.forceLayout()
+        wait(0)
+
+        var row = timelineView.itemAtIndex(0)
+        verify(row !== null)
+        verify(row.height > 0)
+
+        inspectorPanel.replyCount = 0
+        inspectorPanel.replyPreviews = []
+        wait(0)
+        verify(inspectorPanel.implicitHeight > 0)
+        inspectorPanel.sendThreadReplyRequested("parent-msg-1", "Following up in thread")
+        compare(threadReplySendSpy.count, 1)
+        compare(threadReplySendSpy.signalArguments[0][1], "Following up in thread")
+
+        timelineView.reactionRemoveRequested("message-1", "👍")
+        timelineView.reactionRequested("message-1", "🎉")
+        compare(reactionRemoveSpy.count, 1)
+        compare(reactionAddSpy.count, 1)
     }
 }

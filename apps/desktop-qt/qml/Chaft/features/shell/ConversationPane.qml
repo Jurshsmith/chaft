@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import Chaft
 
 Rectangle {
+    id: pane
     required property var root
     property alias channelDetailsPopup: channelHeaderBar.channelDetailsPopup
     property alias composer: composer
@@ -86,20 +87,20 @@ Rectangle {
 
         ChannelHeaderBar {
             id: channelHeaderBar
-            root: root
+            root: pane.root
         }
 
         SyncStatusPopover {
             id: syncPopover
-            root: root
+            root: pane.root
         }
 
         FirstSyncWaitingBanner {
-            root: root
+            root: pane.root
         }
 
         PostCreateOnboardingBanner {
-            root: root
+            root: pane.root
         }
 
         Button {

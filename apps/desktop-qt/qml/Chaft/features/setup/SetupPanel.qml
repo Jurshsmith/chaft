@@ -428,7 +428,7 @@ ScrollView {
                     && setupScroll.keyTransferIsCurrentWorkspaceRecoveryBundle()) {
                 setupScroll.addAnotherDeviceOpenSaveWhenReady = false
                 setupScroll.app.openSaveKeyTransferDialog(
-                    "decryption key kit")
+                    "recovery key backup")
             } else if (setupScroll.addAnotherDeviceOpenSaveWhenReady
                     && setupScroll.keyTransferIsRecoveryBundle()) {
                 setupScroll.addAnotherDeviceOpenSaveWhenReady = false

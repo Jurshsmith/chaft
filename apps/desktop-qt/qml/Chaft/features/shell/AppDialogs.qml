@@ -77,7 +77,8 @@ Item {
         title: "Open link?"
         width: Math.min(500, parent ? parent.width - Tokens.space4 * 2 : 500)
         height: Math.min(implicitHeight, parent ? Math.max(220, parent.height - Tokens.space6) : implicitHeight)
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        closePolicy: Popup.CloseOnEscape
+        onOpened: externalLinkSkipConfirmation.checked = false
 
         ColumnLayout {
             anchors.left: parent.left
@@ -86,9 +87,13 @@ Item {
 
             Text {
                 Layout.fillWidth: true
-                text: "This opens outside Chaft."
+                property string hostLabel: root.externalLinkHost(root.pendingExternalLink)
+                text: hostLabel.length > 0
+                    ? ("This opens " + hostLabel + " outside Chaft.")
+                    : "This opens outside Chaft."
                 color: Tokens.textStrong
                 font.pixelSize: Tokens.fontSizeSm
+                font.weight: Font.DemiBold
                 wrapMode: Text.WordWrap
             }
 
@@ -593,8 +598,8 @@ Item {
     FileDialog {
         id: workspaceCredentialDialog
         title: root.workspaceEntryDialog.keyKitMode
-            ? "Open decryption key kit"
-            : "Open invite, request link, decryption key kit, or access file"
+            ? "Open recovery key backup"
+            : "Open invite, workspace request link, recovery key backup, or access file"
         fileMode: FileDialog.OpenFile
         nameFilters: root.workspaceCredentialNameFilters(
             root.workspaceEntryDialog.keyKitMode)

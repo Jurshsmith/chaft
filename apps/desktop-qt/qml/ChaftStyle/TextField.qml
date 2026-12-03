@@ -5,6 +5,9 @@ import Chaft
 T.TextField {
     id: control
 
+    property bool invalid: objectName === "invalid"
+        || objectName.indexOf("invalid:") === 0
+
     implicitWidth: implicitBackgroundWidth + leftInset + rightInset
                    || Math.max(contentWidth, placeholder.implicitWidth) + leftPadding + rightPadding
     implicitHeight: Math.max(implicitBackgroundHeight + topInset + bottomInset,
@@ -16,12 +19,14 @@ T.TextField {
     rightPadding: 11
 
     font.pixelSize: Tokens.fontSizeSm
-    color: Tokens.textStrong
+    color: control.enabled ? Tokens.textStrong : Tokens.textMuted
     placeholderTextColor: Tokens.textMuted
     selectionColor: Tokens.accent
     selectedTextColor: Tokens.textOnAccent
     verticalAlignment: TextInput.AlignVCenter
     hoverEnabled: true
+    Accessible.role: Accessible.EditableText
+    Accessible.name: control.placeholderText
 
     Text {
         id: placeholder
@@ -40,15 +45,21 @@ T.TextField {
 
     background: Rectangle {
         implicitWidth: 120
-        implicitHeight: 34
+        implicitHeight: Tokens.controlHeightMd
         radius: Tokens.radiusSm
-        color: control.activeFocus
-            ? Tokens.surfaceBase
-            : Qt.rgba(Tokens.textStrong.r, Tokens.textStrong.g, Tokens.textStrong.b, Tokens.isDark ? 0.05 : 0.03)
-        border.width: control.activeFocus ? 2 : 1
-        border.color: control.activeFocus
-            ? Tokens.accent
-            : control.hovered ? Tokens.borderSubtle : Tokens.cardBorder
+        color: !control.enabled
+            ? Tokens.controlFill
+            : control.readOnly
+                ? Qt.rgba(Tokens.surfaceRaised.r, Tokens.surfaceRaised.g, Tokens.surfaceRaised.b, 0.72)
+                : (control.activeFocus ? Tokens.surfaceBase : Tokens.controlFill)
+        border.width: control.activeFocus || control.invalid ? 2 : 1
+        border.color: control.invalid
+            ? Tokens.danger
+            : !control.enabled
+                ? Tokens.hairlineBorder
+                : control.activeFocus
+                    ? Tokens.accent
+                    : (control.hovered ? Tokens.borderSubtle : Tokens.cardBorder)
 
         Behavior on border.color {
             enabled: Tokens.motionEnabled
