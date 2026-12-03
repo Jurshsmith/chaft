@@ -17,6 +17,7 @@ members = [
     "security/crypto",
     "security/identity",
     "security/mls",
+    "storage/access-queue",
     "storage/media",
     "storage/search",
     "storage/store",
