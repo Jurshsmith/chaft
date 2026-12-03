@@ -34,6 +34,8 @@ mod compromise;
 mod compromise_runtime;
 mod content_keys;
 mod error;
+#[cfg(feature = "formal-trace")]
+pub mod formal_trace;
 mod full_backup;
 mod local_file_io;
 mod local_secret;
@@ -1035,9 +1037,46 @@ impl LocalRuntime {
             guard.rollback();
             return Err(error);
         }
+        #[cfg(feature = "formal-trace")]
+        let trace_epoch = {
+            let (writer, op_id) = guard.trace_context();
+            let raw_epoch = match &signed.event.body {
+                EventBody::ContentKeyEpochPublished { epoch, .. } => *epoch,
+                _ => 1,
+            };
+            let norm_epoch =
+                crate::formal_trace::normalize_epoch_for_target(target_key_path, raw_epoch);
+            crate::formal_trace::emit(&serde_json::json!({
+                "action": "WriteKeyFile",
+                "writer": writer,
+                "op": op_id,
+                "epoch": norm_epoch,
+                "rawEpoch": raw_epoch,
+            }));
+            norm_epoch
+        };
         if let Err(error) = self.store.append_event(&signed) {
+            #[cfg(feature = "formal-trace")]
+            {
+                let (writer, op_id) = guard.trace_context();
+                crate::formal_trace::emit(&serde_json::json!({
+                    "action": "AppendEventFail",
+                    "writer": writer,
+                    "op": op_id,
+                }));
+            }
             guard.rollback_if_uncommitted(&self.store);
             return Err(error.into());
+        }
+        #[cfg(feature = "formal-trace")]
+        {
+            let (writer, op_id) = guard.trace_context();
+            crate::formal_trace::emit(&serde_json::json!({
+                "action": "AppendEventSuccess",
+                "writer": writer,
+                "op": op_id,
+                "epoch": trace_epoch,
+            }));
         }
         guard.commit();
         Ok(signed)

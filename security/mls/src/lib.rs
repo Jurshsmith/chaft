@@ -1,6 +1,8 @@
 mod codec;
 mod commit_policy;
 mod fork_resolution;
+#[cfg(feature = "formal-trace")]
+pub mod formal_trace;
 mod types;
 
 use openmls::prelude::{
@@ -146,6 +148,10 @@ fn create_group(
     )
     .map_err(|error| MlsError::Group(error.to_string()))?;
     let group_id = hex_lower(group.group_id().as_slice());
+    #[cfg(feature = "formal-trace")]
+    if protocol == OPENMLS_WORKSPACE_GROUP_PROTOCOL {
+        crate::formal_trace::record_creator(&group_id, &identity);
+    }
     let epoch = group.epoch().as_u64();
     let member_count = group.members().count();
     let group_context_hash = compute_group_context_hash(&provider, &group)?;
@@ -325,6 +331,14 @@ pub fn add_member_to_workspace_group(
     persisted.active_commit_event_id = Some(pending_tag);
     let (updated_private_group_state, size_pruned) =
         persist_workspace_group_state(&mut persisted, &provider, &group)?;
+    #[cfg(feature = "formal-trace")]
+    crate::formal_trace::emit(&serde_json::json!({
+        "action": "AddMlsMember",
+        "actor": persisted.identity,
+        "target": invitee_identity,
+        "epoch": persisted.epoch,
+        "memberCount": group.members().count(),
+    }));
 
     Ok(AddedMlsWorkspaceGroupMember {
         protocol: persisted.protocol,
@@ -403,6 +417,15 @@ pub fn remove_member_from_group(
     persisted.active_commit_event_id = Some(pending_tag);
     let (updated_private_group_state, size_pruned) =
         persist_workspace_group_state(&mut persisted, &provider, &group)?;
+    #[cfg(feature = "formal-trace")]
+    crate::formal_trace::emit(&serde_json::json!({
+        "action": "RemoveMember",
+        "actor": persisted.identity,
+        "target": removed_identity,
+        "epoch": persisted.epoch,
+        "removedLeaves": removed_indices.len(),
+        "remainingLeaves": 0,
+    }));
 
     Ok(RemovedMlsWorkspaceGroupMember {
         protocol: persisted.protocol,
@@ -587,6 +610,14 @@ pub fn update_own_leaf_in_group(
     persisted.active_commit_event_id = Some(pending_tag);
     let (updated_private_group_state, size_pruned) =
         persist_workspace_group_state(&mut persisted, &provider, &group)?;
+    #[cfg(feature = "formal-trace")]
+    if !crate::formal_trace::is_creator(&persisted.group_id, &persisted.identity) {
+        crate::formal_trace::emit(&serde_json::json!({
+            "action": "NonCreatorSelfUpdate",
+            "actor": persisted.identity,
+            "epoch": persisted.epoch,
+        }));
+    }
 
     Ok(UpdatedMlsWorkspaceGroup {
         protocol: persisted.protocol,

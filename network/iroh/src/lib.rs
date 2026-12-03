@@ -5,6 +5,8 @@ use iroh::Endpoint;
 use tokio::sync::Mutex;
 
 mod client;
+#[cfg(feature = "formal-trace")]
+pub mod formal_trace;
 mod pool;
 mod server;
 

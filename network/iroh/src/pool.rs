@@ -110,6 +110,28 @@ pub(crate) struct ConnectionGateGuard {
     gates: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
     connections: Arc<Mutex<NativeConnectionCache>>,
     _lock: Option<OwnedMutexGuard<()>>,
+    #[cfg(feature = "formal-trace")]
+    trace_task: String,
+    #[cfg(feature = "formal-trace")]
+    trace_ep: String,
+    #[cfg(feature = "formal-trace")]
+    trace_armed: bool,
+}
+
+#[cfg(feature = "formal-trace")]
+struct WaitGateCancelGuard {
+    task: String,
+    ep: String,
+    armed: bool,
+}
+
+#[cfg(feature = "formal-trace")]
+impl Drop for WaitGateCancelGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            crate::formal_trace::emit_async_cancel(&self.task, &self.ep);
+        }
+    }
 }
 
 impl ConnectionGateGuard {
@@ -118,6 +140,12 @@ impl ConnectionGateGuard {
         gates: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
         connections: Arc<Mutex<NativeConnectionCache>>,
     ) -> Self {
+        #[cfg(feature = "formal-trace")]
+        let mut wait_guard = WaitGateCancelGuard {
+            task: crate::formal_trace::current_task_id(),
+            ep: endpoint.clone(),
+            armed: true,
+        };
         let gate = {
             let mut map = gates.lock().await;
             map.entry(endpoint.clone())
@@ -125,7 +153,17 @@ impl ConnectionGateGuard {
                 .clone()
         };
         let lock = gate.clone().lock_owned().await;
+        #[cfg(feature = "formal-trace")]
+        {
+            wait_guard.armed = false;
+        }
         Self {
+            #[cfg(feature = "formal-trace")]
+            trace_task: wait_guard.task.clone(),
+            #[cfg(feature = "formal-trace")]
+            trace_ep: endpoint.clone(),
+            #[cfg(feature = "formal-trace")]
+            trace_armed: true,
             endpoint,
             gate,
             gates,
@@ -133,10 +171,19 @@ impl ConnectionGateGuard {
             _lock: Some(lock),
         }
     }
+
+    #[cfg(feature = "formal-trace")]
+    pub(crate) fn disarm_trace(&mut self) {
+        self.trace_armed = false;
+    }
 }
 
 impl Drop for ConnectionGateGuard {
     fn drop(&mut self) {
+        #[cfg(feature = "formal-trace")]
+        if self.trace_armed {
+            crate::formal_trace::emit_async_cancel(&self.trace_task, &self.trace_ep);
+        }
         drop(self._lock.take());
         let endpoint = std::mem::take(&mut self.endpoint);
         if endpoint.is_empty() {

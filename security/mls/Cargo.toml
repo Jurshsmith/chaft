@@ -6,6 +6,9 @@ repository.workspace = true
 rust-version.workspace = true
 version.workspace = true
 
+[features]
+formal-trace = []
+
 [dependencies]
 chaft-types = { path = "../../domain/types" }
 openmls = "0.8.1"
