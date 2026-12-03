@@ -333,12 +333,18 @@ impl LocalRuntime {
         }
 
         let index = self.open_search_index()?;
-        index.replace_workspace_messages(workspace_id, &entries)?;
         let after_event_ids = self.store.list_event_ids_for_workspace(&workspace_id.0)?;
         if after_event_ids == before_event_ids {
             let watermark = self.compute_search_watermark(workspace_id, &after_event_ids);
+            index.replace_workspace_messages_with_watermark(
+                workspace_id,
+                &entries,
+                watermark.event_count as u64,
+                &watermark.ordered_event_inventory_blake3,
+            )?;
             self.record_search_watermark(&watermark);
         } else {
+            index.replace_workspace_messages(workspace_id, &entries)?;
             self.clear_search_watermark(workspace_id);
         }
         let indexed_message_count = entries.len();

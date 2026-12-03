@@ -718,6 +718,9 @@ fn runtime_search_limit_is_applied_after_stale_rows_are_filtered() {
         .unwrap();
     let workspace_id = WorkspaceId(created.workspace_id.clone());
     let channel_id = ChannelId(created.channel_id.clone());
+    runtime
+        .reindex_workspace_search(workspace_id.clone())
+        .unwrap();
     let index = runtime.open_search_index().unwrap();
     for index_value in 0..60 {
         index
@@ -887,6 +890,9 @@ fn runtime_search_raw_limit_prefers_newest_indexed_rows() {
         .unwrap();
     let workspace_id = WorkspaceId(created.workspace_id.clone());
     let channel_id = ChannelId(created.channel_id.clone());
+    runtime
+        .reindex_workspace_search(workspace_id.clone())
+        .unwrap();
     let index = runtime.open_search_index().unwrap();
     for index_value in 0..LOCAL_SEARCH_RAW_HIT_LIMIT {
         index

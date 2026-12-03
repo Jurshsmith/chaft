@@ -1030,7 +1030,7 @@ impl LocalRuntime {
             return Err(error);
         }
         if let Err(error) = self.store.append_event(&signed) {
-            guard.rollback();
+            guard.rollback_if_uncommitted(&self.store);
             return Err(error.into());
         }
         guard.commit();

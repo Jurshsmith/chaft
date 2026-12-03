@@ -4,8 +4,8 @@ use std::{
 };
 
 use chaft_net::NetError;
-use chaft_store::EventStore;
-use chaft_types::{EventId, SignedEvent, is_canonical_event_id_str};
+use chaft_store::{EventStore, MAX_EVENT_STORE_PAGE_ROWS, RbsrBound};
+use chaft_types::{EventId, is_canonical_event_id_str};
 use chaft_wire::{WireRbsrBound, WireRbsrRange, WireRbsrRangeResult, WireSyncResponse};
 
 use crate::{
@@ -41,46 +41,51 @@ pub struct RbsrReconcileDiff {
     pub rounds: usize,
 }
 
-/// Loads sorted `(physical_ms, event_id)` RBSR items from `EventStore`.
-///
-/// At merge with `storage/store` indexed RBSR queries, this helper can swap
-/// directly onto SQLite `(physical_ms, event_id)` index scans without loading
-/// full `event_json` payloads.
+/// Loads sorted `(physical_ms, event_id)` RBSR items from `EventStore` using SQLite
+/// `(physical_ms, event_id)` index scans without loading full `event_json` payloads.
 pub fn load_sorted_rbsr_items_from_store(
     store: &EventStore,
     workspace_id: Option<&str>,
 ) -> Result<Vec<RbsrItem>, NetError> {
-    let mut events: Vec<SignedEvent> = match workspace_id {
-        Some(workspace_id) => store
-            .list_servable_events_for_workspace(workspace_id)
+    let workspace_ids = match workspace_id {
+        Some(workspace_id) => vec![workspace_id.to_owned()],
+        None => store
+            .list_workspace_ids()
             .map_err(|error| NetError::Protocol(error.to_string()))?,
-        None => {
-            let workspace_ids = store
-                .list_workspace_ids()
-                .map_err(|error| NetError::Protocol(error.to_string()))?;
-            let mut all = Vec::new();
-            for ws in workspace_ids {
-                let ws_events = store
-                    .list_servable_events_for_workspace(&ws)
-                    .map_err(|error| NetError::Protocol(error.to_string()))?;
-                all.extend(ws_events);
-            }
-            all
-        }
     };
-    events.sort_by(|left, right| {
-        (left.event.timestamp.physical_ms, &left.event_id.0)
-            .cmp(&(right.event.timestamp.physical_ms, &right.event_id.0))
-    });
-    let mut items = Vec::with_capacity(events.len());
-    let mut seen = HashSet::with_capacity(events.len());
-    for event in events {
-        if seen.insert(event.event_id.clone()) {
-            items.push(RbsrItem {
-                physical_ms: event.event.timestamp.physical_ms,
-                event_id: event.event_id,
-            });
+    let mut items = Vec::new();
+    let mut seen = HashSet::new();
+    for ws in &workspace_ids {
+        let mut cursor: Option<RbsrBound> = None;
+        loop {
+            let bounds = store
+                .list_servable_events_in_rbsr_range(
+                    ws,
+                    cursor.as_ref(),
+                    None,
+                    MAX_EVENT_STORE_PAGE_ROWS,
+                )
+                .map_err(|error| NetError::Protocol(error.to_string()))?;
+            let page_len = bounds.len();
+            let last_bound = bounds.last().cloned();
+            let mut added_any = false;
+            for bound in bounds {
+                if seen.insert(bound.event_id.clone()) {
+                    items.push(RbsrItem {
+                        physical_ms: bound.physical_ms,
+                        event_id: bound.event_id,
+                    });
+                    added_any = true;
+                }
+            }
+            if !added_any || page_len < MAX_EVENT_STORE_PAGE_ROWS {
+                break;
+            }
+            cursor = last_bound;
         }
+    }
+    if workspace_id.is_none() {
+        items.sort();
     }
     Ok(items)
 }

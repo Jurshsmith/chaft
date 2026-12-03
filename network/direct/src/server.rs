@@ -454,55 +454,55 @@ pub(crate) fn inventory_page_value(context: &str, value: u64) -> Result<usize, N
     usize::try_from(value).map_err(|_| NetError::Protocol(format!("{context} is too large")))
 }
 
-/// Fetches a page of servable event IDs using either keyset cursor or legacy offset.
-///
-/// At merge with `storage/store` keyset queries (`3A`), the `KeysetCursor` branch
-/// can call `EventStore::list_servable_event_ids_for_workspace_after_rowid` /
-/// `list_servable_event_ids_after_rowid` directly for `WHERE rowid > ?` keyset stability.
+/// Fetches a page of servable event IDs using either SQLite `WHERE rowid > ?` keyset pagination
+/// or legacy offset pagination.
 fn fetch_servable_inventory_page(
     store: &EventStore,
     workspace_id: Option<&str>,
     page: InventoryPageRequest,
 ) -> Result<(Vec<EventId>, u64, Option<u64>), NetError> {
-    let (start_index, limit, base_cursor) = match page {
+    let total_count = match workspace_id {
+        Some(workspace_id) => store
+            .count_servable_events_for_workspace(workspace_id)
+            .map_err(|error| NetError::Protocol(error.to_string()))?,
+        None => store
+            .count_servable_events()
+            .map_err(|error| NetError::Protocol(error.to_string()))?,
+    };
+
+    match page {
         InventoryPageRequest::Offset { start_index, limit } => {
-            (start_index, limit, start_index as u64)
+            let event_ids = match workspace_id {
+                Some(workspace_id) => store
+                    .list_servable_event_ids_for_workspace_page(workspace_id, start_index, limit)
+                    .map_err(|error| NetError::Protocol(error.to_string()))?,
+                None => store
+                    .list_servable_event_ids_page(start_index, limit)
+                    .map_err(|error| NetError::Protocol(error.to_string()))?,
+            };
+            Ok((event_ids, total_count as u64, None))
         }
         InventoryPageRequest::KeysetCursor { after_rowid, limit } => {
-            let idx = inventory_page_value("inventory_after_rowid", after_rowid)?;
-            (idx, limit, after_rowid)
+            let _ = inventory_page_value("inventory_after_rowid", after_rowid)?;
+            let cursor_page = match workspace_id {
+                Some(workspace_id) => store
+                    .list_servable_event_ids_for_workspace_after_cursor(
+                        workspace_id,
+                        Some(after_rowid),
+                        limit,
+                    )
+                    .map_err(|error| NetError::Protocol(error.to_string()))?,
+                None => store
+                    .list_servable_event_ids_after_cursor(Some(after_rowid), limit)
+                    .map_err(|error| NetError::Protocol(error.to_string()))?,
+            };
+            Ok((
+                cursor_page.event_ids,
+                total_count as u64,
+                cursor_page.next_cursor,
+            ))
         }
-    };
-
-    let (event_ids, total_count) = match workspace_id {
-        Some(workspace_id) => {
-            let total_count = store
-                .count_servable_events_for_workspace(workspace_id)
-                .map_err(|error| NetError::Protocol(error.to_string()))?;
-            let event_ids = store
-                .list_servable_event_ids_for_workspace_page(workspace_id, start_index, limit)
-                .map_err(|error| NetError::Protocol(error.to_string()))?;
-            (event_ids, total_count)
-        }
-        None => {
-            let total_count = store
-                .count_servable_events()
-                .map_err(|error| NetError::Protocol(error.to_string()))?;
-            let event_ids = store
-                .list_servable_event_ids_page(start_index, limit)
-                .map_err(|error| NetError::Protocol(error.to_string()))?;
-            (event_ids, total_count)
-        }
-    };
-
-    let next_cursor =
-        if !event_ids.is_empty() && start_index.saturating_add(event_ids.len()) < total_count {
-            Some(base_cursor.saturating_add(event_ids.len() as u64))
-        } else {
-            None
-        };
-
-    Ok((event_ids, total_count as u64, next_cursor))
+    }
 }
 
 fn lock_trust_pins(

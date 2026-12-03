@@ -1,5 +1,6 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use chaft_core::WorkspaceState;
 use chaft_net::NetError;
 use chaft_store::EventStore;
 use chaft_types::{DeviceId, EventBody, EventId, SignedEvent, SignedTrustSnapshot, WorkspaceId};
@@ -29,7 +30,7 @@ impl WorkspaceTrustPinStore {
         if entry.root.is_none() {
             entry.root = pin.root;
         }
-        entry.revoked_device_ids.extend(pin.revoked_device_ids);
+        entry.revoked_device_ids = pin.revoked_device_ids;
     }
 }
 
@@ -67,11 +68,25 @@ pub(crate) fn load_effective_workspace_trust_pin(
 
     if let Some(history_root) = canonical_history_root(history) {
         merge_pinned_root(&mut pin.root, history_root)?;
-    }
-
-    for event in history {
-        if let EventBody::MemberRemoved { removed_device_id } = &event.event.body {
-            pin.revoked_device_ids.insert(removed_device_id.clone());
+        // On full replicas holding the authoritative root history, use BEC access state
+        // so removed-then-reinvited members are restored while un-reinvited removals stay pinned.
+        let mut state = WorkspaceState::new(workspace_id.clone());
+        let _ = state.apply_batch(history);
+        let access_index = state.access_index();
+        pin.revoked_device_ids
+            .retain(|device_id| access_index.role_for(device_id).is_none());
+        for event in history {
+            if let EventBody::MemberRemoved { removed_device_id } = &event.event.body
+                && access_index.is_removed_device(removed_device_id)
+            {
+                pin.revoked_device_ids.insert(removed_device_id.clone());
+            }
+        }
+    } else {
+        for event in history {
+            if let EventBody::MemberRemoved { removed_device_id } = &event.event.body {
+                pin.revoked_device_ids.insert(removed_device_id.clone());
+            }
         }
     }
 

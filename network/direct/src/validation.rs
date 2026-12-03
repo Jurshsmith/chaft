@@ -893,7 +893,6 @@ pub(crate) fn authorize_publish_batch_in_memory(
     }
 
     let mut pending_publish = publish_events;
-    pending_publish.sort_by(|left, right| bec_sort_key(left).cmp(&bec_sort_key(right)));
     let mut authorized_to_store = Vec::with_capacity(pending_publish.len());
 
     loop {
