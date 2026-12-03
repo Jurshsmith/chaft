@@ -311,7 +311,7 @@ jobs:
             --trusted-apple-team-id "${CHAFT_APPLE_TEAM_ID}"
 
       - name: Upload independent trusted macOS receipt
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: trusted-macos-receipt-${{ matrix.target }}-${{ needs.inspect.outputs.release_version }}
           path: build/trusted-receipt/chaft-desktop-${{ matrix.target }}-verification.json
@@ -577,7 +577,7 @@ jobs:
           python3 tools/desktop/export-website-release-manifest.py "${export_args[@]}"
 
       - name: Install pnpm
-        uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 11.17.0
 
@@ -706,7 +706,7 @@ jobs:
           PY
 
       - name: Upload the validated bounded payload
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: canary-website-release-data-${{ needs.inspect.outputs.release_version }}
           path: ${{ runner.temp }}/website-release-data

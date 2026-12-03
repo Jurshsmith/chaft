@@ -66,7 +66,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Python for deterministic Qt tooling
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13.3"
 
@@ -150,7 +150,7 @@ jobs:
       - name: Restore or reserve Qt SDK cache
         if: steps.reuse.outputs.found != 'true'
         id: qt-cache
-        uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/chaft-qt-sdk
           key: chaft-qt-sdk-${{ steps.qt-sdk.outputs.identity }}
@@ -195,7 +195,7 @@ jobs:
       - name: Upload the SDK once for all consumers
         if: steps.reuse.outputs.found != 'true' || (steps.reuse.outputs.refresh == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule'))
         id: upload-sdk
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.reuse.outputs.upload_name }}
           path: ${{ runner.temp }}/chaft-qt-sdk-upload/*
@@ -232,7 +232,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Python for deterministic Qt tooling
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13.3"
 
@@ -343,7 +343,7 @@ jobs:
           rustup default 1.97.1
 
       - name: Cache cargo registry and build output
-        uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: desktop
           save-if: "false"
@@ -367,7 +367,7 @@ jobs:
         run: choco install ninja --no-progress -y
 
       - name: Set up Python for deterministic Qt tooling
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13.3"
 
@@ -467,7 +467,7 @@ jobs:
 
       - name: Upload Linux desktop screenshot
         if: always() && runner.os == 'Linux'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: chaft-linux-desktop-screenshot
           path: build/desktop-debug/smoke/*.png
@@ -493,7 +493,7 @@ jobs:
           rustup default 1.97.1
 
       - name: Cache cargo registry and build output
-        uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: desktop
           save-if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
@@ -517,7 +517,7 @@ jobs:
         run: choco install ninja --no-progress -y
 
       - name: Set up Python for deterministic Qt tooling
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13.3"
 
@@ -642,7 +642,7 @@ jobs:
           build/desktop-release/package
 
       - name: Upload release package
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.artifact-name }}
           path: build/desktop-release/package/*

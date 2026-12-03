@@ -477,7 +477,7 @@ impl LocalRuntime {
             {
                 return Err(RuntimeError::InvalidEncryptedBackup);
             }
-            let name = entry.name().to_owned();
+            let name = entry.name()?.into_owned();
             if name == "backup-manifest.json" {
                 if saw_manifest {
                     return Err(RuntimeError::InvalidEncryptedBackup);

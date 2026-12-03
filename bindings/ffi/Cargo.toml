@@ -12,7 +12,6 @@ crate-type = ["cdylib", "rlib", "staticlib"]
 [dependencies]
 chaft-access-queue = { path = "../../storage/access-queue" }
 chaft-app = { path = "../../application/view-model" }
-chaft-core = { path = "../../domain/core" }
 chaft-ffi-abi = { path = "c-abi" }
 chaft-media = { path = "../../storage/media" }
 chaft-net = { path = "../../network/transport" }

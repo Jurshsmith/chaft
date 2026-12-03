@@ -16,7 +16,7 @@ chaft-net-direct = { path = "../direct" }
 chaft-wire = { path = "../wire" }
 chaft-types = { path = "../../domain/types" }
 chaft-media = { path = "../../storage/media" }
-iroh = "1.0.0"
+iroh.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 

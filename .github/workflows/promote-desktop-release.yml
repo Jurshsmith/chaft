@@ -261,7 +261,7 @@ jobs:
           echo "linux_x86_64_signed=${linux_x86_64_signed}" >> "${GITHUB_OUTPUT}"
 
       - name: Upload staged Windows x86-64 inputs
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-windows-x86_64-input
           path: ${{ runner.temp }}/release-staged/windows-x86_64-package
@@ -270,7 +270,7 @@ jobs:
           archive: true
 
       - name: Upload staged macOS Intel inputs
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-macos-x86_64-input
           path: ${{ runner.temp }}/release-staged/macos-x86_64-package
@@ -279,7 +279,7 @@ jobs:
           archive: true
 
       - name: Upload staged macOS Apple Silicon inputs
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-macos-arm64-input
           path: ${{ runner.temp }}/release-staged/macos-arm64-package
@@ -288,7 +288,7 @@ jobs:
           archive: true
 
       - name: Upload staged Linux x86-64 inputs
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-linux-x86_64-input
           path: ${{ runner.temp }}/release-staged/linux-x86_64-package
@@ -297,7 +297,7 @@ jobs:
           archive: true
 
       - name: Upload public release receipts
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-public-receipts
           path: ${{ runner.temp }}/release-staged/verification-receipts
@@ -346,7 +346,7 @@ jobs:
             --trusted-windows-signer-thumbprint "${TRUSTED_WINDOWS_SIGNER_THUMBPRINT}"
 
       - name: Upload trusted Windows verification result
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: trusted-windows-x86_64-receipt
           path: ${{ runner.temp }}/trusted-receipts/chaft-desktop-windows-x86_64-verification.json
@@ -399,7 +399,7 @@ jobs:
             --trusted-apple-team-id "${TRUSTED_APPLE_TEAM_ID}"
 
       - name: Upload trusted macOS Intel verification result
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: trusted-macos-x86_64-receipt
           path: ${{ runner.temp }}/trusted-receipts/chaft-desktop-macos-x86_64-verification.json
@@ -452,7 +452,7 @@ jobs:
             --trusted-apple-team-id "${TRUSTED_APPLE_TEAM_ID}"
 
       - name: Upload trusted macOS Apple Silicon verification result
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: trusted-macos-arm64-receipt
           path: ${{ runner.temp }}/trusted-receipts/chaft-desktop-macos-arm64-verification.json
@@ -510,7 +510,7 @@ jobs:
 
       - name: Upload trusted Linux x86-64 verification result
         if: needs.prepare.outputs.linux_x86_64_signed == 'true'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: trusted-linux-x86_64-receipt
           path: ${{ runner.temp }}/trusted-receipts/chaft-desktop-linux-x86_64-verification.json
@@ -660,7 +660,7 @@ jobs:
             "${linux_receipt_args[@]}"
 
       - name: Install pnpm
-        uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 11.17.0
 
@@ -697,7 +697,7 @@ jobs:
           )
 
       - name: Upload the validated promotion payload
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: website-release-data
           path: ${{ runner.temp }}/website-release-data

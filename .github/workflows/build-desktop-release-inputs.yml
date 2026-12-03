@@ -74,7 +74,7 @@ jobs:
         run: cat build/release-context.json
 
       - name: Upload validated release context
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-context-${{ steps.release.outputs.distribution_version }}-${{ steps.release.outputs.commit }}
           path: build/release-context.json
@@ -139,7 +139,7 @@ jobs:
 
       - name: Upload non-publishing Qt corresponding source
         id: upload
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: qt-corresponding-source-${{ needs.validate.outputs.version }}-${{ needs.validate.outputs.commit }}
           path: |
@@ -219,7 +219,7 @@ jobs:
           rustup default 1.97.1
 
       - name: Cache cargo registry and build output
-        uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: desktop
           save-if: "false"
@@ -243,7 +243,7 @@ jobs:
         run: choco install ninja --no-progress -y
 
       - name: Set up Python for deterministic Qt tooling
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13.3"
 
@@ -308,7 +308,7 @@ jobs:
       - name: Restore main-branch Qt SDK when available
         if: steps.reuse.outputs.found != 'true'
         id: qt-cache
-        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/chaft-qt-sdk
           key: chaft-qt-sdk-${{ steps.qt-sdk.outputs.identity }}
@@ -403,7 +403,7 @@ jobs:
             --require-clean
 
       - name: Upload non-publishing release input
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.artifact-prefix }}-${{ needs.validate.outputs.version }}-${{ needs.validate.outputs.commit }}
           path: build/desktop-release/package/*
@@ -660,7 +660,7 @@ jobs:
           '
 
       - name: Upload release input audit
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-release-input-audit-${{ needs.validate.outputs.version }}-${{ needs.validate.outputs.commit }}
           path: |

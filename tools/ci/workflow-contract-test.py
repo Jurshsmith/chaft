@@ -871,6 +871,16 @@ class CiWorkflowContractTests(unittest.TestCase):
         self.assertIn("digest-mismatch: error", consumer)
         self.assertIn("sha256sum --check SHA256SUMS", consumer)
 
+    def test_formal_verification_pins_and_verifies_remote_toolchains(self) -> None:
+        formal = job_block(self.ci, "formal_verification")
+        self.assertNotIn("elan-init.sh", formal)
+        self.assertNotIn("raw.githubusercontent.com/leanprover/elan/master", formal)
+        self.assertNotIn("/tmp/", formal)
+        self.assertIn("tla2tools.jar", formal)
+        self.assertIn("elan-x86_64-unknown-linux-gnu.tar.gz", formal)
+        self.assertGreaterEqual(formal.count("sha256sum -c -"), 2)
+        self.assertIn("tools/formal/run-formal-ci.sh", formal)
+
 
 class DesktopGateScriptContractTests(unittest.TestCase):
     def test_stage_selection_and_build_reuse_are_explicit(self) -> None:
