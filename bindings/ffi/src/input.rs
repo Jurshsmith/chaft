@@ -1,4 +1,6 @@
-use std::{ffi::c_char, slice};
+use std::ffi::c_char;
+
+use chaft_ffi_abi::CAbiStringError;
 
 use chaft_net_direct::MAX_JOIN_RESPONSE_SUBMISSION_BYTES;
 use chaft_types::{
@@ -50,6 +52,25 @@ pub(crate) fn read_c_string(
     )
 }
 
+fn map_c_abi_string_error(
+    err: CAbiStringError,
+    field_name: &'static str,
+    error_code: &'static str,
+    label: &'static str,
+) -> FfiError {
+    match err {
+        CAbiStringError::NullPointer => ffi_error(field_name, "null pointer"),
+        CAbiStringError::TooLarge {
+            actual_bytes,
+            max_bytes,
+        } => ffi_error(
+            error_code,
+            format!("{label} is too large ({actual_bytes} bytes, max {max_bytes})"),
+        ),
+        CAbiStringError::InvalidUtf8(utf8_err) => ffi_error(field_name, utf8_err.to_string()),
+    }
+}
+
 pub(crate) fn read_c_string_with_max_bytes(
     value: *const c_char,
     field_name: &'static str,
@@ -57,28 +78,10 @@ pub(crate) fn read_c_string_with_max_bytes(
     error_code: &'static str,
     label: &'static str,
 ) -> Result<String, FfiError> {
-    if value.is_null() {
-        return Err(ffi_error(field_name, "null pointer"));
-    }
-
-    for actual_bytes in 0..=max_bytes {
-        // SAFETY: Callers promise a valid C string pointer. Bounded fields scan at most
-        // max_bytes + 1 bytes so an oversized input is rejected before an unbounded walk.
-        let byte = unsafe { *value.add(actual_bytes) };
-        if byte == 0 {
-            // SAFETY: We only build a slice over the non-NUL prefix already scanned above.
-            let bytes = unsafe { slice::from_raw_parts(value.cast::<u8>(), actual_bytes) };
-            let value = std::str::from_utf8(bytes)
-                .map_err(|error| ffi_error(field_name, error.to_string()))?;
-            return Ok(value.to_owned());
-        }
-    }
-
-    let actual_bytes = max_bytes.saturating_add(1);
-    Err(ffi_error(
-        error_code,
-        format!("{label} is too large ({actual_bytes} bytes, max {max_bytes})"),
-    ))
+    // SAFETY: Callers promise a valid C string pointer (or null). `chaft_ffi_abi` scans at most
+    // `max_bytes + 1` bytes so an oversized input is rejected before an unbounded walk.
+    unsafe { chaft_ffi_abi::read_c_string_with_max_bytes(value, max_bytes) }
+        .map_err(|err| map_c_abi_string_error(err, field_name, error_code, label))
 }
 
 pub(crate) fn optional_c_string(
@@ -302,10 +305,10 @@ pub(crate) fn optional_c_string_with_max_bytes(
     error_code: &'static str,
     label: &'static str,
 ) -> Result<Option<String>, FfiError> {
-    if value.is_null() {
-        return Ok(None);
-    }
-    read_c_string_with_max_bytes(value, field_name, max_bytes, error_code, label).map(Some)
+    // SAFETY: Callers promise a valid C string pointer (or null). `chaft_ffi_abi` returns
+    // `Ok(None)` for null or scans at most `max_bytes + 1` bytes otherwise.
+    unsafe { chaft_ffi_abi::optional_c_string_with_max_bytes(value, max_bytes) }
+        .map_err(|err| map_c_abi_string_error(err, field_name, error_code, label))
 }
 
 pub(crate) fn validate_json_payload_size(
@@ -500,54 +503,5 @@ mod tests {
                 "field {field} bound {bound} should be tighter than generic cap"
             );
         }
-    }
-}
-
-#[cfg(kani)]
-mod kani_proofs {
-    use super::*;
-
-    #[kani::proof]
-    fn kani_read_c_string_rejects_null_pointer() {
-        let max_bytes: usize = kani::any();
-        kani::assume(max_bytes <= 1024);
-        let result = read_c_string_with_max_bytes(
-            std::ptr::null(),
-            "workspace_id",
-            max_bytes,
-            "workspace_id_too_large",
-            "workspace ID",
-        );
-        assert!(result.is_err());
-    }
-
-    #[kani::proof]
-    fn kani_read_c_string_with_max_bytes_bounds_length() {
-        let mut buf: [u8; 8] = kani::any();
-        let max_bytes: usize = kani::any();
-        kani::assume(max_bytes <= 4);
-        // Ensure the buffer is NUL-terminated within its allocation so reads up to
-        // max_bytes + 1 (at most 5) are always in-bounds.
-        buf[7] = 0;
-        let ptr = buf.as_ptr().cast::<c_char>();
-        if let Ok(parsed) =
-            read_c_string_with_max_bytes(ptr, "field", max_bytes, "too_large", "field")
-        {
-            assert!(parsed.len() <= max_bytes);
-        }
-    }
-
-    #[kani::proof]
-    fn kani_optional_c_string_handles_null() {
-        let max_bytes: usize = kani::any();
-        kani::assume(max_bytes <= 1024);
-        let res = optional_c_string_with_max_bytes(
-            std::ptr::null(),
-            "field",
-            max_bytes,
-            "too_large",
-            "field",
-        );
-        assert!(matches!(res, Ok(None)));
     }
 }

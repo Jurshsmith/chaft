@@ -543,6 +543,7 @@ dependencies = [
  "chaft-app",
  "chaft-core",
  "chaft-crypto",
+ "chaft-ffi-abi",
  "chaft-identity",
  "chaft-media",
  "chaft-net",
@@ -557,6 +558,13 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+ "zeroize",
+]
+
+[[package]]
+name = "chaft-ffi-abi"
+version = "0.1.0"
+dependencies = [
  "zeroize",
 ]
 

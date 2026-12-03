@@ -1,0 +1,13 @@
+[package]
+name = "chaft-ffi-abi"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version = "1.85"
+version.workspace = true
+
+[dependencies]
+zeroize = { version = "1", default-features = false }
+
+[lints]
+workspace = true
