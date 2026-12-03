@@ -518,3 +518,463 @@ fn replica_retention_hint_arg_trims_and_rejects_blank_or_oversized_values() {
             .contains("retention hint is too large")
     );
 }
+
+#[test]
+fn peer_endpoint_parsing_and_classification_supports_iroh_and_direct_tcp() {
+    let hex_iroh = format!("iroh://{}?addr=127.0.0.1:7777", "a".repeat(64));
+    let base32_iroh = format!("iroh://{}?addr=127.0.0.1:7778", "a".repeat(52));
+
+    let tcp_peer = peer_address("  127.0.0.1:7777  ".to_owned()).unwrap();
+    assert_eq!(tcp_peer.endpoint, "127.0.0.1:7777");
+    assert!(matches!(
+        classify_cli_peer_route(&tcp_peer.endpoint).unwrap(),
+        chaft_net_iroh::IrohEndpointRoute::DirectTcp { .. }
+    ));
+
+    let direct_tcp_peer = peer_address("direct+tcp://127.0.0.1:7777".to_owned()).unwrap();
+    assert!(matches!(
+        classify_cli_peer_route(&direct_tcp_peer.endpoint).unwrap(),
+        chaft_net_iroh::IrohEndpointRoute::DirectTcp { .. }
+    ));
+
+    for iroh_endpoint in [&hex_iroh, &base32_iroh] {
+        let iroh_peer = peer_address(format!("  {iroh_endpoint}  ")).unwrap();
+        assert_eq!(iroh_peer.endpoint, *iroh_endpoint);
+        assert!(matches!(
+            classify_cli_peer_route(&iroh_peer.endpoint).unwrap(),
+            chaft_net_iroh::IrohEndpointRoute::NativeIroh { .. }
+        ));
+    }
+
+    let (endpoint_id, endpoint, transport) = normalize_peer_endpoint_hint_inputs(
+        " laptop-iroh ".to_owned(),
+        format!(" {hex_iroh} "),
+        " auto ".to_owned(),
+    )
+    .unwrap();
+    assert_eq!(endpoint_id, "laptop-iroh");
+    assert_eq!(endpoint, hex_iroh);
+    assert_eq!(transport, "iroh");
+}
+
+#[test]
+fn cli_parses_join_and_sync_commands_with_iroh_and_tcp_endpoints() {
+    let iroh_endpoint = format!("iroh://{}?addr=127.0.0.1:7777", "b".repeat(64));
+    for endpoint in ["127.0.0.1:7777", iroh_endpoint.as_str()] {
+        let submit_req = Cli::try_parse_from([
+            "chaft",
+            "submit-join-request",
+            "--peer",
+            endpoint,
+            "--workspace-id",
+            "wrk_cli_test",
+            "--request-file",
+            "request.json",
+        ])
+        .unwrap();
+        assert!(matches!(
+            submit_req.command,
+            Command::SubmitJoinRequest { .. }
+        ));
+
+        let submit_resp = Cli::try_parse_from([
+            "chaft",
+            "submit-join-response",
+            "--peer",
+            endpoint,
+            "--workspace-id",
+            "wrk_cli_test",
+            "--response-file",
+            "response.json",
+        ])
+        .unwrap();
+        assert!(matches!(
+            submit_resp.command,
+            Command::SubmitJoinResponse { .. }
+        ));
+
+        let fetch_reqs = Cli::try_parse_from([
+            "chaft",
+            "fetch-join-requests",
+            "--workspace-id",
+            "wrk_cli_test",
+            "--peer",
+            endpoint,
+        ])
+        .unwrap();
+        assert!(matches!(
+            fetch_reqs.command,
+            Command::FetchJoinRequests { .. }
+        ));
+
+        let fetch_resps = Cli::try_parse_from([
+            "chaft",
+            "fetch-join-responses",
+            "--workspace-id",
+            "wrk_cli_test",
+            "--peer",
+            endpoint,
+        ])
+        .unwrap();
+        assert!(matches!(
+            fetch_resps.command,
+            Command::FetchJoinResponses { .. }
+        ));
+
+        let sync = Cli::try_parse_from([
+            "chaft",
+            "sync-workspace",
+            "--workspace-id",
+            "wrk_cli_test",
+            "--peer",
+            endpoint,
+        ])
+        .unwrap();
+        assert!(matches!(sync.command, Command::SyncWorkspace { .. }));
+    }
+}
+
+type RecordedJoinEnvelope = (String, Option<String>, Vec<u8>);
+
+#[derive(Default)]
+struct RecordingCliTransport {
+    submitted_requests: std::sync::Mutex<Vec<RecordedJoinEnvelope>>,
+    submitted_responses: std::sync::Mutex<Vec<RecordedJoinEnvelope>>,
+    fetched_requests_from: std::sync::Mutex<Vec<(String, String, usize)>>,
+    fetched_responses_from: std::sync::Mutex<Vec<(String, String, usize)>>,
+    inventory_peers: std::sync::Mutex<Vec<String>>,
+    published_sample_peers: std::sync::Mutex<Vec<(String, usize)>>,
+}
+
+type BoxFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
+
+impl chaft_net::ChaftTransport for RecordingCliTransport {
+    fn connect<'life0, 'async_trait>(
+        &'life0 self,
+        _peer: chaft_net::PeerAddress,
+    ) -> BoxFuture<'async_trait, Result<(), chaft_net::NetError>>
+    where
+        'life0: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn fetch_inventory<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        peer: &'life1 chaft_net::PeerAddress,
+    ) -> BoxFuture<'async_trait, Result<Vec<chaft_types::EventId>, chaft_net::NetError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        Self: 'async_trait,
+    {
+        let endpoint = peer.endpoint.clone();
+        Box::pin(async move {
+            self.inventory_peers.lock().unwrap().push(endpoint);
+            Ok(vec![chaft_types::EventId(format!(
+                "evt_{}",
+                "a".repeat(64)
+            ))])
+        })
+    }
+
+    fn fetch_workspace_inventory<'life0, 'life1, 'life2, 'async_trait>(
+        &'life0 self,
+        _peer: &'life1 chaft_net::PeerAddress,
+        _workspace_id: &'life2 chaft_types::WorkspaceId,
+    ) -> BoxFuture<'async_trait, Result<Vec<chaft_types::EventId>, chaft_net::NetError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn publish_event<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        _peer: &'life1 chaft_net::PeerAddress,
+        _event: chaft_types::SignedEvent,
+    ) -> BoxFuture<'async_trait, Result<(), chaft_net::NetError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn fetch_events<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        _peer: &'life1 chaft_net::PeerAddress,
+        _event_ids: Vec<chaft_types::EventId>,
+    ) -> BoxFuture<'async_trait, Result<Vec<chaft_types::SignedEvent>, chaft_net::NetError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+}
+
+impl chaft_net_direct::AuthorizedPublishTransport for RecordingCliTransport {
+    fn publish_events_with_authorization<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        peer: &'life1 chaft_net::PeerAddress,
+        events: Vec<chaft_types::SignedEvent>,
+        _authorization_events: Vec<chaft_types::SignedEvent>,
+        _authorization_snapshots: Vec<chaft_types::SignedTrustSnapshot>,
+    ) -> BoxFuture<'async_trait, Result<(), chaft_net::NetError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        Self: 'async_trait,
+    {
+        let endpoint = peer.endpoint.clone();
+        let count = events.len();
+        Box::pin(async move {
+            self.published_sample_peers
+                .lock()
+                .unwrap()
+                .push((endpoint, count));
+            Ok(())
+        })
+    }
+}
+
+impl chaft_net_direct::AccessEnvelopeTransport for RecordingCliTransport {
+    fn submit_join_request<'life0, 'life1, 'life2, 'async_trait>(
+        &'life0 self,
+        peer: &'life1 chaft_net::PeerAddress,
+        workspace_id: Option<&'life2 chaft_types::WorkspaceId>,
+        request: Vec<u8>,
+    ) -> BoxFuture<'async_trait, Result<(), chaft_net::NetError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        Self: 'async_trait,
+    {
+        let endpoint = peer.endpoint.clone();
+        let ws = workspace_id.map(|id| id.0.clone());
+        Box::pin(async move {
+            self.submitted_requests
+                .lock()
+                .unwrap()
+                .push((endpoint, ws, request));
+            Ok(())
+        })
+    }
+
+    fn submit_join_response<'life0, 'life1, 'life2, 'async_trait>(
+        &'life0 self,
+        peer: &'life1 chaft_net::PeerAddress,
+        workspace_id: Option<&'life2 chaft_types::WorkspaceId>,
+        response_package: Vec<u8>,
+    ) -> BoxFuture<'async_trait, Result<(), chaft_net::NetError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        Self: 'async_trait,
+    {
+        let endpoint = peer.endpoint.clone();
+        let ws = workspace_id.map(|id| id.0.clone());
+        Box::pin(async move {
+            self.submitted_responses
+                .lock()
+                .unwrap()
+                .push((endpoint, ws, response_package));
+            Ok(())
+        })
+    }
+
+    fn fetch_join_requests<'life0, 'life1, 'life2, 'async_trait>(
+        &'life0 self,
+        peer: &'life1 chaft_net::PeerAddress,
+        workspace_id: &'life2 chaft_types::WorkspaceId,
+        max_entries: usize,
+    ) -> BoxFuture<'async_trait, Result<Vec<Vec<u8>>, chaft_net::NetError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        Self: 'async_trait,
+    {
+        let endpoint = peer.endpoint.clone();
+        let ws = workspace_id.0.clone();
+        Box::pin(async move {
+            self.fetched_requests_from
+                .lock()
+                .unwrap()
+                .push((endpoint, ws, max_entries));
+            Ok(vec![
+                br#"{"kind":"chaft.workspace-invite-claim.v1","requestId":"req_1"}"#.to_vec(),
+            ])
+        })
+    }
+
+    fn fetch_join_responses<'life0, 'life1, 'life2, 'async_trait>(
+        &'life0 self,
+        peer: &'life1 chaft_net::PeerAddress,
+        workspace_id: &'life2 chaft_types::WorkspaceId,
+        max_entries: usize,
+    ) -> BoxFuture<'async_trait, Result<Vec<Vec<u8>>, chaft_net::NetError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        Self: 'async_trait,
+    {
+        let endpoint = peer.endpoint.clone();
+        let ws = workspace_id.0.clone();
+        Box::pin(async move {
+            self.fetched_responses_from
+                .lock()
+                .unwrap()
+                .push((endpoint, ws, max_entries));
+            Ok(vec![
+                br#"{"kind":"chaft.workspace-invite-response.v1","requestId":"req_1"}"#.to_vec(),
+            ])
+        })
+    }
+
+    fn fetch_join_responses_for_requests<'life0, 'life1, 'life2, 'async_trait>(
+        &'life0 self,
+        _peer: &'life1 chaft_net::PeerAddress,
+        _workspace_id: &'life2 chaft_types::WorkspaceId,
+        _request_ids: Vec<String>,
+        _max_entries: usize,
+    ) -> BoxFuture<'async_trait, Result<Vec<Vec<u8>>, chaft_net::NetError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+}
+
+#[tokio::test]
+async fn cli_peer_transport_helpers_dispatch_join_and_sync_for_iroh_and_tcp_peers() {
+    let transport = RecordingCliTransport::default();
+    let workspace_id = chaft_types::WorkspaceId("wrk_cli_dispatch".to_owned());
+    let tcp_peer = peer_address("127.0.0.1:7777".to_owned()).unwrap();
+    let iroh_peer = peer_address(format!("iroh://{}?addr=127.0.0.1:7778", "c".repeat(64))).unwrap();
+    let identity = chaft_identity::DeviceIdentity::generate();
+
+    for peer in [&tcp_peer, &iroh_peer] {
+        let req_json = submit_join_request_with_transport(
+            &transport,
+            peer,
+            Some(&workspace_id),
+            br#"{"requestId":"req_1"}"#.to_vec(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(req_json["submitted"].as_bool(), Some(true));
+        assert_eq!(req_json["peer"].as_str(), Some(peer.endpoint.as_str()));
+
+        let resp_json = submit_join_response_with_transport(
+            &transport,
+            peer,
+            Some(&workspace_id),
+            br#"{"requestId":"req_1","approved":true}"#.to_vec(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(resp_json["submitted"].as_bool(), Some(true));
+        assert_eq!(resp_json["peer"].as_str(), Some(peer.endpoint.as_str()));
+
+        let reqs_json = fetch_join_requests_with_transport(&transport, peer, &workspace_id, 15)
+            .await
+            .unwrap();
+        assert_eq!(reqs_json["count"].as_u64(), Some(1));
+        assert_eq!(reqs_json["peer"].as_str(), Some(peer.endpoint.as_str()));
+
+        let resps_json = fetch_join_responses_with_transport(&transport, peer, &workspace_id, 15)
+            .await
+            .unwrap();
+        assert_eq!(resps_json["count"].as_u64(), Some(1));
+        assert_eq!(resps_json["peer"].as_str(), Some(peer.endpoint.as_str()));
+
+        let sample_ids = publish_sample_with_transport(&transport, peer, &identity)
+            .await
+            .unwrap();
+        assert_eq!(sample_ids.len(), 3);
+
+        let inventory = fetch_inventory_with_transport(&transport, peer)
+            .await
+            .unwrap();
+        assert_eq!(inventory.len(), 1);
+    }
+
+    assert_eq!(transport.submitted_requests.lock().unwrap().len(), 2);
+    assert_eq!(transport.submitted_responses.lock().unwrap().len(), 2);
+    assert_eq!(transport.fetched_requests_from.lock().unwrap().len(), 2);
+    assert_eq!(transport.fetched_responses_from.lock().unwrap().len(), 2);
+    assert_eq!(transport.inventory_peers.lock().unwrap().len(), 2);
+    assert_eq!(transport.published_sample_peers.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn unified_cli_transport_routes_tcp_join_requests_and_validates_iroh_route_policy() {
+    use tokio::io::AsyncReadExt;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let accept_task = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let frame_len = stream.read_u32().await.unwrap();
+        assert!(frame_len > 0);
+    });
+
+    let tcp_peer = peer_address(addr.to_string()).unwrap();
+    let transport = cli_peer_transport();
+    let workspace_id = chaft_types::WorkspaceId("wrk_cli_tcp_probe".to_owned());
+    let request = br#"{"kind":"chaft.workspace-invite-claim.v1","requestId":"req_tcp_1"}"#.to_vec();
+    let err = submit_join_request_with_transport(
+        &transport,
+        &tcp_peer,
+        Some(&workspace_id),
+        request.clone(),
+    )
+    .await
+    .unwrap_err();
+    assert!(!err.to_string().is_empty());
+    accept_task.await.unwrap();
+
+    // Verify native Iroh route does not fall back to direct TCP and enforces endpoint validation.
+    let iroh_only_config = chaft_net_iroh::IrohTransportConfig {
+        allow_direct_tcp_bridge: false,
+        ..Default::default()
+    };
+    let iroh_only_transport = chaft_net_iroh::IrohTransport::new(iroh_only_config);
+    let tcp_disabled_err = submit_join_request_with_transport(
+        &iroh_only_transport,
+        &tcp_peer,
+        Some(&workspace_id),
+        request.clone(),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(tcp_disabled_err.contains("direct TCP bridge is disabled"));
+
+    let invalid_iroh_peer =
+        peer_address(format!("iroh://{}?addr=127.0.0.1:9", "0".repeat(64))).unwrap();
+    let iroh_route_err = submit_join_request_with_transport(
+        &iroh_only_transport,
+        &invalid_iroh_peer,
+        Some(&workspace_id),
+        request,
+    )
+    .await
+    .unwrap_err()
+    .to_string();
+    assert!(!iroh_route_err.contains("direct TCP bridge is disabled"));
+}

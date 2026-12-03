@@ -13,11 +13,11 @@ use anyhow::{Result, bail};
 use chaft_core::WorkspaceState;
 use chaft_identity::verify_self_contained_event;
 use chaft_media::BlobStore;
-use chaft_net::{ChaftTransport, PeerAddress, PeerId};
+use chaft_net::{ChaftTransport, NetError, PeerAddress, PeerId};
 use chaft_net_direct::BlobSyncTransport;
 use chaft_net_iroh::IrohTransport;
 use chaft_store::{EventStore, WorkspaceEventStorageHealth, WorkspaceEventStorageRepair};
-use chaft_sync::pull_workspace_from_peer_with_inventory;
+use chaft_sync::{PullSyncReport, pull_workspace_from_peer_with_inventory};
 use chaft_types::{
     EventBody, PEER_ENDPOINT_ID_MAX_BYTES, PEER_ENDPOINT_LIST_MAX_ITEMS, PEER_ENDPOINT_MAX_BYTES,
     PEER_ENDPOINT_TRANSPORT_MAX_BYTES, ReplicaStorageClass, SignedEvent, WorkspaceId,
@@ -815,42 +815,39 @@ pub(crate) fn status_array_len(status: &serde_json::Value, field: &str) -> usize
         .map_or(0, Vec::len)
 }
 
-pub(crate) async fn mirror_workspace_from_peers_once(
-    transport: &IrohTransport,
-    peers: &[PeerAddress],
-    store: &EventStore,
-    blob_store: &BlobStore,
-    workspace_id: &WorkspaceId,
-) -> std::result::Result<MirrorWorkspaceAttemptReport, MirrorWorkspaceAttemptError> {
-    let mut peer_failures = Vec::new();
-    let mut aggregate_report: Option<MirrorWorkspaceReport> = None;
-    let mut last_successful_peer = None;
-    let mut successful_peer_count = 0;
-    for peer in peers {
-        match mirror_workspace_once(transport, peer, store, blob_store, workspace_id).await {
-            Ok(report) => {
-                successful_peer_count += 1;
-                last_successful_peer = Some(peer.endpoint.clone());
-                match &mut aggregate_report {
-                    Some(aggregate_report) => aggregate_report.merge_peer_pass(report),
-                    None => aggregate_report = Some(report),
-                }
-            }
-            Err(error) => peer_failures.push(MirrorPeerFailure {
-                peer_endpoint: peer.endpoint.clone(),
-                error: bounded_mirror_status_text(&error.to_string()),
-            }),
+struct EventPullPass {
+    reachable_peers: Vec<PeerAddress>,
+    last_successful_peer: Option<String>,
+    successful_peer_count: usize,
+    peer_failures: Vec<MirrorPeerFailure>,
+    requested_event_count: usize,
+    fetched_event_count: usize,
+    ignored_event_count: usize,
+}
+
+impl EventPullPass {
+    fn new() -> Self {
+        Self {
+            reachable_peers: Vec::new(),
+            last_successful_peer: None,
+            successful_peer_count: 0,
+            peer_failures: Vec::new(),
+            requested_event_count: 0,
+            fetched_event_count: 0,
+            ignored_event_count: 0,
         }
     }
 
-    match (last_successful_peer, aggregate_report) {
-        (Some(peer_endpoint), Some(report)) => Ok(MirrorWorkspaceAttemptReport {
-            peer_endpoint,
-            report,
-            peer_failures,
-            successful_peer_count,
-        }),
-        _ => Err(MirrorWorkspaceAttemptError { peer_failures }),
+    fn merge(&mut self, other: Self) {
+        self.reachable_peers.extend(other.reachable_peers);
+        if let Some(peer_endpoint) = other.last_successful_peer {
+            self.last_successful_peer = Some(peer_endpoint);
+        }
+        self.successful_peer_count += other.successful_peer_count;
+        self.peer_failures.extend(other.peer_failures);
+        self.requested_event_count += other.requested_event_count;
+        self.fetched_event_count += other.fetched_event_count;
+        self.ignored_event_count += other.ignored_event_count;
     }
 }
 
@@ -862,71 +859,56 @@ pub(crate) async fn mirror_workspace_from_peer_set_once(
     workspace_id: &WorkspaceId,
     options: &MirrorWorkspaceRunOptions,
 ) -> std::result::Result<MirrorWorkspaceAttemptReport, MirrorWorkspaceAttemptError> {
-    let mut attempt = mirror_workspace_from_peers_once(
-        transport,
-        &peer_set.active,
-        store,
-        blob_store,
-        workspace_id,
-    )
-    .await?;
-
-    if !options.discover_peers {
-        return Ok(attempt);
+    let mut pass =
+        pull_workspace_events_from_peers(transport, &peer_set.active, store, workspace_id).await;
+    if pass.successful_peer_count == 0 {
+        return Err(MirrorWorkspaceAttemptError {
+            peer_failures: pass.peer_failures,
+        });
     }
 
-    let refreshed_peer_set = mirror_peer_set(
-        &peer_set.configured,
-        store,
-        workspace_id,
-        true,
-        options.hosted_endpoint.as_ref(),
-        current_unix_millis(),
-    )
-    .map_err(|error| MirrorWorkspaceAttemptError {
-        peer_failures: vec![MirrorPeerFailure {
-            peer_endpoint: "discovered-peers".to_owned(),
-            error: bounded_mirror_status_text(&error.to_string()),
-        }],
-    })?;
+    if options.discover_peers {
+        let refreshed_peer_set = mirror_peer_set(
+            &peer_set.configured,
+            store,
+            workspace_id,
+            true,
+            options.hosted_endpoint.as_ref(),
+            current_unix_millis(),
+        )
+        .map_err(|error| MirrorWorkspaceAttemptError {
+            peer_failures: vec![MirrorPeerFailure {
+                peer_endpoint: "discovered-peers".to_owned(),
+                error: bounded_mirror_status_text(&error.to_string()),
+            }],
+        })?;
 
-    let active = peer_set
-        .active
-        .iter()
-        .map(|peer| peer.endpoint.as_str())
-        .collect::<BTreeSet<_>>();
-    let newly_discovered = refreshed_peer_set
-        .active
-        .into_iter()
-        .filter(|peer| !active.contains(peer.endpoint.as_str()))
-        .collect::<Vec<_>>();
-    if newly_discovered.is_empty() {
-        return Ok(attempt);
-    }
-
-    match mirror_workspace_from_peers_once(
-        transport,
-        &newly_discovered,
-        store,
-        blob_store,
-        workspace_id,
-    )
-    .await
-    {
-        Ok(discovered_attempt) => {
-            attempt.peer_endpoint = discovered_attempt.peer_endpoint;
-            attempt.successful_peer_count += discovered_attempt.successful_peer_count;
-            attempt
-                .peer_failures
-                .extend(discovered_attempt.peer_failures);
-            attempt.report.merge_peer_pass(discovered_attempt.report);
-            Ok(attempt)
-        }
-        Err(discovered_error) => {
-            attempt.peer_failures.extend(discovered_error.peer_failures);
-            Ok(attempt)
+        let active = peer_set
+            .active
+            .iter()
+            .map(|peer| peer.endpoint.as_str())
+            .collect::<BTreeSet<_>>();
+        let newly_discovered = refreshed_peer_set
+            .active
+            .into_iter()
+            .filter(|peer| !active.contains(peer.endpoint.as_str()))
+            .collect::<Vec<_>>();
+        if !newly_discovered.is_empty() {
+            let discovered_pass =
+                pull_workspace_events_from_peers(transport, &newly_discovered, store, workspace_id)
+                    .await;
+            pass.merge(discovered_pass);
         }
     }
+
+    finalize_mirror_workspace_pass(transport, pass, store, blob_store, workspace_id)
+        .await
+        .map_err(|error| MirrorWorkspaceAttemptError {
+            peer_failures: vec![MirrorPeerFailure {
+                peer_endpoint: "local-store".to_owned(),
+                error: bounded_mirror_status_text(&error.to_string()),
+            }],
+        })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -947,88 +929,279 @@ pub(crate) struct MirrorWorkspaceGap {
     pub(crate) missing_parent_ids: Vec<String>,
 }
 
-impl MirrorWorkspaceReport {
-    fn merge_peer_pass(&mut self, peer_pass: Self) {
-        self.requested_event_count += peer_pass.requested_event_count;
-        self.fetched_event_count += peer_pass.fetched_event_count;
-        self.fetched_blob_count += peer_pass.fetched_blob_count;
-        self.ignored_event_count += peer_pass.ignored_event_count;
-        self.missing_blob_count = peer_pass.missing_blob_count;
-        self.missing_blob_hashes = peer_pass.missing_blob_hashes;
-        self.gap_count = peer_pass.gap_count;
-        self.gaps = peer_pass.gaps;
-    }
+#[derive(Debug, Clone)]
+pub(crate) struct LocalWorkspaceMaterialization {
+    pub(crate) applied_events: Vec<SignedEvent>,
+    pub(crate) gaps: Vec<MirrorWorkspaceGap>,
 }
 
-pub(crate) async fn mirror_workspace_once(
+async fn pull_workspace_events_from_peers(
+    transport: &IrohTransport,
+    peers: &[PeerAddress],
+    store: &EventStore,
+    workspace_id: &WorkspaceId,
+) -> EventPullPass {
+    let mut pass = EventPullPass::new();
+    for peer in peers {
+        match pull_workspace_events_from_peer(transport, peer, store, workspace_id).await {
+            Ok(report) => {
+                pass.successful_peer_count += 1;
+                pass.last_successful_peer = Some(peer.endpoint.clone());
+                pass.reachable_peers.push(peer.clone());
+                pass.requested_event_count += report.requested_event_ids.len();
+                pass.fetched_event_count += report.fetched_event_ids.len();
+                pass.ignored_event_count += report.ignored_event_ids.len();
+            }
+            Err(error) => pass.peer_failures.push(MirrorPeerFailure {
+                peer_endpoint: peer.endpoint.clone(),
+                error: bounded_mirror_status_text(&error.to_string()),
+            }),
+        }
+    }
+    pass
+}
+
+async fn pull_workspace_events_from_peer(
     transport: &IrohTransport,
     peer: &PeerAddress,
     store: &EventStore,
-    blob_store: &BlobStore,
     workspace_id: &WorkspaceId,
-) -> Result<MirrorWorkspaceReport> {
+) -> Result<PullSyncReport> {
     let remote_event_ids = transport
         .fetch_workspace_inventory(peer, workspace_id)
         .await?;
-    let report = pull_workspace_from_peer_with_inventory(
+    pull_workspace_from_peer_with_inventory(
         transport,
         peer,
         store,
         workspace_id.clone(),
         remote_event_ids,
     )
-    .await?;
-    let mut fetched_blob_count = 0;
-    let mut missing_blob_hashes = Vec::new();
+    .await
+    .map_err(Into::into)
+}
+
+async fn finalize_mirror_workspace_pass(
+    transport: &IrohTransport,
+    mut pass: EventPullPass,
+    store: &EventStore,
+    blob_store: &BlobStore,
+    workspace_id: &WorkspaceId,
+) -> Result<MirrorWorkspaceAttemptReport> {
+    let peer_endpoint = pass
+        .last_successful_peer
+        .take()
+        .ok_or_else(|| anyhow::anyhow!("no reachable mirror peers succeeded"))?;
+    let materialized = materialize_local_workspace(store, workspace_id)?;
     let mut missing_local_blob_hashes = Vec::new();
-    let materialized_events = materialized_workspace_events(store, workspace_id)?;
-    for blob_hash in attachment_blob_hashes(&materialized_events) {
+    for blob_hash in attachment_blob_hashes(&materialized.applied_events) {
         if blob_store.has_complete_blob(&blob_hash)? {
             continue;
         }
         missing_local_blob_hashes.push(blob_hash);
     }
-    let fetched_blobs = transport
-        .fetch_blobs(peer, missing_local_blob_hashes.clone())
-        .await?;
-    for blob_hash in missing_local_blob_hashes {
-        if let Some(bytes) = fetched_blobs.get(&blob_hash) {
-            blob_store.put_bytes_with_hash(&blob_hash, bytes)?;
-            fetched_blob_count += 1;
-        } else {
-            match transport.fetch_blob_chunked(peer, &blob_hash).await? {
-                Some(bytes) => {
-                    blob_store.put_bytes_with_hash(&blob_hash, &bytes)?;
-                    fetched_blob_count += 1;
+
+    let (fetched_blob_count, missing_blob_hashes) = if missing_local_blob_hashes.is_empty() {
+        (0, Vec::new())
+    } else {
+        reconcile_missing_blobs_across_peers(
+            transport,
+            &pass.reachable_peers,
+            blob_store,
+            &missing_local_blob_hashes,
+            &mut pass.peer_failures,
+        )
+        .await?
+    };
+
+    let gaps = materialized.gaps;
+    Ok(MirrorWorkspaceAttemptReport {
+        peer_endpoint,
+        report: MirrorWorkspaceReport {
+            requested_event_count: pass.requested_event_count,
+            fetched_event_count: pass.fetched_event_count,
+            fetched_blob_count,
+            missing_blob_count: missing_blob_hashes.len(),
+            missing_blob_hashes,
+            ignored_event_count: pass.ignored_event_count,
+            gap_count: gaps.len(),
+            gaps,
+        },
+        peer_failures: pass.peer_failures,
+        successful_peer_count: pass.successful_peer_count,
+    })
+}
+
+async fn reconcile_missing_blobs_across_peers(
+    transport: &IrohTransport,
+    peers: &[PeerAddress],
+    blob_store: &BlobStore,
+    missing_local_blob_hashes: &[String],
+    peer_failures: &mut Vec<MirrorPeerFailure>,
+) -> Result<(usize, Vec<String>)> {
+    let mut fetched_blob_count = 0;
+
+    for peer in peers {
+        let mut still_missing = Vec::new();
+        for blob_hash in missing_local_blob_hashes {
+            if !blob_store.has_complete_blob(blob_hash)? {
+                still_missing.push(blob_hash.clone());
+            }
+        }
+        if still_missing.is_empty() {
+            break;
+        }
+
+        let fetched_blobs = match transport.fetch_blobs(peer, still_missing.clone()).await {
+            Ok(blobs) => blobs,
+            Err(error) => {
+                record_non_fatal_blob_peer_error(peer_failures, peer, &error);
+                continue;
+            }
+        };
+
+        for blob_hash in still_missing {
+            if let Some(bytes) = fetched_blobs.get(&blob_hash) {
+                match blob_store.put_bytes_with_hash(&blob_hash, bytes) {
+                    Ok(()) => {
+                        fetched_blob_count += 1;
+                        continue;
+                    }
+                    Err(error) => {
+                        record_peer_failure_once(peer_failures, peer, &error.to_string());
+                        continue;
+                    }
                 }
-                None => missing_blob_hashes.push(blob_hash),
+            }
+
+            match transport.fetch_blob_chunked(peer, &blob_hash).await {
+                Ok(Some(bytes)) => match blob_store.put_bytes_with_hash(&blob_hash, &bytes) {
+                    Ok(()) => fetched_blob_count += 1,
+                    Err(error) => {
+                        record_peer_failure_once(peer_failures, peer, &error.to_string());
+                    }
+                },
+                Ok(None) => {
+                    if pull_available_blob_chunks_from_peer(
+                        transport,
+                        peer,
+                        blob_store,
+                        &blob_hash,
+                        peer_failures,
+                    )
+                    .await?
+                    {
+                        fetched_blob_count += 1;
+                    }
+                }
+                Err(error) => {
+                    record_non_fatal_blob_peer_error(peer_failures, peer, &error);
+                }
             }
         }
     }
-    let gaps = report
-        .materialization
-        .gaps
-        .iter()
-        .map(|gap| MirrorWorkspaceGap {
-            event_id: gap.event_id.0.clone(),
-            missing_parent_ids: gap
-                .missing_parent_ids
-                .iter()
-                .map(|parent_id| parent_id.0.clone())
-                .collect(),
-        })
-        .collect::<Vec<_>>();
 
-    Ok(MirrorWorkspaceReport {
-        requested_event_count: report.requested_event_ids.len(),
-        fetched_event_count: report.fetched_event_ids.len(),
-        fetched_blob_count,
-        missing_blob_count: missing_blob_hashes.len(),
-        missing_blob_hashes,
-        ignored_event_count: report.ignored_event_ids.len(),
-        gap_count: gaps.len(),
-        gaps,
-    })
+    let mut remaining_missing = Vec::new();
+    for blob_hash in missing_local_blob_hashes {
+        if !blob_store.has_complete_blob(blob_hash)? {
+            remaining_missing.push(blob_hash.clone());
+        }
+    }
+    Ok((fetched_blob_count, remaining_missing))
+}
+
+async fn pull_available_blob_chunks_from_peer(
+    transport: &IrohTransport,
+    peer: &PeerAddress,
+    blob_store: &BlobStore,
+    blob_hash: &str,
+    peer_failures: &mut Vec<MirrorPeerFailure>,
+) -> Result<bool> {
+    let availabilities = match transport
+        .fetch_blob_availabilities(peer, vec![blob_hash.to_owned()])
+        .await
+    {
+        Ok(availabilities) => availabilities,
+        Err(error) => {
+            record_non_fatal_blob_peer_error(peer_failures, peer, &error);
+            return Ok(false);
+        }
+    };
+    let Some(descriptor) = availabilities
+        .get(blob_hash)
+        .and_then(|availability| availability.descriptor.as_ref())
+    else {
+        return Ok(false);
+    };
+    let Some(availability) = availabilities.get(blob_hash) else {
+        return Ok(false);
+    };
+    if let Err(error) = blob_store.put_manifest(descriptor) {
+        record_peer_failure_once(peer_failures, peer, &error.to_string());
+        return Ok(false);
+    }
+
+    let available_chunks = availability
+        .available_chunk_hashes
+        .iter()
+        .map(String::as_str)
+        .collect::<BTreeSet<_>>();
+    let needed_chunks = blob_store
+        .missing_chunks(descriptor)?
+        .into_iter()
+        .filter(|chunk_hash| available_chunks.contains(chunk_hash.as_str()))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    if needed_chunks.is_empty() {
+        return Ok(false);
+    }
+
+    let fetched_chunks = match transport.fetch_blobs(peer, needed_chunks).await {
+        Ok(chunks) => chunks,
+        Err(error) => {
+            record_non_fatal_blob_peer_error(peer_failures, peer, &error);
+            return Ok(false);
+        }
+    };
+    for (chunk_hash, chunk_bytes) in fetched_chunks {
+        if let Err(error) = blob_store.put_chunk_with_hash(&chunk_hash, &chunk_bytes) {
+            record_peer_failure_once(peer_failures, peer, &error.to_string());
+        }
+    }
+
+    blob_store.has_complete_blob(blob_hash).map_err(Into::into)
+}
+
+fn is_blob_store_unavailable_error(error: &NetError) -> bool {
+    matches!(error, NetError::Protocol(message) if message.contains("blob store unavailable"))
+}
+
+fn record_non_fatal_blob_peer_error(
+    peer_failures: &mut Vec<MirrorPeerFailure>,
+    peer: &PeerAddress,
+    error: &NetError,
+) {
+    if !is_blob_store_unavailable_error(error) {
+        record_peer_failure_once(peer_failures, peer, &error.to_string());
+    }
+}
+
+fn record_peer_failure_once(
+    peer_failures: &mut Vec<MirrorPeerFailure>,
+    peer: &PeerAddress,
+    error_message: &str,
+) {
+    let bounded = bounded_mirror_status_text(error_message);
+    if !peer_failures
+        .iter()
+        .any(|existing| existing.peer_endpoint == peer.endpoint && existing.error == bounded)
+    {
+        peer_failures.push(MirrorPeerFailure {
+            peer_endpoint: peer.endpoint.clone(),
+            error: bounded,
+        });
+    }
 }
 
 pub(crate) fn attachment_blob_hashes(events: &[SignedEvent]) -> Vec<String> {
@@ -1048,10 +1221,10 @@ pub(crate) fn attachment_blob_hashes(events: &[SignedEvent]) -> Vec<String> {
     hashes.into_iter().collect()
 }
 
-pub(crate) fn materialized_workspace_events(
+pub(crate) fn materialize_local_workspace(
     store: &EventStore,
     workspace_id: &WorkspaceId,
-) -> Result<Vec<SignedEvent>> {
+) -> Result<LocalWorkspaceMaterialization> {
     let events = verified_node_events(store.list_parseable_events_for_workspace(&workspace_id.0)?);
     let mut state = WorkspaceState::new(workspace_id.clone());
     let report = state.apply_batch(&events)?;
@@ -1060,11 +1233,36 @@ pub(crate) fn materialized_workspace_events(
         .map(|event| (event.event_id.clone(), event))
         .collect::<HashMap<_, _>>();
 
-    Ok(report
+    let applied_events = report
         .applied_events
         .into_iter()
         .filter_map(|event_id| events_by_id.remove(&event_id))
-        .collect())
+        .collect();
+    let gaps = report
+        .gaps
+        .into_iter()
+        .map(|gap| MirrorWorkspaceGap {
+            event_id: gap.event_id.0,
+            missing_parent_ids: gap
+                .missing_parent_ids
+                .into_iter()
+                .map(|parent_id| parent_id.0)
+                .collect(),
+        })
+        .collect();
+
+    Ok(LocalWorkspaceMaterialization {
+        applied_events,
+        gaps,
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn materialized_workspace_events(
+    store: &EventStore,
+    workspace_id: &WorkspaceId,
+) -> Result<Vec<SignedEvent>> {
+    Ok(materialize_local_workspace(store, workspace_id)?.applied_events)
 }
 
 pub(crate) fn verified_node_events(events: Vec<SignedEvent>) -> Vec<SignedEvent> {
