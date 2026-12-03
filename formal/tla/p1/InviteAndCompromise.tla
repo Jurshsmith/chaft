@@ -7,27 +7,16 @@
  *   - `runtime/src/compromise.rs`:
  *     `CompromiseResponseLedger` (`COMPROMISE_RESPONSE_LEDGER_MAX_ENTRIES = 512`)
  *   - `runtime/src/workspace_invites/mod.rs`:
- *     `import_workspace_invite_response`, `seal_workspace_invite_response`
- *
- * Bug RUN-04:
- *   In MODE = "RED":
- *     1. `automatic_compromise_response_if_needed` reads signals and ledger
- *        WITHOUT holding a lock; concurrent calls both rotate from the same
- *        OpenMLS epoch and fork OpenMLS.
- *     2. `CompromiseResponseLedger::record_response` drains entries FIFO past
- *        `COMPROMISE_RESPONSE_LEDGER_MAX_ENTRIES` (`LedgerCap` in model). Once
- *        an earlier handled `signal_event_id` is evicted, the signal (still in
- *        the event store) appears unhandled again and triggers an infinite
- *        re-rotation loop!
- *     3. `import_workspace_invite_response` has no replay guard (can re-import
- *        a consumed `WorkspaceInviteResponse`), and neither import nor seal
- *        verifies `shared.was_contributory()` on X25519 Diffie-Hellman keys.
+ *     `claim_workspace_invite`, `import_workspace_invite_response`,
+ *     `seal_workspace_invite_response`, `verify_workspace_invite_claim`
+ *   - `runtime/src/local_secret_store.rs` & `runtime/src/recovery_bundle.rs`:
+ *     non-downgrade when `identity_passphrase.is_some()`
  *)
 EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANTS
     MODE,           \* "RED" (current Chaft) or "GREEN" (fixed)
-    LedgerCap,      \* Models COMPROMISE_RESPONSE_LEDGER_MAX_ENTRIES (512 in Rust; 2 in _Red.cfg)
+    LedgerCap,      \* Models COMPROMISE_RESPONSE_LEDGER_MAX_ENTRIES (512 in Rust; 2 in _Red/_Green.cfg)
     MaxRotations    \* Bound on rotations to keep state space finite
 
 ASSUME MODE \in {"RED", "GREEN"}
@@ -39,28 +28,38 @@ Signals == {"sig1", "sig2", "sig3"}
 
 VARIABLES
     storeSignals,                   \* Subset of Signals persisted in EventStore
-    ledger,                         \* FIFO sequence of handled signal IDs (capped at LedgerCap in RED)
+    signalOrder,                    \* Sequence of arrived Signals in SQLite rowid order
+    ledger,                         \* Bounded FIFO sequence of handled signal IDs (<= LedgerCap)
+    handledWatermark,               \* Monotonic SQLite ordinal watermark for handled signals (GREEN)
     workerState,                    \* Per-worker state for compromise auto-rotation
     mlsEpoch,                       \* Current active OpenMLS epoch
     mlsForked,                      \* TRUE if two concurrent rotations forked OpenMLS
     rotationCount,                  \* Function [s \in Signals -> Nat] counting rotations per signal
     totalRotations,                 \* Total rotations performed
     inviteResponseImportedCount,    \* Number of times the same WorkspaceInviteResponse was imported
-    acceptedLowOrderKey             \* TRUE if non-contributory X25519 key was accepted
+    acceptedLowOrderKey,            \* TRUE if non-contributory X25519 key was accepted
+    claimReplayAccepted,            \* TRUE if replayed/provenance-swapped claim was accepted
+    acceptedPlaintextDowngrade      \* TRUE if plaintext secret/recovery accepted under passphrase
 
 vars == <<
     storeSignals,
+    signalOrder,
     ledger,
+    handledWatermark,
     workerState,
     mlsEpoch,
     mlsForked,
     rotationCount,
     totalRotations,
     inviteResponseImportedCount,
-    acceptedLowOrderKey
+    acceptedLowOrderKey,
+    claimReplayAccepted,
+    acceptedPlaintextDowngrade
 >>
 
 Range(seq) == {seq[i] : i \in 1..Len(seq)}
+
+Max(a, b) == IF a >= b THEN a ELSE b
 
 PruneFIFO(seq, k) ==
     IF Len(seq) <= k
@@ -69,10 +68,15 @@ PruneFIFO(seq, k) ==
 
 TypeOK ==
     /\ storeSignals \subseteq Signals
+    /\ signalOrder \in Seq(Signals)
+    /\ Len(signalOrder) <= Cardinality(Signals)
     /\ ledger \in Seq(SUBSET Signals)
+    /\ Len(ledger) <= LedgerCap
+    /\ handledWatermark \in 0..Cardinality(Signals)
     /\ workerState \in [Workers -> [
            phase: {"Idle", "ReadSignals"},
            snapshotEpoch: 0..MaxRotations,
+           snapshotSeqLen: 0..Cardinality(Signals),
            targetSignals: SUBSET Signals
        ]]
     /\ mlsEpoch \in 0..MaxRotations
@@ -81,17 +85,28 @@ TypeOK ==
     /\ totalRotations \in 0..MaxRotations
     /\ inviteResponseImportedCount \in 0..2
     /\ acceptedLowOrderKey \in BOOLEAN
+    /\ claimReplayAccepted \in BOOLEAN
+    /\ acceptedPlaintextDowngrade \in BOOLEAN
 
 Init ==
     /\ storeSignals = {"sig1"}
+    /\ signalOrder = <<"sig1">>
     /\ ledger = << >>
-    /\ workerState = [w \in Workers |-> [phase |-> "Idle", snapshotEpoch |-> 0, targetSignals |-> {}]]
+    /\ handledWatermark = 0
+    /\ workerState = [w \in Workers |-> [
+           phase |-> "Idle",
+           snapshotEpoch |-> 0,
+           snapshotSeqLen |-> 0,
+           targetSignals |-> {}
+       ]]
     /\ mlsEpoch = 0
     /\ mlsForked = FALSE
     /\ rotationCount = [s \in Signals |-> 0]
     /\ totalRotations = 0
     /\ inviteResponseImportedCount = 0
     /\ acceptedLowOrderKey = FALSE
+    /\ claimReplayAccepted = FALSE
+    /\ acceptedPlaintextDowngrade = FALSE
 
 (*
  * A new local invalid-signature compromise event arrives in the workspace store.
@@ -99,17 +114,24 @@ Init ==
 CompromiseSignalArrives(s) ==
     /\ s \notin storeSignals
     /\ storeSignals' = storeSignals \cup {s}
-    /\ UNCHANGED <<ledger, workerState, mlsEpoch, mlsForked, rotationCount,
-                   totalRotations, inviteResponseImportedCount, acceptedLowOrderKey>>
+    /\ signalOrder' = Append(signalOrder, s)
+    /\ UNCHANGED <<ledger, handledWatermark, workerState, mlsEpoch, mlsForked,
+                   rotationCount, totalRotations, inviteResponseImportedCount,
+                   acceptedLowOrderKey, claimReplayAccepted, acceptedPlaintextDowngrade>>
 
 (*
  * Worker `w` scans storeSignals and compromise response ledger.
- * In MODE = "RED", no lock is held between reading and rotating/recording.
+ * In MODE = "GREEN", worker holds the compromise lock and checks both
+ * the bounded ledger and the monotonic SQLite watermark `handledWatermark`.
  *)
 WorkerDetectSignals(w) ==
     /\ workerState[w].phase = "Idle"
     /\ totalRotations < MaxRotations
-    /\ LET handled == UNION Range(ledger)
+    /\ LET watermarkHandled ==
+               IF MODE = "GREEN"
+               THEN {signalOrder[i] : i \in 1..handledWatermark}
+               ELSE {}
+           handled == (UNION Range(ledger)) \cup watermarkHandled
            unhandled == storeSignals \ handled
        IN
        /\ unhandled /= {}
@@ -118,19 +140,25 @@ WorkerDetectSignals(w) ==
        /\ workerState' = [workerState EXCEPT ![w] = [
               phase |-> "ReadSignals",
               snapshotEpoch |-> mlsEpoch,
+              snapshotSeqLen |-> Len(signalOrder),
               targetSignals |-> unhandled
           ]]
-       /\ UNCHANGED <<storeSignals, ledger, mlsEpoch, mlsForked, rotationCount,
-                      totalRotations, inviteResponseImportedCount, acceptedLowOrderKey>>
+       /\ UNCHANGED <<storeSignals, signalOrder, ledger, handledWatermark,
+                      mlsEpoch, mlsForked, rotationCount, totalRotations,
+                      inviteResponseImportedCount, acceptedLowOrderKey,
+                      claimReplayAccepted, acceptedPlaintextDowngrade>>
 
 (*
- * Worker `w` rotates workspace keys / OpenMLS group and writes the ledger.
+ * Worker `w` rotates workspace keys / OpenMLS group and writes the bounded ledger.
+ * In MODE = "GREEN", ledger stays bounded at LedgerCap while `handledWatermark`
+ * advances monotonically to `snapshotSeqLen` so evicted entries never re-trigger.
  *)
 WorkerRotateAndRecord(w) ==
     /\ workerState[w].phase = "ReadSignals"
     /\ totalRotations < MaxRotations
     /\ LET targets == workerState[w].targetSignals
            snapEpoch == workerState[w].snapshotEpoch
+           snapSeqLen == workerState[w].snapshotSeqLen
            appended == Append(ledger, targets)
        IN
        /\ mlsForked' = (mlsForked \/ (snapEpoch /= mlsEpoch))
@@ -138,41 +166,80 @@ WorkerRotateAndRecord(w) ==
        /\ totalRotations' = totalRotations + 1
        /\ rotationCount' = [s \in Signals |->
               IF s \in targets THEN rotationCount[s] + 1 ELSE rotationCount[s]]
-       /\ ledger' = IF MODE = "RED"
-                    THEN PruneFIFO(appended, LedgerCap)
-                    ELSE appended
+       /\ ledger' = PruneFIFO(appended, LedgerCap)
+       /\ handledWatermark' =
+              IF MODE = "GREEN"
+              THEN Max(handledWatermark, snapSeqLen)
+              ELSE handledWatermark
        /\ workerState' = [workerState EXCEPT ![w] = [
               phase |-> "Idle",
               snapshotEpoch |-> 0,
+              snapshotSeqLen |-> 0,
               targetSignals |-> {}
           ]]
-       /\ UNCHANGED <<storeSignals, inviteResponseImportedCount, acceptedLowOrderKey>>
+       /\ UNCHANGED <<storeSignals, signalOrder, inviteResponseImportedCount,
+                      acceptedLowOrderKey, claimReplayAccepted,
+                      acceptedPlaintextDowngrade>>
 
 (*
  * `import_workspace_invite_response` called on the same WorkspaceInviteResponse.
+ * In MODE = "GREEN", `response_imported` receipt guard rejects replay.
  *)
 ImportValidInviteResponse ==
     /\ inviteResponseImportedCount < 2
     /\ \/ MODE = "RED"
        \/ inviteResponseImportedCount = 0
     /\ inviteResponseImportedCount' = inviteResponseImportedCount + 1
-    /\ UNCHANGED <<storeSignals, ledger, workerState, mlsEpoch, mlsForked,
-                   rotationCount, totalRotations, acceptedLowOrderKey>>
+    /\ UNCHANGED <<storeSignals, signalOrder, ledger, handledWatermark,
+                   workerState, mlsEpoch, mlsForked, rotationCount, totalRotations,
+                   acceptedLowOrderKey, claimReplayAccepted, acceptedPlaintextDowngrade>>
 
 (*
- * Low-order X25519 public key submitted in WorkspaceInviteClaim / Response.
+ * Low-order / non-contributory X25519 public key submitted in Claim / Response.
+ * In MODE = "GREEN", `shared.was_contributory()` check rejects it.
  *)
 ProcessLowOrderX25519Key ==
     /\ MODE = "RED"
     /\ ~acceptedLowOrderKey
     /\ acceptedLowOrderKey' = TRUE
-    /\ UNCHANGED <<storeSignals, ledger, workerState, mlsEpoch, mlsForked,
-                   rotationCount, totalRotations, inviteResponseImportedCount>>
+    /\ UNCHANGED <<storeSignals, signalOrder, ledger, handledWatermark,
+                   workerState, mlsEpoch, mlsForked, rotationCount, totalRotations,
+                   inviteResponseImportedCount, claimReplayAccepted,
+                   acceptedPlaintextDowngrade>>
+
+(*
+ * Replayed claim nonce / request_id or provenance-swapped claim submitted.
+ * In MODE = "GREEN", claim history + digest guard rejects it.
+ *)
+ProcessReplayedOrSwappedClaim ==
+    /\ MODE = "RED"
+    /\ ~claimReplayAccepted
+    /\ claimReplayAccepted' = TRUE
+    /\ UNCHANGED <<storeSignals, signalOrder, ledger, handledWatermark,
+                   workerState, mlsEpoch, mlsForked, rotationCount, totalRotations,
+                   inviteResponseImportedCount, acceptedLowOrderKey,
+                   acceptedPlaintextDowngrade>>
+
+(*
+ * Attempted plaintext fallback for local secret / recovery under `identity_passphrase.is_some()`.
+ * In MODE = "GREEN", strict passphrase enforcement rejects plaintext downgrade.
+ *)
+AttemptPlaintextDowngradeWithPassphrase ==
+    /\ MODE = "RED"
+    /\ ~acceptedPlaintextDowngrade
+    /\ acceptedPlaintextDowngrade' = TRUE
+    /\ UNCHANGED <<storeSignals, signalOrder, ledger, handledWatermark,
+                   workerState, mlsEpoch, mlsForked, rotationCount, totalRotations,
+                   inviteResponseImportedCount, acceptedLowOrderKey,
+                   claimReplayAccepted>>
 
 DoneStutter ==
     /\ \/ totalRotations = MaxRotations
        \/ /\ storeSignals = Signals
-          /\ (storeSignals \ UNION Range(ledger)) = {}
+          /\ (storeSignals \ ((UNION Range(ledger)) \cup
+                 (IF MODE = "GREEN"
+                  THEN {signalOrder[i] : i \in 1..handledWatermark}
+                  ELSE {}))) = {}
           /\ \A w \in Workers : workerState[w].phase = "Idle"
           /\ (MODE = "RED" \/ inviteResponseImportedCount = 1)
     /\ UNCHANGED vars
@@ -183,22 +250,30 @@ Next ==
     \/ \E w \in Workers : WorkerRotateAndRecord(w)
     \/ ImportValidInviteResponse
     \/ ProcessLowOrderX25519Key
+    \/ ProcessReplayedOrSwappedClaim
+    \/ AttemptPlaintextDowngradeWithPassphrase
     \/ DoneStutter
 
 Spec == Init /\ [][Next]_vars
 
 (*
- * Safety invariants (RUN-04):
+ * Safety invariants (RUN-03 & RUN-04):
  *)
 NoOpenMlsFork == ~mlsForked
 NoSignalReRotation == \A s \in Signals : rotationCount[s] <= 1
 NoInviteResponseReplay == inviteResponseImportedCount <= 1
 ContributoryX25519Required == ~acceptedLowOrderKey
+NoClaimReplayOrProvenanceSwap == ~claimReplayAccepted
+NoPlaintextDowngradeWithPassphrase == ~acceptedPlaintextDowngrade
+LedgerBounded == Len(ledger) <= LedgerCap
 
 InvSafety ==
     /\ NoOpenMlsFork
     /\ NoSignalReRotation
     /\ NoInviteResponseReplay
     /\ ContributoryX25519Required
+    /\ NoClaimReplayOrProvenanceSwap
+    /\ NoPlaintextDowngradeWithPassphrase
+    /\ LedgerBounded
 
 =============================================================================

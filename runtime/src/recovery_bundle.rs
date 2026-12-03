@@ -2,7 +2,9 @@ use argon2::{Algorithm, Argon2, Params, Version};
 use chaft_crypto::{
     ContentKey, SealedPayload, open_aes_256_gcm_siv_with_aad_zeroizing, seal_aes_256_gcm_siv,
 };
-use chaft_types::{DeviceId, WorkspaceId};
+use chaft_types::{
+    CHANNEL_ID_MAX_BYTES, DEVICE_ID_MAX_BYTES, DeviceId, WORKSPACE_ID_MAX_BYTES, WorkspaceId,
+};
 use getrandom::SysRng;
 use rand_core::{Rng, UnwrapErr};
 use serde::{Deserialize, Serialize};
@@ -91,6 +93,11 @@ impl LocalRuntime {
         passphrase: &str,
     ) -> Result<WorkspaceRecoveryBundle, RuntimeError> {
         validate_recovery_bundle_passphrase(passphrase)?;
+        validate_recovery_bundle_identifier(
+            "workspace ID",
+            &workspace_id.0,
+            WORKSPACE_ID_MAX_BYTES,
+        )?;
 
         let workspace_key = self.export_workspace_key(workspace_id.clone())?;
         let channel_keys = self
@@ -149,6 +156,23 @@ impl LocalRuntime {
         if bundle.schema_version != RECOVERY_BUNDLE_SCHEMA_VERSION {
             return Err(RuntimeError::UnsupportedWorkspaceRecoveryBundle);
         }
+        validate_recovery_bundle_identifier(
+            "workspace ID",
+            &bundle.workspace_id,
+            WORKSPACE_ID_MAX_BYTES,
+        )?;
+        validate_recovery_bundle_identifier(
+            "exporter device ID",
+            &bundle.exporter_device_id,
+            DEVICE_ID_MAX_BYTES,
+        )?;
+        if self
+            .identity_passphrase
+            .as_deref()
+            .is_some_and(|local_passphrase| local_passphrase.trim().is_empty())
+        {
+            return Err(RuntimeError::LocalSecretPassphraseRequired);
+        }
 
         let workspace_id = WorkspaceId(bundle.workspace_id.clone());
         let exporter_device_id = DeviceId(bundle.exporter_device_id.clone());
@@ -177,6 +201,32 @@ impl LocalRuntime {
                 .channel_keys
                 .iter()
                 .any(|channel_key| channel_key.workspace_id != bundle.workspace_id)
+            || validate_recovery_bundle_identifier(
+                "workspace ID",
+                &plaintext.workspace_key.workspace_id,
+                WORKSPACE_ID_MAX_BYTES,
+            )
+            .is_err()
+            || validate_recovery_bundle_identifier(
+                "exporter device ID",
+                &plaintext.workspace_key.exporter_device_id,
+                DEVICE_ID_MAX_BYTES,
+            )
+            .is_err()
+            || plaintext.channel_keys.iter().any(|channel_key| {
+                validate_recovery_bundle_identifier(
+                    "channel ID",
+                    &channel_key.channel_id,
+                    CHANNEL_ID_MAX_BYTES,
+                )
+                .is_err()
+                    || validate_recovery_bundle_identifier(
+                        "exporter device ID",
+                        &channel_key.exporter_device_id,
+                        DEVICE_ID_MAX_BYTES,
+                    )
+                    .is_err()
+            })
         {
             plaintext.zeroize_secret_material();
             return Err(RuntimeError::InvalidWorkspaceRecoveryBundle);
@@ -218,6 +268,37 @@ fn validate_recovery_bundle_passphrase(passphrase: &str) -> Result<(), RuntimeEr
     }
     if passphrase.trim().is_empty() {
         return Err(RuntimeError::RecoveryBundlePassphraseRequired);
+    }
+    Ok(())
+}
+
+fn validate_recovery_bundle_identifier(
+    field: &'static str,
+    value: &str,
+    max_bytes: usize,
+) -> Result<(), RuntimeError> {
+    if value.is_empty() {
+        return Err(RuntimeError::InvalidWorkspaceRecoveryBundle);
+    }
+    if value.len() > max_bytes {
+        return Err(RuntimeError::MetadataFieldTooLarge {
+            field,
+            actual_bytes: value.len(),
+            max_bytes,
+        });
+    }
+    if value == "."
+        || value == ".."
+        || value.contains("..")
+        || value.contains('/')
+        || value.contains('\\')
+        || value.contains('\0')
+        || value.contains(':')
+        || value
+            .chars()
+            .any(|ch| ch.is_control() || ch.is_whitespace())
+    {
+        return Err(RuntimeError::InvalidWorkspaceRecoveryBundle);
     }
     Ok(())
 }

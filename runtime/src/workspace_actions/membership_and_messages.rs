@@ -762,7 +762,10 @@ impl LocalRuntime {
             &context.events,
         )?;
         let message_id = MessageId::new();
-        let attachments = self.seal_and_store_attachments(
+        let _blob_gc_read_guard = crate::blob_transfer_runtime::BLOB_GC_COORDINATION_LOCK
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (attachments, _blob_pins) = self.seal_and_store_attachments_pinned(
             &workspace_id,
             &channel_id,
             &message_id,

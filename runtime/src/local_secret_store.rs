@@ -1,4 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::{
+    fs,
+    path::{Component, Path, PathBuf},
+};
 
 use chaft_types::{ChannelId, WorkspaceId};
 use serde::Serialize;
@@ -83,6 +86,7 @@ impl LocalRuntime {
         path: &Path,
         secret_kind: &str,
     ) -> Result<Vec<u8>, RuntimeError> {
+        ensure_safe_secret_path(&self.paths.workspace_keys_dir, path)?;
         let Some(bytes) = read_local_metadata_file_with_limit(
             path,
             LOCAL_SECRET_FILE_MAX_BYTES,
@@ -96,15 +100,20 @@ impl LocalRuntime {
             .into());
         };
         let path_hint = self.local_secret_path_hint(path);
-        if let Some(plaintext) = open_serialized_local_secret(
-            &bytes,
-            secret_kind,
-            &path_hint,
-            self.identity_passphrase
-                .as_ref()
-                .map(|passphrase| passphrase.as_str()),
-        )? {
+        let passphrase = self
+            .identity_passphrase
+            .as_ref()
+            .map(|passphrase| passphrase.as_str());
+        if let Some(plaintext) =
+            open_serialized_local_secret(&bytes, secret_kind, &path_hint, passphrase)?
+        {
             return Ok(plaintext);
+        }
+        if let Some(passphrase) = passphrase {
+            if passphrase.trim().is_empty() {
+                return Err(RuntimeError::LocalSecretPassphraseRequired);
+            }
+            return Err(RuntimeError::UnsupportedLocalSecretFile);
         }
         Ok(bytes)
     }
@@ -115,8 +124,12 @@ impl LocalRuntime {
         secret_kind: &str,
         plaintext: &[u8],
     ) -> Result<(), RuntimeError> {
+        ensure_safe_secret_path(&self.paths.workspace_keys_dir, path)?;
         let bytes = match self.identity_passphrase.as_deref() {
             Some(passphrase) => {
+                if passphrase.trim().is_empty() {
+                    return Err(RuntimeError::LocalSecretPassphraseRequired);
+                }
                 let path_hint = self.local_secret_path_hint(path);
                 encrypt_local_secret(secret_kind, &path_hint, passphrase, plaintext)?
             }
@@ -207,4 +220,54 @@ impl LocalRuntime {
         let bytes = zeroize::Zeroizing::new(serde_json::to_vec_pretty(persisted)?);
         self.write_local_secret_file(path, secret_kind, &bytes)
     }
+}
+
+fn ensure_safe_secret_path(root: &Path, path: &Path) -> Result<(), RuntimeError> {
+    let Ok(relative) = path.strip_prefix(root) else {
+        return Err(RuntimeError::InvalidLocalSecretFile);
+    };
+    let mut components = relative.components().peekable();
+    if components.peek().is_none() {
+        return Err(RuntimeError::InvalidLocalSecretFile);
+    }
+
+    match fs::symlink_metadata(root) {
+        Ok(metadata) => {
+            if metadata.file_type().is_symlink() || !metadata.file_type().is_dir() {
+                return Err(RuntimeError::InvalidLocalSecretFile);
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+
+    let mut current = root.to_path_buf();
+    while let Some(component) = components.next() {
+        let Component::Normal(part) = component else {
+            return Err(RuntimeError::InvalidLocalSecretFile);
+        };
+        if part.to_string_lossy().contains("..") {
+            return Err(RuntimeError::InvalidLocalSecretFile);
+        }
+        current.push(part);
+        let is_leaf = components.peek().is_none();
+        match fs::symlink_metadata(&current) {
+            Ok(metadata) => {
+                if metadata.file_type().is_symlink() {
+                    return Err(RuntimeError::InvalidLocalSecretFile);
+                }
+                if is_leaf {
+                    if !metadata.file_type().is_file() {
+                        return Err(RuntimeError::InvalidLocalSecretFile);
+                    }
+                } else if !metadata.file_type().is_dir() {
+                    return Err(RuntimeError::InvalidLocalSecretFile);
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+
+    Ok(())
 }
