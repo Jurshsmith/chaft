@@ -501,8 +501,8 @@ bool ChaftController::reindexWorkspaceSearch() {
     if (!ensureRuntimeWorkspace()) {
       return false;
     }
-    if (workspaceOperationInFlight()) {
-      setSyncStatus(QStringLiteral("access handoff already running"));
+    if (m_searchReindexInFlight) {
+      setSyncStatus(QStringLiteral("search refresh already running"));
       return false;
     }
     if (m_reindexWorkspaceSearchJson == nullptr) {
@@ -970,8 +970,8 @@ bool ChaftController::loadOlderTimeline() {
     if (!ensureFfiReady()) {
       return false;
     }
-    if (workspaceOperationInFlight()) {
-      setSyncStatus(QStringLiteral("sync already running"));
+    if (m_timelineLoadInFlight) {
+      setSyncStatus(QStringLiteral("history is already loading"));
       return false;
     }
     if (m_rawEventStoreMode) {
@@ -1028,7 +1028,7 @@ bool ChaftController::loadChannelTimelineLatest(const QString &channelId) {
     if (!ensureRuntimeWorkspace()) {
       return false;
     }
-    if (workspaceOperationInFlight()) {
+    if (m_timelineLoadInFlight) {
       return false;
     }
     const auto normalizedChannelId = channelId.trimmed();
@@ -1060,8 +1060,8 @@ bool ChaftController::loadOlderChannelTimeline(const QString &channelId) {
     if (!ensureRuntimeWorkspace()) {
       return false;
     }
-    if (workspaceOperationInFlight()) {
-      setSyncStatus(QStringLiteral("sync already running"));
+    if (m_timelineLoadInFlight) {
+      setSyncStatus(QStringLiteral("history is already loading"));
       return false;
     }
     const auto normalizedChannelId = channelId.trimmed();

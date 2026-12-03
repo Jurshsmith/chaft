@@ -485,11 +485,13 @@ QtObject {
                     !== root.selectedChannelKey) {
             return rows
         }
+        var pendingAttachmentNameValue = root.pendingComposerOperationKind === "attachment"
+            ? root.pendingAttachmentName(root.pendingComposerOperationFilePath)
+            : ""
         var pendingBody = root.pendingComposerOperationText
         if (pendingBody.trim().length === 0
                 && root.pendingComposerOperationKind === "attachment") {
-            pendingBody = "Attachment: " + root.pendingAttachmentName(
-                root.pendingComposerOperationFilePath)
+            pendingBody = "Attachment: " + pendingAttachmentNameValue
         }
         rows.push({
             kind: "message",
@@ -505,7 +507,16 @@ QtObject {
             encrypted: root.selectedChannelPrivate,
             bodyDecrypted: true,
             deleted: false,
-            attachments: [],
+            attachments: root.pendingComposerOperationKind === "attachment"
+                && pendingAttachmentNameValue.length > 0
+                ? [{
+                    attachmentId: "",
+                    displayName: pendingAttachmentNameValue,
+                    mediaType: "application/octet-stream",
+                    byteLen: 0,
+                    localBlobAvailable: true
+                }]
+                : [],
             reactions: ({}),
             myReactions: [],
             threadReplyCount: 0,
@@ -891,7 +902,7 @@ QtObject {
 
     function replyTargetLabel(item) {
         var author = root.itemAuthorLabel(item)
-        var body = root.compactInlineText(item.body, "message")
+        var body = root.compactInlineText(item ? item.body : "", "message")
         return author.length > 0 ? author + ": " + body : body
     }
 
@@ -914,11 +925,31 @@ QtObject {
         return String(value) + " B"
     }
 
+    function friendlyMediaLabel(mediaType) {
+        var mt = String(mediaType || "").toLowerCase()
+        if (mt === "application/pdf") {
+            return "PDF"
+        }
+        if (mt.indexOf("image/") === 0) {
+            return "Image"
+        }
+        if (mt.indexOf("video/") === 0) {
+            return "Video"
+        }
+        if (mt.indexOf("audio/") === 0) {
+            return "Audio"
+        }
+        if (mt.indexOf("text/") === 0) {
+            return "Text"
+        }
+        return "File"
+    }
+
     function attachmentDetailLabel(attachment) {
-        return String((attachment && attachment.mediaType) || "application/octet-stream")
-            + " - "
+        return root.friendlyMediaLabel(attachment && attachment.mediaType)
+            + " · "
             + root.byteSizeLabel(Number((attachment && attachment.byteLen) || 0))
-            + ((attachment && attachment.localBlobAvailable === false) ? " - missing on this device" : "")
+            + ((attachment && attachment.localBlobAvailable === false) ? " · missing on this device" : "")
     }
 
     function timelineItemKey(item) {

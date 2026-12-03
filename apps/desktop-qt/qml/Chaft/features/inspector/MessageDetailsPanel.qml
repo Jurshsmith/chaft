@@ -207,6 +207,9 @@ ColumnLayout {
                         onCopyRequested: function(attachment) {
                             panel.root.copyAttachmentSelector(attachment)
                         }
+                        onJumpToMessageRequested: function(messageId) {
+                            panel.root.openTimelineMessageById(messageId)
+                        }
                     }
                 }
 
@@ -228,11 +231,36 @@ ColumnLayout {
         replyCount: panel.root.inspectorThreadReplyCount
         replyPreviews: panel.root.inspectorThreadReplyPreviews
         runtimeReady: panel.root.runtimeWorkReady
+        operationPending: panel.root.composerOperationPending
         messageId: String(panel.root.inspectorItem.messageId || "")
         messageDeleted: Boolean(panel.root.inspectorItem.deleted)
         onReplyRequested: panel.root.beginReplyMessage(panel.root.inspectorItem)
         onReplySelected: function(messageId) {
             panel.root.openTimelineMessageById(messageId)
+        }
+        onLoadOlderRepliesRequested: {
+            if (panel.root.selectedChannelTimelineReady) {
+                chaftController.loadOlderChannelTimeline(panel.root.selectedChannel.channelId)
+            } else {
+                chaftController.loadOlderTimeline()
+            }
+        }
+        onSendThreadReplyRequested: function(messageId, text) {
+            if (panel.root.composerOperationPending) {
+                return
+            }
+            var workspaceId = panel.root.currentWorkspaceId()
+            var channelId = panel.root.selectedChannelKey
+            if (chaftController.sendMessageReply(channelId, messageId, text)) {
+                panel.root.beginComposerOperation(
+                    "message",
+                    workspaceId,
+                    channelId,
+                    messageId,
+                    "",
+                    text,
+                    "")
+            }
         }
     }
 }

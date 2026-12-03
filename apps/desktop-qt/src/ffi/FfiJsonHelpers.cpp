@@ -904,7 +904,64 @@ QString friendlyRuntimeStatusText(const QString &status) {
         "This workspace is still waiting for its message key. Check for "
         "updates from a teammate, then try again.");
   }
+  if (normalized.contains(QStringLiteral("database is locked")) ||
+      normalized.contains(QStringLiteral("sqlite_busy"))) {
+    return QStringLiteral(
+        "Local storage is briefly busy. Please try again in a moment.");
+  }
+  if (normalized.contains(QStringLiteral("connection refused"))) {
+    return QStringLiteral(
+        "Could not reach that teammate address right now. Make sure their app "
+        "is open and reachable.");
+  }
+  if (normalized.contains(QStringLiteral("timed out")) ||
+      normalized.contains(QStringLiteral("timeout"))) {
+    return QStringLiteral(
+        "The connection timed out before the teammate responded.");
+  }
+  if (normalized.contains(QStringLiteral("wrong passphrase")) ||
+      normalized.contains(QStringLiteral("incorrect passphrase")) ||
+      normalized.contains(QStringLiteral("invalid passphrase")) ||
+      normalized.contains(QStringLiteral("aead")) ||
+      normalized.contains(QStringLiteral("decryption failed"))) {
+    return QStringLiteral(
+        "Passphrase did not unlock this encrypted file.");
+  }
+  if (normalized.contains(QStringLiteral("trailing bytes")) ||
+      normalized.contains(QStringLiteral("expected eof")) ||
+      normalized.contains(QStringLiteral("serde_json"))) {
+    return QStringLiteral(
+        "The selected file or pasted text is malformed or incomplete.");
+  }
   return trimmed;
+}
+
+bool replaceTargetWithStagedFile(const QString &stagedPath,
+                                 const QString &targetPath,
+                                 const QString &suffix, QString *error) {
+  const auto backupPath =
+      QStringLiteral("%1.backup-%2").arg(targetPath, suffix);
+  if (QFileInfo::exists(targetPath) && !QFile::rename(targetPath, backupPath)) {
+    QFile::remove(stagedPath);
+    if (error != nullptr) {
+      *error = QStringLiteral("could not replace the existing export file");
+    }
+    return false;
+  }
+  if (!QFile::rename(stagedPath, targetPath)) {
+    if (QFileInfo::exists(backupPath)) {
+      QFile::rename(backupPath, targetPath);
+    }
+    QFile::remove(stagedPath);
+    if (error != nullptr) {
+      *error = QStringLiteral("could not save the updated export file");
+    }
+    return false;
+  }
+  if (QFileInfo::exists(backupPath)) {
+    QFile::remove(backupPath);
+  }
+  return true;
 }
 
 } // namespace chaft::desktop

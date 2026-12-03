@@ -6,15 +6,20 @@ Rectangle {
     id: root
     property string label: ""
     property string latestReplyLabel: ""
+    readonly property string displayText: latestReplyLabel.length > 0
+        ? label + " · " + latestReplyLabel
+        : label
     readonly property string tooltip: latestReplyLabel.length > 0 ? "Latest: " + latestReplyLabel : "Thread replies"
     signal openRequested
 
-    width: Math.max(76, threadReplyText.implicitWidth + 22)
+    width: Math.min(340, Math.max(76, threadReplyText.implicitWidth + 22))
     height: 26
     radius: Tokens.radiusPill
-    color: threadReplyMouse.containsMouse ? Tokens.accentSoft : Tokens.secureSurface
-    border.width: 1
-    border.color: threadReplyMouse.containsMouse ? Tokens.accentBorder : Tokens.cardBorder
+    color: threadReplyMouse.containsMouse ? Tokens.accentSoft : Tokens.surfaceRaised
+    border.width: root.activeFocus ? 2 : 1
+    border.color: root.activeFocus
+        ? Tokens.accent
+        : (threadReplyMouse.containsMouse ? Tokens.accentBorder : Tokens.cardBorder)
     activeFocusOnTab: visible
 
     Behavior on color {
@@ -35,9 +40,15 @@ Rectangle {
 
     Text {
         id: threadReplyText
-        anchors.centerIn: parent
-        text: root.label
-        color: Tokens.secure
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.leftMargin: 11
+        anchors.rightMargin: 11
+        anchors.verticalCenter: parent.verticalCenter
+        horizontalAlignment: Text.AlignHCenter
+        elide: Text.ElideRight
+        text: root.displayText
+        color: threadReplyMouse.containsMouse || root.activeFocus ? Tokens.accent : Tokens.textStrong
         font.pixelSize: Tokens.fontSizeSm
         font.weight: Font.DemiBold
     }

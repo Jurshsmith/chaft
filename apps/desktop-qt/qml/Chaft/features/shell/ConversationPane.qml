@@ -249,6 +249,31 @@ Rectangle {
                 root.attachmentDialog.pendingReplyToMessageId = root.replyTargetMessageId
                 root.attachmentDialog.open()
             }
+            onFileDropped: function(fileUrl, text) {
+                if (root.composerOperationPending || root.selectedChannelKeyPending) {
+                    return
+                }
+                var filePath = root.localPathFromUrl(fileUrl).trim()
+                if (filePath.length === 0) {
+                    return
+                }
+                var workspaceId = root.currentWorkspaceId()
+                var channelId = root.selectedChannelKey
+                var replyToMessageId = root.replyTargetMessageId
+                var sent = replyToMessageId.length > 0
+                    ? chaftController.sendAttachmentReply(channelId, replyToMessageId, text, filePath, "")
+                    : chaftController.sendAttachment(channelId, text, filePath, "")
+                if (sent) {
+                    root.beginComposerOperation(
+                        "attachment",
+                        workspaceId,
+                        channelId,
+                        replyToMessageId,
+                        "",
+                        text,
+                        filePath)
+                }
+            }
             onSaveEditRequested: function(text) {
                 if (root.composerOperationPending) {
                     return

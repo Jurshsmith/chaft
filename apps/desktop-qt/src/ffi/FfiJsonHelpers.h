@@ -80,5 +80,8 @@ void loadDesktopQml(QQmlApplicationEngine *engine);
 QString defaultRuntimeDir();
 QString activeRuntimeDirPointerPath();
 QString friendlyRuntimeStatusText(const QString &status);
+bool replaceTargetWithStagedFile(const QString &stagedPath,
+                                 const QString &targetPath,
+                                 const QString &suffix, QString *error);
 
 } // namespace chaft::desktop

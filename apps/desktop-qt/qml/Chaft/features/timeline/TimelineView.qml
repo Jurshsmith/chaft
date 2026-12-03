@@ -58,7 +58,19 @@ Item {
         { emoji: "📌", label: "Pin", keywords: "save remember" },
         { emoji: "⚠️", label: "Warning", keywords: "alert caution risk" },
         { emoji: "❓", label: "Question", keywords: "help ask unsure" },
-        { emoji: "➕", label: "Plus one", keywords: "add support plus" }
+        { emoji: "➕", label: "Plus one", keywords: "add support plus" },
+        { emoji: "🥳", label: "Party", keywords: "celebrate birthday hooray" },
+        { emoji: "🤯", label: "Mind blown", keywords: "wow amazed shock" },
+        { emoji: "😅", label: "Sweat smile", keywords: "whew relief awkward" },
+        { emoji: "💪", label: "Strong", keywords: "muscle power effort" },
+        { emoji: "🛠️", label: "Tools", keywords: "fix build patch" },
+        { emoji: "📦", label: "Package", keywords: "ship release bundle" },
+        { emoji: "🔒", label: "Locked", keywords: "secure private encrypt" },
+        { emoji: "📄", label: "Document", keywords: "note file doc" },
+        { emoji: "👋", label: "Wave", keywords: "hello hi bye welcome" },
+        { emoji: "✨", label: "Sparkles", keywords: "polish clean shine" },
+        { emoji: "🎯", label: "Bullseye", keywords: "target exact goal" },
+        { emoji: "🔍", label: "Search", keywords: "inspect check look" }
     ]
     property bool openReactionPickerOnLoad: false
     property var pendingDeleteMessageIds: []
@@ -128,6 +140,15 @@ Item {
         if (isNaN(date.getTime())) {
             return ""
         }
+        var now = new Date()
+        var todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+        var targetStart = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
+        if (targetStart === todayStart) {
+            return "Today"
+        }
+        if (targetStart === todayStart - 86400000) {
+            return "Yesterday"
+        }
         return Qt.formatDateTime(date, "ddd, MMM d yyyy")
     }
 
@@ -192,12 +213,15 @@ Item {
 
     function messageCanUseMarkdown(value) {
         // QTextDocument can fetch resources referenced by Markdown images or raw
-        // HTML. Render messages containing either resource-bearing entry point
+        // HTML. Render messages containing either outside backtick code spans
         // as plain text; safe Markdown still retains headings, emphasis, lists,
         // code, quotes, and normal links without rewriting message content.
         var source = String(value === undefined || value === null ? "" : value)
-        var hasMarkdownImage = source.indexOf("![") !== -1
-        var hasRawHtmlTag = /<\/?[A-Za-z][^>]*>/.test(source)
+        var withoutCode = source
+            .replace(/```[\s\S]*?```/g, "")
+            .replace(/`[^`\n]*`/g, "")
+        var hasMarkdownImage = withoutCode.indexOf("![") !== -1
+        var hasRawHtmlTag = /<\/?[A-Za-z][^>]*>/.test(withoutCode)
         return !hasMarkdownImage && !hasRawHtmlTag
     }
 
@@ -400,8 +424,11 @@ Item {
     }
 
     function scrollToUnreadStartOrLatest() {
+        if (root.count === 0) {
+            return
+        }
         var unreadIndex = root.unreadStartIndex()
-        if (unreadIndex >= 0) {
+        if (unreadIndex >= 0 && unreadIndex < root.count) {
             root.positionViewAtIndex(unreadIndex, ListView.Beginning)
             root.followLatest = false
             root.pendingInitialScroll = false
@@ -606,8 +633,8 @@ Item {
         readonly property bool bodyOverflowing:
             bodyText.contentHeight > row.bodyCollapsedMaxHeight + 1
         readonly property real contentAreaHeight: Math.max(
-            row.warningRow ? 52 : (row.grouped ? 38 : 66),
-            contentColumn.implicitHeight + 22
+            row.warningRow ? 52 : (row.grouped ? 28 : 62),
+            contentColumn.implicitHeight + (row.grouped ? 8 : 20)
         )
         activeFocusOnTab: !row.pendingDelete
         visible: !row.pendingDelete
@@ -724,9 +751,8 @@ Item {
                         anchors.centerIn: parent
                         text: root.dayLabel(row.modelData.physicalMs)
                         color: Tokens.textMuted
-                        font.family: Tokens.fontMono
                         font.pixelSize: Tokens.fontSizeXs
-                        font.weight: Font.Medium
+                        font.weight: Font.DemiBold
                     }
                 }
 
@@ -789,19 +815,27 @@ Item {
         MouseArea {
             anchors.fill: parent
             scrollGestureEnabled: false
-            acceptedButtons: Qt.LeftButton
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
             hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: root.itemSelected(row.modelData)
+            cursorShape: Qt.ArrowCursor
+            onClicked: function (mouse) {
+                if (mouse.button === Qt.RightButton
+                        && !row.warningRow && !row.pendingLocal
+                        && (row.rowMessageId.length > 0 || row.rowEventId.length > 0)) {
+                    rowMenu.popup()
+                } else {
+                    root.itemSelected(row.modelData)
+                }
+            }
         }
 
         RowLayout {
             id: contentRow
             anchors.top: parent.top
             anchors.horizontalCenter: parent.horizontalCenter
-            anchors.topMargin: row.unreadOffset + 12
+            anchors.topMargin: row.unreadOffset + (row.grouped ? 4 : 10)
             width: root.readingWidth
-            height: Math.max(36, contentColumn.implicitHeight)
+            height: Math.max(row.grouped ? 20 : 36, contentColumn.implicitHeight)
             spacing: 12
 
             Item {
@@ -949,7 +983,7 @@ Item {
                         selectByMouse: true
                         selectByKeyboard: true
                         persistentSelection: true
-                        activeFocusOnTab: text.length > 0
+                        activeFocusOnTab: false
                         cursorVisible: false
                         clip: !row.bodyExpanded
 
@@ -1067,6 +1101,9 @@ Item {
                             actionsEnabled: root.actionsEnabled
                             messageDeleted: row.messageDeleted
                             warningRow: row.warningRow
+                            onAddRequested: function (messageId, reaction) {
+                                root.reactionRequested(messageId, reaction)
+                            }
                             onRemoveRequested: function (messageId, reaction) {
                                 root.reactionRemoveRequested(messageId, reaction)
                             }
@@ -1075,8 +1112,11 @@ Item {
 
                     TimelineOverflowChip {
                         label: root.reactionOverflowLabel(row.modelData)
+                        clickable: root.actionsEnabled && row.rowMessageId.length > 0
+                            && !row.messageDeleted && !row.warningRow
                         minimumWidth: 92
                         maximumWidth: 170
+                        onActivated: reactionPicker.open()
                     }
 
                     TimelineThreadChip {
@@ -1093,19 +1133,15 @@ Item {
             }
         }
 
-        Rectangle {
+        FocusScope {
             id: hoverActions
             anchors.right: contentRow.right
-            y: row.unreadOffset + 4
+            y: Math.max(2, row.unreadOffset - 10)
             width: hoverActionsRow.implicitWidth + 12
             height: 32
-            radius: Tokens.radiusMd
-            color: Tokens.surfaceRaised
-            border.width: 1
-            border.color: Tokens.cardBorder
             readonly property bool shown: !row.warningRow && !row.pendingLocal
                 && root.actionsEnabled && !row.pendingDelete
-                && (row.rowHovered || row.activeFocus
+                && (row.rowHovered || row.activeFocus || hoverActions.activeFocus
                     || reactionPicker.visible || rowMenu.visible)
             opacity: shown ? 1 : 0
             visible: opacity > 0.01
@@ -1116,6 +1152,14 @@ Item {
                     duration: Tokens.motionQuickMs
                     easing.type: Easing.OutCubic
                 }
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                radius: Tokens.radiusMd
+                color: Tokens.surfaceRaised
+                border.width: 1
+                border.color: Tokens.cardBorder
             }
 
             Row {
@@ -1194,6 +1238,22 @@ Item {
             id: rowMenu
 
             MenuItem {
+                text: "Reply in thread"
+                visible: Boolean(row.modelData.messageId) && !row.modelData.deleted && !row.warningRow
+                onTriggered: root.threadRequested(row.modelData)
+            }
+
+            MenuItem {
+                text: "Copy message"
+                visible: String(row.modelData.body || "").length > 0
+                onTriggered: {
+                    bodyText.selectAll()
+                    bodyText.copy()
+                    bodyText.deselect()
+                }
+            }
+
+            MenuItem {
                 text: "Edit message"
                 enabled: root.actionsEnabled && Boolean(row.modelData.canEdit)
                     && Boolean(row.modelData.messageId)
@@ -1202,17 +1262,22 @@ Item {
             }
 
             MenuItem {
-                text: "Share message diagnostics"
-                enabled: root.actionsEnabled && row.rowEventId.length > 0
-                onTriggered: root.proofPublishRequested(row.rowEventId)
-            }
-
-            MenuItem {
                 text: "Delete message"
                 enabled: root.actionsEnabled && Boolean(row.modelData.canDelete)
                     && Boolean(row.modelData.messageId)
                     && !row.modelData.deleted
                 onTriggered: root.deleteRequested(row.modelData.messageId || "")
+            }
+
+            MenuSeparator {
+                visible: root.actionsEnabled && row.rowEventId.length > 0
+            }
+
+            MenuItem {
+                text: "Share message diagnostics"
+                visible: root.actionsEnabled && row.rowEventId.length > 0
+                enabled: root.actionsEnabled && row.rowEventId.length > 0
+                onTriggered: root.proofPublishRequested(row.rowEventId)
             }
         }
     }

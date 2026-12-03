@@ -251,8 +251,13 @@ QtObject {
         if (root.selectedChannelId !== normalizedChannelId) {
             root.selectedChannelId = normalizedChannelId
             root.cancelReplyMessage()
-        } else if (focusDraft) {
-            root.focusComposer()
+        }
+        if (focusDraft) {
+            Qt.callLater(function() {
+                if (root.conversationDestination && root.hasWorkspaceContent) {
+                    root.focusComposer()
+                }
+            })
         }
         root.requestChannelPageForId(normalizedChannelId)
         root.requestChannelTimelineForId(normalizedChannelId)

@@ -665,7 +665,7 @@ void ChaftController::runAttachmentSend(const QString &channelId,
 void ChaftController::runAttachmentSave(const QString &messageId,
                          const QString &attachmentSelector,
                          const QString &outputPath) {
-    const auto operationId = beginSyncOperation();
+    ++m_attachmentSaveInFlightCount;
     const QPointer<ChaftController> guard(this);
     const auto saveFn = m_saveAttachmentJson;
     const auto freeString = m_freeString;
@@ -674,8 +674,7 @@ void ChaftController::runAttachmentSave(const QString &messageId,
     const auto workspaceId = m_workspaceId;
     m_executor.submit([guard, saveFn, freeString, runtimeDir,
                                     identityFile, workspaceId, messageId,
-                                    attachmentSelector, outputPath,
-                                    operationId]() {
+                                    attachmentSelector, outputPath]() {
       const auto runtimeDirBytes = runtimeDir.toUtf8();
       const auto identityFileBytes = identityFile.toUtf8();
       const auto workspaceIdBytes = workspaceId.toUtf8();
@@ -697,14 +696,15 @@ void ChaftController::runAttachmentSave(const QString &messageId,
       }
       QMetaObject::invokeMethod(
           guard.data(),
-          [guard, value, error, operationId]() {
+          [guard, value, error]() {
             if (guard.isNull()) {
               return;
             }
             [[maybe_unused]] const auto operationCompletion =
-                qScopeGuard([guard, operationId]() {
-                  if (!guard.isNull()) {
-                    guard->finishSyncOperation(operationId);
+                qScopeGuard([guard]() {
+                  if (!guard.isNull() &&
+                      guard->m_attachmentSaveInFlightCount > 0) {
+                    --guard->m_attachmentSaveInFlightCount;
                   }
                 });
             if (value.isEmpty()) {
@@ -732,7 +732,14 @@ void ChaftController::runWorkspaceArchiveExport(const QString &outputPath,
           const auto runtimeDirBytes = runtimeDir.toUtf8();
           const auto identityFileBytes = identityFile.toUtf8();
           const auto workspaceIdBytes = workspaceId.toUtf8();
-          const auto outputPathBytes = outputPath.toUtf8();
+          const auto existingTarget = QFileInfo::exists(outputPath);
+          const auto suffix = QUuid::createUuid().toString(QUuid::Id128);
+          const auto stagedPath =
+              existingTarget
+                  ? QStringLiteral("%1.pending-%2").arg(outputPath, suffix)
+                  : QString();
+          const auto exportPath = stagedPath.isEmpty() ? outputPath : stagedPath;
+          const auto exportPathBytes = exportPath.toUtf8();
 
           QString error;
           const auto json = takeWorkerFfiString(
@@ -741,11 +748,18 @@ void ChaftController::runWorkspaceArchiveExport(const QString &outputPath,
                            ? nullptr
                            : identityFileBytes.constData(),
                        workspaceIdBytes.constData(),
-                       outputPathBytes.constData()),
+                       exportPathBytes.constData()),
               freeString, &error);
-          const auto value =
+          auto value =
               error.isEmpty() ? resultValueFromJson(json, &error)
                               : QJsonObject();
+          if (value.isEmpty() && !stagedPath.isEmpty()) {
+            QFile::remove(stagedPath);
+          } else if (!value.isEmpty() && !stagedPath.isEmpty() &&
+                     !replaceTargetWithStagedFile(stagedPath, outputPath,
+                                                  suffix, &error)) {
+            value = QJsonObject();
+          }
           if (guard.isNull()) {
             return;
           }
@@ -819,6 +833,7 @@ void ChaftController::runWorkspaceArchiveExport(const QString &outputPath,
 void ChaftController::runTimelinePageLoad(qulonglong timelineStart, qulonglong timelineCount,
                            quint64 generation) {
     const auto operationId = beginTimelineLoad();
+    const auto runtimeWriteGeneration = m_runtimeWriteGeneration;
     const QPointer<ChaftController> guard(this);
     const auto snapshotFn = m_runtimeSnapshotWindowJson;
     const auto freeString = m_freeString;
@@ -827,7 +842,8 @@ void ChaftController::runTimelinePageLoad(qulonglong timelineStart, qulonglong t
     const auto workspaceId = m_workspaceId;
     m_executor.submit([guard, snapshotFn, freeString, runtimeDir,
                                     identityFile, workspaceId, timelineStart,
-                                    timelineCount, generation, operationId]() {
+                                    timelineCount, generation,
+                                    runtimeWriteGeneration, operationId]() {
       const auto runtimeDirBytes = runtimeDir.toUtf8();
       const auto identityFileBytes = identityFile.toUtf8();
       const auto workspaceIdBytes = workspaceId.toUtf8();
@@ -846,17 +862,14 @@ void ChaftController::runTimelinePageLoad(qulonglong timelineStart, qulonglong t
       }
       QMetaObject::invokeMethod(
           guard.data(),
-          [guard, value, error, workspaceId, generation, operationId]() {
+          [guard, value, error, workspaceId, generation,
+           runtimeWriteGeneration, operationId]() {
             if (guard.isNull()) {
               return;
             }
-            [[maybe_unused]] const auto operationCompletion =
-                qScopeGuard([guard, operationId]() {
-                  if (!guard.isNull()) {
-                    guard->finishTimelineLoad(operationId);
-                  }
-                });
-            if (guard->m_timelinePageGeneration != generation) {
+            guard->finishTimelineLoad(operationId);
+            if (guard->m_timelinePageGeneration != generation ||
+                guard->m_runtimeWriteGeneration != runtimeWriteGeneration) {
               return;
             }
             if (guard->m_workspaceId != workspaceId) {
@@ -872,8 +885,11 @@ void ChaftController::runTimelinePageLoad(qulonglong timelineStart, qulonglong t
             const auto timelineCount =
                 value.value(QStringLiteral("timeline")).toArray().size();
             guard->prependTimelineWindow(value.toVariantMap());
-            guard->setSyncStatus(QStringLiteral("loaded %1 older message(s)")
-                                     .arg(timelineCount));
+            guard->setSyncStatus(
+                QStringLiteral("loaded %1 older %2")
+                    .arg(timelineCount)
+                    .arg(timelineCount == 1 ? QStringLiteral("message")
+                                            : QStringLiteral("messages")));
           },
           Qt::QueuedConnection);
     });
@@ -883,6 +899,7 @@ void ChaftController::runChannelTimelineLatestLoad(const QString &channelId,
                                     std::size_t timelineLimit,
                                     quint64 generation) {
     const auto operationId = beginTimelineLoad();
+    const auto runtimeWriteGeneration = m_runtimeWriteGeneration;
     const QPointer<ChaftController> guard(this);
     const auto snapshotFn = m_runtimeChannelSnapshotLatestJson;
     const auto freeString = m_freeString;
@@ -891,7 +908,8 @@ void ChaftController::runChannelTimelineLatestLoad(const QString &channelId,
     const auto workspaceId = m_workspaceId;
     m_executor.submit([guard, snapshotFn, freeString, runtimeDir,
                                     identityFile, workspaceId, channelId,
-                                    timelineLimit, generation, operationId]() {
+                                    timelineLimit, generation,
+                                    runtimeWriteGeneration, operationId]() {
       const auto runtimeDirBytes = runtimeDir.toUtf8();
       const auto identityFileBytes = identityFile.toUtf8();
       const auto workspaceIdBytes = workspaceId.toUtf8();
@@ -912,17 +930,13 @@ void ChaftController::runChannelTimelineLatestLoad(const QString &channelId,
       QMetaObject::invokeMethod(
           guard.data(),
           [guard, value, error, workspaceId, channelId, generation,
-           operationId]() {
+           runtimeWriteGeneration, operationId]() {
             if (guard.isNull()) {
               return;
             }
-            [[maybe_unused]] const auto operationCompletion =
-                qScopeGuard([guard, operationId]() {
-                  if (!guard.isNull()) {
-                    guard->finishTimelineLoad(operationId);
-                  }
-                });
-            if (guard->m_timelinePageGeneration != generation) {
+            guard->finishTimelineLoad(operationId);
+            if (guard->m_timelinePageGeneration != generation ||
+                guard->m_runtimeWriteGeneration != runtimeWriteGeneration) {
               return;
             }
             if (guard->m_workspaceId != workspaceId) {
@@ -946,8 +960,11 @@ void ChaftController::runChannelTimelineLatestLoad(const QString &channelId,
             emit guard->workspaceSnapshotChanged();
             const auto timelineCount =
                 value.value(QStringLiteral("timeline")).toArray().size();
-            guard->setSyncStatus(QStringLiteral("loaded %1 message(s)")
-                                     .arg(timelineCount));
+            guard->setSyncStatus(
+                QStringLiteral("loaded %1 %2")
+                    .arg(timelineCount)
+                    .arg(timelineCount == 1 ? QStringLiteral("message")
+                                            : QStringLiteral("messages")));
           },
           Qt::QueuedConnection);
     });
@@ -958,6 +975,7 @@ void ChaftController::runChannelTimelinePageLoad(const QString &channelId,
                                   qulonglong timelineCount,
                                   quint64 generation) {
     const auto operationId = beginTimelineLoad();
+    const auto runtimeWriteGeneration = m_runtimeWriteGeneration;
     const QPointer<ChaftController> guard(this);
     const auto snapshotFn = m_runtimeChannelSnapshotWindowJson;
     const auto freeString = m_freeString;
@@ -966,8 +984,8 @@ void ChaftController::runChannelTimelinePageLoad(const QString &channelId,
     const auto workspaceId = m_workspaceId;
     m_executor.submit([guard, snapshotFn, freeString, runtimeDir,
                                     identityFile, workspaceId, channelId,
-                                    timelineStart, timelineCount,
-                                    generation, operationId]() {
+                                    timelineStart, timelineCount, generation,
+                                    runtimeWriteGeneration, operationId]() {
       const auto runtimeDirBytes = runtimeDir.toUtf8();
       const auto identityFileBytes = identityFile.toUtf8();
       const auto workspaceIdBytes = workspaceId.toUtf8();
@@ -989,17 +1007,13 @@ void ChaftController::runChannelTimelinePageLoad(const QString &channelId,
       QMetaObject::invokeMethod(
           guard.data(),
           [guard, value, error, workspaceId, channelId, generation,
-           operationId]() {
+           runtimeWriteGeneration, operationId]() {
             if (guard.isNull()) {
               return;
             }
-            [[maybe_unused]] const auto operationCompletion =
-                qScopeGuard([guard, operationId]() {
-                  if (!guard.isNull()) {
-                    guard->finishTimelineLoad(operationId);
-                  }
-                });
-            if (guard->m_timelinePageGeneration != generation) {
+            guard->finishTimelineLoad(operationId);
+            if (guard->m_timelinePageGeneration != generation ||
+                guard->m_runtimeWriteGeneration != runtimeWriteGeneration) {
               return;
             }
             if (guard->m_workspaceId != workspaceId) {
@@ -1022,8 +1036,10 @@ void ChaftController::runChannelTimelinePageLoad(const QString &channelId,
                 value.value(QStringLiteral("timeline")).toArray().size();
             guard->prependTimelineWindow(value.toVariantMap());
             guard->setSyncStatus(
-                QStringLiteral("loaded %1 older message(s)")
-                    .arg(timelineCount));
+                QStringLiteral("loaded %1 older %2")
+                    .arg(timelineCount)
+                    .arg(timelineCount == 1 ? QStringLiteral("message")
+                                            : QStringLiteral("messages")));
           },
           Qt::QueuedConnection);
     });
@@ -1152,88 +1168,91 @@ void ChaftController::setSyncInFlight(bool syncInFlight) {
     }
   }
 
+namespace {
+
+template <typename NotifyFn>
+quint64 startTrackedOperation(quint64 &generation, QSet<quint64> &activeSet,
+                              bool &inFlight, ChaftController *self,
+                              NotifyFn notifyInFlightChanged) {
+  const auto operationId = ++generation;
+  const auto wasAny = self->workspaceOperationInFlight();
+  activeSet.insert(operationId);
+  if (!inFlight) {
+    inFlight = true;
+    notifyInFlightChanged();
+    if (wasAny != self->workspaceOperationInFlight()) {
+      emit self->workspaceOperationInFlightChanged();
+    }
+  }
+  return operationId;
+}
+
+template <typename NotifyFn>
+void finishTrackedOperation(quint64 operationId, QSet<quint64> &activeSet,
+                            bool &inFlight, ChaftController *self,
+                            NotifyFn notifyInFlightChanged) {
+  if (!activeSet.remove(operationId) || !inFlight || !activeSet.isEmpty()) {
+    return;
+  }
+  const auto wasAny = self->workspaceOperationInFlight();
+  inFlight = false;
+  notifyInFlightChanged();
+  if (wasAny != self->workspaceOperationInFlight()) {
+    emit self->workspaceOperationInFlightChanged();
+  }
+}
+
+} // namespace
+
 quint64 ChaftController::beginSyncOperation() {
     const auto operationId = ++m_syncOperationGeneration;
+    m_activeSyncOperations.insert(operationId);
     setSyncInFlight(true);
     return operationId;
   }
 
 void ChaftController::finishSyncOperation(quint64 operationId) {
-    if (operationId == m_syncOperationGeneration) {
-      setSyncInFlight(false);
+    if (!m_activeSyncOperations.remove(operationId)) {
+      return;
     }
+    setSyncInFlight(!m_activeSyncOperations.isEmpty());
   }
 
 quint64 ChaftController::beginDeviceProfileUpdate() {
-    const auto operationId = ++m_deviceProfileUpdateOperationGeneration;
-    const auto workspaceOperationWasInFlight = workspaceOperationInFlight();
-    m_deviceProfileUpdateInFlight = true;
-    if (workspaceOperationWasInFlight != workspaceOperationInFlight()) {
-      emit workspaceOperationInFlightChanged();
-    }
-    return operationId;
+    return startTrackedOperation(m_deviceProfileUpdateOperationGeneration,
+                                 m_activeDeviceProfileUpdateOperations,
+                                 m_deviceProfileUpdateInFlight, this, []() {});
   }
 
 void ChaftController::finishDeviceProfileUpdate(quint64 operationId) {
-    if (operationId != m_deviceProfileUpdateOperationGeneration ||
-        !m_deviceProfileUpdateInFlight) {
-      return;
-    }
-    const auto workspaceOperationWasInFlight = workspaceOperationInFlight();
-    m_deviceProfileUpdateInFlight = false;
-    if (workspaceOperationWasInFlight != workspaceOperationInFlight()) {
-      emit workspaceOperationInFlightChanged();
-    }
+    finishTrackedOperation(operationId, m_activeDeviceProfileUpdateOperations,
+                           m_deviceProfileUpdateInFlight, this, []() {});
   }
 
 quint64 ChaftController::beginTimelineLoad() {
-    const auto operationId = ++m_timelineLoadOperationGeneration;
-    const auto workspaceOperationWasInFlight = workspaceOperationInFlight();
-    if (!m_timelineLoadInFlight) {
-      m_timelineLoadInFlight = true;
-      emit timelineLoadInFlightChanged();
-      if (workspaceOperationWasInFlight != workspaceOperationInFlight()) {
-        emit workspaceOperationInFlightChanged();
-      }
-    }
-    return operationId;
+    return startTrackedOperation(
+        m_timelineLoadOperationGeneration, m_activeTimelineLoadOperations,
+        m_timelineLoadInFlight, this,
+        [this]() { emit timelineLoadInFlightChanged(); });
   }
 
 void ChaftController::finishTimelineLoad(quint64 operationId) {
-    if (operationId != m_timelineLoadOperationGeneration ||
-        !m_timelineLoadInFlight) {
-      return;
-    }
-    const auto workspaceOperationWasInFlight = workspaceOperationInFlight();
-    m_timelineLoadInFlight = false;
-    emit timelineLoadInFlightChanged();
-    if (workspaceOperationWasInFlight != workspaceOperationInFlight()) {
-      emit workspaceOperationInFlightChanged();
-    }
+    finishTrackedOperation(
+        operationId, m_activeTimelineLoadOperations, m_timelineLoadInFlight,
+        this, [this]() { emit timelineLoadInFlightChanged(); });
   }
 
 quint64 ChaftController::beginRuntimeSnapshotReconcile() {
-    const auto operationId = ++m_runtimeSnapshotReconcileOperationGeneration;
-    const auto workspaceOperationWasInFlight = workspaceOperationInFlight();
-    if (!m_runtimeSnapshotReconcileInFlight) {
-      m_runtimeSnapshotReconcileInFlight = true;
-      if (workspaceOperationWasInFlight != workspaceOperationInFlight()) {
-        emit workspaceOperationInFlightChanged();
-      }
-    }
-    return operationId;
+    return startTrackedOperation(
+        m_runtimeSnapshotReconcileOperationGeneration,
+        m_activeRuntimeSnapshotReconcileOperations,
+        m_runtimeSnapshotReconcileInFlight, this, []() {});
   }
 
 void ChaftController::finishRuntimeSnapshotReconcile(quint64 operationId) {
-    if (operationId != m_runtimeSnapshotReconcileOperationGeneration ||
-        !m_runtimeSnapshotReconcileInFlight) {
-      return;
-    }
-    const auto workspaceOperationWasInFlight = workspaceOperationInFlight();
-    m_runtimeSnapshotReconcileInFlight = false;
-    if (workspaceOperationWasInFlight != workspaceOperationInFlight()) {
-      emit workspaceOperationInFlightChanged();
-    }
+    finishTrackedOperation(operationId,
+                           m_activeRuntimeSnapshotReconcileOperations,
+                           m_runtimeSnapshotReconcileInFlight, this, []() {});
   }
 
 void ChaftController::setChannelPageInFlight(bool channelPageInFlight) {
@@ -1397,8 +1416,8 @@ void ChaftController::setRuntimeUnlockRequired(bool runtimeUnlockRequired) {
   }
 
 void ChaftController::setSyncStatus(const QString &syncStatus) {
+    handleRuntimeUnlockFailure(syncStatus);
     const auto userFacingStatus = friendlyRuntimeStatusText(syncStatus);
-    handleRuntimeUnlockFailure(userFacingStatus);
     if (m_syncStatus == userFacingStatus) {
       return;
     }

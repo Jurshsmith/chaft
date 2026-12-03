@@ -28,20 +28,10 @@ RowLayout {
     }
 
     Text {
-        Layout.fillWidth: true
+        Layout.maximumWidth: Math.max(80, root.width - 140)
         text: root.primaryLabel
         color: Tokens.textStrong
         font.pixelSize: Tokens.fontSizeMd
-        font.weight: Font.DemiBold
-        elide: Text.ElideRight
-    }
-
-    Text {
-        Layout.preferredWidth: Math.min(160, implicitWidth)
-        text: root.channelLabel
-        visible: text.length > 0
-        color: Tokens.textMuted
-        font.pixelSize: Tokens.fontSizeXs
         font.weight: Font.DemiBold
         elide: Text.ElideRight
     }
@@ -52,6 +42,20 @@ RowLayout {
         color: Tokens.textMuted
         font.family: Tokens.fontMono
         font.pixelSize: Tokens.fontSizeXs
+        font.weight: Font.Medium
+    }
+
+    Text {
+        Layout.maximumWidth: Math.min(160, implicitWidth)
+        text: root.channelLabel
+        visible: text.length > 0
+        color: Tokens.textMuted
+        font.pixelSize: Tokens.fontSizeXs
         font.weight: Font.DemiBold
+        elide: Text.ElideRight
+    }
+
+    Item {
+        Layout.fillWidth: true
     }
 }

@@ -270,28 +270,77 @@ void UpdateController::checkForUpdates() {
     reply->deleteLater();
     m_checking = false;
     if (reply->error() != QNetworkReply::NoError) {
+      clearLatestReleaseMetadata();
+      QString friendlyError;
+      switch (reply->error()) {
+      case QNetworkReply::TimeoutError:
+        friendlyError = QStringLiteral("the update server timed out.");
+        break;
+      case QNetworkReply::HostNotFoundError:
+      case QNetworkReply::ConnectionRefusedError:
+      case QNetworkReply::NetworkSessionFailedError:
+      case QNetworkReply::TemporaryNetworkFailureError:
+        friendlyError =
+            QStringLiteral("check your internet connection and try again.");
+        break;
+      case QNetworkReply::SslHandshakeFailedError:
+        friendlyError = QStringLiteral("a secure connection could not be verified.");
+        break;
+      default:
+        friendlyError = QStringLiteral("please try again later.");
+        break;
+      }
       m_statusMessage =
-          QStringLiteral("Could not check for updates: %1")
-              .arg(reply->errorString());
+          QStringLiteral("Could not check for updates: %1").arg(friendlyError);
       emit stateChanged();
       return;
     }
     const int statusCode =
         reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     if (statusCode >= 300 && statusCode < 400) {
+      clearLatestReleaseMetadata();
       m_statusMessage =
           QStringLiteral("Could not check for updates: unexpected redirect.");
       emit stateChanged();
       return;
     }
+    constexpr qint64 kMaxUpdateFeedBytes = 256 * 1024;
+    const auto contentLengthHeader =
+        reply->header(QNetworkRequest::ContentLengthHeader);
+    if (contentLengthHeader.isValid() &&
+        contentLengthHeader.toLongLong() > kMaxUpdateFeedBytes) {
+      clearLatestReleaseMetadata();
+      m_statusMessage =
+          QStringLiteral("Update feed response exceeded the 256 KB safety limit.");
+      emit stateChanged();
+      return;
+    }
+    const QByteArray payload = reply->read(kMaxUpdateFeedBytes + 1);
+    if (payload.size() > kMaxUpdateFeedBytes) {
+      clearLatestReleaseMetadata();
+      m_statusMessage =
+          QStringLiteral("Update feed response exceeded the 256 KB safety limit.");
+      emit stateChanged();
+      return;
+    }
     QString parseError;
-    if (!applyUpdateFeedPayload(reply->readAll(), &parseError)) {
+    if (!applyUpdateFeedPayload(payload, &parseError)) {
+      clearLatestReleaseMetadata();
       m_statusMessage = parseError.isEmpty()
                             ? QStringLiteral("Update feed response was invalid.")
                             : parseError;
       emit stateChanged();
     }
   });
+}
+
+void UpdateController::clearLatestReleaseMetadata() {
+  m_updateAvailable = false;
+  m_latestVersion.clear();
+  m_latestSigningStatus.clear();
+  m_latestDownloadUrl.clear();
+  m_latestReleasePageUrl.clear();
+  m_latestSha256.clear();
 }
 
 bool UpdateController::applyUpdateFeedPayload(const QByteArray &jsonBytes,
@@ -388,7 +437,8 @@ bool UpdateController::applyUpdateFeedPayload(const QByteArray &jsonBytes,
   m_updateAvailable = cmp < 0 && hasTrustedDownload;
   if (m_updateAvailable) {
     m_statusMessage =
-        QStringLiteral("Update available: %1 (your data stays intact on upgrade).")
+        QStringLiteral("Update available: %1 — downloads open in your "
+                       "browser (your data stays intact).")
             .arg(m_latestVersion);
   } else {
     m_statusMessage = QStringLiteral("You are up to date (%1).")
@@ -398,22 +448,40 @@ bool UpdateController::applyUpdateFeedPayload(const QByteArray &jsonBytes,
   return true;
 }
 
-bool UpdateController::openUpdateDownload() const {
+bool UpdateController::openUpdateDownload() {
   const QUrl url(m_latestDownloadUrl);
   if (!isTrustedUpdateHost(url)) {
+    m_statusMessage =
+        QStringLiteral("Download link is missing or not from a trusted host.");
+    emit stateChanged();
     return false;
   }
-  return QDesktopServices::openUrl(url);
+  if (!QDesktopServices::openUrl(url)) {
+    m_statusMessage =
+        QStringLiteral("Could not open your web browser for the download link.");
+    emit stateChanged();
+    return false;
+  }
+  return true;
 }
 
-bool UpdateController::openReleaseNotes() const {
+bool UpdateController::openReleaseNotes() {
   const QUrl url(m_latestReleasePageUrl.isEmpty()
                      ? QStringLiteral("https://chaft.ai/releases")
                      : m_latestReleasePageUrl);
   if (!isTrustedUpdateHost(url)) {
+    m_statusMessage =
+        QStringLiteral("Release notes link is not from a trusted host.");
+    emit stateChanged();
     return false;
   }
-  return QDesktopServices::openUrl(url);
+  if (!QDesktopServices::openUrl(url)) {
+    m_statusMessage =
+        QStringLiteral("Could not open your web browser for release notes.");
+    emit stateChanged();
+    return false;
+  }
+  return true;
 }
 
 } // namespace chaft::desktop

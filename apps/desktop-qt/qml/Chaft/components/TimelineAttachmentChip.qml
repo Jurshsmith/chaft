@@ -12,7 +12,39 @@ Rectangle {
     property bool available: true
     property bool actionsEnabled: false
     readonly property bool actionable: actionsEnabled && available && selector.length > 0 && messageId.length > 0
-    readonly property string detailText: mediaType + " - " + String(byteLen) + " bytes" + (available ? "" : " - missing on this device")
+    readonly property string formattedSize: {
+        var bytes = Math.max(0, Number(byteLen || 0))
+        if (bytes < 1024) {
+            return String(bytes) + " B"
+        }
+        if (bytes < 1024 * 1024) {
+            return (bytes / 1024).toFixed(bytes < 10240 ? 1 : 0) + " KB"
+        }
+        if (bytes < 1024 * 1024 * 1024) {
+            return (bytes / (1024 * 1024)).toFixed(1) + " MB"
+        }
+        return (bytes / (1024 * 1024 * 1024)).toFixed(1) + " GB"
+    }
+    readonly property string friendlyMediaLabel: {
+        var mt = String(mediaType || "").toLowerCase()
+        if (mt === "application/pdf") {
+            return "PDF"
+        }
+        if (mt.indexOf("image/") === 0) {
+            return "Image"
+        }
+        if (mt.indexOf("video/") === 0) {
+            return "Video"
+        }
+        if (mt.indexOf("audio/") === 0) {
+            return "Audio"
+        }
+        if (mt.indexOf("text/") === 0) {
+            return "Text"
+        }
+        return "File"
+    }
+    readonly property string detailText: friendlyMediaLabel + " · " + formattedSize + (available ? "" : " · missing on this device")
     signal saveRequested(string messageId, string selector, string displayName)
 
     width: Math.min(256, Math.max(108, attachmentGlyph.implicitWidth + attachmentLabel.implicitWidth + 28))
@@ -21,10 +53,12 @@ Rectangle {
     color: available
         ? (attachmentMouse.containsMouse && actionable ? Tokens.accentSoft : Tokens.surfaceRaised)
         : Tokens.warningSurface
-    border.width: 1
-    border.color: available
-        ? (attachmentMouse.containsMouse && actionable ? Tokens.accentBorder : Tokens.cardBorder)
-        : Tokens.warning
+    border.width: activeFocus ? 2 : 1
+    border.color: activeFocus
+        ? Tokens.accent
+        : (available
+            ? (attachmentMouse.containsMouse && actionable ? Tokens.accentBorder : Tokens.cardBorder)
+            : Tokens.warning)
     activeFocusOnTab: actionable
 
     Behavior on color {

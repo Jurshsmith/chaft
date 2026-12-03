@@ -73,16 +73,34 @@ ChaftController::ChaftController(QVariantMap fallbackSnapshot,
     if (m_workspaceId.isEmpty() && !m_rawEventStoreMode) {
       m_workspaceId = loadedConfig.workspaceId;
     }
-    m_defaultPeerEndpoint = qEnvironmentVariable("CHAFT_PEER_ENDPOINT");
+    m_defaultPeerEndpointsByWorkspace =
+        loadedConfig.defaultPeerEndpointsByWorkspace;
+    m_defaultPeerEndpoint = qEnvironmentVariable("CHAFT_PEER_ENDPOINT").trimmed();
     if (m_defaultPeerEndpoint.isEmpty()) {
-      m_defaultPeerEndpoint = loadedConfig.defaultPeerEndpoint;
+      m_defaultPeerEndpoint =
+          (!m_workspaceId.isEmpty()
+               ? m_defaultPeerEndpointsByWorkspace.value(m_workspaceId)
+                     .toString()
+                     .trimmed()
+               : QString());
     }
-    m_defaultPeerEndpoint = m_defaultPeerEndpoint.trimmed();
-    QString peerEndpointError;
+    if (m_defaultPeerEndpoint.isEmpty()) {
+      m_defaultPeerEndpoint = loadedConfig.defaultPeerEndpoint.trimmed();
+    }
+    QString startupPeerEndpointError;
     if (!m_defaultPeerEndpoint.isEmpty() &&
         !validatePeerEndpointForUse(m_defaultPeerEndpoint,
-                                    &peerEndpointError)) {
+                                    &startupPeerEndpointError)) {
+      const auto route = supportedPeerEndpointRoute(m_defaultPeerEndpoint);
+      if (route == PeerEndpointRoute::NativeIrohRelay ||
+          route == PeerEndpointRoute::NativeIrohDiscovery) {
+        m_syncStatus = friendlyRuntimeStatusText(startupPeerEndpointError);
+      }
       m_defaultPeerEndpoint.clear();
+    } else if (!m_workspaceId.isEmpty() && !m_defaultPeerEndpoint.isEmpty() &&
+               !m_defaultPeerEndpointsByWorkspace.contains(m_workspaceId)) {
+      m_defaultPeerEndpointsByWorkspace.insert(m_workspaceId,
+                                               m_defaultPeerEndpoint);
     }
     m_backupPeerEndpoints = loadedConfig.backupPeerEndpoints;
     const auto configuredBackupPeers =
@@ -618,10 +636,6 @@ bool ChaftController::exportWorkspaceArchive(const QString &outputPath) {
     if (QFileInfo(normalizedOutputPath).isDir()) {
       return failBeforeDispatch(
           QStringLiteral("choose a file name for the workspace export"));
-    }
-    if (QFileInfo::exists(normalizedOutputPath)) {
-      return failBeforeDispatch(
-          QStringLiteral("choose a new file name; that file already exists"));
     }
 
     setWorkspaceExportJob(

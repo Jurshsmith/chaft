@@ -71,7 +71,8 @@ void ChaftController::runWorkspaceStorageHealthRefresh(quint64 generation,
               QVariantMap health;
               health.insert(QStringLiteral("workspaceId"), workspaceId);
               if (!error.isEmpty()) {
-                health.insert(QStringLiteral("error"), error);
+                health.insert(QStringLiteral("error"),
+                              friendlyRuntimeStatusText(error));
               }
               guard->setWorkspaceStorageHealth(health);
               return;
@@ -242,6 +243,7 @@ void ChaftController::runStoreSnapshotHydration(quint64 generation,
 void ChaftController::runStoreTimelinePageLoad(qulonglong timelineStart,
                                 qulonglong timelineCount, quint64 generation) {
     const auto operationId = beginTimelineLoad();
+    const auto runtimeWriteGeneration = m_runtimeWriteGeneration;
     const QPointer<ChaftController> guard(this);
     const auto snapshotFn = m_storeSnapshotWindowJson;
     const auto freeString = m_freeString;
@@ -249,7 +251,8 @@ void ChaftController::runStoreTimelinePageLoad(qulonglong timelineStart,
     const auto workspaceId = m_workspaceId;
     m_executor.submit([guard, snapshotFn, freeString,
                                     eventStorePath, workspaceId, timelineStart,
-                                    timelineCount, generation, operationId]() {
+                                    timelineCount, generation,
+                                    runtimeWriteGeneration, operationId]() {
       const auto eventStorePathBytes = eventStorePath.toUtf8();
       const auto workspaceIdBytes = workspaceId.toUtf8();
       char *raw = snapshotFn(eventStorePathBytes.constData(),
@@ -266,7 +269,8 @@ void ChaftController::runStoreTimelinePageLoad(qulonglong timelineStart,
       }
       QMetaObject::invokeMethod(
           guard.data(),
-          [guard, value, error, workspaceId, generation, operationId]() {
+          [guard, value, error, workspaceId, generation,
+           runtimeWriteGeneration, operationId]() {
             if (guard.isNull()) {
               return;
             }
@@ -276,7 +280,8 @@ void ChaftController::runStoreTimelinePageLoad(qulonglong timelineStart,
                     guard->finishTimelineLoad(operationId);
                   }
                 });
-            if (guard->m_timelinePageGeneration != generation) {
+            if (guard->m_timelinePageGeneration != generation ||
+                guard->m_runtimeWriteGeneration != runtimeWriteGeneration) {
               return;
             }
             if (guard->m_workspaceId != workspaceId) {
@@ -292,8 +297,11 @@ void ChaftController::runStoreTimelinePageLoad(qulonglong timelineStart,
             const auto timelineCount =
                 value.value(QStringLiteral("timeline")).toArray().size();
             guard->prependTimelineWindow(value.toVariantMap());
-            guard->setSyncStatus(QStringLiteral("loaded %1 older message(s)")
-                                     .arg(timelineCount));
+            guard->setSyncStatus(
+                QStringLiteral("loaded %1 older %2")
+                    .arg(timelineCount)
+                    .arg(timelineCount == 1 ? QStringLiteral("message")
+                                            : QStringLiteral("messages")));
           },
           Qt::QueuedConnection);
     });
@@ -708,11 +716,13 @@ void ChaftController::runWorkspaceCreate(const QString &workspaceName,
               return;
             }
             if (value.isEmpty()) {
+              const auto friendlyError = friendlyRuntimeStatusText(error);
               guard->setSyncStatus(error);
               emit guard->workspaceCreateFinished(
                   createdWorkspaceId, false, false,
-                  !error.isEmpty() ? error
-                                   : QStringLiteral("workspace creation failed"));
+                  !friendlyError.isEmpty()
+                      ? friendlyError
+                      : QStringLiteral("workspace creation failed"));
               return;
             }
             if (createdWorkspaceId.isEmpty()) {
@@ -734,6 +744,7 @@ void ChaftController::runWorkspaceCreate(const QString &workspaceName,
             }
 
             guard->m_workspaceId = createdWorkspaceId;
+            guard->syncDefaultPeerEndpointForWorkspace(createdWorkspaceId);
             guard->persistDesktopConfig();
             guard->applyWorkspaceLoadingSnapshot(createdWorkspaceId);
             emit guard->selectedWorkspaceChanged();
@@ -741,13 +752,15 @@ void ChaftController::runWorkspaceCreate(const QString &workspaceName,
               emit guard->runtimeWorkspaceChanged();
             }
 
+            guard->m_lastAppliedRuntimeWriteGeneration = generation;
             if (!snapshotValue.isEmpty()) {
               guard->applyRuntimeSnapshot(snapshotValue, false);
             } else {
               guard->queueWorkspaceSummariesRefresh();
+              guard->queueRuntimeSnapshotRefreshIfCurrent(true,
+                                                          createdWorkspaceId);
               if (!snapshotError.isEmpty()) {
                 guard->setSyncStatus(snapshotError);
-                guard->m_lastAppliedRuntimeWriteGeneration = generation;
                 emit guard->workspaceCreateFinished(
                     createdWorkspaceId, true, true,
                     QStringLiteral(
@@ -755,7 +768,6 @@ void ChaftController::runWorkspaceCreate(const QString &workspaceName,
                 return;
               }
             }
-            guard->m_lastAppliedRuntimeWriteGeneration = generation;
             guard->setSyncStatus(QStringLiteral("workspace created"));
             emit guard->workspaceCreateFinished(
                 createdWorkspaceId, true, true,

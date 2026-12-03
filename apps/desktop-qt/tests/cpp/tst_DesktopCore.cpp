@@ -56,7 +56,7 @@ private slots:
 
     QVERIFY(saveDesktopConfig(
         tempDir.path(), QStringLiteral("wrk_updated"),
-        QStringLiteral("direct+tcp://127.0.0.1:4100"), {}, {}, true,
+        QStringLiteral("direct+tcp://127.0.0.1:4100"), {}, {}, {}, true,
         QStringLiteral("midnight"), QStringLiteral("manual"),
         QStringLiteral("midnight"), QStringLiteral("paper"), false, false, true,
         true, false, true, {}, {}, {}, {}, {}));

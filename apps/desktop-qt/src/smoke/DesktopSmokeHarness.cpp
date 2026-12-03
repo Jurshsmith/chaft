@@ -276,7 +276,16 @@ void collectDesktopSmokeOverflowErrors(QQuickItem *item, const QQuickWindow *win
 
 bool validateDesktopSmokeLayout(QQmlApplicationEngine *engine,
                                 QString *errorMessage) {
-  auto *rootItem = desktopSmokeRootQuickItem(engine);
+  if (engine == nullptr) {
+    return true;
+  }
+  QQuickItem *rootItem = nullptr;
+  for (auto *root : engine->rootObjects()) {
+    if (auto *window = qobject_cast<QQuickWindow *>(root)) {
+      rootItem = window->contentItem();
+      break;
+    }
+  }
   if (rootItem == nullptr) {
     return true;
   }
@@ -656,7 +665,7 @@ void configureDesktopSmoke(QCoreApplication *app,
 
     QTimer::singleShot(screenshotDelayMs, app,
                        [engine, screenshotPath, workspaceId]() {
-      const auto finishScreenshot = [screenshotPath, workspaceId](
+      const auto finishScreenshot = [engine, screenshotPath, workspaceId](
                                         bool ok, const QString &errorMessage) {
         if (!ok) {
           const auto error = errorMessage.toUtf8();

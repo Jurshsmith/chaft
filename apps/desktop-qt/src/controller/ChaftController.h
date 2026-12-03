@@ -13,6 +13,7 @@
 #include <QMutex>
 #include <QObject>
 #include <QPointer>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QSystemTrayIcon>
@@ -903,6 +904,7 @@ private:
   void setKeyTransferJson(const QString &keyTransferJson);
   void setRuntimeUnlockRequired(bool runtimeUnlockRequired);
   void setSyncStatus(const QString &syncStatus);
+  void syncDefaultPeerEndpointForWorkspace(const QString &workspaceId);
   void setLastRecoveryImportedChannelCount(int count);
   void setPublishQueue(const QVariantMap &publishQueue);
   void setWorkspaceStorageHealth(const QVariantMap &workspaceStorageHealth);
@@ -1120,6 +1122,8 @@ private:
   bool m_joinResponseOutboxInFlight = false;
   bool m_accessEnvelopePullInFlight = false;
   bool m_keyTransferInFlight = false;
+  bool m_searchReindexInFlight = false;
+  int m_attachmentSaveInFlightCount = 0;
   int m_lastRecoveryImportedChannelCount = 0;
   bool m_autoBackupEnabled = false;
   bool m_inspectorPinned = false;
@@ -1150,6 +1154,7 @@ private:
   QString m_eventStorePath;
   QString m_workspaceId;
   QString m_defaultPeerEndpoint;
+  QVariantMap m_defaultPeerEndpointsByWorkspace;
   QStringList m_backupPeerEndpoints;
   QVariantMap m_backupPeerStatuses;
   QString m_deviceId;
@@ -1186,6 +1191,10 @@ private:
   quint64 m_timelineLoadOperationGeneration = 0;
   quint64 m_deviceProfileUpdateOperationGeneration = 0;
   quint64 m_runtimeSnapshotReconcileOperationGeneration = 0;
+  QSet<quint64> m_activeSyncOperations;
+  QSet<quint64> m_activeTimelineLoadOperations;
+  QSet<quint64> m_activeDeviceProfileUpdateOperations;
+  QSet<quint64> m_activeRuntimeSnapshotReconcileOperations;
   quint64 m_workspaceSnapshotRevision = 0;
   bool m_runtimeSnapshotReconcileInFlight = false;
   bool m_hostedStoreRefreshPending = false;

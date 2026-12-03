@@ -114,7 +114,7 @@ bool isCanonicalEventId(const QString &value) {
 bool validateCanonicalEventIdForWrite(const QString &value,
                                       const QString &label, QString *error) {
   if (!validateMetadataTextForWrite(value, kMaxEventIdBytes, label,
-                                    QStringLiteral("68 bytes"), error)) {
+                                    QStringLiteral("68 characters"), error)) {
     return false;
   }
   if (!isCanonicalEventId(value)) {
@@ -137,7 +137,7 @@ bool validateOpenMlsValueForWrite(const QString &value, bool allowEmptyValue,
 
   return validateMetadataTextForWrite(value, kMaxDeviceKeyPackageIdBytes,
                                       QStringLiteral("access record"),
-                                      QStringLiteral("128 bytes"), error);
+                                      QStringLiteral("128 characters"), error);
 }
 
 
@@ -389,28 +389,29 @@ bool validatePeerEndpointForPublish(const QString &endpointId,
                                     const QString &transport, QString *error) {
   if (!validateMetadataTextForWrite(endpointId, kMaxPeerEndpointIdBytes,
                                     QStringLiteral("address name"),
-                                    QStringLiteral("2304 bytes"), error) ||
+                                    QStringLiteral("2,304 characters"), error) ||
       !validateMetadataTextForWrite(endpoint, kMaxPeerEndpointBytes,
                                     QStringLiteral("address"),
                                     QStringLiteral("2 KB"), error) ||
       !validateMetadataTextForWrite(transport, kMaxPeerEndpointTransportBytes,
                                     QStringLiteral("address type"),
-                                    QStringLiteral("64 bytes"), error)) {
+                                    QStringLiteral("64 characters"), error)) {
     return false;
   }
 
   const auto route = supportedPeerEndpointRoute(endpoint);
   if (route == PeerEndpointRoute::Unsupported) {
     *error = QStringLiteral(
-        "address is not supported; paste an address from a teammate");
+        "Address is not recognized; paste an address shared by a teammate.");
     return false;
   }
   if (!peerEndpointIsSupportedForUse(endpoint)) {
-    *error = QStringLiteral("address method is disabled by network policy");
+    *error = QStringLiteral(
+        "Direct relay or discovery links are turned off by network policy.");
     return false;
   }
   if (!peerEndpointRouteAllowsTransport(route, transport)) {
-    *error = QStringLiteral("address method does not match the address");
+    *error = QStringLiteral("Address method does not match the address.");
     return false;
   }
   return true;
@@ -422,9 +423,15 @@ bool validatePeerEndpointForUse(const QString &endpoint, QString *error) {
                                     QStringLiteral("2 KB"), error)) {
     return false;
   }
+  const auto route = supportedPeerEndpointRoute(endpoint);
+  if (route == PeerEndpointRoute::Unsupported) {
+    *error = QStringLiteral(
+        "Address is not supported; paste an address shared by a teammate.");
+    return false;
+  }
   if (!peerEndpointIsSupportedForUse(endpoint)) {
     *error = QStringLiteral(
-        "address is not supported; paste an address from a teammate");
+        "Relay and discovery addresses are turned off by network policy.");
     return false;
   }
   return true;
@@ -763,7 +770,7 @@ QString normalizedInviteExpiresAt(const QString &expiresAt,
   if (!validateMetadataTextForWrite(normalized,
                                     kMaxBackupPeerStatusTimestampBytes,
                                     QStringLiteral("invite expiry"),
-                                    QStringLiteral("64 bytes"),
+                                    QStringLiteral("64 characters"),
                                     &metadataError)) {
     if (errorMessage != nullptr) {
       *errorMessage = metadataError;

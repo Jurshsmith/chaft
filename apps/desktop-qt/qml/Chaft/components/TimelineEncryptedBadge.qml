@@ -17,28 +17,28 @@ Rectangle {
     // are development-only events.
     readonly property bool locked: kind === "encrypted_message" && !bodyDecrypted && !messageDeleted
     readonly property bool plaintext: kind === "message" && !encrypted && !messageDeleted
-    readonly property string explainerTitle: locked ? "Message locked here" : "Development message"
+    readonly property string explainerTitle: locked ? "Message locked on this device" : "Unencrypted notice"
     readonly property string explainerText: locked
-        ? "This device cannot decrypt this message. If it is authorized, import a current decryption key kit and fetch matching history. Otherwise ask an admin for an invite first."
-        : "This message is readable but did not use Chaft's normal secure path. This should only appear for development or imported test data."
+        ? "This device needs missing access keys to read this message. Import an updated recovery key backup or ask a teammate to sync."
+        : "This message was stored without normal workspace encryption (for development or imported data)."
 
     function activate() {
         root.activated(root.explainerTitle, root.explainerText)
     }
 
-    implicitWidth: 74
+    implicitWidth: Math.max(64, badgeText.implicitWidth + 16)
     implicitHeight: 22
     visible: !warningRow && (locked || plaintext)
     activeFocusOnTab: visible
     radius: Tokens.radiusSm
-    color: locked ? Tokens.secureSurface : Tokens.warningSurface
-    border.color: activeFocus ? Tokens.accent : "transparent"
-    border.width: activeFocus ? 2 : 0
+    color: Tokens.warningSurface
+    border.color: activeFocus ? Tokens.accent : Tokens.warning
+    border.width: activeFocus ? 2 : 1
 
     Accessible.role: Accessible.Button
     Accessible.name: locked
-        ? "Locked message. If this device is authorized, import a current key kit; otherwise ask an admin for an invite."
-        : "Plaintext development message"
+        ? "Locked message. Missing access keys on this device."
+        : "Unencrypted message notice"
     Accessible.onPressAction: root.activate()
 
     Keys.onPressed: function (event) {
@@ -50,10 +50,11 @@ Rectangle {
     }
 
     Text {
+        id: badgeText
         anchors.centerIn: parent
-        text: root.locked ? "Locked" : "Plaintext"
-        color: root.locked ? Tokens.secure : Tokens.warningText
-        font.pixelSize: Tokens.fontSizeSm
+        text: root.locked ? "Locked" : "Unencrypted"
+        color: Tokens.warningText
+        font.pixelSize: Tokens.fontSizeXs
         font.weight: Font.DemiBold
     }
 

@@ -184,6 +184,9 @@ Rectangle {
                     onCopyRequested: function(attachment) {
                         inspectorRoot.root.copyAttachmentSelector(attachment)
                     }
+                    onJumpToMessageRequested: function(messageId) {
+                        inspectorRoot.root.openTimelineMessageById(messageId)
+                    }
                 }
 
                 MessageDetailsPanel {

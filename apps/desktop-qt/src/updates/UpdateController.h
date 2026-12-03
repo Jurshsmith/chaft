@@ -46,12 +46,15 @@ public:
   QString statusMessage() const { return m_statusMessage; }
 
   Q_INVOKABLE void checkForUpdates();
-  Q_INVOKABLE bool openUpdateDownload() const;
-  Q_INVOKABLE bool openReleaseNotes() const;
+  Q_INVOKABLE bool openUpdateDownload();
+  Q_INVOKABLE bool openReleaseNotes();
 
   /// Parses an update feed payload directly (used internally and by unit tests).
   bool applyUpdateFeedPayload(const QByteArray &jsonBytes,
                               QString *errorMessage = nullptr);
+
+  /// Clears previously cached update feed metadata after a failed recheck.
+  void clearLatestReleaseMetadata();
 
   /// SemVer comparator returning < 0 if `lhs < rhs`, 0 if equal, > 0 if `lhs > rhs`.
   static int compareSemVer(const QString &lhs, const QString &rhs);

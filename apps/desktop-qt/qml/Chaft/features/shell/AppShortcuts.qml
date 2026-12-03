@@ -5,6 +5,14 @@ Item {
     required property var root
     visible: false
 
+    function focusInTextInput() {
+        var f = root.activeFocusItem
+        return f !== null
+            && (f.cursorPosition !== undefined
+                || f.echoMode !== undefined
+                || f.selectByMouse !== undefined)
+    }
+
     Shortcut {
         sequence: "Ctrl+K"
         context: Qt.ApplicationShortcut
@@ -23,6 +31,15 @@ Item {
     Shortcut {
         sequence: "Ctrl+/"
         context: Qt.ApplicationShortcut
+        onActivated: root.shortcutOverlay.opened
+            ? root.shortcutOverlay.close()
+            : root.shortcutOverlay.open()
+    }
+
+    Shortcut {
+        sequence: "?"
+        context: Qt.ApplicationShortcut
+        enabled: !focusInTextInput()
         onActivated: root.shortcutOverlay.opened
             ? root.shortcutOverlay.close()
             : root.shortcutOverlay.open()

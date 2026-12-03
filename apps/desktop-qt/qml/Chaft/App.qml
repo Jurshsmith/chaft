@@ -503,6 +503,7 @@ ApplicationWindow {
     ShortcutOverlay {
         id: shortcutOverlay
         parent: Overlay.overlay
+        app: root
         rows: root.shortcutRows
     }
 
