@@ -1,20 +1,104 @@
 use std::collections::{BTreeSet, HashMap};
 
 use chaft_app::{
-    ChannelSnapshot, WorkspaceChannelPage, WorkspaceSnapshot, WorkspaceSnapshotOptions,
-    body_override_event_ids_for_snapshot_window,
+    ChannelSnapshot, ReplyPreviewSnapshot, WorkspaceChannelPage, WorkspaceSnapshot,
+    WorkspaceSnapshotOptions, body_override_event_ids_for_snapshot_window, reply_preview_snapshot,
 };
 use chaft_core::WorkspaceState;
 use chaft_crypto::open_message_markdown;
 use chaft_types::{ChannelId, EventId, MessageId, WorkspaceId};
+use serde::Serialize;
 
 use crate::{
     LOCAL_SECRET_KIND_WORKSPACE_KEY, LocalRuntime, RuntimeError, WorkspaceKey,
-    validate_channel_id_reference, validate_workspace_id_reference,
+    validate_channel_id_reference, validate_message_id_reference, validate_workspace_id_reference,
     verified_local_events_for_runtime,
 };
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceThreadPage {
+    pub replies: Vec<ReplyPreviewSnapshot>,
+    pub has_older: bool,
+}
+
 impl LocalRuntime {
+    pub fn decrypted_workspace_thread_page(
+        &self,
+        workspace_id: WorkspaceId,
+        channel_id: ChannelId,
+        parent_id: MessageId,
+        before_id: MessageId,
+    ) -> Result<WorkspaceThreadPage, RuntimeError> {
+        const PAGE_SIZE: usize = 24;
+        validate_workspace_id_reference(&workspace_id)?;
+        validate_channel_id_reference(&channel_id)?;
+        validate_message_id_reference(&before_id)?;
+        let events = self.materialized_workspace_events(&workspace_id)?;
+        let mut state = WorkspaceState::new(workspace_id.clone());
+        state.apply_batch(&events)?;
+        self.require_local_channel_access_in_state(&state, &channel_id)?;
+
+        let parent = Self::message_view_from_state(&state, &workspace_id, &parent_id)?;
+        if parent.channel_id != channel_id {
+            return Err(RuntimeError::MessageNotFound {
+                workspace_id,
+                message_id: parent_id,
+            });
+        }
+        let events_by_id = events
+            .iter()
+            .map(|event| (&event.event_id, event))
+            .collect::<HashMap<_, _>>();
+        let mut replies = state
+            .messages
+            .values()
+            .filter(|message| {
+                message.channel_id == channel_id
+                    && message.reply_to_message_id.as_ref() == Some(&parent_id)
+            })
+            .filter_map(|message| {
+                let event = events_by_id.get(&message.author_event_id)?;
+                Some((message, *event))
+            })
+            .collect::<Vec<_>>();
+        replies.sort_by(|(_, left), (_, right)| {
+            left.event
+                .timestamp
+                .cmp(&right.event.timestamp)
+                .then_with(|| left.event_id.0.cmp(&right.event_id.0))
+        });
+        let cursor = replies
+            .iter()
+            .position(|(message, _)| message.message_id == before_id)
+            .ok_or_else(|| RuntimeError::MessageNotFound {
+                workspace_id: workspace_id.clone(),
+                message_id: before_id,
+            })?;
+        let start = cursor.saturating_sub(PAGE_SIZE);
+        let page = &replies[start..cursor];
+        let body_event_ids = page
+            .iter()
+            .filter(|(message, _)| !message.deleted)
+            .map(|(message, _)| message.author_event_id.clone())
+            .collect();
+        let workspace_key = self.load_workspace_key(&workspace_id)?;
+        let body_overrides = self.decrypted_body_overrides_for_event_ids(
+            &workspace_id,
+            &state,
+            workspace_key.as_ref(),
+            &body_event_ids,
+        )?;
+        let replies = page
+            .iter()
+            .map(|(message, event)| reply_preview_snapshot(message, event, &state, &body_overrides))
+            .collect();
+        Ok(WorkspaceThreadPage {
+            replies,
+            has_older: start > 0,
+        })
+    }
+
     pub fn workspace_snapshot(
         &self,
         workspace_id: WorkspaceId,

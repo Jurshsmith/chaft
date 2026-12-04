@@ -461,6 +461,9 @@ void ChaftController::loadFfi() {
           reinterpret_cast<RuntimeChannelSnapshotWindowResultJsonFn>(
               m_library.resolve("chaft_decrypted_workspace_channel_snapshot_"
                                 "from_runtime_window_result_json"));
+      m_runtimeWorkspaceThreadPageJson =
+          reinterpret_cast<RuntimeWorkspaceThreadPageResultJsonFn>(
+              m_library.resolve("chaft_runtime_workspace_thread_page_result_json"));
       m_storeSnapshotJson = reinterpret_cast<StoreSnapshotResultJsonFn>(
           m_library.resolve("chaft_workspace_snapshot_from_store_result_json"));
       m_storeSnapshotLatestJson =

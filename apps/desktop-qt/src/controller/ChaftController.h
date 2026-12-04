@@ -494,6 +494,10 @@ public:
   Q_INVOKABLE bool loadOlderTimeline();
   Q_INVOKABLE bool loadChannelTimelineLatest(const QString &channelId);
   Q_INVOKABLE bool loadOlderChannelTimeline(const QString &channelId);
+  Q_INVOKABLE bool loadOlderThreadReplies(const QString &channelId,
+                                         const QString &parentMessageId,
+                                         const QString &beforeMessageId,
+                                         int requestId);
   Q_INVOKABLE bool retryBlobTransfers(const QString &peerEndpoint);
   QObject *timelineModel();
   QVariantMap storageFormatStatus() const { return m_storageFormatStatus; }
@@ -572,6 +576,9 @@ signals:
                                          const QString &message);
   void workspaceCreateFinished(const QString &workspaceId, bool success,
                                bool selected, const QString &message);
+  void threadReplyPageFinished(const QString &workspaceId, const QString &channelId,
+                               const QString &parentMessageId, int requestId,
+                               const QVariantMap &page);
   void messageSendFinished(const QString &workspaceId,
                            const QString &channelId,
                            const QString &replyToMessageId, bool success,
@@ -986,6 +993,7 @@ private:
       nullptr;
   RuntimeChannelSnapshotWindowResultJsonFn m_runtimeChannelSnapshotWindowJson =
       nullptr;
+  RuntimeWorkspaceThreadPageResultJsonFn m_runtimeWorkspaceThreadPageJson = nullptr;
   StoreSnapshotResultJsonFn m_storeSnapshotJson = nullptr;
   StoreSnapshotLatestResultJsonFn m_storeSnapshotLatestJson = nullptr;
   StoreSnapshotWindowResultJsonFn m_storeSnapshotWindowJson = nullptr;

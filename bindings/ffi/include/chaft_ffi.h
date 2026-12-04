@@ -29,6 +29,14 @@ char *chaft_runtime_save_desktop_drafts_result_json(
 void chaft_string_free(char *value);
 
 /* exports_snapshot.rs */
+char *chaft_runtime_workspace_thread_page_result_json(
+    const char *data_dir,
+    const char *identity_file,
+    const char *workspace_id,
+    const char *channel_id,
+    const char *parent_message_id,
+    const char *before_message_id
+);
 char *chaft_demo_workspace_snapshot_json(void);
 char *chaft_workspace_snapshot_from_events_result_json(
     const char *workspace_id,

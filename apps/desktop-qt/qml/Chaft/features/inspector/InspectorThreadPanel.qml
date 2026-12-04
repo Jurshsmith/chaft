@@ -9,6 +9,13 @@ ColumnLayout {
     id: root
     property int replyCount: 0
     property var replyPreviews: []
+    property var olderReplies: []
+    property var requestReplyPage: null
+    property bool replyPagePending: false
+    property bool replyPageAtBeginning: false
+    property int replyPageRequestId: 0
+    property string replyPageError: ""
+    property string channelId: ""
     property bool runtimeReady: false
     property bool operationPending: false
     property bool replySending: false
@@ -22,10 +29,65 @@ ColumnLayout {
     property string replyStatus: ""
     readonly property string activeDraftKey: root.draftKey(root.workspaceId, root.messageId)
     readonly property bool hasReplies: replyCount > 0
-    onActiveDraftKeyChanged: replyStatus = ""
+    onActiveDraftKeyChanged: {
+        replyStatus = ""
+        root.resetReplyPage()
+    }
+    onChannelIdChanged: root.resetReplyPage()
+    onReplyCountChanged: {
+        if (root.replyPageAtBeginning && root.replyCount > root.visibleReplies.length) {
+            root.resetReplyPage()
+        }
+    }
     signal replySelected(string messageId)
     signal sendThreadReplyRequested(string messageId, string text)
-    signal loadOlderRepliesRequested
+
+    readonly property var visibleReplies: {
+        var latestIds = new Set(root.replyPreviews.map(function (row) {
+            return row.messageId
+        }))
+        return root.olderReplies.filter(function (row) {
+            return !latestIds.has(row.messageId)
+        }).concat(root.replyPreviews)
+    }
+
+    function resetReplyPage() {
+        root.replyPageRequestId += 1
+        root.replyPagePending = false
+        root.replyPageAtBeginning = false
+        root.replyPageError = ""
+        root.olderReplies = []
+    }
+
+    function loadOlderReplies() {
+        if (!root.runtimeReady || root.replyPagePending || root.visibleReplies.length === 0
+                || typeof root.requestReplyPage !== "function") {
+            return
+        }
+        root.replyPageError = ""
+        root.replyPageRequestId += 1
+        root.replyPagePending = root.requestReplyPage(
+            root.channelId, root.messageId, root.visibleReplies[0].messageId,
+            root.replyPageRequestId)
+        if (!root.replyPagePending) {
+            root.replyPageError = "Couldn’t load older replies. Try again."
+        }
+    }
+
+    function completeReplyPage(workspaceId, channelId, parentMessageId, requestId, page) {
+        if (!root.replyPagePending || requestId !== root.replyPageRequestId
+                || workspaceId !== root.workspaceId || channelId !== root.channelId
+                || parentMessageId !== root.messageId) {
+            return
+        }
+        root.replyPagePending = false
+        if (!page || page.replies === undefined || page.replies === null) {
+            root.replyPageError = "Couldn’t load older replies. Try again."
+            return
+        }
+        root.olderReplies = Array.from(page.replies).concat(root.visibleReplies)
+        root.replyPageAtBeginning = !page.hasOlder
+    }
 
     function draftKey(workspaceId, messageId) {
         return JSON.stringify([workspaceId, messageId])
@@ -95,14 +157,6 @@ ColumnLayout {
         return value === 1 ? "1 reply" : String(value) + " replies";
     }
 
-    function overflowLabel(count, previews) {
-        var hidden = Number(count || 0) - ((previews || []).length);
-        if (hidden <= 0) {
-            return "";
-        }
-        return "Load " + String(hidden) + (hidden === 1 ? " older reply" : " older replies");
-    }
-
     RowLayout {
         Layout.fillWidth: true
         spacing: 8
@@ -146,13 +200,33 @@ ColumnLayout {
         wrapMode: Text.WordWrap
     }
 
+    Button {
+        objectName: "loadOlderThreadRepliesButton"
+        flat: true
+        Layout.alignment: Qt.AlignLeft
+        visible: !root.replyPageAtBeginning && root.replyCount > root.visibleReplies.length
+        enabled: root.runtimeReady && !root.operationPending && !root.replyPagePending
+        text: root.replyPagePending ? "Loading older replies…" : "Load older replies"
+        onClicked: root.loadOlderReplies()
+    }
+
+    Text {
+        Layout.fillWidth: true
+        visible: root.replyPageError.length > 0
+        text: root.replyPageError
+        color: Tokens.dangerText
+        font.pixelSize: Tokens.fontSizeXs
+        wrapMode: Text.WordWrap
+        Accessible.role: Accessible.AlertMessage
+    }
+
     ColumnLayout {
         Layout.fillWidth: true
         visible: root.hasReplies
         spacing: 6
 
         Repeater {
-            model: root.replyPreviews
+            model: root.visibleReplies
 
             delegate: Rectangle {
                 id: replyRow
@@ -243,15 +317,6 @@ ColumnLayout {
                 }
             }
         }
-    }
-
-    Button {
-        flat: true
-        Layout.alignment: Qt.AlignLeft
-        visible: root.overflowLabel(root.replyCount, root.replyPreviews).length > 0
-        enabled: root.runtimeReady && !root.operationPending
-        text: root.overflowLabel(root.replyCount, root.replyPreviews)
-        onClicked: root.loadOlderRepliesRequested()
     }
 
     RowLayout {

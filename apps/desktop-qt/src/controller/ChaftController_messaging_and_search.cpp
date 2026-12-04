@@ -1091,6 +1091,53 @@ void ChaftController::runChannelTimelinePageLoad(const QString &channelId,
     });
   }
 
+bool ChaftController::loadOlderThreadReplies(const QString &channelId,
+                                             const QString &parentMessageId,
+                                             const QString &beforeMessageId,
+                                             int requestId) {
+    if (!ensureRuntimeWorkspace() || m_runtimeWorkspaceThreadPageJson == nullptr
+        || channelId.isEmpty() || parentMessageId.isEmpty()
+        || beforeMessageId.isEmpty()) {
+      return false;
+    }
+    const QPointer<ChaftController> guard(this);
+    const auto readPage = m_runtimeWorkspaceThreadPageJson;
+    const auto freeString = m_freeString;
+    const auto runtimeDir = m_runtimeDir.toUtf8();
+    const auto identityFile = m_identityFile.toUtf8();
+    const auto workspaceId = m_workspaceId;
+    m_executor.submit([guard, readPage, freeString, runtimeDir, identityFile,
+                       workspaceId, channelId, parentMessageId, beforeMessageId,
+                       requestId]() {
+      QString error;
+      const auto json = takeWorkerFfiString(
+          readPage(runtimeDir.constData(), identityFile.isEmpty() ? nullptr
+                                                                : identityFile.constData(),
+                   workspaceId.toUtf8().constData(), channelId.toUtf8().constData(),
+                   parentMessageId.toUtf8().constData(),
+                   beforeMessageId.toUtf8().constData()),
+          freeString, &error);
+      const auto value = error.isEmpty() ? resultValueFromJson(json, &error)
+                                         : QJsonObject();
+      if (guard.isNull()) {
+        return;
+      }
+      QMetaObject::invokeMethod(
+          guard.data(),
+          [guard, workspaceId, channelId, parentMessageId, requestId, value]() {
+            if (guard.isNull() || guard->m_workspaceId != workspaceId
+                || guard->runtimeLocked()) {
+              return;
+            }
+            emit guard->threadReplyPageFinished(workspaceId, channelId,
+                                                 parentMessageId, requestId,
+                                                 value.toVariantMap());
+          },
+          Qt::QueuedConnection);
+    });
+    return true;
+  }
+
 void ChaftController::runWorkspaceSearch(const QString &query, quint64 generation) {
     QString metadataError;
     if (!validateMetadataTextForWrite(

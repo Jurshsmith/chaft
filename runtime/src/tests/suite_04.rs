@@ -891,6 +891,66 @@ fn runtime_sends_encrypted_reply_with_snapshot_context() {
 }
 
 #[test]
+fn thread_read_pages_by_exact_reply_within_its_parent_and_room() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let runtime = LocalRuntime::open(tempdir.path(), None).unwrap();
+    let created = runtime
+        .create_workspace("Thread paging", "general")
+        .unwrap();
+    let workspace_id = WorkspaceId(created.workspace_id);
+    let channel_id = ChannelId(created.channel_id);
+    let send = |body| {
+        let sent = runtime
+            .send_message(workspace_id.clone(), channel_id.clone(), body)
+            .unwrap();
+        MessageId(sent.message_id)
+    };
+    let parent_id = send("parent");
+    let other_id = send("another parent");
+    let older = (0..30)
+        .map(|i| {
+            runtime
+                .send_message_reply(
+                    workspace_id.clone(),
+                    channel_id.clone(),
+                    parent_id.clone(),
+                    &format!("reply {i}"),
+                )
+                .unwrap()
+        })
+        .collect::<Vec<_>>();
+    let page = runtime
+        .decrypted_workspace_thread_page(
+            workspace_id.clone(),
+            channel_id.clone(),
+            parent_id.clone(),
+            MessageId(older[29].message_id.clone()),
+        )
+        .unwrap();
+    assert!(page.has_older);
+    assert_eq!(page.replies.len(), 24);
+    assert_eq!(page.replies[0].body, "reply 5");
+    assert_eq!(page.replies[23].body, "reply 28");
+
+    let earliest = runtime
+        .decrypted_workspace_thread_page(
+            workspace_id.clone(),
+            channel_id.clone(),
+            parent_id.clone(),
+            MessageId(page.replies[0].message_id.clone()),
+        )
+        .unwrap();
+    assert!(!earliest.has_older);
+    assert_eq!(earliest.replies.len(), 5);
+    assert_eq!(earliest.replies[0].body, "reply 0");
+
+    assert!(matches!(
+        runtime.decrypted_workspace_thread_page(workspace_id, channel_id, parent_id, other_id),
+        Err(RuntimeError::MessageNotFound { .. })
+    ));
+}
+
+#[test]
 fn runtime_adds_reaction_to_existing_message() {
     let tempdir = tempfile::tempdir().unwrap();
     let runtime = LocalRuntime::open(tempdir.path(), None).unwrap();

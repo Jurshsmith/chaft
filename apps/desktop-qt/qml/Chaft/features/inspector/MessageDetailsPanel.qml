@@ -233,6 +233,7 @@ ColumnLayout {
         id: threadPanel
         Layout.fillWidth: true
         workspaceId: panel.root.currentWorkspaceId()
+        channelId: String(panel.root.inspectorItem.channelId || panel.root.selectedChannelKey || "")
         replyCount: panel.root.inspectorThreadReplyCount
         replyPreviews: panel.root.inspectorThreadReplyPreviews
         runtimeReady: panel.root.runtimeWorkReady && chaftController.composerDraftStoreChecked
@@ -250,14 +251,9 @@ ColumnLayout {
         onReplySelected: function(messageId) {
             panel.root.openTimelineMessageById(messageId)
         }
-        onLoadOlderRepliesRequested: {
-            panel.root.timelineView.prepareForPrepend()
-            var started = panel.root.selectedChannelTimelineReady
-                ? chaftController.loadOlderChannelTimeline(panel.root.selectedChannel.channelId)
-                : chaftController.loadOlderTimeline()
-            if (!started) {
-                panel.root.timelineView.cancelPrepend()
-            }
+        requestReplyPage: function(channelId, parentMessageId, beforeMessageId, requestId) {
+            return chaftController.loadOlderThreadReplies(
+                channelId, parentMessageId, beforeMessageId, requestId)
         }
         sendThreadReplyHandler: function(messageId, text) {
             if (panel.root.composerOperationPending || panel.root.selectedChannelKeyPending) {
@@ -281,6 +277,13 @@ ColumnLayout {
                 return true
             }
             return false
+        }
+    }
+
+    Connections {
+        target: chaftController
+        function onThreadReplyPageFinished(workspaceId, channelId, parentMessageId, requestId, page) {
+            threadPanel.completeReplyPage(workspaceId, channelId, parentMessageId, requestId, page)
         }
     }
 

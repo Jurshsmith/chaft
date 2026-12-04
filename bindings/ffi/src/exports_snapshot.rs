@@ -1,9 +1,12 @@
 #![allow(unsafe_code)]
 
+use chaft_types::{ChannelId, MessageId, WorkspaceId};
 use std::ffi::c_char;
 
 use crate::{
-    envelope::{ffi_catch_c_string, into_c_string},
+    envelope::{ffi_catch_c_string, ffi_error, into_c_string, result_envelope},
+    id_args::{ffi_channel_id_arg, ffi_message_id_arg, ffi_workspace_id_arg},
+    input::read_c_string,
     runtime_query::*,
     snapshot::{
         decrypted_workspace_channel_snapshot_from_runtime_latest_result,
@@ -15,6 +18,45 @@ use crate::{
         workspace_snapshot_from_store_result, workspace_snapshot_from_store_window_result,
     },
 };
+
+/// Returns older locally available replies to one message in a specific room.
+///
+/// # Safety
+///
+/// Arguments are pointers to NUL-terminated UTF-8 strings. Only `identity_file`
+/// may be null. Release the returned result string with `chaft_string_free`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn chaft_runtime_workspace_thread_page_result_json(
+    data_dir: *const c_char,
+    identity_file: *const c_char,
+    workspace_id: *const c_char,
+    channel_id: *const c_char,
+    parent_message_id: *const c_char,
+    before_message_id: *const c_char,
+) -> *mut c_char {
+    let result = result_envelope(|| {
+        let workspace_id = WorkspaceId(ffi_workspace_id_arg(read_c_string(
+            workspace_id,
+            "workspace_id",
+        )?)?);
+        let channel_id = ChannelId(ffi_channel_id_arg(read_c_string(
+            channel_id,
+            "channel_id",
+        )?)?);
+        let parent_id = MessageId(ffi_message_id_arg(read_c_string(
+            parent_message_id,
+            "parent_message_id",
+        )?)?);
+        let before_id = MessageId(ffi_message_id_arg(read_c_string(
+            before_message_id,
+            "before_message_id",
+        )?)?);
+        crate::open_runtime_from_ffi(data_dir, identity_file)?
+            .decrypted_workspace_thread_page(workspace_id, channel_id, parent_id, before_id)
+            .map_err(|error| ffi_error("runtime_workspace_thread_page_failed", error.to_string()))
+    });
+    into_c_string(&result)
+}
 
 /// Returns an owned JSON `WorkspaceSnapshot` for desktop bootstrap previews.
 ///

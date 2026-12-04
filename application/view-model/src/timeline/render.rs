@@ -412,7 +412,7 @@ pub(crate) fn reply_preview_for_message(
     ))
 }
 
-pub(crate) fn reply_preview_snapshot(
+pub fn reply_preview_snapshot(
     message: &MessageView,
     event: &SignedEvent,
     state: &WorkspaceState,
