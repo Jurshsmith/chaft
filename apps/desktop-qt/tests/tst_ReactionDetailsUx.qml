@@ -30,6 +30,7 @@ TestCase {
         activeWorkspaceId: "wrk_one"
         activeChannelId: "chn_one"
         roomAccessible: true
+        reactionChangeAvailable: true
         requestPage: function(workspace, channel, message, offset, revision) {
             testCase.compare(workspace, "wrk_one")
             testCase.compare(channel, "chn_one")
@@ -38,9 +39,14 @@ TestCase {
             testCase.requestedOffset = offset
             return true
         }
+        requestReactionChange: function(workspace, channel, message, reaction, added) {
+            testCase.requestedChange = [workspace, channel, message, reaction, added]
+            return true
+        }
     }
 
     property int requestedOffset: -1
+    property var requestedChange: null
     SignalSpy { id: detailsSpy; target: countChip; signalName: "detailsRequested" }
     SignalSpy { id: addSpy; target: picker; signalName: "reactionRequested" }
     SignalSpy { id: removeSpy; target: picker; signalName: "reactionRemoveRequested" }
@@ -90,5 +96,37 @@ TestCase {
         details.close()
         tryCompare(details, "visible", false)
         tryCompare(countChip, "activeFocus", true)
+    }
+
+    function test_remove_your_reaction_from_the_details_without_losing_the_count_view() {
+        requestedChange = null
+        verify(details.present({ channelId: "chn_one", messageId: "msg_one" }, "✅", countChip))
+        tryCompare(details, "opened", true)
+        const ownReaction = { reaction: "✅", count: 2, mine: true, names: ["You", "Ada"] }
+        details.finishPage(details.requestRevision, {
+            groups: [ownReaction], nextOffset: null, totalGroups: 1, totalReactions: 2
+        })
+        compare(requestedChange, null)
+        const control = findChild(details.contentItem, "reactionDetailsChangeButton")
+        verify(control)
+        compare(control.Accessible.name, "Remove your reaction ✅")
+        control.forceActiveFocus()
+        tryCompare(control, "activeFocus", true)
+        keyClick(Qt.Key_Space)
+        compare(requestedChange, ["wrk_one", "chn_one", "msg_one", "✅", false])
+        compare(details.totalReactions, 2)
+        details.finishReactionChange("wrk_other", "msg_one", "✅", false, true)
+        compare(details.pendingReaction, "✅")
+        details.finishReactionChange("wrk_one", "msg_one", "✅", false, true)
+        verify(details.opened)
+        compare(requestedOffset, 0)
+        details.finishPage(details.requestRevision, {
+            groups: [{ reaction: "✅", count: 1, mine: false, names: ["Ada"] }],
+            nextOffset: null, totalGroups: 1, totalReactions: 1
+        })
+        compare(details.totalReactions, 1)
+        compare(details.namesFor(details.groups[0]), "Ada")
+        details.close()
+        tryCompare(details, "visible", false)
     }
 }

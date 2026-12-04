@@ -12,6 +12,11 @@ Dialog {
     property string activeChannelId: ""
     property bool roomAccessible: false
     property var requestPage: null
+    property var requestReactionChange: null
+    property bool reactionChangeAvailable: false
+    property string pendingReaction: ""
+    property bool pendingReactionAdd: false
+    property string reactionChangeError: ""
     property string workspaceId: ""
     property string channelId: ""
     property string messageId: ""
@@ -48,6 +53,8 @@ Dialog {
         root.returnFocusItem = null
         root.groups = []
         root.loading = false
+        root.pendingReaction = ""
+        root.reactionChangeError = ""
         if (previousFocus) {
             Qt.callLater(function() {
                 if (previousFocus && previousFocus.visible) {
@@ -96,6 +103,52 @@ Dialog {
         root.loadFailed = !root.loading
     }
 
+    function changeReaction(group, source) {
+        if (!root.visible || !root.roomAccessible || !root.reactionChangeAvailable
+                || root.pendingReaction.length > 0 || root.loading
+                || root.workspaceId !== root.activeWorkspaceId || root.channelId !== root.activeChannelId
+                || typeof root.requestReactionChange !== "function") {
+            return false
+        }
+        const reaction = String(group.reaction || "")
+        const current = root.groups.find(function(row) { return row.reaction === reaction })
+        if (!current || reaction.length === 0) {
+            return false
+        }
+        if (source && source.activeFocus) {
+            closeButton.forceActiveFocus()
+        }
+        root.reactionChangeError = ""
+        root.pendingReaction = reaction
+        root.pendingReactionAdd = current.mine !== true
+        if (!root.requestReactionChange(root.workspaceId, root.channelId, root.messageId,
+                reaction, root.pendingReactionAdd)) {
+            root.pendingReaction = ""
+            root.reactionChangeError = "Couldn’t change your reaction. Try again."
+            return false
+        }
+        return true
+    }
+
+    function finishReactionChange(workspaceId, messageId, reaction, added, success) {
+        if (!root.visible || !root.roomAccessible || workspaceId !== root.workspaceId
+                || workspaceId !== root.activeWorkspaceId || root.channelId !== root.activeChannelId
+                || messageId !== root.messageId || reaction !== root.pendingReaction
+                || added !== root.pendingReactionAdd) {
+            return
+        }
+        root.pendingReaction = ""
+        if (!success) {
+            root.reactionChangeError = "Couldn’t change your reaction. Try again."
+            return
+        }
+        root.groups = []
+        root.nextOffset = 0
+        root.highlightedReaction = reaction
+        root.loadPage()
+        closeButton.forceActiveFocus()
+    }
+
     function finishPage(revision, page) {
         if (!root.visible || revision !== root.requestRevision || !root.loading) {
             return
@@ -135,6 +188,15 @@ Dialog {
                     : (root.totalReactions === 0 ? "No reactions yet"
                         : String(root.totalReactions) + (root.totalReactions === 1 ? " reaction" : " reactions")
                             + " · " + String(root.totalGroups) + (root.totalGroups === 1 ? " kind" : " kinds")))
+        }
+
+        Label {
+            Layout.fillWidth: true
+            visible: root.reactionChangeError.length > 0
+            text: root.reactionChangeError
+            color: Tokens.warningText
+            wrapMode: Text.WordWrap
+            Accessible.role: Accessible.AlertMessage
         }
 
         ScrollView {
@@ -208,6 +270,20 @@ Dialog {
                                 wrapMode: Text.Wrap
                                 color: Tokens.textMuted
                             }
+
+                            Button {
+                                id: changeButton
+                                objectName: "reactionDetailsChangeButton"
+                                visible: typeof root.requestReactionChange === "function"
+                                enabled: root.reactionChangeAvailable && !root.loading && root.pendingReaction.length === 0
+                                flat: true
+                                text: root.pendingReaction === groupRow.modelData.reaction
+                                    ? (root.pendingReactionAdd ? "Adding…" : "Removing…")
+                                    : (groupRow.modelData.mine ? "Remove" : "Add")
+                                Accessible.name: (groupRow.modelData.mine ? "Remove your reaction " : "Add your reaction ")
+                                    + String(groupRow.modelData.reaction)
+                                onClicked: root.changeReaction(groupRow.modelData, changeButton)
+                            }
                         }
                     }
                 }
@@ -221,7 +297,7 @@ Dialog {
                 id: moreButton
                 objectName: "reactionDetailsLoadMore"
                 visible: root.loadFailed || (root.groups.length > 0 && root.nextOffset >= 0)
-                enabled: !root.loading
+                enabled: !root.loading && root.pendingReaction.length === 0
                 text: root.loadFailed ? "Retry" : (root.loading ? "Loading…" : "Load more")
                 onClicked: root.loadPage()
             }

@@ -393,7 +393,7 @@ void ChaftController::runMessageDelete(const QString &workspaceId,
     });
   }
 
-void ChaftController::runReactionAdd(const QString &messageId, const QString &reaction,
+bool ChaftController::runReactionAdd(const QString &messageId, const QString &reaction,
                       quint64 generation) {
     const QPointer<ChaftController> guard(this);
     const auto reactionFn = m_addReactionJson;
@@ -404,7 +404,7 @@ void ChaftController::runReactionAdd(const QString &messageId, const QString &re
     const auto identityFile = m_identityFile;
     const auto workspaceId = m_workspaceId;
     const auto timelineLimit = configuredTimelineLimit();
-    m_executor.submit([guard, reactionFn, snapshotFn,
+    return m_executor.submit([guard, reactionFn, snapshotFn,
                                     snapshotLatestFn, freeString, runtimeDir,
                                     identityFile, workspaceId, messageId,
                                     reaction, generation, timelineLimit]() {
@@ -437,14 +437,17 @@ void ChaftController::runReactionAdd(const QString &messageId, const QString &re
       QMetaObject::invokeMethod(
           guard.data(),
           [guard, value, snapshotValue, error, snapshotError, workspaceId,
-           generation]() {
+           messageId, reaction, generation]() {
             if (guard.isNull()) {
               return;
             }
             [[maybe_unused]] const auto operationCompletion =
-                qScopeGuard([guard]() {
+                qScopeGuard([guard, workspaceId, messageId, reaction,
+                             success = !value.isEmpty()]() {
                   if (!guard.isNull()) {
                     guard->finishLocalMutation();
+                    emit guard->messageReactionChangeFinished(
+                        workspaceId, messageId, reaction, true, success);
                   }
                 });
             if (!value.isEmpty()) {
@@ -478,7 +481,7 @@ void ChaftController::runReactionAdd(const QString &messageId, const QString &re
     });
   }
 
-void ChaftController::runReactionRemove(const QString &messageId, const QString &reaction,
+bool ChaftController::runReactionRemove(const QString &messageId, const QString &reaction,
                          quint64 generation) {
     const QPointer<ChaftController> guard(this);
     const auto reactionFn = m_removeReactionJson;
@@ -489,7 +492,7 @@ void ChaftController::runReactionRemove(const QString &messageId, const QString 
     const auto identityFile = m_identityFile;
     const auto workspaceId = m_workspaceId;
     const auto timelineLimit = configuredTimelineLimit();
-    m_executor.submit([guard, reactionFn, snapshotFn,
+    return m_executor.submit([guard, reactionFn, snapshotFn,
                                     snapshotLatestFn, freeString, runtimeDir,
                                     identityFile, workspaceId, messageId,
                                     reaction, generation, timelineLimit]() {
@@ -522,14 +525,17 @@ void ChaftController::runReactionRemove(const QString &messageId, const QString 
       QMetaObject::invokeMethod(
           guard.data(),
           [guard, value, snapshotValue, error, snapshotError, workspaceId,
-           generation]() {
+           messageId, reaction, generation]() {
             if (guard.isNull()) {
               return;
             }
             [[maybe_unused]] const auto operationCompletion =
-                qScopeGuard([guard]() {
+                qScopeGuard([guard, workspaceId, messageId, reaction,
+                             success = !value.isEmpty()]() {
                   if (!guard.isNull()) {
                     guard->finishLocalMutation();
+                    emit guard->messageReactionChangeFinished(
+                        workspaceId, messageId, reaction, false, success);
                   }
                 });
             if (!value.isEmpty()) {

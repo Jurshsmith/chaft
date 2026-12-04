@@ -143,11 +143,23 @@ Item {
         requestPage: function(workspaceId, channelId, messageId, offset, revision) {
             return chaftController.loadMessageReactions(workspaceId, channelId, messageId, offset, revision)
         }
+        reactionChangeAvailable: roomAccessible && !root.workspaceOperationInFlight
+            && !root.composerOperationPending
+        requestReactionChange: function(workspaceId, channelId, messageId, reaction, add) {
+            if (workspaceId !== root.currentWorkspaceId() || channelId !== root.selectedChannelKey) {
+                return false
+            }
+            return add ? chaftController.addReaction(messageId, reaction)
+                : chaftController.removeReaction(messageId, reaction)
+        }
 
         Connections {
             target: chaftController
             function onMessageReactionPageFinished(revision, page) {
                 reactionDetailsDialog.finishPage(revision, page)
+            }
+            function onMessageReactionChangeFinished(workspaceId, messageId, reaction, added, success) {
+                reactionDetailsDialog.finishReactionChange(workspaceId, messageId, reaction, added, success)
             }
         }
     }

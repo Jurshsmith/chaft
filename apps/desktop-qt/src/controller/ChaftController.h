@@ -661,6 +661,9 @@ signals:
   void roomFilesFinished(int requestId, const QVariantMap &page,
                          const QString &error);
   void messageReactionPageFinished(int requestId, const QVariantMap &page);
+  void messageReactionChangeFinished(const QString &workspaceId,
+                                     const QString &messageId,
+                                     const QString &reaction, bool added, bool success);
   void messageSendFinished(const QString &workspaceId,
                            const QString &channelId,
                            const QString &replyToMessageId, bool success,
@@ -1013,9 +1016,9 @@ private:
                       quint64 generation);
   void runMessageDelete(const QString &workspaceId, const QString &messageId,
                         quint64 generation);
-  void runReactionAdd(const QString &messageId, const QString &reaction,
+  bool runReactionAdd(const QString &messageId, const QString &reaction,
                       quint64 generation);
-  void runReactionRemove(const QString &messageId, const QString &reaction,
+  bool runReactionRemove(const QString &messageId, const QString &reaction,
                          quint64 generation);
   void runAttachmentSend(const QString &channelId,
                          const QString &replyToMessageId, const QString &text,

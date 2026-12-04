@@ -34,7 +34,7 @@ Rectangle {
     Accessible.role: canShowDetails ? Accessible.Button : Accessible.StaticText
     Accessible.name: reaction + " " + String(count)
     Accessible.description: !canShowDetails ? "Reaction count"
-        : (mine ? "You reacted. See who reacted" : "See who reacted")
+        : (mine ? "You reacted. See who reacted or remove your reaction" : "See who reacted or add your reaction")
     Accessible.onPressAction: root.activate()
 
     function activate() {

@@ -1043,8 +1043,12 @@ bool ChaftController::addReaction(const QString &messageId,
     const auto generation = ++m_runtimeWriteGeneration;
     setSyncStatus(QStringLiteral("adding reaction..."));
     beginLocalMutation();
-    runReactionAdd(normalizedMessageId, normalizedReaction, generation);
-    return true;
+    if (runReactionAdd(normalizedMessageId, normalizedReaction, generation)) {
+      return true;
+    }
+    finishLocalMutation();
+    setSyncStatus(QStringLiteral("could not start adding reaction"));
+    return false;
   }
 
 bool ChaftController::removeReaction(const QString &messageId,
@@ -1083,8 +1087,12 @@ bool ChaftController::removeReaction(const QString &messageId,
     const auto generation = ++m_runtimeWriteGeneration;
     setSyncStatus(QStringLiteral("removing reaction..."));
     beginLocalMutation();
-    runReactionRemove(normalizedMessageId, normalizedReaction, generation);
-    return true;
+    if (runReactionRemove(normalizedMessageId, normalizedReaction, generation)) {
+      return true;
+    }
+    finishLocalMutation();
+    setSyncStatus(QStringLiteral("could not start removing reaction"));
+    return false;
   }
 
 bool ChaftController::markChannelRead(const QString &channelId) {
