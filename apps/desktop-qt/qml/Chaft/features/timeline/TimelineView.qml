@@ -49,7 +49,7 @@ Item {
     }
     property var quickReactions: ["👍", "🚀", "👀", "✅"]
     property var expandedMessageIds: ({})
-    readonly property real readingWidth: Math.min(920, Math.max(0, root.width - 36))
+    readonly property real readingWidth: Math.min(800, Math.max(0, root.width - 36))
     property var reactionChoices: [
         { emoji: "👍", label: "Thumbs up", keywords: "yes agree approve like" },
         { emoji: "👎", label: "Thumbs down", keywords: "no disagree dislike" },
@@ -672,14 +672,14 @@ Item {
         readonly property int unreadOffset: (row.unreadDividerBefore ? 34 : 0) + row.dayOffset
         readonly property int bodyLineLimit: row.warningRow ? 4 : 8
         readonly property real bodyCollapsedMaxHeight: Math.ceil(
-            Tokens.fontSizeMd * 1.35 * row.bodyLineLimit
+            bodyText.font.pixelSize * 1.35 * row.bodyLineLimit
         )
         readonly property bool bodyExpanded: root.expandedMessageIds[row.rowItemKey] === true
         readonly property bool bodyOverflowing:
             bodyText.contentHeight > row.bodyCollapsedMaxHeight + 1
         readonly property real contentAreaHeight: Math.max(
-            row.warningRow ? 52 : (row.grouped ? 28 : 62),
-            contentColumn.implicitHeight + (row.grouped ? 8 : 20)
+            row.warningRow ? 52 : (row.grouped ? 28 : 64),
+            contentColumn.implicitHeight + (row.grouped ? Tokens.space2 : Tokens.space6)
         )
         activeFocusOnTab: !row.pendingDelete
         visible: !row.pendingDelete
@@ -721,6 +721,8 @@ Item {
                 ? String(row.modelData.deliveryState || "Saving on this device")
                 : (root.messageSharingLabel(row.modelData).length > 0
                     ? root.messageSharingLabel(row.modelData) + ". " : "")
+                    + (row.grouped && root.timeLabel(row.modelData.physicalMs).length > 0
+                        ? root.timeLabel(row.modelData.physicalMs) + ". " : "")
                     + (row.hasMessageActions
                         ? "Enter for message details. Tab to select text. Shift+F10 for message actions."
                         : "Enter opens message details.")
@@ -895,7 +897,7 @@ Item {
             anchors.topMargin: row.unreadOffset + (row.grouped ? 4 : 10)
             width: root.readingWidth
             height: Math.max(row.grouped ? 20 : 36, contentColumn.implicitHeight)
-            spacing: 12
+            spacing: Tokens.space3
 
             Item {
                 Layout.preferredWidth: 36
@@ -919,10 +921,9 @@ Item {
                 Text {
                     width: parent.width
                     anchors.verticalCenter: parent.verticalCenter
-                    visible: row.grouped && row.rowHovered
+                    visible: row.grouped && (row.rowHovered || row.activeFocus || bodyText.activeFocus)
                     text: root.shortTimeLabel(row.modelData.physicalMs)
                     color: Tokens.textMuted
-                    font.family: Tokens.fontMono
                     font.pixelSize: Tokens.fontSizeXs
                     horizontalAlignment: Text.AlignHCenter
                     elide: Text.ElideRight
@@ -934,7 +935,7 @@ Item {
             ColumnLayout {
                 id: contentColumn
                 Layout.fillWidth: true
-                spacing: 3
+                spacing: Tokens.space1
 
                 TimelineHeaderRow {
                     Layout.fillWidth: true
@@ -945,14 +946,16 @@ Item {
                             ? root.exceptionLabel(row.modelData.kind)
                             : root.authorLabel(row.modelData.authorDisplayName, row.modelData.authorDeviceId)
                     channelLabel: root.channelLabel(row.modelData.channelName, row.modelData.channelId)
-                    timeLabel: root.timeLabel(row.modelData.physicalMs)
+                    timeLabel: root.showChannelLabels ? root.timeLabel(row.modelData.physicalMs)
+                        : root.shortTimeLabel(row.modelData.physicalMs)
+                    timeDescription: root.timeLabel(row.modelData.physicalMs)
                 }
 
                 Item {
                     id: parentReplyPreview
                     objectName: "replyParentPreview"
                     Layout.fillWidth: true
-                    Layout.preferredHeight: visible ? 28 : 0
+                    Layout.preferredHeight: visible ? replyPreviewSurface.implicitHeight : 0
                     readonly property var preview: row.modelData.replyPreview || null
                     readonly property string parentMessageId: parentReplyPreview.preview
                         ? String(parentReplyPreview.preview.messageId || "")
@@ -975,9 +978,11 @@ Item {
                     }
 
                     TimelineReplyPreview {
+                        id: replyPreviewSurface
                         anchors.fill: parent
                         Accessible.ignored: true
                         label: parentReplyPreview.previewLabel
+                        highlighted: parentReplyPreview.activeFocus || replyPreviewMouse.containsMouse
                         avatarId: parentReplyPreview.preview
                             ? String(parentReplyPreview.preview.authorAvatarId || "")
                             : ""
@@ -999,6 +1004,7 @@ Item {
                     }
 
                     MouseArea {
+                        id: replyPreviewMouse
                         anchors.fill: parent
                         scrollGestureEnabled: false
                         enabled: parentReplyPreview.parentMessageId.length > 0
@@ -1035,7 +1041,7 @@ Item {
                         color: row.warningRow
                             ? Tokens.warningText
                             : (row.messageDeleted ? Tokens.textMuted : Tokens.textStrong)
-                        font.pixelSize: Tokens.fontSizeMd
+                        font.pixelSize: row.warningRow ? Tokens.fontSizeMd : Tokens.fontSizeLg
                         font.italic: row.messageDeleted
                         wrapMode: TextEdit.Wrap
                         readOnly: true
@@ -1116,7 +1122,6 @@ Item {
                         ? String(row.modelData.deliveryState || "Saving on this device...")
                         : root.messageSharingLabel(row.modelData)
                     color: Tokens.textMuted
-                    font.family: Tokens.fontMono
                     font.pixelSize: Tokens.fontSizeXs
                     Accessible.role: Accessible.StaticText
                     Accessible.name: text
