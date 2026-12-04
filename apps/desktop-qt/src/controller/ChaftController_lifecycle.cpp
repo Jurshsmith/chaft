@@ -718,13 +718,17 @@ bool ChaftController::exportWorkspaceArchive(const QString &outputPath,
     const auto workspaceName =
         m_workspaceSnapshot.value(QStringLiteral("name")).toString();
     const auto failBeforeDispatch =
-        [this, &requestedOutputPath, &workspaceId,
-         &workspaceName](const QString &message) {
+        [this, &requestedOutputPath, &workspaceId, &workspaceName,
+         includeDirectMessages, includeAttachments](const QString &message) {
           setWorkspaceExportJob(
               QVariantMap{{QStringLiteral("state"), QStringLiteral("failed")},
                           {QStringLiteral("workspaceId"), workspaceId},
                           {QStringLiteral("workspaceName"), workspaceName},
                           {QStringLiteral("outputPath"), requestedOutputPath},
+                          {QStringLiteral("includesDirectMessages"),
+                           includeDirectMessages},
+                          {QStringLiteral("includesAttachments"),
+                           includeAttachments},
                           {QStringLiteral("error"), message},
                           {QStringLiteral("finishedAtMs"),
                            QDateTime::currentMSecsSinceEpoch()}});
