@@ -550,10 +550,10 @@ public:
   Q_INVOKABLE bool loadChannelTimelineLatest(const QString &channelId);
   Q_INVOKABLE bool loadOlderChannelTimeline(const QString &channelId);
   Q_INVOKABLE bool loadNewerChannelTimeline(const QString &channelId);
-  Q_INVOKABLE bool loadOlderThreadReplies(const QString &channelId,
-                                         const QString &parentMessageId,
-                                         const QString &beforeMessageId,
-                                         int requestId);
+  Q_INVOKABLE bool loadThreadReplyPage(const QString &channelId,
+                                       const QString &parentMessageId,
+                                       const QString &beforeMessageId,
+                                       int requestId);
   Q_INVOKABLE bool loadRoomFiles(const QString &channelId, const QString &query,
                                  const QVariantMap &cursor, int requestId);
   Q_INVOKABLE bool loadTimelineMessageContext(const QString &channelId,

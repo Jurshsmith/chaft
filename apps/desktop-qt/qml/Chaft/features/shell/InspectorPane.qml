@@ -207,6 +207,7 @@ Rectangle {
                     visible: inspectorRoot.activeSection === "message"
                         && inspectorRoot.hasSelectedMessage
                     root: inspectorRoot.root
+                    replyViewport: inspectorScroll.contentItem
                 }
             }
         }

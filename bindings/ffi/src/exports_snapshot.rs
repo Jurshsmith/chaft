@@ -5,7 +5,9 @@ use std::ffi::c_char;
 
 use crate::{
     envelope::{ffi_catch_c_string, ffi_error, into_c_string, result_envelope},
-    id_args::{ffi_channel_id_arg, ffi_message_id_arg, ffi_workspace_id_arg},
+    id_args::{
+        ffi_channel_id_arg, ffi_message_id_arg, ffi_optional_message_id_arg, ffi_workspace_id_arg,
+    },
     input::read_c_string,
     runtime_query::*,
     snapshot::{
@@ -19,7 +21,7 @@ use crate::{
     },
 };
 
-/// Returns older locally available replies to one message in a specific room.
+/// Returns locally available replies to one message, newest first page by default.
 ///
 /// # Safety
 ///
@@ -47,10 +49,10 @@ pub unsafe extern "C" fn chaft_runtime_workspace_thread_page_result_json(
             parent_message_id,
             "parent_message_id",
         )?)?);
-        let before_id = MessageId(ffi_message_id_arg(read_c_string(
+        let before_id = ffi_optional_message_id_arg(Some(read_c_string(
             before_message_id,
             "before_message_id",
-        )?)?);
+        )?))?;
         crate::open_runtime_from_ffi(data_dir, identity_file)?
             .decrypted_workspace_thread_page(workspace_id, channel_id, parent_id, before_id)
             .map_err(|error| ffi_error("runtime_workspace_thread_page_failed", error.to_string()))

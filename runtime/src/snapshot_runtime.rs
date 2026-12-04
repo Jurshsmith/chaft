@@ -19,8 +19,19 @@ use crate::{
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceThreadPage {
-    pub replies: Vec<ReplyPreviewSnapshot>,
+    pub replies: Vec<WorkspaceThreadReply>,
     pub has_older: bool,
+    pub total_count: usize,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceThreadReply {
+    #[serde(flatten)]
+    pub reply: ReplyPreviewSnapshot,
+    pub event_id: String,
+    pub physical_ms: i64,
+    pub logical: u32,
 }
 
 impl LocalRuntime {
@@ -29,12 +40,15 @@ impl LocalRuntime {
         workspace_id: WorkspaceId,
         channel_id: ChannelId,
         parent_id: MessageId,
-        before_id: MessageId,
+        before_id: impl Into<Option<MessageId>>,
     ) -> Result<WorkspaceThreadPage, RuntimeError> {
         const PAGE_SIZE: usize = 24;
         validate_workspace_id_reference(&workspace_id)?;
         validate_channel_id_reference(&channel_id)?;
-        validate_message_id_reference(&before_id)?;
+        let before_id = before_id.into();
+        if let Some(before_id) = &before_id {
+            validate_message_id_reference(before_id)?;
+        }
         let events = self.materialized_workspace_events(&workspace_id)?;
         let mut state = WorkspaceState::new(workspace_id.clone());
         state.apply_batch(&events)?;
@@ -69,14 +83,19 @@ impl LocalRuntime {
                 .cmp(&right.event.timestamp)
                 .then_with(|| left.event_id.0.cmp(&right.event_id.0))
         });
-        let cursor = replies
-            .iter()
-            .position(|(message, _)| message.message_id == before_id)
-            .ok_or_else(|| RuntimeError::MessageNotFound {
-                workspace_id: workspace_id.clone(),
-                message_id: before_id,
-            })?;
+        let cursor = if let Some(before_id) = before_id {
+            replies
+                .iter()
+                .position(|(message, _)| message.message_id == before_id)
+                .ok_or_else(|| RuntimeError::MessageNotFound {
+                    workspace_id: workspace_id.clone(),
+                    message_id: before_id,
+                })?
+        } else {
+            replies.len()
+        };
         let start = cursor.saturating_sub(PAGE_SIZE);
+        let total_count = replies.len();
         let page = &replies[start..cursor];
         let body_event_ids = page
             .iter()
@@ -92,11 +111,34 @@ impl LocalRuntime {
         )?;
         let replies = page
             .iter()
-            .map(|(message, event)| reply_preview_snapshot(message, event, &state, &body_overrides))
+            .map(|(message, event)| {
+                let mut reply = reply_preview_snapshot(message, event, &state, &body_overrides);
+                let body = body_overrides
+                    .get(&message.author_event_id.0)
+                    .map(String::as_str)
+                    .or_else(|| {
+                        message
+                            .sealed_markdown
+                            .is_none()
+                            .then_some(message.markdown.as_str())
+                    });
+                if !message.deleted
+                    && let Some(body) = body.filter(|body| !body.trim().is_empty())
+                {
+                    reply.body = body.to_owned();
+                }
+                WorkspaceThreadReply {
+                    reply,
+                    event_id: event.event_id.0.clone(),
+                    physical_ms: event.event.timestamp.physical_ms,
+                    logical: event.event.timestamp.logical,
+                }
+            })
             .collect();
         Ok(WorkspaceThreadPage {
             replies,
             has_older: start > 0,
+            total_count,
         })
     }
 

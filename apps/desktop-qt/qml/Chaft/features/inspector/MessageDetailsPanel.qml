@@ -6,6 +6,7 @@ import Chaft
 ColumnLayout {
     id: panel
     required property var root
+    property Flickable replyViewport: null
 
     Layout.fillWidth: true
     spacing: Tokens.space3
@@ -250,6 +251,12 @@ ColumnLayout {
         channelId: String(panel.root.inspectorItem.channelId || panel.root.selectedChannelKey || "")
         replyCount: panel.root.inspectorThreadReplyCount
         replyPreviews: panel.root.inspectorThreadReplyPreviews
+        replyViewport: panel.replyViewport
+        threadActivityKey: panel.root.timeline.filter(function(item) {
+            return item.replyToMessageId === threadPanel.messageId
+        }).map(function(item) {
+            return item.eventId + ":" + item.deleted
+        }).join("|")
         runtimeReady: panel.root.runtimeWorkReady && chaftController.composerDraftStoreChecked
         operationPending: panel.root.composerOperationPending
         replySending: panel.root.pendingComposerContextMatches(
@@ -266,7 +273,7 @@ ColumnLayout {
             panel.root.openTimelineMessageById(messageId)
         }
         requestReplyPage: function(channelId, parentMessageId, beforeMessageId, requestId) {
-            return chaftController.loadOlderThreadReplies(
+            return chaftController.loadThreadReplyPage(
                 channelId, parentMessageId, beforeMessageId, requestId)
         }
         sendThreadReplyHandler: function(messageId, text) {

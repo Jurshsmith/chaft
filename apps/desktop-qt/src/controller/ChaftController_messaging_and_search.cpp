@@ -797,13 +797,12 @@ void ChaftController::runChannelTimelinePageLoad(const QString &channelId,
     });
   }
 
-bool ChaftController::loadOlderThreadReplies(const QString &channelId,
-                                             const QString &parentMessageId,
-                                             const QString &beforeMessageId,
-                                             int requestId) {
+bool ChaftController::loadThreadReplyPage(const QString &channelId,
+                                         const QString &parentMessageId,
+                                         const QString &beforeMessageId,
+                                         int requestId) {
     if (!ensureRuntimeWorkspace() || m_runtimeWorkspaceThreadPageJson == nullptr
-        || channelId.isEmpty() || parentMessageId.isEmpty()
-        || beforeMessageId.isEmpty()) {
+        || channelId.isEmpty() || parentMessageId.isEmpty()) {
       return false;
     }
     const QPointer<ChaftController> guard(this);
@@ -812,7 +811,7 @@ bool ChaftController::loadOlderThreadReplies(const QString &channelId,
     const auto runtimeDir = m_runtimeDir.toUtf8();
     const auto identityFile = m_identityFile.toUtf8();
     const auto workspaceId = m_workspaceId;
-    m_executor.submit([guard, readPage, freeString, runtimeDir, identityFile,
+    return m_executor.submit([guard, readPage, freeString, runtimeDir, identityFile,
                        workspaceId, channelId, parentMessageId, beforeMessageId,
                        requestId]() {
       QString error;
@@ -841,7 +840,6 @@ bool ChaftController::loadOlderThreadReplies(const QString &channelId,
           },
           Qt::QueuedConnection);
     });
-    return true;
   }
 
 bool ChaftController::loadTimelineMessageContext(const QString &channelId,

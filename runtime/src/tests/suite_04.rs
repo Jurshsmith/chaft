@@ -907,14 +907,20 @@ fn thread_read_pages_by_exact_reply_within_its_parent_and_room() {
     };
     let parent_id = send("parent");
     let other_id = send("another parent");
+    let long = "A reply with meaningful formatting.\n\n".to_owned() + &"Long detail. ".repeat(12);
     let older = (0..30)
         .map(|i| {
+            let body = if i == 0 || i == 29 {
+                long.as_str().to_owned()
+            } else {
+                format!("reply {i}")
+            };
             runtime
                 .send_message_reply(
                     workspace_id.clone(),
                     channel_id.clone(),
                     parent_id.clone(),
-                    &format!("reply {i}"),
+                    &body,
                 )
                 .unwrap()
         })
@@ -929,20 +935,33 @@ fn thread_read_pages_by_exact_reply_within_its_parent_and_room() {
         .unwrap();
     assert!(page.has_older);
     assert_eq!(page.replies.len(), 24);
-    assert_eq!(page.replies[0].body, "reply 5");
-    assert_eq!(page.replies[23].body, "reply 28");
+    assert_eq!(page.replies[0].reply.body, "reply 5");
+    assert_eq!(page.replies[23].reply.body, "reply 28");
 
     let earliest = runtime
         .decrypted_workspace_thread_page(
             workspace_id.clone(),
             channel_id.clone(),
             parent_id.clone(),
-            MessageId(page.replies[0].message_id.clone()),
+            MessageId(page.replies[0].reply.message_id.clone()),
         )
         .unwrap();
     assert!(!earliest.has_older);
     assert_eq!(earliest.replies.len(), 5);
-    assert_eq!(earliest.replies[0].body, "reply 0");
+    assert_eq!(earliest.replies[0].reply.body, long);
+
+    let latest = runtime
+        .decrypted_workspace_thread_page(
+            workspace_id.clone(),
+            channel_id.clone(),
+            parent_id.clone(),
+            None,
+        )
+        .unwrap();
+    assert!(latest.has_older);
+    assert_eq!(latest.replies.len(), 24);
+    assert_eq!(latest.replies[23].reply.body, long);
+    assert_eq!(latest.total_count, 30);
 
     assert!(matches!(
         runtime.decrypted_workspace_thread_page(workspace_id, channel_id, parent_id, other_id),

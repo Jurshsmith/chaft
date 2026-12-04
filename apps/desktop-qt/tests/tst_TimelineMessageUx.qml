@@ -421,6 +421,47 @@ TestCase {
         compare(parentReplySpy.signalArguments[0][0], "parent-message")
     }
 
+    function test_full_thread_replies_keep_older_pages_when_new_replies_arrive() {
+        var requests = []
+        inspectorPanel.channelId = "room-one"
+        inspectorPanel.replyCount = 3
+        inspectorPanel.requestReplyPage = function(room, parent, beforeId, requestId) {
+            requests.push({ beforeId: beforeId, requestId: requestId })
+            return true
+        }
+
+        function reply(id, timestamp, body) {
+            return { messageId: id, eventId: "event-" + id, physicalMs: timestamp, logical: 0, body: body }
+        }
+        function complete(rows, hasOlder, totalCount) {
+            var request = requests[requests.length - 1]
+            inspectorPanel.completeReplyPage("workspace-1", "room-one", "parent-msg-1",
+                request.requestId, { replies: rows, hasOlder: hasOlder, totalCount: totalCount })
+        }
+        var longBody = "Start here\n\n" + "Complete line. ".repeat(15)
+        var oldest = reply("reply-one", 1, longBody)
+        var middle = reply("reply-two", 2, "Second reply")
+        var latest = reply("reply-three", 3, "Third reply")
+
+        tryVerify(function() { return requests.length === 1 })
+        compare(requests[0].beforeId, "")
+        complete([middle, latest], true, 3)
+        compare(inspectorPanel.nextBeforeId, "reply-two")
+        inspectorPanel.loadOlderReplies()
+        compare(requests[1].beforeId, "reply-two")
+        complete([oldest], false, 3)
+        compare(inspectorPanel.visibleReplies.length, 3)
+        compare(inspectorPanel.visibleReplies[0].body, longBody)
+
+        inspectorPanel.replyCount = 4
+        tryVerify(function() { return requests.length === 3 })
+        complete([latest, reply("reply-four", 4, "New reply")], true, 4)
+        compare(inspectorPanel.visibleReplies.map(function(row) { return row.messageId }),
+            ["reply-one", "reply-two", "reply-three", "reply-four"])
+        compare(inspectorPanel.visibleReplies[0].body, longBody)
+        compare(inspectorPanel.nextBeforeId, "")
+    }
+
     function test_thread_reply_preview_emits_navigation_request() {
         wait(0)
         var replyRow = findChild(inspectorPanel, "threadReplyRow")

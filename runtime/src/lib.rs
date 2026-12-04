@@ -182,7 +182,7 @@ pub(crate) use runtime_validation::{
 pub(crate) use search_results::LOCAL_SEARCH_VISIBLE_HIT_LIMIT;
 pub use search_results::{IndexedWorkspaceSearch, SearchedWorkspace, WorkspaceSearchHit};
 pub(crate) use search_results::{LOCAL_SEARCH_RAW_HIT_LIMIT, SEARCH_QUERY_MAX_BYTES};
-pub use snapshot_runtime::WorkspaceThreadPage;
+pub use snapshot_runtime::{WorkspaceThreadPage, WorkspaceThreadReply};
 pub use storage_diagnostics::{WorkspaceStorageHealth, WorkspaceStorageRepair};
 pub use storage_format::{
     CURRENT_MIN_READER_STORAGE_FORMAT_VERSION, CURRENT_OPENMLS_STORAGE_VERSION,
