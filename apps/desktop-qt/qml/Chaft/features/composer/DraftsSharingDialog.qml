@@ -24,8 +24,8 @@ Dialog {
     focus: true
     closePolicy: Popup.CloseOnEscape
     width: Math.min(480, parent ? parent.width - 24 : 480)
-    height: Math.min(520, parent ? parent.height - 24 : 520,
-        draftContent.implicitHeight + implicitHeaderHeight + implicitFooterHeight + topPadding + bottomPadding)
+    contentHeight: draftContent.implicitHeight
+    height: Math.min(implicitHeight, 520, parent ? parent.height - 24 : 520)
 
     onWorkspaceIdChanged: root.close()
     onAvailableChanged: {
@@ -82,6 +82,8 @@ Dialog {
         contentWidth: availableWidth
         contentHeight: draftContent.implicitHeight
         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+        ScrollBar.vertical.policy: contentHeight > availableHeight
+            ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
 
         ColumnLayout {
             id: draftContent
@@ -171,7 +173,9 @@ Dialog {
 
         Button {
             id: closeButton
-            Layout.margins: Tokens.space3
+            Layout.topMargin: Tokens.space1
+            Layout.rightMargin: Tokens.space5
+            Layout.bottomMargin: Tokens.space4
             text: "Done"
             onClicked: root.close()
         }
