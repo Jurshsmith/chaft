@@ -712,6 +712,10 @@ QVariantMap sanitizedRecentMessageSharing(const QVariantMap &messages) {
   return sanitized;
 }
 
+int normalizedDesktopTextSizePercent(int value) {
+  return value == 112 || value == 125 ? value : 100;
+}
+
 bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId,
                        const QString &defaultPeerEndpoint,
                        const QVariantMap &defaultPeerEndpointsByWorkspace,
@@ -733,7 +737,7 @@ bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId,
                        const QVariantMap &pendingFirstHistory,
                        bool automaticSyncEnabled,
                        bool incomingPeerConnectionsAllowed,
-                       const QVariantMap &recentMessageSharing) {
+                       const QVariantMap &recentMessageSharing, int textSizePercent) {
   const auto configPath = desktopConfigPath(runtimeDir);
   if (configPath.isEmpty()) {
     return false;
@@ -761,6 +765,7 @@ bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId,
       QStringLiteral("lightThemeId"),
       QStringLiteral("inspectorPinned"),
       QStringLiteral("reducedMotionEnabled"),
+      QStringLiteral("textSizePercent"),
       QStringLiteral("notificationsEnabled"),
       QStringLiteral("notificationSoundEnabled"),
       QStringLiteral("notificationPreviewEnabled"),
@@ -874,6 +879,9 @@ bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId,
     config.insert(QStringLiteral("pendingFirstHistory"),
                   QJsonObject::fromVariantMap(sanitizedHistory));
   }
+  if (const auto size = normalizedDesktopTextSizePercent(textSizePercent); size != 100) {
+    config.insert(QStringLiteral("textSizePercent"), size);
+  }
   const auto sanitizedSharing = sanitizedRecentMessageSharing(recentMessageSharing);
   if (!sanitizedSharing.isEmpty()) {
     config.insert(QStringLiteral("recentMessageSharing"),
@@ -982,6 +990,8 @@ DesktopConfigSnapshot loadDesktopConfigSnapshot(const QString &runtimeDir) {
       config.value(QStringLiteral("pendingFirstHistory")).toObject().toVariantMap());
   snapshot.recentMessageSharing = sanitizedRecentMessageSharing(
       config.value(QStringLiteral("recentMessageSharing")).toObject().toVariantMap());
+  snapshot.textSizePercent = normalizedDesktopTextSizePercent(
+      config.value(QStringLiteral("textSizePercent")).toInt(100));
   snapshot.windowGeometry = sanitizedWindowGeometry(
       config.value(QStringLiteral("windowGeometry")).toObject().toVariantMap());
   return snapshot;

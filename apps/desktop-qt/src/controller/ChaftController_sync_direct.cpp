@@ -92,7 +92,7 @@ bool ChaftController::persistDesktopConfig() {
         m_removeLegacyComposerDrafts,
         m_keyKitReminders, m_pendingJoinRequests, m_windowGeometry,
         m_pendingFirstHistory, m_automaticSyncEnabled,
-        m_incomingPeerConnectionsAllowed, m_recentMessageSharing);
+        m_incomingPeerConnectionsAllowed, m_recentMessageSharing, m_textSizePercent);
   }
 
 bool ChaftController::rememberFirstHistory(const QString &workspaceId,

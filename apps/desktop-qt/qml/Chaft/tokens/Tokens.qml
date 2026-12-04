@@ -6,6 +6,7 @@ QtObject {
     // App.qml binds this to the persisted controller theme selection.
     // Unknown or blank IDs resolve to the catalog default.
     property string activeThemeId: Themes.defaultThemeId
+    property real textScale: 1
     readonly property var activeTheme: Themes.themeById(activeThemeId)
 
     // Stable Chaft identity colors anchored in the Sapphire Aperture brand system.
@@ -49,8 +50,8 @@ QtObject {
     readonly property color dangerHover: isDark ? "#f4898f" : "#b02020"
     readonly property color dangerSurface: isDark ? Qt.rgba(0.94, 0.44, 0.47, 0.16) : Qt.rgba(0.78, 0.16, 0.16, 0.10)
     readonly property color dangerText: isDark ? "#ffb4b8" : "#961c1c"
-    readonly property int controlHeightMd: 34
-    readonly property int controlHeightSm: 28
+    readonly property int controlHeightMd: Math.round(34 * textScale)
+    readonly property int controlHeightSm: Math.round(28 * textScale)
     readonly property color modalScrim: isDark ? Qt.rgba(0, 0, 0, 0.72) : Qt.rgba(0, 0, 0, 0.48)
     readonly property color hairlineBorder: Qt.rgba(borderSubtle.r, borderSubtle.g, borderSubtle.b, isDark ? 0.52 : 0.72)
     readonly property color cardBorder: Qt.rgba(borderSubtle.r, borderSubtle.g, borderSubtle.b, isDark ? 0.68 : 0.86)
@@ -66,12 +67,12 @@ QtObject {
     readonly property color sidebarDivider: Qt.rgba(sidebarTextMuted.r, sidebarTextMuted.g, sidebarTextMuted.b, 0.24)
     readonly property string fontUi: "Space Grotesk"
     readonly property string fontMono: "JetBrains Mono"
-    readonly property int fontSizeXs: 11
-    readonly property int fontSizeSm: 12
-    readonly property int fontSizeMd: 14
-    readonly property int fontSizeLg: 15
-    readonly property int fontSizeXl: 18
-    readonly property int fontSizeDisplay: 42
+    readonly property int fontSizeXs: Math.round(11 * textScale)
+    readonly property int fontSizeSm: Math.round(12 * textScale)
+    readonly property int fontSizeMd: Math.round(14 * textScale)
+    readonly property int fontSizeLg: Math.round(15 * textScale)
+    readonly property int fontSizeXl: Math.round(18 * textScale)
+    readonly property int fontSizeDisplay: Math.round(42 * textScale)
     readonly property int radiusXs: 4
     readonly property int radiusSm: 6
     readonly property int radiusMd: 8

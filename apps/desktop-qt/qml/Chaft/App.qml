@@ -402,6 +402,12 @@ ApplicationWindow {
         value: !chaftController.reducedMotionEnabled
     }
 
+    Binding {
+        target: Tokens
+        property: "textScale"
+        value: Number(chaftController.textSizePercent || 100) / 100
+    }
+
     property var pendingDeletes: []
     property var pendingDeleteWrites: ({})
     property var messageDeleteErrors: ({})

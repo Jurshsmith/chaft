@@ -146,6 +146,7 @@ ChaftController::ChaftController(QVariantMap fallbackSnapshot,
     m_incomingPeerConnectionsAllowed = loadedConfig.incomingPeerConnectionsAllowed;
     m_inspectorPinned = loadedConfig.inspectorPinned;
     m_reducedMotionEnabled = loadedConfig.reducedMotionEnabled;
+    m_textSizePercent = loadedConfig.textSizePercent;
     m_notificationsEnabled = loadedConfig.notificationsEnabled;
     m_notificationSoundEnabled = loadedConfig.notificationSoundEnabled;
     m_notificationPreviewEnabled = loadedConfig.notificationPreviewEnabled;

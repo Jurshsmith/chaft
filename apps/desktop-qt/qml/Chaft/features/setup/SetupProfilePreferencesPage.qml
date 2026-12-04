@@ -493,9 +493,58 @@ ColumnLayout {
     SetupSection {
         Layout.fillWidth: true
         visible: setupScroll.category === "preferences"
-        title: "Motion"
+        title: "Accessibility"
         collapsible: false
         defaultExpanded: true
+
+        RowLayout {
+            Layout.fillWidth: true
+
+            Text {
+                Layout.fillWidth: true
+                text: "Text size"
+                color: Tokens.textStrong
+                font.pixelSize: Tokens.fontSizeSm
+                wrapMode: Text.WordWrap
+            }
+
+            ComboBox {
+                id: desktopTextSize
+                objectName: "desktopTextSize"
+                property bool saveFailed: false
+                model: [
+                    { label: "Standard", size: 100 },
+                    { label: "Larger", size: 112 },
+                    { label: "Extra large", size: 125 }
+                ]
+                textRole: "label"
+                valueRole: "size"
+                Accessible.name: "Text size"
+                currentIndex: selectedSizeIndex()
+
+                function selectedSizeIndex() {
+                    return chaftController.textSizePercent === 125 ? 2
+                        : chaftController.textSizePercent === 112 ? 1 : 0
+                }
+
+                onActivated: function(index) {
+                    saveFailed = !chaftController.setTextSizePercent(valueAt(index))
+                    currentIndex = Qt.binding(function() {
+                        return desktopTextSize.selectedSizeIndex()
+                    })
+                }
+            }
+        }
+
+        Text {
+            Layout.fillWidth: true
+            visible: desktopTextSize.saveFailed
+            text: "Couldn’t save the text size. Try again."
+            color: Tokens.dangerText
+            font.pixelSize: Tokens.fontSizeSm
+            wrapMode: Text.WordWrap
+            Accessible.role: Accessible.AlertMessage
+        }
 
         CheckBox {
             text: "Reduced motion"

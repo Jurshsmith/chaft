@@ -83,6 +83,7 @@ class ChaftController : public QObject {
                  NOTIFY inspectorPinnedChanged)
   Q_PROPERTY(bool reducedMotionEnabled READ reducedMotionEnabled WRITE
                  setReducedMotionEnabled NOTIFY reducedMotionEnabledChanged)
+  Q_PROPERTY(int textSizePercent READ textSizePercent NOTIFY textSizePercentChanged)
   Q_PROPERTY(bool notificationsEnabled READ notificationsEnabled WRITE
                  setNotificationsEnabled NOTIFY notificationSettingsChanged)
   Q_PROPERTY(bool notificationSoundEnabled READ notificationSoundEnabled WRITE
@@ -207,6 +208,7 @@ public:
   bool autoBackupEnabled() const;
   bool inspectorPinned() const;
   bool reducedMotionEnabled() const;
+  int textSizePercent() const { return m_textSizePercent; }
   bool notificationsEnabled() const;
   bool notificationSoundEnabled() const;
   bool notificationPreviewEnabled() const;
@@ -354,6 +356,7 @@ public:
   void setThemeId(const QString &themeId);
   void setInspectorPinned(bool inspectorPinned);
   void setReducedMotionEnabled(bool reducedMotionEnabled);
+  Q_INVOKABLE bool setTextSizePercent(int textSizePercent);
   void setNotificationsEnabled(bool notificationsEnabled);
   void setNotificationSoundEnabled(bool notificationSoundEnabled);
   void setNotificationPreviewEnabled(bool notificationPreviewEnabled);
@@ -563,6 +566,7 @@ signals:
   void themeIdChanged();
   void inspectorPinnedChanged();
   void reducedMotionEnabledChanged();
+  void textSizePercentChanged();
   void notificationSettingsChanged();
   void desktopNotificationActivated(const QString &workspaceId, const QString &channelId,
                                     const QString &messageId);
@@ -1258,6 +1262,7 @@ private:
   bool m_autoBackupEnabled = false;
   bool m_inspectorPinned = false;
   bool m_reducedMotionEnabled = false;
+  int m_textSizePercent = 100;
   bool m_notificationsEnabled = true;
   bool m_notificationSoundEnabled = true;
   bool m_notificationPreviewEnabled = false;

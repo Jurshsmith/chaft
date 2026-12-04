@@ -39,6 +39,7 @@ struct DesktopConfigSnapshot {
   QString lightThemeId;
   bool inspectorPinned = false;
   bool reducedMotionEnabled = false;
+  int textSizePercent = 100;
   bool notificationsEnabled = true;
   bool notificationSoundEnabled = true;
   bool notificationPreviewEnabled = false;
@@ -91,6 +92,7 @@ bool saveWorkspaceInviteArtifacts(const QString &runtimeDir, const QVariantMap &
 WorkspaceInviteArtifactLoadResult loadWorkspaceInviteArtifacts(const QString &runtimeDir);
 QVariantMap sanitizedWindowGeometry(const QVariantMap &geometry);
 QVariantMap loadWindowGeometry(const QString &runtimeDir);
-bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId, const QString &defaultPeerEndpoint, const QVariantMap &defaultPeerEndpointsByWorkspace, const QStringList &backupPeerEndpoints, const QVariantMap &backupPeerStatuses, bool autoBackupEnabled, const QString &themeId, const QString &themeMode, const QString &darkThemeId, const QString &lightThemeId, bool inspectorPinned, bool reducedMotionEnabled, bool notificationsEnabled, bool notificationSoundEnabled, bool notificationPreviewEnabled, bool externalLinkConfirmationEnabled, const QVariantMap &mutedChannels, bool removeLegacyComposerDrafts, const QVariantMap &keyKitReminders, const QVariantMap &pendingJoinRequests, const QVariantMap &windowGeometry, const QVariantMap &pendingFirstHistory = {}, bool automaticSyncEnabled = true, bool incomingPeerConnectionsAllowed = true, const QVariantMap &recentMessageSharing = {});
+bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId, const QString &defaultPeerEndpoint, const QVariantMap &defaultPeerEndpointsByWorkspace, const QStringList &backupPeerEndpoints, const QVariantMap &backupPeerStatuses, bool autoBackupEnabled, const QString &themeId, const QString &themeMode, const QString &darkThemeId, const QString &lightThemeId, bool inspectorPinned, bool reducedMotionEnabled, bool notificationsEnabled, bool notificationSoundEnabled, bool notificationPreviewEnabled, bool externalLinkConfirmationEnabled, const QVariantMap &mutedChannels, bool removeLegacyComposerDrafts, const QVariantMap &keyKitReminders, const QVariantMap &pendingJoinRequests, const QVariantMap &windowGeometry, const QVariantMap &pendingFirstHistory = {}, bool automaticSyncEnabled = true, bool incomingPeerConnectionsAllowed = true, const QVariantMap &recentMessageSharing = {}, int textSizePercent = 100);
+int normalizedDesktopTextSizePercent(int value);
 
 } // namespace chaft::desktop

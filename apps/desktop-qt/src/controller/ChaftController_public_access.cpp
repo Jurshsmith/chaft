@@ -832,6 +832,23 @@ void ChaftController::setReducedMotionEnabled(bool reducedMotionEnabled) {
     emit reducedMotionEnabledChanged();
   }
 
+bool ChaftController::setTextSizePercent(int textSizePercent) {
+    if (normalizedDesktopTextSizePercent(textSizePercent) != textSizePercent) {
+      return false;
+    }
+    if (m_textSizePercent == textSizePercent) {
+      return true;
+    }
+    const auto previous = m_textSizePercent;
+    m_textSizePercent = textSizePercent;
+    if (!persistDesktopConfig()) {
+      m_textSizePercent = previous;
+      return false;
+    }
+    emit textSizePercentChanged();
+    return true;
+}
+
 void ChaftController::setNotificationsEnabled(bool notificationsEnabled) {
     if (m_notificationsEnabled == notificationsEnabled) {
       return;
