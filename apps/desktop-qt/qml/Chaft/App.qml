@@ -1279,7 +1279,8 @@ ApplicationWindow {
     function pullWorkspaceFromPreferredPeer() { return lifecycleLogic.pullWorkspaceFromPreferredPeer() }
     function retryBlobTransfersWithPreferredPeers() { return lifecycleLogic.retryBlobTransfersWithPreferredPeers() }
     function repairStorageMetadata() { return lifecycleLogic.repairStorageMetadata() }
-    function publishEventWithTrustSnapshotToPreferredPeer(eventId) { return lifecycleLogic.publishEventWithTrustSnapshotToPreferredPeer(eventId) }
+    function messageShareTarget(eventId) { return lifecycleLogic.messageShareTarget(eventId) }
+    function confirmMessageShare(target) { return lifecycleLogic.confirmMessageShare(target) }
     function backupConfiguredPeerIfReady() { return lifecycleLogic.backupConfiguredPeerIfReady() }
 
 

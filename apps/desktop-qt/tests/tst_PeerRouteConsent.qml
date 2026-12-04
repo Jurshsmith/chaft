@@ -21,6 +21,8 @@ TestCase {
         property bool peerHosting: false
         property string syncStatus: ""
         property string lastSyncEndpoint: ""
+        property string sharedEventId: ""
+        property string sharedEventEndpoint: ""
         property bool saveAllowed: true
 
         function syncWorkspace(endpoint) {
@@ -30,6 +32,12 @@ TestCase {
 
         function syncWorkspaceIfIdle(endpoint) {
             return syncWorkspace(endpoint)
+        }
+
+        function publishEventWithTrustSnapshot(eventId, endpoint) {
+            sharedEventId = eventId
+            sharedEventEndpoint = endpoint
+            return true
         }
 
         function saveDefaultPeerEndpoint(endpoint) {
@@ -58,6 +66,8 @@ TestCase {
     property var peerEndpointHints: []
     property var backupPeerEndpointHints: []
     property string peerEndpointFormError: ""
+    property string selectedWorkspace: "workspace-one"
+    property string lastInfo: ""
 
     property AppPeerLogic peerLogic: AppPeerLogic { root: testCase }
     property AppLifecycleLogic lifecycleLogic: AppLifecycleLogic { root: testCase }
@@ -107,11 +117,17 @@ TestCase {
     }
 
     function pendingJoinPeerEndpointTargetsCurrentWorkspace() { return false }
+    function currentWorkspaceId() { return selectedWorkspace }
+    function messageShareTarget(eventId) { return lifecycleLogic.messageShareTarget(eventId) }
+    function peerEndpointDetailLabel(peer) { return peer.displayName }
+    function showInfo(title, _message) { lastInfo = title }
 
     function init() {
         chaftController.defaultPeerEndpoint = savedAddress
         chaftController.backupPeerEndpoints = [backupAddress]
         chaftController.lastSyncEndpoint = ""
+        chaftController.sharedEventId = ""
+        chaftController.sharedEventEndpoint = ""
         chaftController.saveAllowed = true
         chaftController.syncStatus = ""
         toastHost.lastMessage = ""
@@ -119,6 +135,8 @@ TestCase {
         peerEndpointFormError = ""
         peerEndpointHints = []
         backupPeerEndpointHints = []
+        selectedWorkspace = "workspace-one"
+        lastInfo = ""
     }
 
     function test_sync_and_backup_use_saved_addresses_while_editing() {
@@ -167,5 +185,28 @@ TestCase {
         compare(peerEndpointField.text, draftAddress)
         compare(peerEndpointFormError, chaftController.syncStatus)
         compare(toastHost.lastMessage, "")
+    }
+
+    function test_message_share_preview_requires_confirmation_of_the_same_target() {
+        peerEndpointHints = [{endpoint: savedAddress, displayName: "Test teammate"}]
+        var preview = messageShareTarget("test-event")
+        compare(preview.endpoint, savedAddress)
+        compare(preview.label, "Test teammate")
+        compare(chaftController.sharedEventId, "")
+
+        chaftController.defaultPeerEndpoint = knownAddress
+        verify(!lifecycleLogic.confirmMessageShare(preview))
+        compare(chaftController.sharedEventId, "")
+        compare(lastInfo, "Peer changed")
+
+        chaftController.defaultPeerEndpoint = savedAddress
+        selectedWorkspace = "workspace-two"
+        verify(!lifecycleLogic.confirmMessageShare(preview))
+        compare(chaftController.sharedEventId, "")
+
+        selectedWorkspace = "workspace-one"
+        verify(lifecycleLogic.confirmMessageShare(preview))
+        compare(chaftController.sharedEventId, "test-event")
+        compare(chaftController.sharedEventEndpoint, savedAddress)
     }
 }

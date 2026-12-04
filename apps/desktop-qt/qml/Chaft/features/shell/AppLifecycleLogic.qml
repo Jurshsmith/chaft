@@ -911,12 +911,34 @@ QtObject {
             && chaftController.repairWorkspaceStorageMetadata()
     }
 
-    function publishEventWithTrustSnapshotToPreferredPeer(eventId) {
+    function messageShareTarget(eventId) {
+        if (!root.runtimeWorkReady || root.workspaceOperationInFlight
+                || String(eventId || "").length === 0) {
+            return null
+        }
         var endpoint = root.preferredSyncPeerEndpoint()
-        return root.runtimeWorkReady
-            && !root.workspaceOperationInFlight
-            && endpoint.length > 0
-            && chaftController.publishEventWithTrustSnapshot(eventId, endpoint)
+        var workspaceId = root.currentWorkspaceId()
+        if (endpoint.length === 0 || workspaceId.length === 0) {
+            return null
+        }
+        var hints = root.peerEndpointHints || []
+        var hint = hints.find(function(peer) { return peer.endpoint === endpoint })
+        var label = hint ? root.peerEndpointDetailLabel(hint) : "Saved peer address"
+        return { eventId: eventId, workspaceId: workspaceId, endpoint: endpoint, label: label }
+    }
+
+    function confirmMessageShare(target) {
+        var current = root.messageShareTarget(target.eventId)
+        if (!current || current.workspaceId !== target.workspaceId
+                || current.endpoint !== target.endpoint) {
+            root.showInfo("Peer changed", "Open the message menu again to review the current recipient.")
+            return false
+        }
+        if (!chaftController.publishEventWithTrustSnapshot(target.eventId, target.endpoint)) {
+            root.showInfo("Could not share message", String(chaftController.syncStatus || "Try again when the peer is reachable."))
+            return false
+        }
+        return true
     }
 
     function backupConfiguredPeerIfReady() {

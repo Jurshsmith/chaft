@@ -92,6 +92,7 @@ Item {
     signal externalLinkRequested(string link)
     signal attachmentSaveRequested(string messageId, string attachmentSelector, string displayName)
     signal proofPublishRequested(string eventId)
+    signal messageReferenceCopyRequested(string eventId)
     signal historyRepairRequested(string eventId)
     signal cryptoBadgeRequested(string title, string message)
     signal movementEnded()
@@ -1277,9 +1278,15 @@ Item {
             }
 
             MenuItem {
-                text: "Share message diagnostics"
+                text: "Copy message reference"
+                visible: row.rowEventId.length > 0
+                onTriggered: root.messageReferenceCopyRequested(row.rowEventId)
+            }
+
+            MenuItem {
+                text: "Share message with a peer…"
                 visible: root.actionsEnabled && row.rowEventId.length > 0
-                enabled: root.actionsEnabled && row.rowEventId.length > 0
+                enabled: root.historyRepairEnabled
                 onTriggered: root.proofPublishRequested(row.rowEventId)
             }
         }

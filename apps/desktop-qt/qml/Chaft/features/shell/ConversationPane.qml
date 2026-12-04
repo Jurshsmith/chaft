@@ -19,6 +19,15 @@ Rectangle {
     clip: true
     color: Tokens.surfaceBase
 
+    ConfirmDialog {
+        id: messageShareDialog
+        objectName: "messageShareDialog"
+        cancelFirst: true
+        onConfirmed: function(contextId) {
+            root.confirmMessageShare(JSON.parse(contextId))
+        }
+    }
+
     ColumnLayout {
         id: conversationView
         anchors.fill: parent
@@ -176,7 +185,19 @@ Rectangle {
                 root.saveAttachmentDialog.open()
             }
             onProofPublishRequested: function(eventId) {
-                root.publishEventWithTrustSnapshotToPreferredPeer(eventId)
+                var target = root.messageShareTarget(eventId)
+                if (!target) {
+                    return
+                }
+                messageShareDialog.ask(
+                    "Share message with a peer?",
+                    "Recipient\n" + target.label + "\n" + target.endpoint
+                        + "\n\nChaft will send this message and any available attachments, "
+                        + "along with the workspace trust record the device needs to verify it.",
+                    "Share message", JSON.stringify(target), false)
+            }
+            onMessageReferenceCopyRequested: function(eventId) {
+                root.copyTextToClipboard(eventId, "message reference")
             }
             onHistoryRepairRequested: {
                 root.repairHistoryFromPeer()
