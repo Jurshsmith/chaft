@@ -67,6 +67,13 @@ Item {
     }
 
     Shortcut {
+        sequence: "Ctrl+Shift+U"
+        context: Qt.ApplicationShortcut
+        enabled: root.conversationDestination && root.unreadConversations.length > 0
+        onActivated: root.openNextUnreadConversation()
+    }
+
+    Shortcut {
         sequence: "Ctrl+Shift+["
         context: Qt.ApplicationShortcut
         onActivated: root.selectWorkspaceByOffset(-1)
@@ -96,7 +103,7 @@ Item {
         sequence: "Alt+End"
         context: Qt.ApplicationShortcut
         enabled: root.hasWorkspaceContent
-        onActivated: root.timelineView.scrollToLatest()
+        onActivated: root.timelineView.jumpToLatest()
     }
 
     Shortcut {
@@ -106,9 +113,4 @@ Item {
         onActivated: root.copyInspectorBody()
     }
 
-    Shortcut {
-        sequence: "Esc"
-        context: Qt.ApplicationShortcut
-        onActivated: root.dismissFocusedState()
-    }
 }

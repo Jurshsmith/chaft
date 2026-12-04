@@ -241,7 +241,8 @@ class InviteFormContracts(unittest.TestCase):
         )
         self.assertIn("model: root.groupClaimLimitOptions", group_limits)
         self.assertIn("delegate: Button", group_limits)
-        self.assertIn("checked: root.selectedGroupClaimLimit", group_limits)
+        self.assertIn("selected: root.selectedGroupClaimLimit", group_limits)
+        self.assertNotRegex(group_limits, r"(?m)^\s*checkable:\s*true")
         self.assertIn("root.selectGroupClaimLimit(", group_limits)
 
         custom_limit = object_block(
@@ -629,7 +630,7 @@ class InviteFormContracts(unittest.TestCase):
             "pullWorkspaceFromPreferredPeer",
             "retryBlobTransfersWithPreferredPeers",
             "repairHistoryFromPeer",
-            "publishEventWithTrustSnapshotToPreferredPeer",
+            "messageShareTarget",
         ):
             function = function_body(self.app, function_name)
             self.assertIn("workspaceOperationInFlight", function)
@@ -686,13 +687,38 @@ class InviteFormContracts(unittest.TestCase):
 
     def test_invalid_address_edits_do_not_trap_live_updates_on(self) -> None:
         preferred_peer = function_body(self.app, "preferredSyncPeerEndpoint")
-        self.assertIn("supportedPeerEndpointRouteKind(manualEndpoint)", preferred_peer)
         self.assertIn("chaftController.defaultPeerEndpoint", preferred_peer)
+        for function_name in (
+            "preferredSyncPeerEndpoint",
+            "preferredManualBackupPeerEndpoint",
+            "preferredRetryPeerEndpoint",
+        ):
+            route = function_body(self.app, function_name)
+            self.assertNotIn("peerEndpointField", route)
+            self.assertNotIn("peerEndpointForm", route)
 
         checkbox = object_block(self.app, "CheckBox", "liveUpdatesCheckBox")
-        self.assertIn("root.autoSyncEnabled", checkbox)
-        self.assertIn("root.peerEndpointFormIsValid()", checkbox)
-        self.assertIn("onToggled: root.autoSyncEnabled = checked", checkbox)
+        self.assertIn("panel.root.autoSyncEnabled", checkbox)
+        self.assertIn("chaftController.setAutomaticSyncEnabled(checked)", checkbox)
+        self.assertNotIn("preferredSyncPeerEndpoint", checkbox)
+        self.assertNotIn("enteredAddress", checkbox)
+        setter = cpp_bool_function_body(self.main_cpp, "setAutomaticSyncEnabled")
+        self.assertIn("persistDesktopConfig()", setter)
+        self.assertIn("m_automaticSyncEnabled = previous", setter)
+        self.assertNotIn("PeerEndpoint", setter)
+
+    def test_workspace_transfers_do_not_save_the_target_as_default(self) -> None:
+        for function_name in (
+            "publishWorkspace",
+            "publishEventWithTrustSnapshot",
+            "pullWorkspace",
+            "syncWorkspace",
+            "startBackupWorkspace",
+            "retryBlobTransfers",
+        ):
+            function = cpp_bool_function_body(self.main_cpp, function_name)
+            self.assertNotIn("DefaultPeerEndpoint", function)
+            self.assertNotIn("m_defaultPeerEndpoint", function)
 
     def test_display_name_is_byte_validated_before_create_and_join(self) -> None:
         field = object_block(self.entry, "LabeledField", "displayNameField")
@@ -742,7 +768,7 @@ class InviteFormContracts(unittest.TestCase):
         )
         self.assertRegex(
             add_device,
-            r"exportRecoveryBundle\((?:setupScroll\.)?addDeviceRecoveryPassphraseField\.text\)",
+            r"exportRecoveryBundle\(\s*(?:setupScroll\.)?addDeviceRecoveryPassphraseField\.text\s*\)",
         )
 
     def test_shared_fields_expose_validation_and_dirty_state(self) -> None:

@@ -156,6 +156,57 @@ pub unsafe extern "C" fn chaft_runtime_clear_identity_passphrase(data_dir: *cons
     ffi_catch_bool(|| clear_runtime_identity_passphrase_result(data_dir).is_ok())
 }
 
+/// Loads authenticated private drafts for this desktop runtime.
+///
+/// # Safety
+/// `data_dir` and any non-null `identity_file` must be NUL-terminated UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn chaft_runtime_load_desktop_drafts_result_json(
+    data_dir: *const c_char,
+    identity_file: *const c_char,
+) -> *mut c_char {
+    envelope::into_c_string(&envelope::result_envelope(|| {
+        let runtime = open_runtime_from_ffi(data_dir, identity_file)?;
+        let drafts = runtime.load_desktop_drafts().map_err(|_| {
+            envelope::ffi_error(
+                "desktop_drafts_read_failed",
+                "could not open private drafts",
+            )
+        })?;
+        Ok(serde_json::json!({"drafts": drafts}))
+    }))
+}
+
+/// Saves authenticated private drafts for this desktop runtime.
+///
+/// # Safety
+/// Non-null arguments must be valid pointers to NUL-terminated UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn chaft_runtime_save_desktop_drafts_result_json(
+    data_dir: *const c_char,
+    identity_file: *const c_char,
+    drafts_json: *const c_char,
+) -> *mut c_char {
+    envelope::into_c_string(&envelope::result_envelope(|| {
+        let drafts = zeroize::Zeroizing::new(input::read_c_string_with_max_bytes(
+            drafts_json,
+            "drafts_json",
+            chaft_runtime::DESKTOP_DRAFTS_MAX_BYTES,
+            "desktop_drafts_too_large",
+            "8 MiB",
+        )?);
+        open_runtime_from_ffi(data_dir, identity_file)?
+            .save_desktop_drafts(&drafts)
+            .map_err(|_| {
+                envelope::ffi_error(
+                    "desktop_drafts_write_failed",
+                    "could not save private drafts",
+                )
+            })?;
+        Ok(serde_json::json!({"saved": true}))
+    }))
+}
+
 /// Releases strings returned by Chaft FFI functions.
 ///
 /// Overwrites the entire C-string buffer (including the trailing NUL) with zeroes

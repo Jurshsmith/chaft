@@ -4,6 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use chaft_runtime::{
     AddedChannelMember, AddedReaction, ClaimedWorkspaceInvite, CreatedChannel, CreatedMessage,
     CreatedWorkspace, CreatedWorkspaceInvite, DeletedMessage, EditedMessage,
@@ -15,6 +16,7 @@ use chaft_runtime::{
     ResolvedWorkspaceInvite, ResolvedWorkspaceJoinRequest, SavedAttachment, UpdatedChannelDetails,
     UpdatedDeviceProfile, UpdatedMemberRole, UpdatedPersonProfile, UpdatedWorkspaceAccessPolicy,
     WorkspaceInviteArtifact, WorkspaceInviteClaim, WorkspaceInviteResponse,
+    WorkspaceOwnershipCommand, WorkspaceOwnershipResult,
 };
 use chaft_types::{
     ChannelId, DeviceId, MessageId, REPLICA_RETENTION_HINT_MAX_BYTES, ReplicaStorageClass,
@@ -507,6 +509,107 @@ pub(crate) fn runtime_save_attachment_result(
     })
 }
 
+pub(crate) fn runtime_attachment_preview_result(
+    data_dir: *const c_char,
+    identity_file: *const c_char,
+    workspace_id: *const c_char,
+    message_id: *const c_char,
+    selector: *const c_char,
+) -> FfiResult<serde_json::Value> {
+    result_envelope(|| {
+        let workspace_id = WorkspaceId(ffi_workspace_id_arg(read_c_string(
+            workspace_id,
+            "workspace_id",
+        )?)?);
+        let message_id = MessageId(ffi_message_id_arg(read_c_string(
+            message_id,
+            "message_id",
+        )?)?);
+        let selector = read_c_string(selector, "attachment_selector")?;
+        let runtime = open_runtime_from_ffi(data_dir, identity_file)?;
+        let (attachment, bytes) = runtime
+            .read_local_attachment_preview(&workspace_id, &message_id, &selector)
+            .map_err(|error| match error {
+                chaft_runtime::RuntimeError::AttachmentBlobMissing { .. } => ffi_error(
+                    "attachment_preview_missing",
+                    "Fetch this file before previewing it.",
+                ),
+                _ => ffi_error(
+                    "attachment_preview_unavailable",
+                    "Could not preview this file. Save a copy to open it.",
+                ),
+            })?;
+        let content = if attachment.media_type.starts_with("image/") {
+            STANDARD.encode(bytes)
+        } else {
+            let text = String::from_utf8(bytes).map_err(|_| {
+                ffi_error(
+                    "attachment_preview_text_invalid",
+                    "This file is not UTF-8 text.",
+                )
+            })?;
+            if text
+                .chars()
+                .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
+            {
+                return Err(ffi_error(
+                    "attachment_preview_text_invalid",
+                    "This file is not plain text.",
+                ));
+            }
+            text
+        };
+        Ok(serde_json::json!({
+            "displayName": attachment.display_name,
+            "mediaType": attachment.media_type,
+            "content": content
+        }))
+    })
+}
+
+pub(crate) fn runtime_room_files_result(
+    data_dir: *const c_char,
+    identity_file: *const c_char,
+    workspace_id: *const c_char,
+    channel_id: *const c_char,
+    query: *const c_char,
+    cursor: *const c_char,
+) -> FfiResult<chaft_runtime::RoomFilePage> {
+    result_envelope(|| {
+        let workspace_id = WorkspaceId(ffi_workspace_id_arg(read_c_string(
+            workspace_id,
+            "workspace_id",
+        )?)?);
+        let channel_id = ChannelId(ffi_channel_id_arg(read_c_string(
+            channel_id,
+            "channel_id",
+        )?)?);
+        let query = read_c_string(query, "query")?;
+        let cursor = optional_c_string(cursor, "cursor")?
+            .filter(|value| !value.is_empty())
+            .map(|value| {
+                if value.len() > 2048 {
+                    return Err(ffi_error(
+                        "room_file_cursor",
+                        "The file list cursor is invalid.",
+                    ));
+                }
+                serde_json::from_str::<chaft_runtime::RoomFileCursor>(&value)
+                    .map_err(|_| ffi_error("room_file_cursor", "The file list cursor is invalid."))
+            })
+            .transpose()?;
+        let runtime = open_runtime_from_ffi(data_dir, identity_file)?;
+        runtime
+            .room_file_page(&workspace_id, &channel_id, &query, cursor.as_ref())
+            .map_err(|_| {
+                ffi_error(
+                    "room_files_unavailable",
+                    "Could not load files for this room.",
+                )
+            })
+    })
+}
+
 pub(crate) fn runtime_prune_blobs_result(
     data_dir: *const c_char,
     identity_file: *const c_char,
@@ -954,6 +1057,35 @@ pub(crate) fn runtime_update_workspace_access_policy_result(
                     error.to_string(),
                 )
             })
+    })
+}
+
+pub(crate) fn runtime_workspace_ownership_result(
+    data_dir: *const c_char,
+    identity_file: *const c_char,
+    workspace_id: *const c_char,
+    command_json: *const c_char,
+) -> FfiResult<WorkspaceOwnershipResult> {
+    result_envelope(|| {
+        let workspace_id = ffi_workspace_id_arg(read_c_string(workspace_id, "workspace_id")?)?;
+        let command_json = read_c_string(command_json, "command_json")?;
+        if command_json.len() > 8192 {
+            return Err(ffi_error(
+                "invalid_workspace_ownership_command",
+                "Use a valid ownership acknowledgement.",
+            ));
+        }
+        let command: WorkspaceOwnershipCommand =
+            serde_json::from_str(&command_json).map_err(|_| {
+                ffi_error(
+                    "invalid_workspace_ownership_command",
+                    "Use a valid ownership action.",
+                )
+            })?;
+        let runtime = open_runtime_from_ffi(data_dir, identity_file)?;
+        runtime
+            .workspace_ownership(WorkspaceId(workspace_id), command)
+            .map_err(|error| ffi_error("workspace_ownership_failed", error.to_string()))
     })
 }
 

@@ -13,6 +13,7 @@ pub(crate) const MAX_MISSING_HISTORY_SNAPSHOT_ROWS: usize = 64;
 pub(crate) const MAX_INVALID_SIGNATURE_SNAPSHOT_ROWS: usize = 64;
 pub(crate) const MAX_PEER_ENDPOINT_SNAPSHOT_ROWS_PER_KIND: usize = 32;
 pub(crate) const MAX_CHANNEL_ACCESS_HISTORY_ROWS: usize = 8;
+pub(crate) const MAX_UNREAD_NOTIFICATION_EVENTS: usize = 8;
 pub const MAX_TIMELINE_WINDOW_ROWS: usize = 500;
 pub(crate) const MAX_TIMELINE_ATTACHMENT_SNAPSHOT_ROWS: usize = 8;
 pub(crate) const MAX_TIMELINE_REACTION_SNAPSHOT_ROWS: usize = 12;
@@ -65,11 +66,15 @@ pub struct ChannelSnapshot {
     pub member_device_ids: Vec<String>,
     pub direct_message: bool,
     pub direct_message_participant_device_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub personal_notes: bool,
     #[serde(default = "default_local_content_ready")]
     pub local_content_ready: bool,
     #[serde(default = "default_channel_access_state")]
     pub access_state: String,
     pub unread_count: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unread_notification_events: Vec<UnreadNotificationEvent>,
     pub latest_activity: Option<ChannelActivitySnapshot>,
     #[serde(default)]
     pub access_history: Vec<ChannelAccessHistorySnapshot>,
@@ -81,6 +86,15 @@ pub(crate) fn default_local_content_ready() -> bool {
 
 pub(crate) fn default_channel_access_state() -> String {
     "ready".to_owned()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnreadNotificationEvent {
+    pub event_id: String,
+    pub message_id: String,
+    pub author_display_name: Option<String>,
+    pub physical_ms: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

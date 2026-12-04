@@ -357,21 +357,40 @@ void ChaftController::applyWorkspaceLoadingSnapshot(const QString &workspaceId) 
     clearPublishQueue();
   }
 
-void ChaftController::prependTimelineWindow(const QVariantMap &pageSnapshot) {
-    QVariantList mergedTimeline =
+bool ChaftController::mergeTimelineWindow(const QVariantMap &pageSnapshot,
+                                          bool append) {
+    const auto pageTimeline =
         pageSnapshot.value(QStringLiteral("timeline")).toList();
     const auto currentTimeline =
         m_workspaceSnapshot.value(QStringLiteral("timeline")).toList();
-    for (const auto &item : currentTimeline) {
-      mergedTimeline.append(item);
-    }
-
     const auto pageWindow =
         pageSnapshot.value(QStringLiteral("timelineWindow")).toMap();
     const auto currentWindow =
         m_workspaceSnapshot.value(QStringLiteral("timelineWindow")).toMap();
-    const auto startIndex =
-        pageWindow.value(QStringLiteral("startIndex")).toULongLong();
+    const auto pageStart = pageWindow.value(QStringLiteral("startIndex")).toULongLong();
+    const auto currentStart = currentWindow.value(QStringLiteral("startIndex")).toULongLong();
+    const auto startIndex = append ? currentStart : pageStart;
+    QVariantList mergedTimeline;
+    if (append) {
+      // Forward pages overlap the last loaded event so that a recent insert
+      // cannot silently shift the page offset past an unread message.
+      if (currentTimeline.isEmpty() || pageTimeline.isEmpty()
+          || pageStart + 1 != currentStart + static_cast<qulonglong>(currentTimeline.size())) {
+        return false;
+      }
+      const auto event = currentTimeline.constLast().toMap().value(QStringLiteral("eventId")).toString();
+      const auto overlap = pageTimeline.constFirst().toMap().value(QStringLiteral("eventId")).toString();
+      if (event.isEmpty() || event != overlap) {
+        return false;
+      }
+      mergedTimeline = currentTimeline;
+      for (qsizetype index = 1; index < pageTimeline.size(); ++index) {
+        mergedTimeline.append(pageTimeline.at(index));
+      }
+    } else {
+      mergedTimeline = pageTimeline;
+      mergedTimeline.append(currentTimeline);
+    }
     auto totalCount =
         pageWindow.value(QStringLiteral("totalCount")).toULongLong();
     if (totalCount == 0) {
@@ -394,6 +413,7 @@ void ChaftController::prependTimelineWindow(const QVariantMap &pageSnapshot) {
     m_workspaceSnapshot.insert(QStringLiteral("timeline"), mergedTimeline);
     m_workspaceSnapshot.insert(QStringLiteral("timelineWindow"), mergedWindow);
     emit workspaceSnapshotChanged();
+    return true;
   }
 
 QVariantMap ChaftController::timelineItemForEvent(const QString &eventId) const {

@@ -14,6 +14,7 @@ Dialog {
     property bool createdStepActive: false
     property bool createdInviteCopied: false
     property bool customClaimLimitTouched: false
+    property var createdInvite: ({})
     property string createdInviteLink: ""
     property string inviteMode: "single"
     readonly property bool formEditable: !root.creationPending
@@ -43,8 +44,6 @@ Dialog {
         }
         return root.selectedGroupClaimLimit || 10
     }
-    readonly property bool secureRouteReady: root.app
-        && root.app.preferredInvitePeerEndpoint().length > 0
     readonly property bool adminInvite:
         String(roleBox.currentValue || "member") === "admin"
     readonly property bool reusableInvite: root.groupInvite
@@ -70,6 +69,7 @@ Dialog {
 
     parent: Overlay.overlay
     modal: true
+    focus: true
     width: Math.min(480, Math.max(0, (parent ? parent.width : 528) - 32))
     height: Math.min(implicitHeight, parent ? Math.max(280, parent.height - 32) : implicitHeight)
     x: parent ? Math.round((parent.width - width) / 2) : 0
@@ -89,6 +89,7 @@ Dialog {
         root.customClaimLimitTouched = false
         root.createdStepActive = false
         root.createdInviteCopied = false
+        root.createdInvite = ({})
         root.createdInviteLink = ""
         highRiskConfirmation.checked = false
     }
@@ -204,14 +205,46 @@ Dialog {
         if (parsed !== null
                 && String(parsed.kind || "") === "chaft.workspace-invite.v2") {
             root.creationPending = false
-            root.createdInviteLink = root.app ? root.app.keyTransferCopyText() : ""
+            root.createdInvite = parsed
+            root.createdInviteLink = root.app.keyTransferCopyText()
             root.createdInviteCopied = false
             root.createdStepActive = true
+            copyInviteButton.forceActiveFocus()
             return
         }
         root.creationPending = false
         root.creationError = String(chaftController.syncStatus
             || "Could not create the invite. Try again.")
+    }
+
+    function createdInviteSummary() {
+        var maximum = root.app.inviteMaxClaims(root.createdInvite)
+        var expiry = String(root.createdInvite.expiresAt || "")
+        var expiryDate = new Date(expiry)
+        return [
+            { text: "Workspace", value: false },
+            { text: String(root.createdInvite.workspaceName || root.createdInvite.workspaceId), value: true },
+            { text: "Role", value: false },
+            { text: root.app.roleLabel(root.createdInvite.role || "member"), value: true },
+            { text: "Expires", value: false },
+            { text: isNaN(expiryDate.getTime()) ? root.app.inviteExpiryLabel(expiry)
+                : Qt.formatDateTime(expiryDate, "MMM d, yyyy h:mm AP"), value: true },
+            { text: "Capacity", value: false },
+            { text: maximum === 1 ? "1 device" : "Up to " + maximum + " devices", value: true }
+        ]
+    }
+
+    function saveCreatedInvite() {
+        var inviteId = String(root.createdInvite.inviteId || "")
+        var stagedInvite = root.app.keyTransferObject()
+        var stagedInviteId = String((stagedInvite && stagedInvite.inviteId) || "")
+        if (inviteId.length === 0 || (stagedInviteId !== inviteId
+                && !chaftController.stageWorkspaceInviteArtifact(inviteId))
+                || !root.app.openSaveKeyTransferDialog("invite")) {
+            root.creationError = "Could not prepare this invite file. Try again or copy the link."
+            return
+        }
+        root.creationError = ""
     }
 
     Connections {
@@ -242,95 +275,72 @@ Dialog {
         Text {
             Layout.fillWidth: true
             text: root.createdStepActive
-                ? "Send this private invite link or file to the people you want to add."
+                ? "Send the link or file privately to the intended recipients."
                 : "Choose the access, expiry, and join limit."
             color: Tokens.textMuted
             font.pixelSize: Tokens.fontSizeSm
             wrapMode: Text.WordWrap
         }
 
-        Rectangle {
+        ScrollView {
+            id: inviteReviewScroll
             Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.preferredHeight: inviteReviewColumn.implicitHeight
             visible: root.createdStepActive
-            implicitHeight: inviteShareColumn.implicitHeight + Tokens.space3 * 2
-            radius: Tokens.radiusSm
-            color: Tokens.surfaceRaised
-            border.width: 1
-            border.color: Tokens.borderSubtle
+            clip: true
+            contentWidth: availableWidth
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            ScrollBar.vertical.policy: ScrollBar.AsNeeded
 
             ColumnLayout {
-                id: inviteShareColumn
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.margins: Tokens.space3
-                spacing: Tokens.space2
+                id: inviteReviewColumn
+                width: inviteReviewScroll.availableWidth
+                spacing: Tokens.space3
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: inviteReviewRows.implicitHeight + Tokens.space3 * 2
+                    radius: Tokens.radiusSm
+                    color: Tokens.surfaceRaised
+                    border.width: 1
+                    border.color: Tokens.borderSubtle
+
+                    GridLayout {
+                        id: inviteReviewRows
+                        anchors.fill: parent
+                        anchors.margins: Tokens.space3
+                        columns: 2
+                        columnSpacing: Tokens.space3
+                        rowSpacing: Tokens.space2
+
+                        Repeater {
+                            model: root.createdStepActive ? root.createdInviteSummary() : []
+
+                            delegate: Text {
+                                required property var modelData
+                                Layout.fillWidth: modelData.value
+                                Layout.alignment: Qt.AlignTop
+                                text: modelData.text
+                                textFormat: Text.PlainText
+                                color: modelData.value ? Tokens.textStrong : Tokens.textMuted
+                                font.pixelSize: Tokens.fontSizeSm
+                                font.weight: modelData.value ? Font.DemiBold : Font.Normal
+                                wrapMode: Text.Wrap
+                            }
+                        }
+                    }
+                }
 
                 Text {
+                    objectName: "inviteReviewDelivery"
                     Layout.fillWidth: true
-                    text: (root.groupInvite
-                        ? "Group invite (up to " + root.selectedMaxClaims + " joins)"
-                        : "Single-use invite")
-                        + (inviteLabelField.text.trim().length > 0
-                            ? " · " + inviteLabelField.text.trim()
-                            : "")
-                    color: Tokens.textStrong
+                    text: String(root.createdInvite.peerEndpoint || "").length > 0
+                        ? "The recipient can join automatically while this Mac is reachable. If it’s offline or unreachable, they can send you a join request link or file."
+                        : "The recipient will need to send you a join request link or file. You can open it in People & Access → Requests."
+                    color: Tokens.textMuted
                     font.pixelSize: Tokens.fontSizeSm
-                    font.weight: Font.DemiBold
                     wrapMode: Text.WordWrap
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    text: "No workspace key is inside this link. Recipient access is verified when they join."
-                    color: Tokens.textMuted
-                    font.pixelSize: Tokens.fontSizeXs
-                    wrapMode: Text.WordWrap
-                }
-
-                TextArea {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 68
-                    visible: root.createdInviteLink.length > 0
-                    readOnly: true
-                    selectByMouse: true
-                    text: root.createdInviteLink
-                    color: Tokens.textMuted
-                    font.family: Tokens.fontMono
-                    font.pixelSize: Tokens.fontSizeXs
-                    wrapMode: TextEdit.WrapAnywhere
-                    background: Rectangle {
-                        radius: Tokens.radiusSm
-                        color: Tokens.surfaceBase
-                        border.width: 1
-                        border.color: Tokens.borderSubtle
-                    }
-                }
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: Tokens.space2
-
-                    Button {
-                        Layout.fillWidth: true
-                        highlighted: !root.createdInviteCopied
-                        text: root.createdInviteCopied ? "Copied link" : "Copy link"
-                        onClicked: {
-                            if (root.app && root.app.copyKeyTransferArtifact("invite")) {
-                                root.createdInviteCopied = true
-                            }
-                        }
-                    }
-
-                    Button {
-                        Layout.fillWidth: true
-                        text: "Save file"
-                        onClicked: {
-                            if (root.app) {
-                                root.app.openSaveKeyTransferDialog("invite")
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -521,15 +531,16 @@ Dialog {
                             ? 92
                             : 56
                         text: String(claimLimitButton.modelData.label || "")
-                        checkable: true
-                        checked: root.selectedGroupClaimLimit
-                            === claimLimitButton.claimLimitValue
+                        selected: root.selectedGroupClaimLimit === claimLimitButton.claimLimitValue
+                        Accessible.role: Accessible.RadioButton
+                        Accessible.checkable: true
+                        Accessible.checked: selected
                         enabled: root.formEditable
                         activeFocusOnTab: true
                         Accessible.name: claimLimitButton.claimLimitValue === 0
                             ? "Custom maximum joins"
                             : claimLimitButton.text + " maximum joins"
-                        Accessible.description: checked
+                        Accessible.description: selected
                             ? "Selected"
                             : "Choose this join limit"
                         onClicked: root.selectGroupClaimLimit(
@@ -562,7 +573,8 @@ Dialog {
 
             Text {
                 Layout.fillWidth: true
-                text: root.maximumJoinsHelperText()
+                text: root.maximumJoinsHelperText() + (root.expandedCapacityInvite
+                    ? "" : " Choose 20 or fewer if any workspace device uses an older version.")
                 color: !root.customClaimLimitValid
                     && (root.customClaimLimitTouched || customClaimLimitField.text.length > 0)
                     ? Tokens.warningText
@@ -582,45 +594,9 @@ Dialog {
             enabled: root.formEditable
         }
 
-        Rectangle {
-            Layout.fillWidth: true
-            implicitHeight: routeRow.implicitHeight + Tokens.space2 * 2
-            radius: Tokens.radiusSm
-            color: Tokens.surfaceRaised
-            border.width: 1
-            border.color: Tokens.borderSubtle
-
-            RowLayout {
-                id: routeRow
-                anchors.fill: parent
-                anchors.margins: Tokens.space2
-                spacing: Tokens.space2
-
-                StatusChip {
-                    text: root.secureRouteReady
-                        ? "Automatic delivery"
-                        : "Manual fallback"
-                    secure: true
-                    warning: !root.secureRouteReady
-                    minWidth: 132
-                    maxWidth: 168
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    text: root.secureRouteReady
-                        ? "Join requests can be delivered automatically while this device is reachable."
-                        : "If automatic delivery is unavailable, the joiner can transfer the request manually."
-                    color: Tokens.textMuted
-                    font.pixelSize: Tokens.fontSizeXs
-                    wrapMode: Text.WordWrap
-                }
-            }
-        }
-
         Text {
             Layout.fillWidth: true
-            visible: root.creationError.length > 0
+            visible: !root.createdStepActive && root.creationError.length > 0
             text: root.creationError
             color: Tokens.warningText
             font.pixelSize: Tokens.fontSizeXs
@@ -648,6 +624,17 @@ Dialog {
             }
         }
 
+        Text {
+            Layout.fillWidth: true
+            visible: root.createdStepActive && root.creationError.length > 0
+            text: root.creationError
+            color: Tokens.warningText
+            font.pixelSize: Tokens.fontSizeXs
+            wrapMode: Text.WordWrap
+            Accessible.role: Accessible.AlertMessage
+            Accessible.name: text
+        }
+
         RowLayout {
             Layout.fillWidth: true
             spacing: Tokens.space2
@@ -668,9 +655,26 @@ Dialog {
 
             Button {
                 visible: root.createdStepActive
-                highlighted: true
                 text: "Done"
                 onClicked: root.close()
+            }
+
+            Button {
+                visible: root.createdStepActive
+                text: "Save invite file"
+                onClicked: root.saveCreatedInvite()
+            }
+
+            Button {
+                id: copyInviteButton
+                objectName: "inviteReviewCopyLink"
+                visible: root.createdStepActive
+                highlighted: true
+                text: root.createdInviteCopied ? "Copied link" : "Copy link"
+                onClicked: {
+                    root.createdInviteCopied = root.app.copyTextToClipboard(
+                        root.createdInviteLink, "invite link")
+                }
             }
 
             Button {

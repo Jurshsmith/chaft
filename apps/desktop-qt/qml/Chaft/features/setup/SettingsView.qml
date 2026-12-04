@@ -10,6 +10,8 @@ Item {
     property string destination: "settings"
     property string category: "profile"
     property alias approvalInviteModeEnabled: setupPanel.approvalInviteModeEnabled
+    property alias invitePeopleDialog: setupPanel.invitePeopleDialog
+    property alias reviewAccessRequestDialog: setupPanel.reviewAccessRequestDialog
     readonly property bool settingsDestination: destination === "settings"
     readonly property bool wideNavigation: width >= 860
     readonly property bool hasDevice: chaftController.deviceId.length > 0
@@ -47,6 +49,14 @@ Item {
         return 0
     }
 
+    function openMessageKeyBackup() {
+        return setupPanel.startAddAnotherDeviceFlow()
+    }
+
+    function focusHeading() {
+        settingsHeading.forceActiveFocus()
+    }
+
     function startPendingWorkspaceInviteReplacement(inviteId) {
         return setupPanel.startPendingWorkspaceInviteReplacement(inviteId)
     }
@@ -61,6 +71,14 @@ Item {
 
     function openAccessRequestsSection() {
         setupPanel.openAccessRequestsSection()
+    }
+
+    function reviewIncomingAccessRequest(text) {
+        if (!setupPanel.applyJoinRequestText(text) || !root.app.openPeopleAccess(false)) {
+            return false
+        }
+        Qt.callLater(setupPanel.openAccessRequestsSection)
+        return true
     }
 
     function openFirstWaitingJoinRequestReview() {
@@ -102,8 +120,11 @@ Item {
                     spacing: 1
 
                     Text {
+                        id: settingsHeading
+                        objectName: "settingsHeading"
                         Layout.fillWidth: true
                         text: root.settingsDestination ? "Settings" : "People & Access"
+                        Accessible.role: Accessible.Heading
                         color: Tokens.textStrong
                         font.pixelSize: Tokens.fontSizeXl
                         font.weight: Font.Bold
@@ -124,14 +145,17 @@ Item {
 
                 Button {
                     flat: true
-                    text: "← Back to chat"
+                    readonly property string backLabel: root.app.demoTourActive
+                        ? "Back to demo"
+                        : root.app.hasWorkspaceContent ? "Back to chat" : "Back to start"
+                    text: "← " + backLabel
                     implicitHeight: 34
                     Accessible.name: root.settingsDestination
-                        ? "Back to chat from settings"
+                        ? backLabel + " from settings"
                         : "Back to chat from People & Access"
                     onClicked: root.closeRequested()
                     ToolTip.visible: hovered
-                    ToolTip.text: "Back to chat (Esc)"
+                    ToolTip.text: backLabel + " (Esc)"
                 }
             }
 

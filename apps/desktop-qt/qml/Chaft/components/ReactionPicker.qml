@@ -10,6 +10,7 @@ Popup {
 
     property var anchorItem: null
     property var choices: []
+    property var existingReactions: ({})
     property var myReactions: []
     property string messageId: ""
     property bool actionsEnabled: false
@@ -51,7 +52,16 @@ Popup {
     function filteredChoices(query) {
         var needle = root.normalized(query)
         var entries = []
-        var source = root.choices || []
+        var source = Array.from(root.choices || [])
+        var known = new Set(source.map(function(choice) { return String(choice.emoji || "") }))
+        var existing = Object.keys(root.existingReactions || {}).concat(Array.from(root.myReactions || []))
+        for (var j = 0; j < existing.length; j += 1) {
+            var uncatalogued = String(existing[j] || "")
+            if (uncatalogued.length > 0 && !known.has(uncatalogued)) {
+                source.push({ emoji: uncatalogued, label: uncatalogued, keywords: "" })
+                known.add(uncatalogued)
+            }
+        }
         for (var i = 0; i < source.length; i += 1) {
             var choice = source[i] || {}
             var emoji = String(choice.emoji || "").trim()
@@ -141,6 +151,7 @@ Popup {
 
         TextField {
             id: searchField
+            objectName: "reactionPickerSearch"
 
             Layout.fillWidth: true
             enabled: root.canReact

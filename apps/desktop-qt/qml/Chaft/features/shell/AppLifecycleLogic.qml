@@ -1,8 +1,10 @@
 import QtQuick
+import QtCore
 import Chaft
 
 QtObject {
     required property var root
+    property var attachmentFetchJob: ({})
 
     function recordPendingAccessRequestFromArtifact(status, artifactText,
                                                     selectedAvatarId) {
@@ -316,6 +318,26 @@ QtObject {
         return false
     }
 
+    function setPendingAccessRequestReminderHidden(row, hidden) {
+        var key = String((row && row.key) || "").trim()
+        var next = root.copyMap(chaftController.pendingJoinRequests || ({}))
+        if (key.length === 0 || !Object.prototype.hasOwnProperty.call(next, key)) {
+            return false
+        }
+        var request = root.copyMap(next[key])
+        if (hidden) {
+            request.reminderHidden = true
+        } else {
+            delete request.reminderHidden
+        }
+        next[key] = request
+        if (!chaftController.storePendingJoinRequests(next)) {
+            root.toastHost.show("warning", "Could not update this request. Try again.", "", "", 5000)
+            return false
+        }
+        return true
+    }
+
     function dismissPendingAccessRequest(row) {
         var key = String((row && row.key) || (row && row.workspaceId) || "").trim()
         if (key.length === 0) {
@@ -339,18 +361,13 @@ QtObject {
             return false
         }
         var workspace = String((row && row.workspaceLabel) || "this workspace").trim()
-        var secureClaim = String((row && row.sourceType) || "").trim()
-            === "invite_claim"
         root.confirmDialog.ask(
-            secureClaim ? "Hide join request" : "Hide access request",
-            secureClaim
-                ? "Hide the join request reminder for " + workspace
-                    + "? Keep the copied request or saved file before hiding. You can still open encrypted access here when it arrives."
-                : "Hide the access request reminder for " + workspace
-                    + "? Keep the copied link or saved file before hiding. You can still open an invite here after an admin approves.",
-            "Hide",
+            "Stop tracking this request?",
+            "Chaft will remove the saved request for " + workspace
+                + " from this Mac and stop checking for approval. Keep a copy if you want to send it later.",
+            "Stop tracking",
             "dismiss-pending-access-request:" + key,
-            false)
+            true)
         return true
     }
 
@@ -460,6 +477,7 @@ QtObject {
         }
         var transfer = root.keyTransferObject()
         root.saveKeyTransferDialog.transferText = transferText
+        root.saveKeyTransferDialog.transferIsRecoveryBundle = root.keyTransferIsRecoveryBundle()
         root.saveKeyTransferDialog.transferKind = String(
             (transfer && transfer.kind) || "")
         root.saveKeyTransferDialog.operationToken = String(
@@ -534,16 +552,124 @@ QtObject {
         return String(hidden) + (hidden === 1 ? " more file on message" : " more files on message")
     }
 
+    function attachmentFileName(displayName) {
+        var name = String(displayName || "").split(/[\\/]/).pop()
+            .replace(/[<>:"|?*\u0000-\u001f\u007f]/g, "_")
+            .replace(/^[. ]+/, "")
+            .replace(/[. ]+$/, "")
+        if (name.length === 0) {
+            name = "Attachment"
+        }
+        if (Qt.platform.os === "windows"
+                && /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(name)) {
+            name = "_" + name
+        }
+        return name
+    }
+
     function openSaveAttachmentDialog(messageId, attachment) {
         var selector = root.attachmentSelectorFor(attachment)
-        if (selector.length === 0) {
+        if (!root.runtimeWorkReady || selector.length === 0 || !messageId
+                || !attachment || attachment.localBlobAvailable === false
+                || root.saveAttachmentDialog.visible) {
             return false
         }
+        var name = attachmentFileName(attachment.displayName)
+        var downloads = root.localPathFromUrl(
+            StandardPaths.writableLocation(StandardPaths.DownloadLocation))
+        var suggested = downloads.length > 0
+            ? root.fileUrlFromLocalPath(downloads.replace(/\/$/, "") + "/" + name)
+            : root.suggestedFileUrl(name)
+        root.saveAttachmentDialog.selectedFile = suggested.replace(/#/g, "%23")
+        root.saveAttachmentDialog.workspaceId = root.currentWorkspaceId()
         root.saveAttachmentDialog.messageId = String(messageId || "")
         root.saveAttachmentDialog.attachmentSelector = selector
-        root.saveAttachmentDialog.displayName = String((attachment && attachment.displayName) || "attachment")
+        root.saveAttachmentDialog.displayName = name
         root.saveAttachmentDialog.open()
         return true
+    }
+
+    function showAttachmentSaveResult(outputPath, success, message) {
+        if (!success) {
+            root.toastHost.show("error", String(message || "Could not save the file. Try again."))
+            return
+        }
+        var fileName = attachmentFileName(outputPath)
+        root.toastHost.show(
+            "success", "Saved " + fileName + ".",
+            Qt.platform.os === "osx" ? "Show in Finder" : "Open folder",
+            "reveal-saved-attachment:" + encodeURIComponent(outputPath), 10000)
+    }
+
+    function attachmentFetchState(messageId, selector) {
+        var job = attachmentFetchJob
+        return job.workspaceId === root.currentWorkspaceId()
+            && job.messageId === messageId && job.selector === selector
+            ? job.state : ""
+    }
+
+    function fetchAttachment(messageId, attachment) {
+        var workspaceId = root.currentWorkspaceId()
+        var selector = root.attachmentSelectorFor(attachment)
+        if (!root.runtimeWorkReady || workspaceId.length === 0 || !messageId
+                || selector.length === 0 || attachment.localBlobAvailable !== false) {
+            return false
+        }
+        if (root.workspaceOperationInFlight || attachmentFetchJob.state === "fetching") {
+            root.toastHost.show("info", "Wait for the current workspace check to finish before fetching this file.")
+            return false
+        }
+        var endpoint = root.preferredSyncPeerEndpoint()
+        if (endpoint.length === 0) {
+            endpoint = root.preferredManualBackupPeerEndpoint()
+        }
+        if (endpoint.length === 0) {
+            if (root.compactInspectorVisible) {
+                root.closeInspectorDetails()
+            }
+            focusPeerAddressField("Add the address of a teammate who has this file, then try Fetch again.")
+            return false
+        }
+        attachmentFetchJob = {
+            workspaceId: workspaceId,
+            messageId: messageId,
+            selector: selector,
+            displayName: attachmentFileName(attachment.displayName),
+            state: "fetching"
+        }
+        if (!chaftController.pullWorkspace(endpoint)) {
+            finishAttachmentFetch(workspaceId, "not_started")
+            return false
+        }
+        return true
+    }
+
+    function finishAttachmentFetch(workspaceId, outcome) {
+        var job = attachmentFetchJob
+        if (job.state !== "fetching" || job.workspaceId !== workspaceId) {
+            return
+        }
+        if (workspaceId !== root.currentWorkspaceId()) {
+            attachmentFetchJob = ({})
+            return
+        }
+        var item = root.timelineMessageItemById(job.messageId)
+        var file = item && (item.attachments || []).find(function(attachment) {
+            return root.attachmentSelectorFor(attachment) === job.selector
+        })
+        if (file && file.localBlobAvailable === true) {
+            attachmentFetchJob = ({})
+            root.toastHost.show("success", job.displayName + " is ready to save.")
+        } else {
+            attachmentFetchJob = Object.assign({}, job, { state: "retry" })
+            var message = outcome === "not_started"
+                ? "Could not start the file check. Try again."
+                : (outcome === "failed"
+                    ? "Could not reach the teammate. Try again when they have Chaft open."
+                    : (file ? "The file is still unavailable. Ask a teammate who has it to open Chaft."
+                        : "Check this conversation again to see if the file arrived."))
+            root.toastHost.show("info", message)
+        }
     }
 
     function syncSelectedPeerIfReady() {
@@ -625,17 +751,15 @@ QtObject {
     }
 
     function rememberJoinWaitingForPeer(workspaceId, notify, source, privateRoomCount) {
-        root.pendingJoinAwaitingWorkspaceId = String(workspaceId || "").trim()
-        root.pendingJoinAwaitingSource = String(source || "access").trim()
-        root.pendingJoinRecoveryPrivateRoomCount = root.pendingJoinAwaitingSource === "recovery"
-            ? Number(privateRoomCount === undefined ? -1 : privateRoomCount)
-            : -1
-        root.pendingJoinAwaitingReachablePeer = true
+        var entrySource = String(source || "access").trim()
+        var count = privateRoomCount === undefined ? -1 : Number(privateRoomCount)
+        if (!chaftController.rememberFirstHistory(workspaceId, entrySource, count)) {
+            root.toastHost.show("warning", "Chaft could not save this history reminder.", "", "", 5000)
+        }
         if (notify !== false) {
-            var toastMessage = root.pendingJoinAwaitingSource === "recovery"
-                ? "Decryption keys imported. " + root.recoveryPrivateRoomRestoreText()
-                    + " Membership and missing history may still require an invite or reachable teammate."
-                : "Workspace joined. Waiting for a reachable teammate to fetch history."
+            var toastMessage = entrySource === "recovery"
+                ? "Message keys imported. A teammate may still need to share access or history."
+                : "You joined the workspace. Earlier messages need a reachable teammate."
             root.toastHost.show(
                 "info",
                 toastMessage,
@@ -645,11 +769,10 @@ QtObject {
         }
     }
 
-    function clearJoinWaitingForPeer() {
-        root.pendingJoinAwaitingReachablePeer = false
-        root.pendingJoinAwaitingWorkspaceId = ""
-        root.pendingJoinAwaitingSource = ""
-        root.pendingJoinRecoveryPrivateRoomCount = -1
+    function clearJoinWaitingForPeer(workspaceId) {
+        if (!chaftController.dismissFirstHistory(workspaceId)) {
+            root.toastHost.show("warning", "Chaft could not save your reminder preference.", "", "", 5000)
+        }
     }
 
     function historySyncStatusSucceeded(status) {
@@ -657,29 +780,16 @@ QtObject {
         return normalized.indexOf("fetched ") === 0
             || normalized.indexOf("synced ") === 0
             || normalized.indexOf("up to date") === 0
-            || normalized.indexOf("shared ") === 0
-    }
-
-    function maybeClearJoinWaitingForPeerFromStatus() {
-        var targetWorkspaceId = String(
-            root.pendingJoinAwaitingWorkspaceId || "").trim()
-        if (root.pendingJoinAwaitingReachablePeer
-                && targetWorkspaceId.length > 0
-                && root.currentWorkspaceId() === targetWorkspaceId
-                && String(root.pendingJoinPeerEndpoint || "").trim().length === 0
-                && root.historySyncStatusSucceeded(chaftController.syncStatus)) {
-            root.clearJoinWaitingForPeer()
-        }
     }
 
     function firstSyncWaitingTitleText() {
-        return root.pendingJoinAwaitingSource === "recovery"
-            ? "Keys imported"
-            : "History not here yet"
+        return root.pendingFirstHistory.source === "recovery"
+            ? "Message keys imported"
+            : "You joined the workspace"
     }
 
     function recoveryPrivateRoomRestoreText() {
-        var count = Number(root.pendingJoinRecoveryPrivateRoomCount)
+        var count = Number(root.pendingFirstHistory.privateRoomCount)
         if (count > 0) {
             return "Keys imported for " + String(count) + " private "
                 + (count === 1 ? "room" : "rooms")
@@ -692,25 +802,40 @@ QtObject {
     }
 
     function firstSyncWaitingDetailText() {
-        if (root.pendingJoinAwaitingSource === "recovery") {
-            return root.preferredSyncPeerEndpoint().length > 0
+        if (root.pendingJoinPullWorkspaceId === root.currentWorkspaceId()) {
+            return "Checking for earlier messages with a teammate."
+        }
+        if (chaftController.peerUpdateState === "history_unavailable") {
+            return "This device did not have workspace history. Try another teammate’s address."
+        }
+        if (chaftController.peerUpdateState === "catching_up") {
+            return "Earlier messages are still catching up."
+        }
+        if (root.pendingFirstHistory.source === "recovery") {
+            return firstHistoryPeerEndpoint().length > 0
                 ? root.recoveryPrivateRoomRestoreText()
                     + " Fetch history from a teammate who has access."
                 : root.recoveryPrivateRoomRestoreText()
                     + " Add a teammate address to fetch history."
         }
-        return root.preferredSyncPeerEndpoint().length > 0
-            ? "Your teammate address is saved. Fetch when they are online."
-            : "Add an address from a teammate who has this workspace history."
+        return firstHistoryPeerEndpoint().length > 0
+            ? "Fetch earlier messages when your teammate has Chaft open."
+            : "Add the address of a teammate who has earlier messages."
     }
 
     function firstSyncWaitingActionLabel() {
-        return root.preferredSyncPeerEndpoint().length > 0 ? "Fetch history" : "Add address"
+        if (root.pendingJoinPullWorkspaceId === root.currentWorkspaceId()) {
+            return "Checking…"
+        }
+        if (chaftController.peerUpdateState === "history_unavailable") {
+            return "Change address"
+        }
+        return firstHistoryPeerEndpoint().length > 0 ? "Fetch history" : "Add address"
     }
 
     function firstSyncWaitingHelpNeedText() {
-        if (root.preferredSyncPeerEndpoint().length > 0) {
-            return "Please keep Chaft open while I fetch history from your saved address."
+        if (firstHistoryPeerEndpoint().length > 0) {
+            return "Please keep Chaft open while I fetch history from your address."
         }
         return "Please open Chaft, send me your address, and keep Chaft open while I fetch history."
     }
@@ -724,9 +849,9 @@ QtObject {
             "What I need: " + root.firstSyncWaitingHelpNeedText(),
             "This device: " + root.supportDeviceCodeLabel(chaftController.deviceId)
         ]
-        var endpoint = root.preferredSyncPeerEndpoint()
+        var endpoint = firstHistoryPeerEndpoint()
         if (endpoint.length > 0) {
-            lines.push("Saved teammate address: " + endpoint)
+            lines.push("Teammate address: " + endpoint)
         }
         return lines.join("\n")
     }
@@ -743,37 +868,24 @@ QtObject {
             "Hide history reminder",
             "Hide this history reminder? You can still add a teammate address and fetch history later.",
             "Hide",
-            "hide-first-sync-waiting",
+            "hide-first-sync-waiting:" + root.currentWorkspaceId(),
             false)
         return true
     }
 
-    function focusPeerAddressField() {
+    function focusPeerAddressField(helpText) {
         if (root.channelDetailsPopup.opened) {
             root.channelDetailsPopup.close()
         }
         root.syncDrawerOpen = true
+        root.syncAdvancedToolsOpen = true
         Qt.callLater(function() {
             root.peerEndpointField.forceActiveFocus()
             root.peerEndpointField.selectAll()
         })
         root.toastHost.show(
             "info",
-            "Ask someone with this history to open Chaft, then paste the address they share.",
-            "",
-            "",
-            4500)
-        return true
-    }
-
-    function openPeopleAccessForPrivateRoomHelp() {
-        if (root.channelDetailsPopup.opened) {
-            root.channelDetailsPopup.close()
-        }
-        root.openPeopleAccess(false)
-        root.toastHost.show(
-            "info",
-            "Message someone with this room's history, or ask an admin to add you again.",
+            helpText || "Ask someone with this history to open Chaft, then paste the address they share.",
             "",
             "",
             4500)
@@ -781,59 +893,69 @@ QtObject {
     }
 
     function handleFirstSyncWaitingAction() {
-        return root.preferredSyncPeerEndpoint().length > 0
-            ? root.pullWorkspaceFromPreferredPeer()
-            : root.focusPeerAddressField()
+        var endpoint = firstHistoryPeerEndpoint()
+        if (endpoint.length === 0
+                || chaftController.peerUpdateState === "history_unavailable") {
+            return root.focusPeerAddressField()
+        }
+        if (!root.runtimeWorkReady || root.workspaceOperationInFlight
+                || !chaftController.pullWorkspace(endpoint)) {
+            return false
+        }
+        var workspaceId = root.currentWorkspaceId()
+        forgetPendingJoinPeerEndpoint(workspaceId)
+        root.pendingJoinPullWorkspaceId = workspaceId
+        return true
+    }
+
+    function firstHistoryPeerEndpoint() {
+        return root.preferredSyncPeerEndpoint()
+            || String(root.pendingJoinPeerEndpoints[root.currentWorkspaceId()] || "").trim()
+    }
+
+    function forgetPendingJoinPeerEndpoint(workspaceId) {
+        var endpoints = Object.assign({}, root.pendingJoinPeerEndpoints)
+        delete endpoints[workspaceId]
+        root.pendingJoinPeerEndpoints = endpoints
     }
 
     function pendingJoinPeerEndpointTargetsCurrentWorkspace() {
-        var endpoint = String(root.pendingJoinPeerEndpoint || "").trim()
-        var targetWorkspaceId = String(
-            root.pendingJoinAwaitingWorkspaceId || "").trim()
-        return endpoint.length > 0
-            && targetWorkspaceId.length > 0
-            && root.currentWorkspaceId() === targetWorkspaceId
+        return root.autoSyncEnabled
+            && String(root.pendingJoinPeerEndpoints[root.currentWorkspaceId()] || "").trim().length > 0
     }
 
     function pullPendingJoinPeerIfReady() {
-        var endpoint = String(root.pendingJoinPeerEndpoint || "").trim()
+        var workspaceId = root.currentWorkspaceId()
+        var endpoint = String(root.pendingJoinPeerEndpoints[workspaceId] || "").trim()
         if (!root.pendingJoinPeerEndpointTargetsCurrentWorkspace()
                 || !root.runtimeWorkReady
                 || root.workspaceOperationInFlight
                 || root.pendingEntryDisplayNameUpdateInFlight) {
             return false
         }
-        root.peerEndpointField.text = endpoint
-        root.toastHost.show("info", "Fetching workspace history", "", "", 3000)
-        root.pendingJoinPullCompletion = true
-        if (chaftController.pullWorkspace(endpoint)) {
-            root.pendingJoinPeerEndpoint = ""
-            root.autoSyncEnabled = true
-            return true
+        forgetPendingJoinPeerEndpoint(workspaceId)
+        if (!chaftController.pullWorkspace(endpoint)) {
+            return false
         }
-        root.pendingJoinPullCompletion = false
-        return false
+        root.pendingJoinPullWorkspaceId = workspaceId
+        return true
     }
 
-    function handlePendingJoinPullStatus() {
-        if (!root.pendingJoinPullCompletion
-                || String(root.pendingJoinPeerEndpoint || "").trim().length > 0
-                || root.workspaceOperationInFlight) {
+    function handleFirstHistoryCheckFinished(workspaceId, outcome) {
+        if (root.pendingJoinPullWorkspaceId !== workspaceId) {
             return
         }
-        var status = String(chaftController.syncStatus || "").trim()
-        if (status.length === 0) {
+        root.pendingJoinPullWorkspaceId = ""
+        if (root.currentWorkspaceId() !== workspaceId) {
             return
         }
-        root.pendingJoinPullCompletion = false
-        if (root.historySyncStatusSucceeded(status)) {
-            root.clearJoinWaitingForPeer()
+        if (outcome === "checked") {
             if (chaftController.peerHosting) {
                 chaftController.refreshHostedPeerEndpointHint()
             }
-            root.toastHost.show("success", "History fetched from invite", "", "", 4000)
-        } else {
-            root.toastHost.show("warning", "History could not fetch yet. Try again when a teammate is reachable.", "", "", 5000)
+            root.toastHost.show("success", "History checked with a teammate.", "", "", 4000)
+        } else if (outcome === "failed") {
+            root.toastHost.show("warning", "Couldn’t fetch history. Try again when a teammate is reachable.", "", "", 5000)
         }
     }
 
@@ -913,12 +1035,34 @@ QtObject {
             && chaftController.repairWorkspaceStorageMetadata()
     }
 
-    function publishEventWithTrustSnapshotToPreferredPeer(eventId) {
+    function messageShareTarget(eventId) {
+        if (!root.runtimeWorkReady || root.workspaceOperationInFlight
+                || String(eventId || "").length === 0) {
+            return null
+        }
         var endpoint = root.preferredSyncPeerEndpoint()
-        return root.runtimeWorkReady
-            && !root.workspaceOperationInFlight
-            && endpoint.length > 0
-            && chaftController.publishEventWithTrustSnapshot(eventId, endpoint)
+        var workspaceId = root.currentWorkspaceId()
+        if (endpoint.length === 0 || workspaceId.length === 0) {
+            return null
+        }
+        var hints = root.peerEndpointHints || []
+        var hint = hints.find(function(peer) { return peer.endpoint === endpoint })
+        var label = hint ? root.peerEndpointDetailLabel(hint) : "Saved peer address"
+        return { eventId: eventId, workspaceId: workspaceId, endpoint: endpoint, label: label }
+    }
+
+    function confirmMessageShare(target) {
+        var current = root.messageShareTarget(target.eventId)
+        if (!current || current.workspaceId !== target.workspaceId
+                || current.endpoint !== target.endpoint) {
+            root.showInfo("Peer changed", "Open the message menu again to review the current recipient.")
+            return false
+        }
+        if (!chaftController.publishEventWithTrustSnapshot(target.eventId, target.endpoint)) {
+            root.showInfo("Could not share message", String(chaftController.syncStatus || "Try again when the peer is reachable."))
+            return false
+        }
+        return true
     }
 
     function backupConfiguredPeerIfReady() {

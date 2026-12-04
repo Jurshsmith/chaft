@@ -24,6 +24,9 @@ pub use state_views::{
     WorkspaceJoinRequestView, WorkspaceMemberView,
 };
 
+/// The private channel name used by existing device-scoped Notes histories.
+pub const PERSONAL_NOTES_CHANNEL_NAME: &str = "dm-you";
+
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum CoreError {
     #[error("event belongs to another workspace")]

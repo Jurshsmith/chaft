@@ -439,7 +439,7 @@ impl LocalRuntime {
         workspace_id: WorkspaceId,
         removed_device_id: DeviceId,
     ) -> Result<RemovedMemberWithOpenMls, RuntimeError> {
-        validate_device_id_reference(&removed_device_id)?;
+        self.require_member_removal_authorized(&workspace_id, &removed_device_id)?;
         let openmls_index = self.openmls_removal_index(&workspace_id)?;
         if openmls_index.has_forked_workspace_group() {
             return Err(RuntimeError::OpenMlsWorkspaceRevocationPending {
@@ -540,7 +540,7 @@ impl LocalRuntime {
         workspace_id: WorkspaceId,
         removed_device_id: DeviceId,
     ) -> Result<RemovedMemberWithKeyRotation, RuntimeError> {
-        validate_device_id_reference(&removed_device_id)?;
+        self.require_member_removal_authorized(&workspace_id, &removed_device_id)?;
         let key_rotations = self.rotate_workspace_manual_keys(workspace_id.clone())?;
         let removal = self.remove_member(workspace_id, removed_device_id)?;
 
@@ -552,6 +552,20 @@ impl LocalRuntime {
             channel_key_rotation_count: key_rotations.channel_key_rotation_count,
             channel_key_rotations: key_rotations.channel_key_rotations,
         })
+    }
+
+    fn require_member_removal_authorized(
+        &self,
+        workspace_id: &WorkspaceId,
+        removed_device_id: &DeviceId,
+    ) -> Result<(), RuntimeError> {
+        validate_device_id_reference(removed_device_id)?;
+        let context = self.workspace_write_context(workspace_id)?;
+        context
+            .state
+            .access_index()
+            .authorize_member_removal(self.identity.device_id(), removed_device_id)?;
+        Ok(())
     }
 
     pub fn add_channel_member(

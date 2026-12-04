@@ -275,6 +275,7 @@ void collectDesktopSmokeOverflowErrors(QQuickItem *item, const QQuickWindow *win
 }
 
 bool validateDesktopSmokeLayout(QQmlApplicationEngine *engine,
+                                bool requireRoomInspector,
                                 QString *errorMessage) {
   if (engine == nullptr) {
     return true;
@@ -291,6 +292,34 @@ bool validateDesktopSmokeLayout(QQmlApplicationEngine *engine,
   }
   QStringList errors;
   collectDesktopSmokeOverflowErrors(rootItem, rootItem->window(), &errors);
+  if (requireRoomInspector) {
+    const auto *window = rootItem->window();
+    const auto *inspector = window->findChild<QQuickItem *>(
+        QStringLiteral("conversationInspectorPane"));
+    const auto *title = window->findChild<QQuickItem *>(
+        QStringLiteral("conversationHeaderTitle"));
+    const auto *status = window->findChild<QQuickItem *>(
+        QStringLiteral("syncStatusPill"));
+    if (inspector == nullptr || !inspector->isVisible()
+        || inspector->width() <= 0 || inspector->height() <= 0) {
+      errors.append(QStringLiteral("room details panel must be open"));
+    } else if (title == nullptr || !title->isVisible()
+               || title->property("truncated").toBool()
+               || status == nullptr || !status->isVisible()) {
+      errors.append(QStringLiteral("opening details hid the room title or status"));
+    } else {
+      const auto inspectorBounds = inspector->mapRectToScene(
+          QRectF(0, 0, inspector->width(), inspector->height()));
+      const auto titleBounds = title->mapRectToScene(
+          QRectF(0, 0, title->width(), title->height()));
+      const auto statusBounds = status->mapRectToScene(
+          QRectF(0, 0, status->width(), status->height()));
+      if (inspectorBounds.intersects(titleBounds)
+          || inspectorBounds.intersects(statusBounds)) {
+        errors.append(QStringLiteral("details panel covers the room title or status"));
+      }
+    }
+  }
   if (!errors.isEmpty()) {
     if (errorMessage != nullptr) {
       *errorMessage = errors.join(QStringLiteral("; "));
@@ -486,8 +515,7 @@ bool saveDesktopSmokeScreenshot(const QString &path, QString *errorMessage) {
     return image.save(path, "PNG") ? true : writeFailure();
   };
 
-  const auto platformName =
-      qEnvironmentVariable("QT_QPA_PLATFORM").trimmed().toLower();
+  const auto platformName = QGuiApplication::platformName();
   auto preferQuickWindow =
       platformName == QStringLiteral("offscreen") ||
       platformName == QStringLiteral("minimal");
@@ -663,9 +691,12 @@ void configureDesktopSmoke(QCoreApplication *app,
       return;
     }
 
+    const auto requireRoomInspector =
+        controller->smokeUiState() == QStringLiteral("private-channel-inspector");
     QTimer::singleShot(screenshotDelayMs, app,
-                       [engine, screenshotPath, workspaceId]() {
-      const auto finishScreenshot = [engine, screenshotPath, workspaceId](
+                       [engine, screenshotPath, workspaceId, requireRoomInspector]() {
+      const auto finishScreenshot = [engine, screenshotPath, workspaceId,
+                                     requireRoomInspector](
                                         bool ok, const QString &errorMessage) {
         if (!ok) {
           const auto error = errorMessage.toUtf8();
@@ -677,7 +708,7 @@ void configureDesktopSmoke(QCoreApplication *app,
 
         const auto screenshot = screenshotPath.toUtf8();
         QString layoutError;
-        if (!validateDesktopSmokeLayout(engine, &layoutError)) {
+        if (!validateDesktopSmokeLayout(engine, requireRoomInspector, &layoutError)) {
           const auto errBytes = layoutError.toUtf8();
           std::fprintf(stderr, "desktop smoke layout check failed: %s\n",
                        errBytes.constData());

@@ -16,6 +16,44 @@ pub struct ChannelView {
     pub member_device_ids: Vec<DeviceId>,
     pub direct_message: bool,
     pub direct_message_participant_device_ids: Vec<DeviceId>,
+    pub(crate) personal_notes_owner: Option<DeviceId>,
+    pub(crate) direct_message_audience_expanded: bool,
+}
+
+impl ChannelView {
+    pub fn is_one_to_one_direct_message(&self) -> bool {
+        self.direct_message
+            && !self.direct_message_audience_expanded
+            && self.direct_message_participant_device_ids.len() == 2
+            && self.member_device_ids.len() == 2
+            && self
+                .member_device_ids
+                .iter()
+                .all(|device| self.direct_message_participant_device_ids.contains(device))
+    }
+
+    pub fn is_personal_notes_for(&self, device_id: &DeviceId) -> bool {
+        self.personal_notes_owner.as_ref() == Some(device_id)
+            && self.member_device_ids.as_slice() == std::slice::from_ref(device_id)
+    }
+
+    pub(crate) fn note_device_grant(&mut self, device_id: &DeviceId) {
+        // A later removal does not erase that a former member received access.
+        if self
+            .personal_notes_owner
+            .as_ref()
+            .is_some_and(|owner| owner != device_id)
+        {
+            self.personal_notes_owner = None;
+        }
+        if self.direct_message
+            && !self
+                .direct_message_participant_device_ids
+                .contains(device_id)
+        {
+            self.direct_message_audience_expanded = true;
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

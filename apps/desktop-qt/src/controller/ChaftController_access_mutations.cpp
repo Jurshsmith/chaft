@@ -236,6 +236,57 @@ void ChaftController::runWorkspaceInviteResolve(const QString &inviteId,
         });
   }
 
+bool ChaftController::runWorkspaceOwnership(const QString &workspaceId,
+                                            const QString &requestId,
+                                            const QVariantMap &command) {
+    if (workspaceId != m_workspaceId || m_workspaceOwnershipJson == nullptr ||
+        !ensureRuntimeWorkspace()) {
+      return false;
+    }
+    const auto commandJson = QJsonDocument::fromVariant(command).toJson(QJsonDocument::Compact);
+    if (commandJson.isEmpty() || commandJson.size() > 8192) {
+      return false;
+    }
+
+    const QPointer<ChaftController> guard(this);
+    const auto ownershipFn = m_workspaceOwnershipJson;
+    const auto freeString = m_freeString;
+    const auto runtimeDir = m_runtimeDir.toUtf8();
+    const auto identityFile = m_identityFile.toUtf8();
+    m_executor.submit([guard, ownershipFn, freeString, runtimeDir, identityFile,
+                       workspaceId, requestId, commandJson]() {
+      const auto workspaceIdBytes = workspaceId.toUtf8();
+      char *raw = ownershipFn(
+          runtimeDir.constData(),
+          identityFile.isEmpty() ? nullptr : identityFile.constData(),
+          workspaceIdBytes.constData(), commandJson.constData());
+      QString error;
+      const auto json = takeFfiString(raw, freeString, &error);
+      const auto value =
+          error.isEmpty() ? resultValueFromJson(json, &error) : QJsonObject();
+      if (guard.isNull()) {
+        return;
+      }
+      QMetaObject::invokeMethod(
+          guard.data(),
+          [guard, workspaceId, requestId, value, error]() {
+            if (guard.isNull()) {
+              return;
+            }
+            emit guard->workspaceOwnershipFinished(workspaceId, requestId,
+                                                   value.toVariantMap(), error);
+            const auto action = value.value(QStringLiteral("action")).toString();
+            guard->queueRuntimeSnapshotRefreshIfCurrent(
+                action == QStringLiteral("grant") ||
+                    action == QStringLiteral("proposePrimaryTransfer") ||
+                    action == QStringLiteral("finalizePrimaryTransfer"),
+                workspaceId);
+          },
+          Qt::QueuedConnection);
+    });
+    return true;
+}
+
 void ChaftController::runMemberRoleUpdate(const QString &deviceId, const QString &role,
                            quint64 generation) {
     const QPointer<ChaftController> guard(this);

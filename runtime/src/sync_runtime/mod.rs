@@ -1266,6 +1266,7 @@ impl LocalRuntime {
     ) -> PulledWorkspace {
         let mut pulled = PulledWorkspace {
             workspace_id: workspace_id.0,
+            peer_has_workspace_history: report.peer_has_workspace_history,
             requested_event_count: 0,
             requested_event_ids: report
                 .requested_event_ids

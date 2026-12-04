@@ -6,6 +6,7 @@ import Chaft
 ColumnLayout {
     id: panel
     required property var root
+    property Flickable replyViewport: null
 
     Layout.fillWidth: true
     spacing: Tokens.space3
@@ -99,6 +100,16 @@ ColumnLayout {
                 }
             }
 
+            Button {
+                id: inspectorReactionDetailsButton
+                objectName: "inspectorReactionDetailsButton"
+                visible: panel.root.reactionDistinctCountForItem(panel.root.inspectorItem) > 0
+                    && !panel.root.inspectorItem.deleted
+                text: "See reactions"
+                onClicked: panel.root.openMessageReactionDetails(
+                    panel.root.inspectorItem, "", inspectorReactionDetailsButton)
+            }
+
             GridLayout {
                 Layout.fillWidth: true
                 visible: panel.root.inspectorDetailsOpen
@@ -152,7 +163,7 @@ ColumnLayout {
                 }
 
                 Text {
-                    text: "Reactions"
+                    text: "Reaction kinds"
                     color: Tokens.textMuted
                     font.pixelSize: Tokens.fontSizeXs
                 }
@@ -201,8 +212,16 @@ ColumnLayout {
                         messageId: String(panel.root.inspectorItem.messageId || "")
                         selector: panel.root.attachmentSelectorFor(modelData)
                         runtimeReady: panel.root.runtimeWorkReady
+                        fetchState: panel.root.attachmentFetchState(messageId, selector)
+                        previewAvailable: panel.root.supportsAttachmentPreview(modelData)
+                        onPreviewRequested: function(messageId, attachment) {
+                            panel.root.showAttachmentPreview(messageId, attachment)
+                        }
                         onSaveRequested: function(messageId, attachment) {
                             panel.root.openSaveAttachmentDialog(messageId, attachment)
+                        }
+                        onFetchRequested: function(messageId, attachment) {
+                            panel.root.fetchAttachment(messageId, attachment)
                         }
                         onCopyRequested: function(attachment) {
                             panel.root.copyAttachmentSelector(attachment)
@@ -226,26 +245,36 @@ ColumnLayout {
     }
 
     InspectorThreadPanel {
+        id: threadPanel
         Layout.fillWidth: true
         workspaceId: panel.root.currentWorkspaceId()
+        channelId: String(panel.root.inspectorItem.channelId || panel.root.selectedChannelKey || "")
         replyCount: panel.root.inspectorThreadReplyCount
         replyPreviews: panel.root.inspectorThreadReplyPreviews
-        runtimeReady: panel.root.runtimeWorkReady
+        replyViewport: panel.replyViewport
+        threadActivityKey: panel.root.timeline.filter(function(item) {
+            return item.replyToMessageId === threadPanel.messageId
+        }).map(function(item) {
+            return item.eventId + ":" + item.deleted
+        }).join("|")
+        runtimeReady: panel.root.runtimeWorkReady && chaftController.composerDraftStoreChecked
         operationPending: panel.root.composerOperationPending
+        replySending: panel.root.pendingComposerContextMatches(
+            "thread-reply", workspaceId, undefined, messageId, undefined)
         replyBlocked: panel.root.selectedChannelKeyPending
         messageId: String(panel.root.inspectorItem.messageId || "")
         messageDeleted: Boolean(panel.root.inspectorItem.deleted)
+        threadDrafts: panel.root.composerThreadDrafts
+        storeThreadDraft: function(drafts) {
+            panel.root.composerThreadDrafts = drafts
+            panel.root.scheduleComposerDraftPersist()
+        }
         onReplySelected: function(messageId) {
             panel.root.openTimelineMessageById(messageId)
         }
-        onLoadOlderRepliesRequested: {
-            panel.root.timelineView.prepareForPrepend()
-            var started = panel.root.selectedChannelTimelineReady
-                ? chaftController.loadOlderChannelTimeline(panel.root.selectedChannel.channelId)
-                : chaftController.loadOlderTimeline()
-            if (!started) {
-                panel.root.timelineView.cancelPrepend()
-            }
+        requestReplyPage: function(channelId, parentMessageId, beforeMessageId, requestId) {
+            return chaftController.loadThreadReplyPage(
+                channelId, parentMessageId, beforeMessageId, requestId)
         }
         sendThreadReplyHandler: function(messageId, text) {
             if (panel.root.composerOperationPending || panel.root.selectedChannelKeyPending) {
@@ -259,7 +288,7 @@ ColumnLayout {
             }
             if (chaftController.sendMessageReply(channelId, messageId, text)) {
                 panel.root.beginComposerOperation(
-                    "message",
+                    "thread-reply",
                     workspaceId,
                     channelId,
                     messageId,
@@ -269,6 +298,20 @@ ColumnLayout {
                 return true
             }
             return false
+        }
+    }
+
+    Connections {
+        target: chaftController
+        function onThreadReplyPageFinished(workspaceId, channelId, parentMessageId, requestId, page) {
+            threadPanel.completeReplyPage(workspaceId, channelId, parentMessageId, requestId, page)
+        }
+    }
+
+    Connections {
+        target: panel.root
+        function onThreadReplyFinished(workspaceId, messageId, text, success, status) {
+            threadPanel.completeReply(workspaceId, messageId, text, success, status)
         }
     }
 }

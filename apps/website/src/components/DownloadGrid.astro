@@ -39,12 +39,17 @@ const upcomingPlatforms = platforms.filter(
         <span
           class="recommended"
           data-recommended
-          aria-label="Recommended for this device"
+          aria-label="macOS detected"
           hidden
         >
-          Recommended for this Mac
+          macOS detected
         </span>
       </div>
+
+      <p class="macos-requirements">
+        Requires macOS 12 Monterey or later. Open <strong>Apple menu → About This Mac</strong>
+        to check your macOS version and whether you have an Apple chip or Intel processor.
+      </p>
 
       <div class="macos-options">
         {platform.options.map(
@@ -58,7 +63,6 @@ const upcomingPlatforms = platforms.filter(
               isFromCurrentRelease,
               signingLabel,
             },
-            index,
           ) => {
             const isArm64 = asset.arch === "arm64";
             const shortSha = asset.sha256
@@ -67,39 +71,31 @@ const upcomingPlatforms = platforms.filter(
 
             return (
               <article
-                class:list={[
-                  "download-option",
-                  isArm64 ? "download-option--primary" : "download-option--secondary",
-                ]}
+                class="download-option"
                 data-download-option={asset.id}
               >
                 <div class="download-option__summary">
                   <div class="download-option__head">
-                    <span class="download-option__chip">
-                      {isArm64 ? "Apple Silicon · M1–M4" : "Intel Mac · x86_64"}
-                    </span>
+                    <span class="download-option__chip">macOS {asset.arch}</span>
                     <span class="download-option__size">
                       {formatLabel} · {formatBytes(asset.sizeBytes)}
                     </span>
                   </div>
 
                   <h3>
-                    <strong>{variantLabel}</strong>
+                    <strong>{isArm64 ? "Mac with Apple Silicon" : "Mac with Intel"}</strong>
                   </h3>
 
                   <p class="download-option__note">
                     {isArm64
-                      ? "For Macs with M1, M2, M3, or M4 chips."
-                      : "For Intel-based Macs."}
+                      ? "About This Mac shows an Apple chip."
+                      : "About This Mac shows an Intel processor."}
                     {!isFromCurrentRelease && ` (v${releaseVersion} · release archive)`}
                   </p>
 
                   {asset.available ? (
                     <a
-                      class:list={[
-                        "download-action",
-                        index === 0 ? "download-action--primary" : "download-action--secondary",
-                      ]}
+                      class="download-action download-action--primary"
                       href={asset.url}
                       aria-label={accessibleName}
                     >
@@ -177,16 +173,10 @@ const upcomingPlatforms = platforms.filter(
 
       <ol class="macos-install-steps" aria-label="How to install Chaft on macOS">
         <li>
-          <span>01</span>
-          <p>Open the downloaded <code>.dmg</code> disk image.</p>
+          Open the downloaded disk image and drag <strong>Chaft</strong> into <strong>Applications</strong>.
         </li>
         <li>
-          <span>02</span>
-          <p>Drag <strong>Chaft</strong> into your <strong>Applications</strong> folder.</p>
-        </li>
-        <li>
-          <span>03</span>
-          <p>Open normally. No Gatekeeper workarounds required.</p>
+          Open <strong>Chaft</strong> from <strong>Applications</strong>.
         </li>
       </ol>
     </section>
@@ -350,6 +340,12 @@ const upcomingPlatforms = platforms.filter(
     text-transform: uppercase;
   }
 
+  .macos-requirements {
+    margin: 0;
+    color: var(--text-soft);
+    line-height: 1.5;
+  }
+
   .macos-options {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -373,12 +369,6 @@ const upcomingPlatforms = platforms.filter(
     border-color: var(--hairline-strong);
     box-shadow: var(--shadow-lift);
     transform: translateY(-2px);
-  }
-
-  .download-option--primary {
-    border-color: rgb(14 19 29 / 16%);
-    background: var(--paper);
-    box-shadow: var(--shadow-lift);
   }
 
   .download-option__summary {
@@ -459,18 +449,6 @@ const upcomingPlatforms = platforms.filter(
   .download-action--primary:hover {
     border-color: var(--cobalt);
     background: var(--cobalt);
-    color: var(--paper);
-  }
-
-  .download-action--secondary {
-    border-color: var(--hairline-strong);
-    background: var(--paper);
-    color: var(--ink);
-  }
-
-  .download-action--secondary:hover {
-    border-color: var(--ink);
-    background: var(--ink);
     color: var(--paper);
   }
 
@@ -612,38 +590,16 @@ const upcomingPlatforms = platforms.filter(
   }
 
   .macos-install-steps {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 1.5rem 2.25rem;
     margin: 0.75rem 0 0;
-    padding: 1.5rem 0 0;
+    padding: 1.5rem 0 0 1.2rem;
     border-top: 1px solid var(--hairline);
-    list-style: none;
-  }
-
-  .macos-install-steps li {
-    display: flex;
-    align-items: baseline;
-    gap: 0.75rem;
-  }
-
-  .macos-install-steps span {
-    color: var(--cobalt);
-    font-family: var(--font-mono);
-    font-size: 0.74rem;
-    font-weight: 600;
-  }
-
-  .macos-install-steps p {
-    margin: 0;
     color: var(--text-soft);
     font-size: 0.9rem;
     line-height: 1.5;
   }
 
-  .macos-install-steps code {
-    font-family: var(--font-mono);
-    font-size: 0.82em;
+  .macos-install-steps li + li {
+    margin-top: 0.4rem;
   }
 
   .upcoming-strip {
@@ -713,7 +669,6 @@ const upcomingPlatforms = platforms.filter(
 
   @media (max-width: 900px) {
     .macos-options,
-    .macos-install-steps,
     .upcoming-strip {
       grid-template-columns: 1fr;
     }

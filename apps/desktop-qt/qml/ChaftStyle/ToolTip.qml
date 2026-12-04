@@ -17,8 +17,9 @@ T.ToolTip {
         var pt = parent.mapToItem(null, 0, 0)
         var desiredX = (parent.width - implicitWidth) / 2
         var minX = Tokens.space2 - pt.x
-        var maxX = Window.window
-            ? Window.window.width - Tokens.space2 - implicitWidth - pt.x
+        var window = parent.Window.window
+        var maxX = window
+            ? window.width - Tokens.space2 - implicitWidth - pt.x
             : desiredX
         if (maxX < minX) {
             maxX = minX

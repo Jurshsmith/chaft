@@ -6,6 +6,7 @@
 #include "ffi/FfiStringPtr.h"
 #include "validation/PeerEndpointValidation.h"
 
+#include <QBuffer>
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDateTime>
@@ -14,12 +15,15 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QImage>
+#include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QMetaObject>
 #include <QPointer>
+#include <QProcess>
 #include <QSaveFile>
 #include <QScopeGuard>
 #include <QUrl>
@@ -29,6 +33,42 @@
 #include <utility>
 
 namespace chaft::desktop {
+
+bool ChaftController::loadMessageReactions(const QString &workspaceId,
+                                          const QString &channelId,
+                                          const QString &messageId, int offset,
+                                          int requestId) {
+    if (!ensureRuntimeWorkspace() || m_workspaceMessageReactionsJson == nullptr ||
+        workspaceId != m_workspaceId || channelId.isEmpty() ||
+        messageId.isEmpty() || offset < 0) {
+      return false;
+    }
+    const QPointer<ChaftController> guard(this);
+    const auto readPage = m_workspaceMessageReactionsJson;
+    const auto freeString = m_freeString;
+    const auto runtimeDir = m_runtimeDir.toUtf8();
+    const auto identityFile = m_identityFile.toUtf8();
+    return m_executor.submit([guard, readPage, freeString, runtimeDir, identityFile,
+                              workspaceId, channelId, messageId, offset, requestId]() {
+      QString error;
+      const auto json = takeWorkerFfiString(
+          readPage(runtimeDir.constData(), identityFile.isEmpty() ? nullptr
+                                                                : identityFile.constData(),
+                   workspaceId.toUtf8().constData(), channelId.toUtf8().constData(),
+                   messageId.toUtf8().constData(), static_cast<size_t>(offset)),
+          freeString, &error);
+      const auto page = error.isEmpty() ? resultValueFromJson(json, &error)
+                                        : QJsonObject();
+      if (guard.isNull()) {
+        return;
+      }
+      QMetaObject::invokeMethod(guard.data(), [guard, workspaceId, requestId, page]() {
+        if (!guard.isNull() && !guard->runtimeLocked() && guard->m_workspaceId == workspaceId) {
+          emit guard->messageReactionPageFinished(requestId, page.toVariantMap());
+        }
+      }, Qt::QueuedConnection);
+    });
+  }
 
 void ChaftController::runMessageSend(const QString &channelId, const QString &replyToMessageId,
                       const QString &text, quint64 generation) {
@@ -41,11 +81,12 @@ void ChaftController::runMessageSend(const QString &channelId, const QString &re
     const auto runtimeDir = m_runtimeDir;
     const auto identityFile = m_identityFile;
     const auto workspaceId = m_workspaceId;
+    const auto authorDeviceId = m_deviceId;
     const auto timelineLimit = configuredTimelineLimit();
     m_executor.submit(
         [guard, sendFn, sendReplyFn, snapshotFn, snapshotLatestFn, freeString,
          runtimeDir, identityFile, workspaceId, channelId, replyToMessageId,
-         text, generation, timelineLimit]() {
+         authorDeviceId, text, generation, timelineLimit]() {
           const auto runtimeDirBytes = runtimeDir.toUtf8();
           const auto identityFileBytes = identityFile.toUtf8();
           const auto workspaceIdBytes = workspaceId.toUtf8();
@@ -88,7 +129,7 @@ void ChaftController::runMessageSend(const QString &channelId, const QString &re
           QMetaObject::invokeMethod(
               guard.data(),
               [guard, value, snapshotValue, error, snapshotError, workspaceId,
-               channelId, replyToMessageId, generation]() {
+               channelId, replyToMessageId, authorDeviceId, generation]() {
                 if (guard.isNull()) {
                   return;
                 }
@@ -98,8 +139,17 @@ void ChaftController::runMessageSend(const QString &channelId, const QString &re
                         guard->finishLocalMutation();
                       }
                     });
-                if (error.isEmpty() && !channelId.isEmpty()) {
-                  guard->noteLocalWorkspaceMutationCommitted();
+                if (!value.isEmpty()) {
+                  guard->rememberSavedMessageEvents(workspaceId, channelId, authorDeviceId, {value});
+                  if (guard->m_workspaceId == workspaceId) {
+                    guard->noteLocalWorkspaceMutationCommitted();
+                  }
+                }
+                if (guard->m_workspaceId != workspaceId) {
+                  emit guard->messageSendFinished(
+                      workspaceId, channelId, replyToMessageId,
+                      !value.isEmpty(), friendlyRuntimeStatusText(error));
+                  return;
                 }
                 if (generation < guard->m_lastAppliedRuntimeWriteGeneration) {
                   guard->queueRuntimeSnapshotRefreshIfCurrent(!value.isEmpty(),
@@ -107,7 +157,7 @@ void ChaftController::runMessageSend(const QString &channelId, const QString &re
                   const auto message =
                       value.isEmpty()
                           ? (error.trimmed().isEmpty()
-                                 ? QStringLiteral("message was not sent")
+                                 ? QStringLiteral("message was not saved")
                                  : friendlyRuntimeStatusText(error))
                           : QStringLiteral(
                                 "message saved; refreshing the conversation");
@@ -119,7 +169,7 @@ void ChaftController::runMessageSend(const QString &channelId, const QString &re
                 if (value.isEmpty()) {
                   const auto message =
                       error.trimmed().isEmpty()
-                          ? QStringLiteral("message was not sent")
+                          ? QStringLiteral("message was not saved")
                           : friendlyRuntimeStatusText(error);
                   guard->setSyncStatus(message);
                   emit guard->messageSendFinished(
@@ -138,19 +188,9 @@ void ChaftController::runMessageSend(const QString &channelId, const QString &re
                       workspaceId, channelId, replyToMessageId, true, message);
                   return;
                 }
-                if (guard->m_workspaceId != workspaceId) {
-                  const auto message =
-                      QStringLiteral("message sent after switching workspaces");
-                  guard->setSyncStatus(message);
-                  guard->m_lastAppliedRuntimeWriteGeneration = generation;
-                  emit guard->messageSendFinished(
-                      workspaceId, channelId, replyToMessageId, true, message);
-                  return;
-                }
-
                 guard->applyRuntimeSnapshot(snapshotValue, false);
                 guard->m_lastAppliedRuntimeWriteGeneration = generation;
-                guard->setSyncStatus(QStringLiteral("message sent"));
+                guard->setSyncStatus(QStringLiteral("Message saved on this device."));
                 emit guard->messageSendFinished(
                     workspaceId, channelId, replyToMessageId, true, QString());
               },
@@ -158,7 +198,7 @@ void ChaftController::runMessageSend(const QString &channelId, const QString &re
         });
   }
 
-void ChaftController::runMessageEdit(const QString &messageId, const QString &text,
+bool ChaftController::runMessageEdit(const QString &messageId, const QString &text,
                       quint64 generation) {
     const QPointer<ChaftController> guard(this);
     const auto editFn = m_editMessageJson;
@@ -169,7 +209,7 @@ void ChaftController::runMessageEdit(const QString &messageId, const QString &te
     const auto identityFile = m_identityFile;
     const auto workspaceId = m_workspaceId;
     const auto timelineLimit = configuredTimelineLimit();
-    m_executor.submit([guard, editFn, snapshotFn, snapshotLatestFn,
+    return m_executor.submit([guard, editFn, snapshotFn, snapshotLatestFn,
                                     freeString, runtimeDir, identityFile,
                                     workspaceId, messageId, text, generation,
                                     timelineLimit]() {
@@ -212,6 +252,11 @@ void ChaftController::runMessageEdit(const QString &messageId, const QString &te
                     guard->finishLocalMutation();
                   }
                 });
+            if (guard->m_workspaceId != workspaceId) {
+              emit guard->messageEditFinished(workspaceId, messageId,
+                  !value.isEmpty(), friendlyRuntimeStatusText(error));
+              return;
+            }
             if (!value.isEmpty()) {
               guard->noteLocalWorkspaceMutationCommitted();
             }
@@ -251,16 +296,6 @@ void ChaftController::runMessageEdit(const QString &messageId, const QString &te
                                               message);
               return;
             }
-            if (guard->m_workspaceId != workspaceId) {
-              const auto message =
-                  QStringLiteral("message edited after switching workspaces");
-              guard->setSyncStatus(message);
-              guard->m_lastAppliedRuntimeWriteGeneration = generation;
-              emit guard->messageEditFinished(workspaceId, messageId, true,
-                                              message);
-              return;
-            }
-
             guard->applyRuntimeSnapshot(snapshotValue, false);
             guard->m_lastAppliedRuntimeWriteGeneration = generation;
             guard->setSyncStatus(QStringLiteral("message edited"));
@@ -271,7 +306,8 @@ void ChaftController::runMessageEdit(const QString &messageId, const QString &te
     });
   }
 
-void ChaftController::runMessageDelete(const QString &messageId, quint64 generation) {
+void ChaftController::runMessageDelete(const QString &workspaceId,
+                                      const QString &messageId, quint64 generation) {
     const QPointer<ChaftController> guard(this);
     const auto deleteFn = m_deleteMessageJson;
     const auto snapshotFn = m_runtimeSnapshotJson;
@@ -279,7 +315,6 @@ void ChaftController::runMessageDelete(const QString &messageId, quint64 generat
     const auto freeString = m_freeString;
     const auto runtimeDir = m_runtimeDir;
     const auto identityFile = m_identityFile;
-    const auto workspaceId = m_workspaceId;
     const auto timelineLimit = configuredTimelineLimit();
     m_executor.submit([guard, deleteFn, snapshotFn,
                                     snapshotLatestFn, freeString, runtimeDir,
@@ -312,14 +347,18 @@ void ChaftController::runMessageDelete(const QString &messageId, quint64 generat
       QMetaObject::invokeMethod(
           guard.data(),
           [guard, value, snapshotValue, error, snapshotError, workspaceId,
-           generation]() {
+           messageId, generation]() {
             if (guard.isNull()) {
               return;
             }
             [[maybe_unused]] const auto operationCompletion =
-                qScopeGuard([guard]() {
+                qScopeGuard([guard, saved = !value.isEmpty(), workspaceId,
+                             messageId, error]() {
                   if (!guard.isNull()) {
                     guard->finishLocalMutation();
+                    emit guard->messageDeleteFinished(
+                        workspaceId, messageId, saved,
+                        saved ? QString() : friendlyRuntimeStatusText(error));
                   }
                 });
             if (!value.isEmpty()) {
@@ -335,6 +374,7 @@ void ChaftController::runMessageDelete(const QString &messageId, quint64 generat
               return;
             }
             if (snapshotValue.isEmpty()) {
+              guard->queueRuntimeSnapshotRefreshIfCurrent(true, workspaceId);
               guard->setSyncStatus(snapshotError);
               return;
             }
@@ -353,7 +393,7 @@ void ChaftController::runMessageDelete(const QString &messageId, quint64 generat
     });
   }
 
-void ChaftController::runReactionAdd(const QString &messageId, const QString &reaction,
+bool ChaftController::runReactionAdd(const QString &messageId, const QString &reaction,
                       quint64 generation) {
     const QPointer<ChaftController> guard(this);
     const auto reactionFn = m_addReactionJson;
@@ -364,7 +404,7 @@ void ChaftController::runReactionAdd(const QString &messageId, const QString &re
     const auto identityFile = m_identityFile;
     const auto workspaceId = m_workspaceId;
     const auto timelineLimit = configuredTimelineLimit();
-    m_executor.submit([guard, reactionFn, snapshotFn,
+    return m_executor.submit([guard, reactionFn, snapshotFn,
                                     snapshotLatestFn, freeString, runtimeDir,
                                     identityFile, workspaceId, messageId,
                                     reaction, generation, timelineLimit]() {
@@ -397,14 +437,17 @@ void ChaftController::runReactionAdd(const QString &messageId, const QString &re
       QMetaObject::invokeMethod(
           guard.data(),
           [guard, value, snapshotValue, error, snapshotError, workspaceId,
-           generation]() {
+           messageId, reaction, generation]() {
             if (guard.isNull()) {
               return;
             }
             [[maybe_unused]] const auto operationCompletion =
-                qScopeGuard([guard]() {
+                qScopeGuard([guard, workspaceId, messageId, reaction,
+                             success = !value.isEmpty()]() {
                   if (!guard.isNull()) {
                     guard->finishLocalMutation();
+                    emit guard->messageReactionChangeFinished(
+                        workspaceId, messageId, reaction, true, success);
                   }
                 });
             if (!value.isEmpty()) {
@@ -438,7 +481,7 @@ void ChaftController::runReactionAdd(const QString &messageId, const QString &re
     });
   }
 
-void ChaftController::runReactionRemove(const QString &messageId, const QString &reaction,
+bool ChaftController::runReactionRemove(const QString &messageId, const QString &reaction,
                          quint64 generation) {
     const QPointer<ChaftController> guard(this);
     const auto reactionFn = m_removeReactionJson;
@@ -449,7 +492,7 @@ void ChaftController::runReactionRemove(const QString &messageId, const QString 
     const auto identityFile = m_identityFile;
     const auto workspaceId = m_workspaceId;
     const auto timelineLimit = configuredTimelineLimit();
-    m_executor.submit([guard, reactionFn, snapshotFn,
+    return m_executor.submit([guard, reactionFn, snapshotFn,
                                     snapshotLatestFn, freeString, runtimeDir,
                                     identityFile, workspaceId, messageId,
                                     reaction, generation, timelineLimit]() {
@@ -482,14 +525,17 @@ void ChaftController::runReactionRemove(const QString &messageId, const QString 
       QMetaObject::invokeMethod(
           guard.data(),
           [guard, value, snapshotValue, error, snapshotError, workspaceId,
-           generation]() {
+           messageId, reaction, generation]() {
             if (guard.isNull()) {
               return;
             }
             [[maybe_unused]] const auto operationCompletion =
-                qScopeGuard([guard]() {
+                qScopeGuard([guard, workspaceId, messageId, reaction,
+                             success = !value.isEmpty()]() {
                   if (!guard.isNull()) {
                     guard->finishLocalMutation();
+                    emit guard->messageReactionChangeFinished(
+                        workspaceId, messageId, reaction, false, success);
                   }
                 });
             if (!value.isEmpty()) {
@@ -521,318 +567,6 @@ void ChaftController::runReactionRemove(const QString &messageId, const QString 
           },
           Qt::QueuedConnection);
     });
-  }
-
-void ChaftController::runAttachmentSend(const QString &channelId,
-                         const QString &replyToMessageId, const QString &text,
-                         const QString &filePath, const QString &mediaType,
-                         quint64 generation) {
-    const auto operationId = beginSyncOperation();
-    const QPointer<ChaftController> guard(this);
-    const auto sendFn = m_sendAttachmentJson;
-    const auto sendReplyFn = m_sendAttachmentReplyJson;
-    const auto snapshotFn = m_runtimeSnapshotJson;
-    const auto snapshotLatestFn = m_runtimeSnapshotLatestJson;
-    const auto freeString = m_freeString;
-    const auto runtimeDir = m_runtimeDir;
-    const auto identityFile = m_identityFile;
-    const auto workspaceId = m_workspaceId;
-    const auto timelineLimit = configuredTimelineLimit();
-    m_executor.submit(
-        [guard, sendFn, sendReplyFn, snapshotFn, snapshotLatestFn, freeString,
-         runtimeDir, identityFile, workspaceId, channelId, replyToMessageId,
-         text, filePath, mediaType, generation, timelineLimit, operationId]() {
-          const auto runtimeDirBytes = runtimeDir.toUtf8();
-          const auto identityFileBytes = identityFile.toUtf8();
-          const auto workspaceIdBytes = workspaceId.toUtf8();
-          const auto channelIdBytes = channelId.toUtf8();
-          const auto replyToMessageIdBytes = replyToMessageId.toUtf8();
-          const auto textBytes = text.toUtf8();
-          const auto filePathBytes = filePath.toUtf8();
-          const auto mediaTypeBytes = mediaType.toUtf8();
-          char *raw = nullptr;
-          if (!replyToMessageIdBytes.isEmpty() && sendReplyFn != nullptr) {
-            raw = sendReplyFn(
-                runtimeDirBytes.constData(),
-                identityFileBytes.isEmpty() ? nullptr
-                                            : identityFileBytes.constData(),
-                workspaceIdBytes.constData(), channelIdBytes.constData(),
-                replyToMessageIdBytes.constData(), textBytes.constData(),
-                filePathBytes.constData(), mediaTypeBytes.constData());
-          } else {
-            raw = sendFn(runtimeDirBytes.constData(),
-                         identityFileBytes.isEmpty()
-                             ? nullptr
-                             : identityFileBytes.constData(),
-                         workspaceIdBytes.constData(),
-                         channelIdBytes.constData(), textBytes.constData(),
-                         filePathBytes.constData(), mediaTypeBytes.constData());
-          }
-
-          QString error;
-          const auto json = takeFfiString(raw, freeString, &error);
-          const auto value = error.isEmpty() ? resultValueFromJson(json, &error)
-                                             : QJsonObject();
-          QJsonObject snapshotValue;
-          QString snapshotError;
-          if (!value.isEmpty()) {
-            snapshotValue = latestRuntimeSnapshotValue(
-                snapshotFn, snapshotLatestFn, freeString, runtimeDirBytes,
-                identityFileBytes, workspaceIdBytes, timelineLimit,
-                &snapshotError);
-          }
-          if (guard.isNull()) {
-            return;
-          }
-          QMetaObject::invokeMethod(
-              guard.data(),
-              [guard, value, snapshotValue, error, snapshotError, workspaceId,
-               channelId, replyToMessageId, filePath, generation,
-               operationId]() {
-                if (guard.isNull()) {
-                  return;
-                }
-                [[maybe_unused]] const auto operationCompletion =
-                    qScopeGuard([guard, operationId]() {
-                      if (!guard.isNull()) {
-                        guard->finishSyncOperation(operationId);
-                      }
-                    });
-                if (!value.isEmpty()) {
-                  guard->noteLocalWorkspaceMutationCommitted();
-                }
-                if (generation < guard->m_lastAppliedRuntimeWriteGeneration) {
-                  guard->queueRuntimeSnapshotRefreshIfCurrent(!value.isEmpty(),
-                                                              workspaceId);
-                  const auto message =
-                      value.isEmpty()
-                          ? (error.trimmed().isEmpty()
-                                 ? QStringLiteral("file was not sent")
-                                 : friendlyRuntimeStatusText(error))
-                          : QStringLiteral(
-                                "file sent; refreshing the conversation");
-                  emit guard->attachmentSendFinished(
-                      workspaceId, channelId, replyToMessageId, filePath,
-                      !value.isEmpty(), message);
-                  return;
-                }
-                if (value.isEmpty()) {
-                  const auto message =
-                      error.trimmed().isEmpty()
-                          ? QStringLiteral("file was not sent")
-                          : friendlyRuntimeStatusText(error);
-                  guard->setSyncStatus(message);
-                  emit guard->attachmentSendFinished(
-                      workspaceId, channelId, replyToMessageId, filePath, false,
-                      message);
-                  return;
-                }
-                if (snapshotValue.isEmpty()) {
-                  const auto message =
-                      snapshotError.trimmed().isEmpty()
-                          ? QStringLiteral(
-                                "file sent, but the conversation could not "
-                                "refresh yet")
-                          : friendlyRuntimeStatusText(snapshotError);
-                  guard->setSyncStatus(message);
-                  emit guard->attachmentSendFinished(
-                      workspaceId, channelId, replyToMessageId, filePath, true,
-                      message);
-                  return;
-                }
-                if (guard->m_workspaceId != workspaceId) {
-                  const auto message = QStringLiteral(
-                      "attachment sent after switching workspaces");
-                  guard->setSyncStatus(message);
-                  guard->m_lastAppliedRuntimeWriteGeneration = generation;
-                  emit guard->attachmentSendFinished(
-                      workspaceId, channelId, replyToMessageId, filePath, true,
-                      message);
-                  return;
-                }
-
-                guard->applyRuntimeSnapshot(snapshotValue, false);
-                guard->m_lastAppliedRuntimeWriteGeneration = generation;
-                guard->setSyncStatus(QStringLiteral("attachment sent"));
-                emit guard->attachmentSendFinished(
-                    workspaceId, channelId, replyToMessageId, filePath, true,
-                    QString());
-              },
-              Qt::QueuedConnection);
-        });
-  }
-
-void ChaftController::runAttachmentSave(const QString &messageId,
-                         const QString &attachmentSelector,
-                         const QString &outputPath) {
-    ++m_attachmentSaveInFlightCount;
-    const QPointer<ChaftController> guard(this);
-    const auto saveFn = m_saveAttachmentJson;
-    const auto freeString = m_freeString;
-    const auto runtimeDir = m_runtimeDir;
-    const auto identityFile = m_identityFile;
-    const auto workspaceId = m_workspaceId;
-    m_executor.submit([guard, saveFn, freeString, runtimeDir,
-                                    identityFile, workspaceId, messageId,
-                                    attachmentSelector, outputPath]() {
-      const auto runtimeDirBytes = runtimeDir.toUtf8();
-      const auto identityFileBytes = identityFile.toUtf8();
-      const auto workspaceIdBytes = workspaceId.toUtf8();
-      const auto messageIdBytes = messageId.toUtf8();
-      const auto attachmentSelectorBytes = attachmentSelector.toUtf8();
-      const auto outputPathBytes = outputPath.toUtf8();
-      char *raw = saveFn(
-          runtimeDirBytes.constData(),
-          identityFileBytes.isEmpty() ? nullptr : identityFileBytes.constData(),
-          workspaceIdBytes.constData(), messageIdBytes.constData(),
-          attachmentSelectorBytes.constData(), outputPathBytes.constData());
-
-      QString error;
-      const auto json = takeFfiString(raw, freeString, &error);
-      const auto value =
-          error.isEmpty() ? resultValueFromJson(json, &error) : QJsonObject();
-      if (guard.isNull()) {
-        return;
-      }
-      QMetaObject::invokeMethod(
-          guard.data(),
-          [guard, value, error]() {
-            if (guard.isNull()) {
-              return;
-            }
-            [[maybe_unused]] const auto operationCompletion =
-                qScopeGuard([guard]() {
-                  if (!guard.isNull() &&
-                      guard->m_attachmentSaveInFlightCount > 0) {
-                    --guard->m_attachmentSaveInFlightCount;
-                  }
-                });
-            if (value.isEmpty()) {
-              guard->setSyncStatus(error);
-              return;
-            }
-
-            guard->setSyncStatus(QStringLiteral("attachment saved"));
-          },
-          Qt::QueuedConnection);
-    });
-  }
-
-void ChaftController::runWorkspaceArchiveExport(const QString &outputPath,
-                                 const QString &workspaceName) {
-    const QPointer<ChaftController> guard(this);
-    const auto exportFn = m_exportPortableWorkspaceArchiveJson;
-    const auto freeString = m_freeString;
-    const auto runtimeDir = m_runtimeDir;
-    const auto identityFile = m_identityFile;
-    const auto workspaceId = m_workspaceId;
-    m_executor.submit(
-        [guard, exportFn, freeString, runtimeDir, identityFile, workspaceId,
-         workspaceName, outputPath]() {
-          const auto runtimeDirBytes = runtimeDir.toUtf8();
-          const auto identityFileBytes = identityFile.toUtf8();
-          const auto workspaceIdBytes = workspaceId.toUtf8();
-          const QFileInfo targetInfo(outputPath);
-          const bool existingTarget =
-              targetInfo.exists() || targetInfo.isSymLink();
-          const auto shortSuffix =
-              QUuid::createUuid().toString(QUuid::Id128).left(8);
-          const auto stagedPath =
-              existingTarget
-                  ? targetInfo.dir().filePath(
-                        QStringLiteral(".chaft-export-%1.tmp")
-                            .arg(shortSuffix))
-                  : QString();
-          const auto exportPath = stagedPath.isEmpty() ? outputPath : stagedPath;
-          const auto exportPathBytes = exportPath.toUtf8();
-
-          QString error;
-          const auto json = takeWorkerFfiString(
-              exportFn(runtimeDirBytes.constData(),
-                       identityFileBytes.isEmpty()
-                           ? nullptr
-                           : identityFileBytes.constData(),
-                       workspaceIdBytes.constData(),
-                       exportPathBytes.constData()),
-              freeString, &error);
-          auto value =
-              error.isEmpty() ? resultValueFromJson(json, &error)
-                              : QJsonObject();
-          if (value.isEmpty() && !stagedPath.isEmpty()) {
-            QFile::remove(stagedPath);
-          } else if (!value.isEmpty() && !stagedPath.isEmpty() &&
-                     !replaceTargetWithStagedFile(stagedPath, outputPath,
-                                                  shortSuffix, &error)) {
-            value = QJsonObject();
-          }
-          if (guard.isNull()) {
-            return;
-          }
-          QMetaObject::invokeMethod(
-              guard.data(),
-              [guard, value, error, workspaceId, workspaceName, outputPath]() {
-                if (guard.isNull()) {
-                  return;
-                }
-
-                const auto finishedAtMs = QDateTime::currentMSecsSinceEpoch();
-                if (value.isEmpty()) {
-                  const auto message = friendlyRuntimeStatusText(
-                      error.isEmpty()
-                          ? QStringLiteral("workspace export failed")
-                          : error);
-                  guard->setWorkspaceExportJob(QVariantMap{
-                      {QStringLiteral("state"), QStringLiteral("failed")},
-                      {QStringLiteral("workspaceId"), workspaceId},
-                      {QStringLiteral("workspaceName"), workspaceName},
-                      {QStringLiteral("outputPath"), outputPath},
-                      {QStringLiteral("error"), message},
-                      {QStringLiteral("finishedAtMs"), finishedAtMs}});
-                  guard->setSyncStatus(message);
-                  emit guard->workspaceExportFinished(false, outputPath,
-                                                       message);
-                  return;
-                }
-
-                auto job = value.toVariantMap();
-                job.insert(QStringLiteral("state"),
-                           QStringLiteral("succeeded"));
-                job.insert(QStringLiteral("workspaceId"), workspaceId);
-                job.insert(QStringLiteral("workspaceName"), workspaceName);
-                job.insert(QStringLiteral("outputPath"), outputPath);
-                job.insert(QStringLiteral("finishedAtMs"), finishedAtMs);
-                guard->setWorkspaceExportJob(std::move(job));
-
-                const auto warningCount =
-                    std::max(0, value.value(QStringLiteral("warningCount"))
-                                    .toInt(0));
-                const auto status = warningCount > 0
-                                        ? QStringLiteral(
-                                              "workspace export saved; %1 "
-                                              "item%2 may be missing")
-                                              .arg(warningCount)
-                                              .arg(warningCount == 1
-                                                       ? QString()
-                                                       : QStringLiteral("s"))
-                                        : QStringLiteral(
-                                              "workspace export saved");
-                const auto notification = warningCount > 0
-                                              ? QStringLiteral(
-                                                    "Workspace export saved; "
-                                                    "%1 item%2 may be missing")
-                                                    .arg(warningCount)
-                                                    .arg(warningCount == 1
-                                                             ? QString()
-                                                             : QStringLiteral(
-                                                                   "s"))
-                                              : QStringLiteral(
-                                                    "Workspace export saved");
-                guard->setSyncStatus(status);
-                emit guard->workspaceExportFinished(true, outputPath,
-                                                     notification);
-              },
-              Qt::QueuedConnection);
-        });
   }
 
 void ChaftController::runTimelinePageLoad(qulonglong timelineStart, qulonglong timelineCount,
@@ -894,7 +628,7 @@ void ChaftController::runTimelinePageLoad(qulonglong timelineStart, qulonglong t
 
             const auto timelineCount =
                 value.value(QStringLiteral("timeline")).toArray().size();
-            guard->prependTimelineWindow(value.toVariantMap());
+            guard->mergeTimelineWindow(value.toVariantMap());
             guard->setSyncStatus(
                 QStringLiteral("loaded %1 older %2")
                     .arg(timelineCount)
@@ -988,7 +722,7 @@ void ChaftController::runChannelTimelineLatestLoad(const QString &channelId,
 void ChaftController::runChannelTimelinePageLoad(const QString &channelId,
                                   qulonglong timelineStart,
                                   qulonglong timelineCount,
-                                  quint64 generation) {
+                                  quint64 generation, bool newer) {
     const auto operationId = beginTimelineLoad();
     const auto runtimeWriteGeneration = m_runtimeWriteGeneration;
     const QPointer<ChaftController> guard(this);
@@ -1000,7 +734,7 @@ void ChaftController::runChannelTimelinePageLoad(const QString &channelId,
     m_executor.submit([guard, snapshotFn, freeString, runtimeDir,
                                     identityFile, workspaceId, channelId,
                                     timelineStart, timelineCount, generation,
-                                    runtimeWriteGeneration, operationId]() {
+                                    runtimeWriteGeneration, operationId, newer]() {
       const auto runtimeDirBytes = runtimeDir.toUtf8();
       const auto identityFileBytes = identityFile.toUtf8();
       const auto workspaceIdBytes = workspaceId.toUtf8();
@@ -1022,7 +756,7 @@ void ChaftController::runChannelTimelinePageLoad(const QString &channelId,
       QMetaObject::invokeMethod(
           guard.data(),
           [guard, value, error, workspaceId, channelId, generation,
-           runtimeWriteGeneration, operationId]() {
+           runtimeWriteGeneration, operationId, newer]() {
             if (guard.isNull()) {
               return;
             }
@@ -1038,7 +772,7 @@ void ChaftController::runChannelTimelinePageLoad(const QString &channelId,
             }
             if (guard->m_workspaceId != workspaceId) {
               guard->setSyncStatus(QStringLiteral(
-                  "older room history loaded after switching workspaces"));
+                  "room history loaded after switching workspaces"));
               return;
             }
             if (value.isEmpty()) {
@@ -1052,17 +786,138 @@ void ChaftController::runChannelTimelinePageLoad(const QString &channelId,
               return;
             }
 
+            if (!guard->mergeTimelineWindow(value.toVariantMap(), newer)) {
+              guard->setSyncStatus(QStringLiteral("room history moved; open the message again"));
+              return;
+            }
             const auto timelineCount =
-                value.value(QStringLiteral("timeline")).toArray().size();
-            guard->prependTimelineWindow(value.toVariantMap());
+                value.value(QStringLiteral("timeline")).toArray().size() - (newer ? 1 : 0);
             guard->setSyncStatus(
-                QStringLiteral("loaded %1 older %2")
+                QStringLiteral("loaded %1 %2 %3")
                     .arg(timelineCount)
+                    .arg(newer ? QStringLiteral("newer") : QStringLiteral("older"))
                     .arg(timelineCount == 1 ? QStringLiteral("message")
                                             : QStringLiteral("messages")));
           },
           Qt::QueuedConnection);
     });
+  }
+
+bool ChaftController::loadThreadReplyPage(const QString &channelId,
+                                         const QString &parentMessageId,
+                                         const QString &beforeMessageId,
+                                         int requestId) {
+    if (!ensureRuntimeWorkspace() || m_runtimeWorkspaceThreadPageJson == nullptr
+        || channelId.isEmpty() || parentMessageId.isEmpty()) {
+      return false;
+    }
+    const QPointer<ChaftController> guard(this);
+    const auto readPage = m_runtimeWorkspaceThreadPageJson;
+    const auto freeString = m_freeString;
+    const auto runtimeDir = m_runtimeDir.toUtf8();
+    const auto identityFile = m_identityFile.toUtf8();
+    const auto workspaceId = m_workspaceId;
+    return m_executor.submit([guard, readPage, freeString, runtimeDir, identityFile,
+                       workspaceId, channelId, parentMessageId, beforeMessageId,
+                       requestId]() {
+      QString error;
+      const auto json = takeWorkerFfiString(
+          readPage(runtimeDir.constData(), identityFile.isEmpty() ? nullptr
+                                                                : identityFile.constData(),
+                   workspaceId.toUtf8().constData(), channelId.toUtf8().constData(),
+                   parentMessageId.toUtf8().constData(),
+                   beforeMessageId.toUtf8().constData()),
+          freeString, &error);
+      const auto value = error.isEmpty() ? resultValueFromJson(json, &error)
+                                         : QJsonObject();
+      if (guard.isNull()) {
+        return;
+      }
+      QMetaObject::invokeMethod(
+          guard.data(),
+          [guard, workspaceId, channelId, parentMessageId, requestId, value]() {
+            if (guard.isNull() || guard->m_workspaceId != workspaceId
+                || guard->runtimeLocked()) {
+              return;
+            }
+            emit guard->threadReplyPageFinished(workspaceId, channelId,
+                                                 parentMessageId, requestId,
+                                                 value.toVariantMap());
+          },
+          Qt::QueuedConnection);
+    });
+  }
+
+bool ChaftController::loadTimelineMessageContext(const QString &channelId,
+                                                 const QString &messageId,
+                                                 int requestId) {
+    if (!ensureRuntimeWorkspace() || m_runtimeWorkspaceMessageContextJson == nullptr
+        || channelId.isEmpty() || messageId.isEmpty()) {
+      return false;
+    }
+    m_timelineMessageContext = {};
+    m_timelineMessageContextRequestId = requestId;
+    m_timelineMessageContextWriteGeneration = m_runtimeWriteGeneration;
+    const QPointer<ChaftController> guard(this);
+    const auto contextFn = m_runtimeWorkspaceMessageContextJson;
+    const auto freeString = m_freeString;
+    const auto runtimeDir = m_runtimeDir.toUtf8();
+    const auto identityFile = m_identityFile.toUtf8();
+    const auto workspaceId = m_workspaceId;
+    const auto limit = configuredTimelineLimit();
+    return m_executor.submit([guard, contextFn, freeString, runtimeDir,
+                              identityFile, workspaceId, channelId, messageId,
+                              limit, requestId]() {
+      QString error;
+      const auto json = takeWorkerFfiString(
+          contextFn(runtimeDir.constData(),
+                    identityFile.isEmpty() ? nullptr : identityFile.constData(),
+                    workspaceId.toUtf8().constData(), channelId.toUtf8().constData(),
+                    messageId.toUtf8().constData(), limit),
+          freeString, &error);
+      const auto value = error.isEmpty() ? resultValueFromJson(json, &error)
+                                         : QJsonObject();
+      const auto timeline = value.value(QStringLiteral("timeline")).toArray();
+      const bool found = value.value(QStringLiteral("workspaceId")).toString() == workspaceId
+          && value.value(QStringLiteral("timelineChannelId")).toString() == channelId
+          && std::any_of(timeline.cbegin(), timeline.cend(), [&messageId](const auto &row) {
+               return row.toObject().value(QStringLiteral("messageId")).toString() == messageId;
+             });
+      if (guard.isNull()) {
+        return;
+      }
+      QMetaObject::invokeMethod(
+          guard.data(),
+          [guard, value, found, workspaceId, requestId]() {
+            if (guard.isNull() || guard->runtimeLocked()
+                || guard->m_workspaceId != workspaceId
+                || guard->m_timelineMessageContextRequestId != requestId) {
+              return;
+            }
+            if (found) {
+              guard->m_timelineMessageContext = value;
+            }
+            emit guard->timelineMessageContextFinished(requestId, found);
+            guard->m_timelineMessageContext = {};
+          },
+          Qt::QueuedConnection);
+    });
+  }
+
+bool ChaftController::applyTimelineMessageContext(int requestId) {
+    if (runtimeLocked() || requestId != m_timelineMessageContextRequestId
+        || m_timelineMessageContextWriteGeneration != m_runtimeWriteGeneration
+        || m_timelineMessageContext.isEmpty()
+        || m_timelineMessageContext.value(QStringLiteral("workspaceId")).toString()
+           != m_workspaceId) {
+      return false;
+    }
+    // A navigation request replaces the visible window. A previous "load older"
+    // result must not prepend into the newly anchored window.
+    ++m_timelinePageGeneration;
+    m_workspaceSnapshot = snapshotWithPreservedResolvedChannels(m_timelineMessageContext);
+    emit workspaceSnapshotChanged();
+    return true;
   }
 
 void ChaftController::runWorkspaceSearch(const QString &query, quint64 generation) {
@@ -1115,6 +970,44 @@ void ChaftController::runWorkspaceSearch(const QString &query, quint64 generatio
             }
 
             guard->applyWorkspaceSearchResults(query, value);
+          },
+          Qt::QueuedConnection);
+    });
+  }
+
+bool ChaftController::searchWorkspaceMembers(const QString &query, const QString &requestToken) {
+    const auto queryBytes = query.trimmed().toUtf8();
+    if (!ensureRuntimeWorkspace() || m_runtimeWorkspaceMemberSearchJson == nullptr
+        || queryBytes.isEmpty() || queryBytes.size() > kMaxSearchQueryBytes
+        || requestToken.isEmpty() || requestToken.size() > 80) {
+      return false;
+    }
+    const QPointer<ChaftController> guard(this);
+    const auto searchFn = m_runtimeWorkspaceMemberSearchJson;
+    const auto freeString = m_freeString;
+    const auto runtimeDir = m_runtimeDir.toUtf8();
+    const auto identityFile = m_identityFile.toUtf8();
+    const auto workspaceId = m_workspaceId;
+    return m_executor.submit([guard, searchFn, freeString, runtimeDir, identityFile,
+                              workspaceId, queryBytes, requestToken]() {
+      QString error;
+      const auto json = takeWorkerFfiString(
+          searchFn(runtimeDir.constData(),
+                   identityFile.isEmpty() ? nullptr : identityFile.constData(),
+                   workspaceId.toUtf8().constData(), queryBytes.constData(),
+                   configuredMemberPageLimit()),
+          freeString, &error);
+      const auto page = error.isEmpty() ? resultValueFromJson(json, &error)
+                                        : QJsonObject();
+      if (!guard) {
+        return;
+      }
+      QMetaObject::invokeMethod(
+          guard.data(),
+          [guard, workspaceId, requestToken, page]() {
+            if (guard && !guard->runtimeLocked() && guard->m_workspaceId == workspaceId) {
+              emit guard->workspaceMemberSearchFinished(workspaceId, requestToken, page.toVariantMap());
+            }
           },
           Qt::QueuedConnection);
     });

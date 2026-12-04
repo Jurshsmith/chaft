@@ -13,16 +13,17 @@ ApplicationWindow {
     property alias autoSyncTimer: syncTimers.autoSyncTimer
     property alias commandPalette: commandPalette
     property alias composerDraftPersistTimer: composerDraftPersistTimer
-    property alias confirmDialog: confirmDialog
+    property alias confirmDialog: appDialogs.confirmDialog
+    property alias reactionDetailsDialog: appDialogs.reactionDetailsDialog
     property alias hostedPeerHintRefreshTimer: syncTimers.hostedPeerHintRefreshTimer
+    readonly property alias hostedDirectAddressUnavailable: syncTimers.hostedDirectAddressUnavailable
+    readonly property alias localNetworkSettingAvailable: syncTimers.localNetworkSettingAvailable
     property alias hostedRuntimeReconcileTimer: syncTimers.hostedRuntimeReconcileTimer
     property alias immediateSyncDebounce: syncTimers.immediateSyncDebounce
     property alias markReadDebounce: syncTimers.markReadDebounce
     property alias pendingAccessResponseAutoCheckTimer: syncTimers.pendingAccessResponseAutoCheckTimer
     property alias pendingDeleteTimer: pendingDeleteTimer
     property alias pendingEntryDisplayNameRetryTimer: syncTimers.pendingEntryDisplayNameRetryTimer
-    property alias pendingJoinPullCompletionTimer: pendingJoinPullCompletionTimer
-    property alias pendingPrivateRoomHistoryRepairCompletionTimer: pendingPrivateRoomHistoryRepairCompletionTimer
     property alias searchDebounce: syncTimers.searchDebounce
     property alias shortcutOverlay: shortcutOverlay
     property alias toastHost: toastHost
@@ -41,17 +42,20 @@ ApplicationWindow {
     property alias smokeRequestReviewTimer: smokeTimers.smokeRequestReviewTimer
     property alias attachmentDialog: appDialogs.attachmentDialog
     property alias externalLinkDialog: appDialogs.externalLinkDialog
-    property alias externalLinkSkipConfirmation: appDialogs.externalLinkSkipConfirmation
+    property alias softwareUpdatesDialog: appDialogs.softwareUpdatesDialog
     property alias infoDialog: appDialogs.infoDialog
     property alias pendingAccessRequestSaveDialog: appDialogs.pendingAccessRequestSaveDialog
     property alias postCreateExportDialog: appDialogs.postCreateExportDialog
     property alias saveAttachmentDialog: appDialogs.saveAttachmentDialog
     property alias saveKeyTransferDialog: appDialogs.saveKeyTransferDialog
     property alias workspaceCredentialDialog: appDialogs.workspaceCredentialDialog
+    property alias workspaceRequestsDialog: appDialogs.workspaceRequestsDialog
     property alias addWorkspacePopup: workspaceRailPane.addWorkspacePopup
     property alias newChannelPopup: channelSidebarPane.newChannelPopup
     property alias searchField: channelSidebarPane.searchField
+    property alias searchResultsPane: conversationPane.searchResultsPane
     property alias channelDetailsPopup: conversationPane.channelDetailsPopup
+    property alias draftsSharingDialog: conversationPane.draftsSharingDialog
     property alias composer: conversationPane.composer
     property alias peerEndpointField: conversationPane.peerEndpointField
     property alias setupPanel: conversationPane.setupPanel
@@ -70,7 +74,10 @@ ApplicationWindow {
     AppLifecycleLogic { id: lifecycleLogic; root: root }
 
     signal keyTransferFileSaveFinished(bool success, string label,
-                                       string artifactKind, string operationToken)
+                                       string artifactKind, string operationToken,
+                                       string writtenPath)
+    signal threadReplyFinished(string workspaceId, string messageId, string text,
+                               bool success, string status)
     property int keyTransferFileSaveSequence: 0
     readonly property bool hasSavedWindowPosition: root.hasRestoredWindowPosition()
     width: root.restoredWindowWidth()
@@ -86,7 +93,7 @@ ApplicationWindow {
         : root.windowBaseTitle
     color: Tokens.surfaceBase
     readonly property var workspaceSnapshot: root.demoTourActive
-        ? initialWorkspaceSnapshot
+        ? statusLogic.demoWorkspaceSnapshot
         : (chaftController.workspaceSnapshot || initialWorkspaceSnapshot)
     readonly property var channels: workspaceSnapshot.channels || []
     readonly property var resolvedChannels: workspaceSnapshot.resolvedChannels || ({})
@@ -122,14 +129,18 @@ ApplicationWindow {
         || root.demoTourActive
     readonly property var timeline: workspaceSnapshot.timeline || []
     readonly property var timelineWindow: workspaceSnapshot.timelineWindow || ({ startIndex: 0, itemCount: timeline.length, totalCount: timeline.length, hasMoreBefore: false, hasMoreAfter: false })
-    readonly property string timelineChannelId: String(workspaceSnapshot.timelineChannelId || "")
+    readonly property string timelineChannelId: root.demoTourActive ? root.selectedChannelId : String(workspaceSnapshot.timelineChannelId || "")
     readonly property var workspaceRailItems: root.workspaceRailItemsForSummaries(
         chaftController.workspaceSummaries || [])
     readonly property int totalUnreadCount: root.windowUnreadCount()
     readonly property var mutedChannels: chaftController.mutedChannels || ({})
     readonly property var pendingAccessRequests: root.pendingAccessRequestRows(
         chaftController.pendingJoinRequests || ({}))
+    readonly property var visiblePendingAccessRequests: root.pendingAccessRequests.filter(function(row) {
+        return !row.reminderHidden
+    })
     property string selectedChannelId: ""
+    readonly property var timelineMessageContext: projectionLogic.activeTimelineMessageContext
     property string searchQuery: ""
     readonly property string trimmedSearchQuery: searchQuery.trim()
     readonly property bool searchHasTerms: trimmedSearchQuery.length > 0
@@ -165,7 +176,19 @@ ApplicationWindow {
     readonly property bool channelSearchReady: root.runtimeWorkReady
         && root.indexedSearchHasTerms
         && chaftController.channelSearchQuery === root.trimmedSearchQuery
-    readonly property var filteredChannels: root.filteredChannelRows()
+    property string unreadFilterWorkspaceId: ""
+    readonly property bool unreadFilterActive: unreadFilterWorkspaceId.length > 0
+        && unreadFilterWorkspaceId === root.currentWorkspaceId()
+    readonly property var unreadConversations: root.channels.filter(function(channel) {
+        return root.channelIsUnread(channel)
+    })
+    readonly property var filteredChannels: root.filteredChannelRows().filter(function(channel) {
+        return !root.unreadFilterActive || root.channelIsUnread(channel)
+            || channel.channelId === root.selectedChannelId
+    }).sort(function(left, right) {
+        return Number(Boolean(root.roomActivity(right.channelId).favorite))
+            - Number(Boolean(root.roomActivity(left.channelId).favorite))
+    })
     readonly property var filteredRoomChannels: root.filteredChannels.filter(function(channel) {
         return !root.channelIsDirectMessage(channel) && !root.channelArchived(channel)
     })
@@ -191,8 +214,9 @@ ApplicationWindow {
     readonly property var localSearchTimeline: channelTimeline.filter(function(item) {
         return root.timelineItemMatchesSearch(item)
     })
-    readonly property var decoratedLocalSearchTimeline: root.timelineWithUnreadDivider(localSearchTimeline)
-    readonly property var selectedTimeline: runtimeSearchReady ? runtimeSearchTimeline : decoratedLocalSearchTimeline
+    readonly property bool loadedSearchAvailable: root.runtimeWorkReady
+        || chaftController.rawEventStoreMode || root.demoTourActive
+    readonly property var selectedTimeline: root.timelineWithUnreadDivider(channelTimeline)
     readonly property var visibleSelectedTimeline: root.timelineWithPendingComposerFeedback()
     property string inspectorItemKey: ""
     property var inspectorSelectedItemSnapshot: ({})
@@ -202,6 +226,12 @@ ApplicationWindow {
     readonly property string selectedChannelTopic: String(root.selectedChannel.topic || "").trim()
     readonly property bool selectedChannelMuted: root.channelMuted(root.selectedChannel)
     readonly property bool selectedChannelArchived: root.channelArchived(root.selectedChannel)
+    readonly property bool selectedChannelCanArchive: root.runtimeWorkReady
+        && root.selectedChannelKey.length > 0 && !root.selectedChannelDirectMessage
+        && ["owner", "admin", "member"].indexOf(root.localRole()) !== -1
+        && (!root.selectedChannelPrivate
+            || root.selectedChannelMemberDeviceIds.indexOf(String(chaftController.deviceId || "")) !== -1)
+        && !root.workspaceOperationInFlight
     readonly property int selectedChannelMemberCount: root.channelMemberCount(root.selectedChannel)
     readonly property var selectedChannelMemberDeviceIds: root.channelMemberDeviceIds(root.selectedChannel)
     readonly property var selectedChannelAccessMembers: root.membersWithDeviceIds(root.selectedChannelMemberDeviceIds)
@@ -240,32 +270,46 @@ ApplicationWindow {
         channelTimeline,
         recentChannelAttachmentLimit
     )
-    readonly property var channelAttachments: recentChannelAttachments || []
-    property string editingMessageId: ""
+    property var editingTarget: ({})
+    readonly property string editingMessageId: String(editingTarget.messageId || "")
     property var replyTarget: ({})
     readonly property string replyTargetMessageId: String(replyTarget.messageId || "")
     property var composerDrafts: ({})
+    property var composerReplyDrafts: ({})
+    property var composerThreadDrafts: ({})
+    property var composerEditDrafts: ({})
+    readonly property var pausedMessageEdit: projectionLogic.latestMessageEditDraft()
+    property bool composerDraftsDirty: false
+    property bool composerDraftSaveFailed: false
+    property bool closeWithUnsavedDrafts: false
     property string pendingComposerOperationKind: ""
     property string pendingComposerOperationWorkspaceId: ""
     property string pendingComposerOperationChannelId: ""
     property string pendingComposerOperationReplyToMessageId: ""
     property string pendingComposerOperationMessageId: ""
     property string pendingComposerOperationText: ""
-    property string pendingComposerOperationFilePath: ""
+    property var pendingComposerOperationFilePaths: []
     property int pendingComposerSequence: 0
     property string lastKeyPendingWorkspaceId: ""
     property string lastKeyPendingChannelId: ""
     property bool suppressComposerDraftSave: false
     readonly property bool composerOperationPending:
         pendingComposerOperationKind.length > 0
-    readonly property bool composerContextBusy:
-        composerOperationPending || editingMessageId.length > 0
+    readonly property bool composerContextBusy: composerOperationPending
     property string pendingDraftRestoreWorkspaceId: ""
     property string mainDestination: "conversation"
+    property Item mainDestinationEntryFocus: null
     property string settingsCategory: "profile"
     readonly property bool compactAppChrome: root.width < 1120
     readonly property bool pinnedInspectorAvailable: root.width >= 1280
     property bool compactInspectorOpen: false
+    readonly property bool inspectorVisible: root.conversationDestination
+        && root.hasWorkspaceContent && !root.searchHasTerms
+        && (root.inspectorItemKey.length > 0 || root.compactInspectorOpen
+            || (root.pinnedInspectorAvailable && chaftController.inspectorPinned))
+    readonly property bool compactInspectorVisible:
+        root.inspectorVisible && !root.pinnedInspectorAvailable
+    property Item compactInspectorPreviousFocus: null
     readonly property int workspaceRailWidth: compactAppChrome ? 62 : 68
     readonly property int navigationSidebarWidth: root.width < 980
         ? 208
@@ -276,7 +320,7 @@ ApplicationWindow {
     readonly property bool conversationDestination: mainDestination === "conversation"
     readonly property bool settingsDestination: mainDestination === "settings"
     readonly property bool peopleAccessDestination: mainDestination === "peopleAccess"
-    property bool autoSyncEnabled: true
+    readonly property bool autoSyncEnabled: chaftController.automaticSyncEnabled
     property bool immediateSyncPending: false
     property bool autoBackupEnabled: chaftController.autoBackupEnabled
     property bool runtimeUnlockDismissed: false
@@ -300,19 +344,15 @@ ApplicationWindow {
     property int pendingEntryDisplayNameReconcileAttempt: 0
     property bool closeAfterWorkspaceExport: false
     readonly property int pendingEntryDisplayNameRetryLimit: 5
-    property string pendingJoinPeerEndpoint: ""
-    property bool pendingJoinPullCompletion: false
+    property var pendingJoinPeerEndpoints: ({})
+    property string pendingJoinPullWorkspaceId: ""
     property bool hostedRuntimeReconcileDue: true
     property bool controllerIdleWorkPending: false
     property bool controllerIdleWorkScheduled: false
-    property bool pendingPrivateRoomHistoryRepairCompletion: false
-    property string pendingPrivateRoomHistoryRepairChannelId: ""
-    property string pendingPrivateRoomHistoryRepairRoomName: ""
-    property string lastPrivateRoomHistoryRepairFailedChannelId: ""
-    property bool pendingJoinAwaitingReachablePeer: false
-    property string pendingJoinAwaitingWorkspaceId: ""
-    property string pendingJoinAwaitingSource: ""
-    property int pendingJoinRecoveryPrivateRoomCount: -1
+    readonly property alias privateRoomRecovery: privateRoomRecovery
+    PrivateRoomRecovery { id: privateRoomRecovery; root: root }
+    readonly property var pendingFirstHistory:
+        (chaftController.pendingFirstHistory || ({}))[root.currentWorkspaceId()] || ({})
     property bool pendingWorkspaceImportActive: false
     property string pendingWorkspaceImportWorkspaceId: ""
     property string pendingWorkspaceImportRequestId: ""
@@ -320,6 +360,7 @@ ApplicationWindow {
     property string pendingWorkspaceImportSource: ""
     property string pendingWorkspaceImportInboxArtifact: ""
     property string pendingExternalLink: ""
+    property string externalLinkError: ""
     property string pendingAccessRequestSaveText: ""
     property string pendingAccessRequestSaveKey: ""
     property string pendingAccessRequestSaveLabel: "access request"
@@ -327,7 +368,9 @@ ApplicationWindow {
     property string pendingAccessRequestSentUnpersistedKey: ""
     property string pendingAccessResponseAutoCheckLastKey: ""
     property string peerEndpointFormError: ""
-    property int lastNotificationUnreadCount: 0
+    readonly property var notificationUnreadSnapshot: statusLogic.unreadNotificationSnapshot()
+    property var lastNotificationUnreadSnapshot: ({ workspaceId: "", sources: {} })
+    readonly property double notificationSessionStartedAt: Date.now()
     property bool unreadNotificationsReady: false
     property string accessRequestNotificationWorkspaceId: ""
     property int accessRequestNotificationBaseline: 0
@@ -346,9 +389,7 @@ ApplicationWindow {
         chaftController.smokeUiState === "private-channel-repair-saved"
     readonly property bool joinWaitingForPeerBannerVisible: root.hasWorkspaceContent
         && root.runtimeWorkReady
-        && root.pendingJoinAwaitingReachablePeer
-        && (root.pendingJoinAwaitingWorkspaceId.length === 0
-            || root.pendingJoinAwaitingWorkspaceId === root.currentWorkspaceId())
+        && root.pendingFirstHistory.source !== undefined
 
     readonly property bool systemThemeMode: chaftController.themeMode === "system"
     readonly property bool systemPrefersDark: Application.styleHints.colorScheme !== Qt.ColorScheme.Light
@@ -373,7 +414,15 @@ ApplicationWindow {
         value: !chaftController.reducedMotionEnabled
     }
 
+    Binding {
+        target: Tokens
+        property: "textScale"
+        value: Number(chaftController.textSizePercent || 100) / 100
+    }
+
     property var pendingDeletes: []
+    property var pendingDeleteWrites: ({})
+    property var messageDeleteErrors: ({})
     readonly property var pendingDeleteIds: root.pendingDeleteIdsForRows()
     property bool syncDrawerOpen: false
     property bool syncAdvancedToolsOpen: false
@@ -425,11 +474,17 @@ ApplicationWindow {
         }
         var endpoint = root.preferredSyncPeerEndpoint()
         var state = String(chaftController.peerUpdateState || "idle")
+        if (state === "catching_up") {
+            return "Catching up"
+        }
+        if (state === "history_unavailable") {
+            return "History unavailable"
+        }
         if (endpoint.length === 0) {
             if (state === "queued") {
                 return "Saved locally"
             }
-            return chaftController.peerHosting ? "Address shared" : "Local only"
+            return chaftController.peerHosting ? "Ready for incoming sync" : "Waiting for a teammate"
         }
         if (!root.autoSyncEnabled) {
             return "Updates paused"
@@ -461,7 +516,8 @@ ApplicationWindow {
             return Tokens.warning
         }
         if (root.immediateSyncPending
-                || String(chaftController.peerUpdateState || "") === "queued") {
+                || String(chaftController.peerUpdateState || "") === "queued"
+                || String(chaftController.peerUpdateState || "") === "catching_up") {
             return Tokens.accent
         }
         if (String(chaftController.peerUpdateState || "") === "up_to_date"
@@ -517,24 +573,28 @@ ApplicationWindow {
         anchors.right: parent ? parent.right : undefined
         anchors.rightMargin: Tokens.space4
         width: Math.min(340, parent ? Math.max(220, parent.width - Tokens.space4 * 2) : 340)
+        onFocusedActionIdChanged: root.schedulePendingDeleteTimer()
         onActionTriggered: function (actionId) {
             var id = String(actionId || "")
             if (id.indexOf("undo-delete:") === 0) {
                 root.undoMessageDelete(id.slice("undo-delete:".length))
-            } else if (id === "copy-private-room-help") {
-                root.copyPrivateRoomHelpNote()
             } else if (id === "open-received-approval") {
                 root.openReceivedApprovalInvite(true)
             } else if (id === "open-access-requests") {
                 root.openAccessRequestsPanel()
             } else if (id === "invite-after-create") {
                 root.openPeopleAccess(true)
-            } else if (id === "open-safety-settings") {
-                root.openSettings("backup")
+            } else if (id.indexOf("open-message-key-backup:") === 0) {
+                root.openMessageKeyBackup(decodeURIComponent(id.slice("open-message-key-backup:".length)))
             } else if (id === "check-private-room-key") {
                 root.checkSelectedPrivateRoomKey()
             } else if (id === "keep-open-during-workspace-export") {
                 root.closeAfterWorkspaceExport = false
+            } else if (id.indexOf("reveal-saved-attachment:") === 0) {
+                var filePath = decodeURIComponent(id.slice("reveal-saved-attachment:".length))
+                if (!chaftController.revealSavedAttachment(filePath)) {
+                    root.showAttachmentSaveResult(filePath, false, chaftController.syncStatus)
+                }
             } else if (id.indexOf("open-workspace-export-folder:") === 0) {
                 var outputPath = decodeURIComponent(
                     id.slice("open-workspace-export-folder:".length))
@@ -569,7 +629,7 @@ ApplicationWindow {
         id: composerDraftPersistTimer
         interval: 450
         repeat: false
-        onTriggered: root.persistComposerDrafts()
+        onTriggered: statusLogic.queueComposerDraftSave()
     }
 
     Timer {
@@ -577,20 +637,6 @@ ApplicationWindow {
         interval: 800
         repeat: false
         onTriggered: root.persistWindowGeometry()
-    }
-
-    Timer {
-        id: pendingJoinPullCompletionTimer
-        interval: 100
-        repeat: false
-        onTriggered: root.handlePendingJoinPullStatus()
-    }
-
-    Timer {
-        id: pendingPrivateRoomHistoryRepairCompletionTimer
-        interval: 100
-        repeat: false
-        onTriggered: root.handlePrivateRoomHistoryRepairCompletion()
     }
 
     AppSmokeTimers {
@@ -609,7 +655,7 @@ ApplicationWindow {
             root.scheduleMarkSelectedChannelRead()
         }
     }
-    onTotalUnreadCountChanged: root.handleUnreadNotificationCountChanged()
+    onNotificationUnreadSnapshotChanged: root.handleUnreadNotificationCountChanged()
     onClosing: function(closeEvent) {
         var exportJob = chaftController.workspaceExportJob || ({})
         if (String(exportJob.state || "idle") === "running") {
@@ -618,176 +664,34 @@ ApplicationWindow {
                 root.closeAfterWorkspaceExport = true
                 toastHost.show(
                     "info",
-                    "Finishing the workspace export. Chaft will close when it’s done.",
+                    "Finishing the workspace export. The window will close when it’s done.",
                     "Keep open",
                     "keep-open-during-workspace-export",
                     2147483647)
             }
             return
         }
-        root.persistComposerDrafts()
+        if (!root.closeWithUnsavedDrafts && !root.persistComposerDrafts()) {
+            closeEvent.accepted = false
+            root.confirmDialog.ask(
+                "Close without saving drafts?",
+                "Chaft couldn’t save your latest drafts to this device.",
+                "Close anyway", "close-with-unsaved-drafts", true)
+            return
+        }
         root.persistWindowGeometry()
         root.flushPendingDeletes()
     }
 
-    ConfirmDialog {
-        id: confirmDialog
-        parent: Overlay.overlay
-        onConfirmed: function (contextId) {
-            var id = String(contextId || "")
-            if (id.indexOf("remove-member:") === 0) {
-                chaftController.removeMember(id.slice("remove-member:".length))
-            } else if (id.indexOf("update-member-role:") === 0) {
-                var roleTarget = id.slice("update-member-role:".length)
-                var roleSeparator = roleTarget.indexOf("::")
-                if (roleSeparator >= 0) {
-                    var roleDeviceId = roleTarget.slice(0, roleSeparator)
-                    var roleValue = roleTarget.slice(roleSeparator + 2)
-                    chaftController.updateMemberRole(roleDeviceId, roleValue)
-                }
-            } else if (id.indexOf("revoke-workspace-invite:") === 0) {
-                chaftController.resolveWorkspaceInvite(
-                    id.slice("revoke-workspace-invite:".length),
-                    "revoked")
-            } else if (id.indexOf("decline-join-request:") === 0) {
-                var declineTarget = id.slice("decline-join-request:".length)
-                var declineSeparator = declineTarget.indexOf("::")
-                var declineRequestId = declineSeparator >= 0
-                    ? decodeURIComponent(declineTarget.slice(0, declineSeparator))
-                    : declineTarget
-                var declineResponseEndpoint = declineSeparator >= 0
-                    ? decodeURIComponent(declineTarget.slice(declineSeparator + 2))
-                    : ""
-                chaftController.resolveWorkspaceJoinRequest(
-                    declineRequestId,
-                    "declined",
-                    declineResponseEndpoint)
-            } else if (id.indexOf("revoke-join-request:") === 0) {
-                var revokeJoinTarget = id.slice("revoke-join-request:".length)
-                var revokeJoinSeparator = revokeJoinTarget.indexOf("::")
-                var revokeJoinRequestId = revokeJoinSeparator >= 0
-                    ? decodeURIComponent(revokeJoinTarget.slice(0, revokeJoinSeparator))
-                    : revokeJoinTarget
-                var revokeJoinResponseEndpoint = revokeJoinSeparator >= 0
-                    ? decodeURIComponent(revokeJoinTarget.slice(revokeJoinSeparator + 2))
-                    : ""
-                chaftController.resolveWorkspaceJoinRequest(
-                    revokeJoinRequestId,
-                    "revoked",
-                    revokeJoinResponseEndpoint)
-            } else if (id.indexOf("replace-workspace-invite:") === 0) {
-                root.setupPanel.startPendingWorkspaceInviteReplacement(
-                    id.slice("replace-workspace-invite:".length))
-            } else if (id === "discard-secure-invite-response") {
-                root.setupPanel.discardSecureInviteResponse()
-            } else if (id.indexOf("dismiss-pending-access-request:") === 0) {
-                root.dismissPendingAccessRequest({
-                    key: id.slice("dismiss-pending-access-request:".length)
-                })
-            } else if (id === "hide-first-sync-waiting") {
-                root.clearJoinWaitingForPeer()
-            } else if (id.indexOf("revoke-channel-member:") === 0) {
-                var revokeTarget = id.slice("revoke-channel-member:".length)
-                var revokeChannelId = root.selectedChannelKey
-                var revokeDeviceId = revokeTarget
-                var revokeSeparator = revokeTarget.indexOf("::")
-                if (revokeSeparator >= 0) {
-                    revokeChannelId = revokeTarget.slice(0, revokeSeparator)
-                    revokeDeviceId = revokeTarget.slice(revokeSeparator + 2)
-                }
-                chaftController.removeChannelMember(revokeChannelId, revokeDeviceId)
-            } else if (id.indexOf("leave-private-room:") === 0) {
-                var leaveChannelId = id.slice("leave-private-room:".length)
-                if (leaveChannelId.length > 0 && chaftController.deviceId.length > 0) {
-                    chaftController.removeChannelMember(
-                        leaveChannelId,
-                        chaftController.deviceId)
-                }
-            } else if (id === "rotate-keys") {
-                chaftController.rotateWorkspaceManualKeys()
-            } else if (id.indexOf("rotate-channel-key:") === 0) {
-                chaftController.rotateChannelKey(id.slice("rotate-channel-key:".length))
-            }
-        }
-    }
-
-
-    function showInfo(title, message) {
-        root.infoDialog.title = String(title || "Details")
-        root.infoDialog.message = String(message || "")
-        root.infoDialog.open()
-    }
-
-
-    function externalLinkScheme(link) {
-        var match = String(link || "").trim().match(/^([a-zA-Z][a-zA-Z0-9+.-]*):/)
-        return match ? match[1].toLowerCase() : ""
-    }
-
-    function externalLinkAllowed(link) {
-        var scheme = root.externalLinkScheme(link)
-        return scheme === "http" || scheme === "https" || scheme === "mailto"
-    }
-
-    function compactExternalLink(link) {
-        var value = String(link || "").trim()
-        return value.length > 220 ? value.slice(0, 217) + "..." : value
-    }
-
-    function externalLinkHost(link) {
-        var value = String(link || "").trim()
-        if (value.toLowerCase().indexOf("mailto:") === 0) {
-            return value.slice(7).split("?")[0]
-        }
-        var schemeEnd = value.indexOf("://")
-        if (schemeEnd >= 0) {
-            var rest = value.slice(schemeEnd + 3)
-            var slash = rest.search(/[\/?#]/)
-            return slash >= 0 ? rest.slice(0, slash) : rest
-        }
-        return value
-    }
-
-    function requestExternalLink(link) {
-        var value = String(link || "").trim()
-        if (value.length === 0) {
-            return
-        }
-        if (!root.externalLinkAllowed(value)) {
-            root.showInfo(
-                "Link blocked",
-                "Chaft opens web and email links from messages. This link uses an app type Chaft does not open from chat.")
-            return
-        }
-        if (!chaftController.externalLinkConfirmationEnabled) {
-            Qt.openUrlExternally(value)
-            return
-        }
-        root.pendingExternalLink = value
-        root.externalLinkSkipConfirmation.checked = false
-        root.externalLinkDialog.open()
-    }
-
-    function openPendingExternalLink() {
-        var value = String(root.pendingExternalLink || "").trim()
-        if (value.length === 0) {
-            root.externalLinkDialog.close()
-            return
-        }
-        if (root.externalLinkSkipConfirmation.checked) {
-            chaftController.externalLinkConfirmationEnabled = false
-        }
-        root.externalLinkDialog.close()
-        root.pendingExternalLink = ""
-        Qt.openUrlExternally(value)
-    }
-
-    // Danger-zone confirmation path shared with SetupPanel. Everything routed
-    // here renders with destructive styling; actionId dispatch stays in
-    // confirmDialog.onConfirmed above.
+    function showInfo(title, message) { appDialogs.showInfo(title, message) }
+    function openSoftwareUpdates(checkNow) { appDialogs.openSoftwareUpdates(checkNow) }
+    function runDesktopMenuAction(action) { appDialogs.runDesktopMenuAction(action) }
+    function requestExternalLink(link) { appDialogs.requestExternalLink(link) }
+    function openPendingExternalLink() { appDialogs.openPendingExternalLink() }
     function confirmSetupAction(title, message, confirmLabel, actionId) {
-        confirmDialog.ask(title, message, confirmLabel, actionId, true)
+        appDialogs.confirmSetupAction(title, message, confirmLabel, actionId)
     }
+
     readonly property var publishQueue: chaftController.publishQueue || ({})
     readonly property var publishQueueSummary: publishQueue.summary || ({})
     readonly property int queuedPublishableEventCount: publishQueueSummary.publishableEventCount === undefined
@@ -843,7 +747,6 @@ ApplicationWindow {
     function pendingAccessRequestReceiptLabel(row) { return peerLogic.pendingAccessRequestReceiptLabel(row) }
     function pendingAccessRequestStatusMessage(row) { return peerLogic.pendingAccessRequestStatusMessage(row) }
     function backupPeerSuspectScore(status) { return peerLogic.backupPeerSuspectScore(status) }
-    function backupPeerSuspectSuffix(status) { return peerLogic.backupPeerSuspectSuffix(status) }
     function backupPeerStatusText(peerEndpoint) { return peerLogic.backupPeerStatusText(peerEndpoint) }
     function backupPeerStateLabel(peerEndpoint) { return peerLogic.backupPeerStateLabel(peerEndpoint) }
     function backupPeerStateColor(peerEndpoint) { return peerLogic.backupPeerStateColor(peerEndpoint) }
@@ -862,6 +765,8 @@ ApplicationWindow {
     function nativeIrohRelayUrlIsValid(relayUrl) { return peerLogic.nativeIrohRelayUrlIsValid(relayUrl) }
     function supportedPeerEndpointRouteKind(endpoint) { return peerLogic.supportedPeerEndpointRouteKind(endpoint) }
     function preferredSyncPeerEndpoint() { return peerLogic.preferredSyncPeerEndpoint() }
+    function syncTeammateOptions() { return peerLogic.syncTeammateOptions() }
+    function lastPeerContactLabel() { return peerLogic.lastPeerContactLabel() }
     function preferredInvitePeerEndpoint() { return peerLogic.preferredInvitePeerEndpoint() }
     function preferredManualBackupPeerEndpoint() { return peerLogic.preferredManualBackupPeerEndpoint() }
     function preferredRetryPeerEndpoint() { return peerLogic.preferredRetryPeerEndpoint() }
@@ -878,7 +783,6 @@ ApplicationWindow {
     function peerEndpointDetailLabel(peer) { return peerLogic.peerEndpointDetailLabel(peer) }
     function peerEndpointExpiryLabel(expiresAtMs) { return peerLogic.peerEndpointExpiryLabel(expiresAtMs) }
     function isBackupPeerSaved(peerEndpoint) { return peerLogic.isBackupPeerSaved(peerEndpoint) }
-    function usePeerEndpoint(peerEndpoint) { return peerLogic.usePeerEndpoint(peerEndpoint) }
     function peerEndpointFormValue() { return peerLogic.peerEndpointFormValue() }
     function peerEndpointFormIsValid() { return peerLogic.peerEndpointFormIsValid() }
     function savePeerEndpointFromField() { return peerLogic.savePeerEndpointFromField() }
@@ -910,27 +814,12 @@ ApplicationWindow {
     function humanList(labels) { return statusLogic.humanList(labels) }
     function privateRoomAccessMemberLabels(limit, includeLocal) { return statusLogic.privateRoomAccessMemberLabels(limit, includeLocal) }
     function privateRoomAccessPeopleText() { return statusLogic.privateRoomAccessPeopleText() }
-    function privateRoomHistoryHelperLabel() { return statusLogic.privateRoomHistoryHelperLabel() }
     function selectedChannelPeopleSummary() { return statusLogic.selectedChannelPeopleSummary() }
     function selectedConversationNoun() { return statusLogic.selectedConversationNoun() }
     function selectedMuteAccessibleName() { return statusLogic.selectedMuteAccessibleName() }
     function selectedMuteTooltip() { return statusLogic.selectedMuteTooltip() }
     function selectedTimelineEmptyText() { return statusLogic.selectedTimelineEmptyText() }
-    function privateRoomReadabilityTitle() { return statusLogic.privateRoomReadabilityTitle() }
-    function privateRoomReadabilityText() { return statusLogic.privateRoomReadabilityText() }
     function privateRoomKeyRefreshText() { return statusLogic.privateRoomKeyRefreshText() }
-    function privateRoomHistoryHelpText() { return statusLogic.privateRoomHistoryHelpText() }
-    function privateRoomHistoryRepairActionVisible() { return statusLogic.privateRoomHistoryRepairActionVisible() }
-    function privateRoomHistoryRepairFailedVisible() { return statusLogic.privateRoomHistoryRepairFailedVisible() }
-    function privateRoomHistoryRepairFailedText() { return statusLogic.privateRoomHistoryRepairFailedText() }
-    function privateRoomHistoryRepairActionLabel() { return statusLogic.privateRoomHistoryRepairActionLabel() }
-    function privateRoomHistoryRepairChangeAddressVisible() { return statusLogic.privateRoomHistoryRepairChangeAddressVisible() }
-    function privateRoomHistoryRepairActionEnabled() { return statusLogic.privateRoomHistoryRepairActionEnabled() }
-    function privateRoomHistoryRepairActionTooltip() { return statusLogic.privateRoomHistoryRepairActionTooltip() }
-    function handlePrivateRoomHistoryRepairAction() { return statusLogic.handlePrivateRoomHistoryRepairAction() }
-    function handlePrivateRoomHistoryRepairCompletion() { return statusLogic.handlePrivateRoomHistoryRepairCompletion() }
-    function privateRoomHelpCopyText() { return statusLogic.privateRoomHelpCopyText() }
-    function copyPrivateRoomHelpNote() { return statusLogic.copyPrivateRoomHelpNote() }
     function privateRoomKeyRefreshUnavailableReason() { return statusLogic.privateRoomKeyRefreshUnavailableReason() }
     function confirmRefreshSelectedPrivateRoomKey() { return statusLogic.confirmRefreshSelectedPrivateRoomKey() }
     function grantSelectedPrivateRoomAccess(comboBox) { return statusLogic.grantSelectedPrivateRoomAccess(comboBox) }
@@ -949,8 +838,7 @@ ApplicationWindow {
     function directMessageParticipantDeviceLabel(channel) { return statusLogic.directMessageParticipantDeviceLabel(channel) }
     function startDirectMessage(deviceId, displayLabel) { return statusLogic.startDirectMessage(deviceId, displayLabel) }
     function titleCaseLabel(label) { return statusLogic.titleCaseLabel(label) }
-    function directMessageSlug(displayLabel, deviceId) { return statusLogic.directMessageSlug(displayLabel, deviceId) }
-    function existingDirectMessageChannel(deviceId, displayLabel) { return statusLogic.existingDirectMessageChannel(deviceId, displayLabel) }
+    function existingDirectMessageChannel(deviceId) { return statusLogic.existingDirectMessageChannel(deviceId) }
     function syncStatusColor(status) { return statusLogic.syncStatusColor(status) }
     function positiveUnreadCount(value) { return statusLogic.positiveUnreadCount(value) }
     function unreadCountFromRows(rows, workspaceId) { return statusLogic.unreadCountFromRows(rows, workspaceId) }
@@ -958,11 +846,16 @@ ApplicationWindow {
     function workspaceRailUnreadCount(workspace) { return statusLogic.workspaceRailUnreadCount(workspace) }
     function windowUnreadCount() { return statusLogic.windowUnreadCount() }
     function unreadCountTitleLabel(count) { return statusLogic.unreadCountTitleLabel(count) }
+    function openNotificationTarget(workspaceId, channelId, messageId) {
+        statusLogic.openNotificationTarget(workspaceId, channelId, messageId)
+    }
+    function openPendingNotificationTarget() { statusLogic.openPendingNotificationTarget() }
+    function canOpenNotificationTarget() {
+        return !appDialogs.overlayHasFocus() && !root.composerContextChangeBlocked()
+    }
     function notificationWorkspaceScopeLabel() { return statusLogic.notificationWorkspaceScopeLabel() }
     function notificationScopeText() { return statusLogic.notificationScopeText() }
     function notificationQuietRoomsText() { return statusLogic.notificationQuietRoomsText() }
-    function unreadNotificationMessage(count) { return statusLogic.unreadNotificationMessage(count) }
-    function unreadNotificationPreviewMessage(count) { return statusLogic.unreadNotificationPreviewMessage(count) }
     function updateUnreadNotificationBaseline() { return statusLogic.updateUnreadNotificationBaseline() }
     function handleUnreadNotificationCountChanged() { return statusLogic.handleUnreadNotificationCountChanged() }
     function screenAvailableWidthLimit() { return statusLogic.screenAvailableWidthLimit() }
@@ -975,10 +868,94 @@ ApplicationWindow {
     function restoredWindowY() { return statusLogic.restoredWindowY() }
     function persistWindowGeometry() { return statusLogic.persistWindowGeometry() }
     function scheduleWindowGeometryPersist() { return statusLogic.scheduleWindowGeometryPersist() }
+
+    function closeInspectorDetails() {
+        if (root.compactInspectorVisible) {
+            root.inspectorItemKey = ""
+            root.compactInspectorOpen = false
+        } else if (root.inspectorItemKey.length > 0) {
+            root.inspectorItemKey = ""
+        } else {
+            root.compactInspectorOpen = false
+        }
+    }
+
+    function toggleConversationInspector() {
+        if (root.compactInspectorVisible || root.inspectorItemKey.length > 0
+                || root.compactInspectorOpen) {
+            root.closeInspectorDetails()
+        } else if (root.pinnedInspectorAvailable) {
+            chaftController.inspectorPinned = !chaftController.inspectorPinned
+        } else {
+            root.compactInspectorOpen = true
+        }
+    }
+    function openConversationOverview() {
+        root.inspectorItemKey = ""
+        inspectorPane.activeSection = "room"
+        if (root.pinnedInspectorAvailable) {
+            chaftController.inspectorPinned = true
+        } else {
+            root.compactInspectorOpen = true
+        }
+    }
+
+    function openNextUnreadConversation() {
+        if (!root.runtimeWorkReady || root.unreadConversations.length === 0) {
+            return false
+        }
+        var currentIndex = root.unreadConversations.findIndex(function(channel) {
+            return channel.channelId === root.selectedChannelId
+        })
+        var next = root.unreadConversations[(currentIndex + 1) % root.unreadConversations.length]
+        var channelId = String(next.channelId || "")
+        if (channelId.length === 0) {
+            return false
+        }
+        if (channelId === root.selectedChannelId) {
+            root.clearMarkedUnread(channelId)
+            root.timelineView.scrollToUnreadStartOrLatest()
+            root.timelineView.forceActiveFocus()
+            return true
+        }
+        if (!root.selectChannelId(channelId, false)) {
+            return false
+        }
+        Qt.callLater(function() {
+            if (root.selectedChannelId === channelId && root.conversationDestination) {
+                root.timelineView.forceActiveFocus()
+            }
+        })
+        return true
+    }
+
+    function roomActivity(channelId) {
+        return (chaftController.roomActivityPreferences || ({}))[
+            root.currentWorkspaceId() + "::" + String(channelId || "")] || ({})
+    }
+
+    function channelIsUnread(channel) {
+        return !root.channelArchived(channel) && (Number(channel.unreadCount || 0) > 0
+            || Boolean(root.roomActivity(channel.channelId).markedUnread))
+    }
+
+    function clearMarkedUnread(channelId) {
+        if (root.roomActivity(channelId).markedUnread) {
+            chaftController.setRoomActivityPreference(channelId, "markedUnread", false)
+        }
+    }
+
+    function toggleRoomActivityPreference(preference) {
+        var channelId = root.selectedChannelId
+        if (!chaftController.setRoomActivityPreference(
+                channelId, preference, !root.roomActivity(channelId)[preference])) {
+            root.toastHost.show("error", "Couldn’t save this conversation preference.")
+        }
+    }
     function loadPersistedComposerDrafts() { return statusLogic.loadPersistedComposerDrafts() }
     function persistComposerDrafts() { return statusLogic.persistComposerDrafts() }
     function scheduleComposerDraftPersist() { return statusLogic.scheduleComposerDraftPersist() }
-    function clearPersistedDrafts() { return statusLogic.clearPersistedDrafts() }
+    function clearComposerDraftView() { return statusLogic.clearComposerDraftView() }
     function startDemoTour() { return statusLogic.startDemoTour() }
     function exitDemoTour() { return statusLogic.exitDemoTour() }
     function applyThemeChoice(themeId) { return statusLogic.applyThemeChoice(themeId) }
@@ -994,7 +971,8 @@ ApplicationWindow {
     function pendingDeleteIdsForRows() { return projectionLogic.pendingDeleteIdsForRows() }
     function schedulePendingDeleteTimer() { return projectionLogic.schedulePendingDeleteTimer() }
     function undoMessageDelete(messageId) { return projectionLogic.undoMessageDelete(messageId) }
-    function dispatchMessageDelete(messageId) { return projectionLogic.dispatchMessageDelete(messageId) }
+    function dispatchMessageDelete(pending) { return projectionLogic.dispatchMessageDelete(pending) }
+    function completeMessageDelete(workspaceId, messageId, success, message) { return projectionLogic.completeMessageDelete(workspaceId, messageId, success, message) }
     function flushExpiredPendingDeletes() { return projectionLogic.flushExpiredPendingDeletes() }
     function flushPendingDeletes() { return projectionLogic.flushPendingDeletes() }
     function isIncomingTimelineMessage(item) { return projectionLogic.isIncomingTimelineMessage(item) }
@@ -1003,20 +981,24 @@ ApplicationWindow {
     function saveDraftForKey(key, text) { return projectionLogic.saveDraftForKey(key, text) }
     function saveSelectedDraftText(text) { return projectionLogic.saveSelectedDraftText(text) }
     function saveCurrentDraft() { return projectionLogic.saveCurrentDraft() }
+    function messageEditDraftKey(workspaceId, channelId, messageId) { return projectionLogic.messageEditDraftKey(workspaceId, channelId, messageId) }
+    function saveMessageEditDraft(target, text) { return projectionLogic.saveMessageEditDraft(target, text) }
+    function discardMessageEditDraft(target) { return projectionLogic.discardMessageEditDraft(target) }
     function restoreSelectedDraft(focusDraft) { return projectionLogic.restoreSelectedDraft(focusDraft) }
     function clearDraftForChannel(channelId) { return projectionLogic.clearDraftForChannel(channelId) }
     function clearDraftForWorkspaceChannel(workspaceId, channelId) { return projectionLogic.clearDraftForWorkspaceChannel(workspaceId, channelId) }
+    function saveComposerReplyDraft(workspaceId, channelId, item) { return projectionLogic.saveComposerReplyDraft(workspaceId, channelId, item) }
     function pendingAttachmentName(filePath) { return projectionLogic.pendingAttachmentName(filePath) }
     function timelineWithPendingComposerFeedback() { return projectionLogic.timelineWithPendingComposerFeedback() }
-    function beginComposerOperation(kind, workspaceId, channelId, replyToMessageId, messageId, text, filePath) { return projectionLogic.beginComposerOperation(kind, workspaceId, channelId, replyToMessageId, messageId, text, filePath) }
+    function beginComposerOperation(kind, workspaceId, channelId, replyToMessageId, messageId, text, filePaths) { return projectionLogic.beginComposerOperation(kind, workspaceId, channelId, replyToMessageId, messageId, text, filePaths) }
     function clearPendingComposerOperation() { return projectionLogic.clearPendingComposerOperation() }
-    function pendingComposerContextMatches(kind, workspaceId, channelId, replyToMessageId, messageId, filePath) { return projectionLogic.pendingComposerContextMatches(kind, workspaceId, channelId, replyToMessageId, messageId, filePath) }
+    function pendingComposerContextMatches(kind, workspaceId, channelId, replyToMessageId, messageId) { return projectionLogic.pendingComposerContextMatches(kind, workspaceId, channelId, replyToMessageId, messageId) }
     function isPrivateRoomKeyPendingError(message) { return projectionLogic.isPrivateRoomKeyPendingError(message) }
     function friendlyComposerFailure(message, fallback) { return projectionLogic.friendlyComposerFailure(message, fallback) }
     function rememberPrivateRoomKeyPending(workspaceId, channelId, message) { return projectionLogic.rememberPrivateRoomKeyPending(workspaceId, channelId, message) }
     function completePendingMessageSend(workspaceId, channelId, replyToMessageId, success, message) { return projectionLogic.completePendingMessageSend(workspaceId, channelId, replyToMessageId, success, message) }
     function completePendingMessageEdit(workspaceId, messageId, success, message) { return projectionLogic.completePendingMessageEdit(workspaceId, messageId, success, message) }
-    function completePendingAttachmentSend(workspaceId, channelId, replyToMessageId, filePath, success, message) { return projectionLogic.completePendingAttachmentSend(workspaceId, channelId, replyToMessageId, filePath, success, message) }
+    function completePendingAttachmentSend(workspaceId, channelId, replyToMessageId, sentPaths, message) { return projectionLogic.completePendingAttachmentSend(workspaceId, channelId, replyToMessageId, sentPaths, message) }
     function queueCountLabel(value, singular, plural) { return projectionLogic.queueCountLabel(value, singular, plural) }
     function publishQueueStatusText() { return projectionLogic.publishQueueStatusText() }
     function publishQueueDetailText() { return projectionLogic.publishQueueDetailText() }
@@ -1041,12 +1023,22 @@ ApplicationWindow {
     function positionTimelineMessageById(messageId) { return projectionLogic.positionTimelineMessageById(messageId) }
     function selectedTimelineContainsMessageId(messageId) { return projectionLogic.selectedTimelineContainsMessageId(messageId) }
     function openTimelineMessageById(messageId) { return projectionLogic.openTimelineMessageById(messageId) }
+    function dismissSelectedSendIssue() { projectionLogic.setSendIssue(root.selectedComposerDraftKey(), null) }
+    readonly property var selectedSendIssue: projectionLogic.sendIssues[root.selectedComposerDraftKey()] || null
+    function clearTimelineMessageContext() { projectionLogic.messageContext = null }
+    function returnToLatestTimeline() {
+        if (chaftController.loadChannelTimelineLatest(root.selectedChannelId)) {
+            clearTimelineMessageContext()
+            root.timelineView.resetToLatestOnNextModel()
+        }
+    }
     function countMissingHistoryGaps(items) { return projectionLogic.countMissingHistoryGaps(items) }
     function countInvalidSignatures(items) { return projectionLogic.countInvalidSignatures(items) }
     function countLoadedMessages(items) { return projectionLogic.countLoadedMessages(items) }
     function countLockedMessages(items) { return projectionLogic.countLockedMessages(items) }
     function attachmentsFromTimeline(items, limit) { return projectionLogic.attachmentsFromTimeline(items, limit) }
     function reactionTotal(reactions) { return projectionLogic.reactionTotal(reactions) }
+    function openMessageReactionDetails(item, reaction, source) { return reactionDetailsDialog.present(item, reaction, source) }
     function reactionKeyCount(reactions) { return identityLogic.reactionKeyCount(reactions) }
     function reactionDistinctCountForItem(item) { return identityLogic.reactionDistinctCountForItem(item) }
     function itemAuthorLabel(item) { return identityLogic.itemAuthorLabel(item) }
@@ -1108,8 +1100,8 @@ ApplicationWindow {
     function memberRoleUnavailableReason(member) { return identityLogic.memberRoleUnavailableReason(member) }
     function canRemoveMember(member) { return identityLogic.canRemoveMember(member) }
     function memberRemovalUnavailableReason(member) { return identityLogic.memberRemovalUnavailableReason(member) }
-    function confirmMemberRemoval(deviceId, displayLabel) { return identityLogic.confirmMemberRemoval(deviceId, displayLabel) }
-    function confirmMemberRoleChange(deviceId, displayLabel, role) { return credentialLogic.confirmMemberRoleChange(deviceId, displayLabel, role) }
+    function confirmMemberRemoval(deviceId, displayLabel, member) { return identityLogic.confirmMemberRemoval(deviceId, displayLabel, member) }
+    function confirmMemberRoleChange(deviceId, displayLabel, role, member) { return credentialLogic.confirmMemberRoleChange(deviceId, displayLabel, role, member) }
     function inviteExpiresAtIso(days) { return credentialLogic.inviteExpiresAtIso(days) }
     function inviteExpiryLabel(expiresAt) { return credentialLogic.inviteExpiryLabel(expiresAt) }
     function inviteExpired(expiresAt) { return credentialLogic.inviteExpired(expiresAt) }
@@ -1130,6 +1122,10 @@ ApplicationWindow {
     function workspaceRailItemsForSummaries(summaries) { return credentialLogic.workspaceRailItemsForSummaries(summaries) }
     function openWorkspaceEntry(mode, intent) { return credentialLogic.openWorkspaceEntry(mode, intent) }
     function openReceivedApprovalInvite(forceOpen) { return credentialLogic.openReceivedApprovalInvite(forceOpen) }
+    function openWorkspaceRequests() {
+        root.addWorkspacePopup.close()
+        root.workspaceRequestsDialog.open()
+    }
     function openAddWorkspaceChooser() { return credentialLogic.openAddWorkspaceChooser() }
     function chooseWorkspaceEntry(mode, intent) { return credentialLogic.chooseWorkspaceEntry(mode, intent) }
     function chooseDemoWorkspace() { return credentialLogic.chooseDemoWorkspace() }
@@ -1149,8 +1145,8 @@ ApplicationWindow {
     function credentialSummaryRow(label, value) { return credentialLogic.credentialSummaryRow(label, value) }
     function workspaceCardAdminLabel(card) { return credentialLogic.workspaceCardAdminLabel(card) }
     function workspaceCardRequestRouteLabel(card) { return credentialLogic.workspaceCardRequestRouteLabel(card) }
-    function credentialImportSummary(credentials, restoreMode, peerEndpoint, passphrase) { return credentialLogic.credentialImportSummary(credentials, restoreMode, peerEndpoint, passphrase) }
-    function credentialCanSubmit(credentials, restoreMode, passphrase) { return credentialLogic.credentialCanSubmit(credentials, restoreMode, passphrase) }
+    function credentialImportSummary(credentials, peerEndpoint, passphrase) { return credentialLogic.credentialImportSummary(credentials, peerEndpoint, passphrase) }
+    function credentialCanSubmit(credentials, passphrase) { return credentialLogic.credentialCanSubmit(credentials, passphrase) }
     function credentialImportFailureSummary(source, status) { return credentialLogic.credentialImportFailureSummary(source, status) }
     function clearPendingWorkspaceImport() { return credentialLogic.clearPendingWorkspaceImport() }
     function handleWorkspaceCredentialImportFinished(source, workspaceId, success, message) { return credentialLogic.handleWorkspaceCredentialImportFinished(source, workspaceId, success, message) }
@@ -1164,9 +1160,11 @@ ApplicationWindow {
     function setKeyKitReminder(workspaceId, pending) { return actionsLogic.setKeyKitReminder(workspaceId, pending) }
     function openPostCreateCheckpointIfReady() { return actionsLogic.openPostCreateCheckpointIfReady() }
     function openPostCreateBackupPrompt() { return actionsLogic.openPostCreateBackupPrompt() }
+    function showMessageKeyBackupReminder(workspaceId) { return actionsLogic.showMessageKeyBackupReminder(workspaceId) }
+    function openMessageKeyBackup(workspaceId) { return actionsLogic.openMessageKeyBackup(workspaceId) }
     function submitWorkspaceJoin() { return actionsLogic.submitWorkspaceJoin() }
     function selectedChannelIndex() { return actionsLogic.selectedChannelIndex() }
-    function composerContextChangeBlocked() { return actionsLogic.composerContextChangeBlocked() }
+    function composerContextChangeBlocked(requireIdle) { return actionsLogic.composerContextChangeBlocked(requireIdle) }
     function lockWorkspace() { return actionsLogic.lockWorkspace() }
     function selectChannelAtIndex(channelIndex, focusDraft) { return actionsLogic.selectChannelAtIndex(channelIndex, focusDraft) }
     function selectChannelId(channelId, focusDraft) { return actionsLogic.selectChannelId(channelId, focusDraft) }
@@ -1184,6 +1182,8 @@ ApplicationWindow {
     function markSelectedChannelRead() { return actionsLogic.markSelectedChannelRead() }
     function beginEditMessage(messageId, body) { return actionsLogic.beginEditMessage(messageId, body) }
     function cancelEditMessage() { return actionsLogic.cancelEditMessage() }
+    function resumeMessageEdit() { return actionsLogic.resumeMessageEdit() }
+    function leaveMessageEditor(focusDraft) { return actionsLogic.leaveMessageEditor(focusDraft) }
     function beginReplyMessage(item) { return actionsLogic.beginReplyMessage(item) }
     function cancelReplyMessage() { return actionsLogic.cancelReplyMessage() }
     function localPathFromUrl(fileUrl) { return actionsLogic.localPathFromUrl(fileUrl) }
@@ -1233,6 +1233,7 @@ ApplicationWindow {
     function pullPendingAccessRequestResponse(row, userInitiated) { return lifecycleLogic.pullPendingAccessRequestResponse(row, userInitiated) }
     function checkPendingAccessRequestResponse(row) { return lifecycleLogic.checkPendingAccessRequestResponse(row) }
     function autoCheckPendingAccessRequestResponse() { return lifecycleLogic.autoCheckPendingAccessRequestResponse() }
+    function setPendingAccessRequestReminderHidden(row, hidden) { return lifecycleLogic.setPendingAccessRequestReminderHidden(row, hidden) }
     function dismissPendingAccessRequest(row) { return lifecycleLogic.dismissPendingAccessRequest(row) }
     function confirmDismissPendingAccessRequest(row) { return lifecycleLogic.confirmDismissPendingAccessRequest(row) }
     function clearPendingAccessRequestForRequestId(requestId) { return lifecycleLogic.clearPendingAccessRequestForRequestId(requestId) }
@@ -1251,14 +1252,17 @@ ApplicationWindow {
     function attachmentTotalCountForItem(item) { return lifecycleLogic.attachmentTotalCountForItem(item) }
     function attachmentOverflowLabelForItem(item) { return lifecycleLogic.attachmentOverflowLabelForItem(item) }
     function openSaveAttachmentDialog(messageId, attachment) { return lifecycleLogic.openSaveAttachmentDialog(messageId, attachment) }
+    function attachmentFetchState(messageId, selector) { return lifecycleLogic.attachmentFetchState(messageId, selector) }
+    function fetchAttachment(messageId, attachment) { return lifecycleLogic.fetchAttachment(messageId, attachment) }
+    function finishAttachmentFetch(workspaceId, outcome) { return lifecycleLogic.finishAttachmentFetch(workspaceId, outcome) }
+    function showAttachmentSaveResult(outputPath, success, message) { return lifecycleLogic.showAttachmentSaveResult(outputPath, success, message) }
     function syncSelectedPeerIfReady() { return lifecycleLogic.syncSelectedPeerIfReady() }
     function scheduleImmediatePeerSync() { return lifecycleLogic.scheduleImmediatePeerSync() }
     function flushImmediatePeerSync() { return lifecycleLogic.flushImmediatePeerSync() }
     function reconcileHostedRuntimeIfReady() { return lifecycleLogic.reconcileHostedRuntimeIfReady() }
     function rememberJoinWaitingForPeer(workspaceId, notify, source, privateRoomCount) { return lifecycleLogic.rememberJoinWaitingForPeer(workspaceId, notify, source, privateRoomCount) }
-    function clearJoinWaitingForPeer() { return lifecycleLogic.clearJoinWaitingForPeer() }
+    function clearJoinWaitingForPeer(workspaceId) { return lifecycleLogic.clearJoinWaitingForPeer(workspaceId) }
     function historySyncStatusSucceeded(status) { return lifecycleLogic.historySyncStatusSucceeded(status) }
-    function maybeClearJoinWaitingForPeerFromStatus() { return lifecycleLogic.maybeClearJoinWaitingForPeerFromStatus() }
     function firstSyncWaitingTitleText() { return lifecycleLogic.firstSyncWaitingTitleText() }
     function recoveryPrivateRoomRestoreText() { return lifecycleLogic.recoveryPrivateRoomRestoreText() }
     function firstSyncWaitingDetailText() { return lifecycleLogic.firstSyncWaitingDetailText() }
@@ -1268,11 +1272,10 @@ ApplicationWindow {
     function copyFirstSyncWaitingHelpNote() { return lifecycleLogic.copyFirstSyncWaitingHelpNote() }
     function confirmHideFirstSyncWaiting() { return lifecycleLogic.confirmHideFirstSyncWaiting() }
     function focusPeerAddressField() { return lifecycleLogic.focusPeerAddressField() }
-    function openPeopleAccessForPrivateRoomHelp() { return lifecycleLogic.openPeopleAccessForPrivateRoomHelp() }
     function handleFirstSyncWaitingAction() { return lifecycleLogic.handleFirstSyncWaitingAction() }
     function pendingJoinPeerEndpointTargetsCurrentWorkspace() { return lifecycleLogic.pendingJoinPeerEndpointTargetsCurrentWorkspace() }
     function pullPendingJoinPeerIfReady() { return lifecycleLogic.pullPendingJoinPeerIfReady() }
-    function handlePendingJoinPullStatus() { return lifecycleLogic.handlePendingJoinPullStatus() }
+    function handleFirstHistoryCheckFinished(workspaceId, outcome) { return lifecycleLogic.handleFirstHistoryCheckFinished(workspaceId, outcome) }
     function repairHistoryFromPeer() { return lifecycleLogic.repairHistoryFromPeer() }
     function syncWorkspaceFromPreferredPeer() { return lifecycleLogic.syncWorkspaceFromPreferredPeer() }
     function checkSelectedPrivateRoomKey() { return lifecycleLogic.checkSelectedPrivateRoomKey() }
@@ -1281,14 +1284,13 @@ ApplicationWindow {
     function pullWorkspaceFromPreferredPeer() { return lifecycleLogic.pullWorkspaceFromPreferredPeer() }
     function retryBlobTransfersWithPreferredPeers() { return lifecycleLogic.retryBlobTransfersWithPreferredPeers() }
     function repairStorageMetadata() { return lifecycleLogic.repairStorageMetadata() }
-    function publishEventWithTrustSnapshotToPreferredPeer(eventId) { return lifecycleLogic.publishEventWithTrustSnapshotToPreferredPeer(eventId) }
+    function messageShareTarget(eventId) { return lifecycleLogic.messageShareTarget(eventId) }
+    function confirmMessageShare(target) { return lifecycleLogic.confirmMessageShare(target) }
     function backupConfiguredPeerIfReady() { return lifecycleLogic.backupConfiguredPeerIfReady() }
 
 
     onSelectedChannelIdChanged: {
-        if (root.editingMessageId.length > 0) {
-            root.editingMessageId = ""
-        }
+        root.editingTarget = ({})
         root.inspectorItemKey = ""
         root.channelAccessHistoryExpanded = false
         root.inspectorAccessHistoryExpanded = false
@@ -1298,11 +1300,12 @@ ApplicationWindow {
         root.scheduleMarkSelectedChannelRead()
     }
     onNormalizedSearchQueryChanged: {
-        if (root.normalizedSearchQuery.length > 0) {
-            root.timelineView.resetToBeginningOnNextModel()
-        } else {
+        if (root.normalizedSearchQuery.length === 0) {
             root.resetTimelineForChannelContext()
             root.scheduleControllerIdleWork()
+            root.scheduleMarkSelectedChannelRead()
+        } else {
+            root.markReadDebounce.stop()
         }
     }
     onInspectorItemKeyChanged: {
@@ -1338,6 +1341,12 @@ ApplicationWindow {
     onAutoSyncEnabledChanged: {
         if (autoSyncEnabled) {
             root.syncSelectedPeerIfReady()
+            root.scheduleControllerIdleWork()
+        } else {
+            if (root.immediateSyncDebounce) {
+                root.immediateSyncDebounce.stop()
+            }
+            root.immediateSyncPending = false
         }
     }
     onAutoBackupEnabledChanged: {
@@ -1411,25 +1420,79 @@ ApplicationWindow {
     RowLayout {
         anchors.fill: parent
         spacing: 0
+        Keys.onEscapePressed: event => { event.accepted = root.dismissFocusedState() }
 
         WorkspaceRailPane {
             id: workspaceRailPane
             root: root
+            visible: root.hasWorkspaceContent || root.workspaceRailItems.length > 0
         }
 
         ChannelSidebarPane {
             id: channelSidebarPane
             root: root
+            visible: root.hasWorkspaceContent
         }
 
         ConversationPane {
             id: conversationPane
+            objectName: "conversationPane"
             root: root
         }
 
-        InspectorPane {
-            id: inspectorPane
-            root: root
+        Item {
+            id: inspectorDock
+            visible: root.inspectorVisible && root.pinnedInspectorAvailable
+            Layout.fillHeight: true
+            Layout.preferredWidth: root.inspectorPanelWidth
+            Layout.minimumWidth: root.inspectorPanelWidth
         }
+    }
+
+    Popup {
+        id: compactInspectorPopup
+        objectName: "compactInspectorPopup"
+        parent: conversationPane
+        x: Math.max(Tokens.space2, parent.width - width - Tokens.space2)
+        y: root.channelHeaderHeight + Tokens.space2
+        width: Math.min(352, Math.max(0, parent.width - 2 * Tokens.space2))
+        height: Math.max(0, parent.height - y - Tokens.space2
+            - (root.composer.visible ? root.composer.height : 0))
+        padding: 0
+        margins: Tokens.space2
+        background: null
+        focus: true
+        modal: false
+        closePolicy: Popup.NoAutoClose
+        visible: root.compactInspectorVisible
+
+        onAboutToShow: root.compactInspectorPreviousFocus = root.activeFocusItem
+        onOpened: inspectorPane.focusCloseButton()
+        onClosed: {
+            var previous = root.compactInspectorPreviousFocus
+            root.compactInspectorPreviousFocus = null
+            if (!root.pinnedInspectorAvailable && root.conversationDestination
+                    && !root.searchHasTerms
+                    && previous && previous.visible && previous.enabled) {
+                previous.forceActiveFocus(Qt.TabFocusReason)
+            }
+        }
+    }
+
+    function showRoomFiles() { return appDialogs.showRoomFiles() }
+    function supportsAttachmentPreview(attachment) {
+        return appDialogs.supportsAttachmentPreview(attachment)
+    }
+    function showAttachmentPreview(messageId, attachment) {
+        return appDialogs.showAttachmentPreview(messageId, attachment)
+    }
+
+    InspectorPane {
+        id: inspectorPane
+        objectName: "conversationInspectorPane"
+        parent: root.pinnedInspectorAvailable
+            ? inspectorDock : compactInspectorPopup.contentItem
+        anchors.fill: parent
+        root: root
     }
 }

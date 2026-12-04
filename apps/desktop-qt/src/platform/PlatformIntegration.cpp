@@ -1,4 +1,5 @@
 #include "platform/PlatformIntegration.h"
+#include "validation/PeerEndpointValidation.h"
 
 #include <QByteArray>
 #include <QCryptographicHash>
@@ -6,10 +7,12 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFileOpenEvent>
 #include <QLocalSocket>
 #include <QMutex>
 #include <QMutexLocker>
 #include <QThread>
+#include <QUrlQuery>
 
 #include <atomic>
 #include <cstdio>
@@ -132,6 +135,82 @@ QString singleInstanceServerName(const QString &runtimeDir) {
   return QStringLiteral("chaft-desktop-%1").arg(QString::fromLatin1(hash));
 }
 
+QVariantMap WorkspaceOpenRequestQueue::peekNext() const {
+  return m_pending.value(0);
+}
+
+QVariantMap WorkspaceOpenRequestQueue::takeNext() {
+  if (!hasPending()) {
+    return {};
+  }
+  auto request = m_pending.takeFirst();
+  emit pendingChanged();
+  return request;
+}
+
+bool WorkspaceOpenRequestQueue::eventFilter(QObject *watched, QEvent *event) {
+  if (event->type() != QEvent::FileOpen) {
+    return QObject::eventFilter(watched, event);
+  }
+
+  const auto *openEvent = static_cast<QFileOpenEvent *>(event);
+  auto url = openEvent->url();
+  if (url.isEmpty() && !openEvent->file().isEmpty()) {
+    url = QUrl::fromLocalFile(openEvent->file());
+  }
+
+  QString format;
+  QString source;
+  const bool file = url.isLocalFile();
+  if (file && url.isValid() && !url.hasQuery() && !url.hasFragment() &&
+      url.authority().isEmpty()) {
+    source = url.toLocalFile();
+    const auto suffix = QFileInfo(source).suffix().toLower();
+    if (!QDir::isAbsolutePath(source) || source.toUtf8().size() > kMaxFfiPathBytes) {
+      return false;
+    }
+    if (suffix == QStringLiteral("chaftinvite")) {
+      format = QStringLiteral("invite");
+    } else if (suffix == QStringLiteral("chaftrequest")) {
+      format = QStringLiteral("request");
+    } else if (suffix == QStringLiteral("chaftworkspace")) {
+      format = QStringLiteral("workspace");
+    } else if (suffix == QStringLiteral("chaftaccess")) {
+      format = QStringLiteral("access");
+    } else if (suffix == QStringLiteral("chaftrecovery")) {
+      format = QStringLiteral("recovery");
+    }
+  } else if (url.scheme() == QStringLiteral("chaft-invite") ||
+             url.scheme() == QStringLiteral("chaft-workspace") ||
+             url.scheme() == QStringLiteral("chaft-request")) {
+    const auto items = QUrlQuery(url).queryItems(QUrl::FullyEncoded);
+    const auto encoded = url.toString(QUrl::FullyEncoded);
+    constexpr auto kMaxEncodedLinkBytes = kMaxKeyTransferJsonBytes * 3 + 4096;
+    if (!url.isValid() || !url.authority().isEmpty() || !url.path().isEmpty() ||
+        url.hasFragment() || items.size() != 1 ||
+        items.first().first != QStringLiteral("payload") ||
+        items.first().second.isEmpty() || encoded.size() > kMaxEncodedLinkBytes) {
+      format = QStringLiteral("invalid");
+    } else {
+      format = url.scheme().mid(QStringLiteral("chaft-").size());
+      source = encoded;
+    }
+  }
+  if (format.isEmpty()) {
+    return false;
+  }
+
+  const QVariantMap request{{QStringLiteral("format"), format},
+                            {QStringLiteral("source"), source},
+                            {QStringLiteral("file"), file}};
+  constexpr qsizetype kMaxQueuedWorkspaceOpenRequests = 8;
+  if (m_pending.size() < kMaxQueuedWorkspaceOpenRequests && !m_pending.contains(request)) {
+    m_pending.append(request);
+    emit pendingChanged();
+  }
+  return true;
+}
+
 SingleInstanceGuard::SingleInstanceGuard(QObject *parent) : QObject(parent) {}
 
 SingleInstanceGuard::~SingleInstanceGuard() {
@@ -159,6 +238,14 @@ SingleInstanceGuard::acquire(const QString &runtimeDir,
   m_lockFile = std::make_unique<QLockFile>(
       QDir(runtimeDir).filePath(QStringLiteral("desktop-runtime.lock")));
   if (!m_lockFile->tryLock(0)) {
+    if (m_lockFile->error() == QLockFile::PermissionError) {
+      if (diagnosticMessage != nullptr) {
+        *diagnosticMessage =
+            QStringLiteral("chaft desktop could not write its profile lock: %1")
+                .arg(runtimeDir);
+      }
+      return AcquireResult::FailedToWriteLock;
+    }
     const auto serverName = singleInstanceServerName(runtimeDir);
     if (allowActivateExisting) {
       constexpr int kMaxConnectAttempts = 5;

@@ -10,6 +10,8 @@ Item {
     property int maxVisible: 4
     property var entries: []
     property bool syncingModel: false
+    property int focusedToastId: 0
+    property string focusedActionId: ""
 
     implicitWidth: 320
     implicitHeight: toastColumn.implicitHeight
@@ -60,8 +62,16 @@ Item {
         if (normalizedMessage.length === 0) {
             return
         }
-        while (toastModel.count >= root.maxVisible) {
-            toastModel.remove(0)
+        while (toastModel.count >= Math.max(1, root.maxVisible)) {
+            var evictionIndex = 0
+            while (evictionIndex < toastModel.count
+                    && toastModel.get(evictionIndex).toastId === root.focusedToastId) {
+                evictionIndex += 1
+            }
+            if (evictionIndex === toastModel.count) {
+                return
+            }
+            toastModel.remove(evictionIndex)
         }
         var normalizedSeverity = String(severity || "info")
         toastModel.append({
@@ -91,6 +101,16 @@ Item {
         root.syncEntriesSnapshot()
     }
 
+    function trackKeyboardFocus(toastId, actionId, focused) {
+        if (focused) {
+            focusedToastId = toastId
+            focusedActionId = actionId
+        } else if (focusedToastId === toastId) {
+            focusedToastId = 0
+            focusedActionId = ""
+        }
+    }
+
     property int nextToastId: 1
     signal actionTriggered(string actionId)
 
@@ -114,6 +134,11 @@ Item {
 
                 readonly property bool warningLike: toastDelegate.severity === "warning"
                     || toastDelegate.severity === "error"
+                readonly property bool hasKeyboardFocus: toastClose.activeFocus || toastAction.activeFocus
+
+                onHasKeyboardFocusChanged: root.trackKeyboardFocus(
+                    toastId, actionId, hasKeyboardFocus)
+                Component.onDestruction: root.trackKeyboardFocus(toastId, actionId, false)
 
                 width: toastColumn.width
                 implicitHeight: toastLayout.implicitHeight + Tokens.space3 * 2
@@ -148,7 +173,7 @@ Item {
 
                 Timer {
                     interval: toastDelegate.timeoutMs
-                    running: !toastHover.hovered
+                    running: !toastHover.hovered && !toastDelegate.hasKeyboardFocus
                     repeat: false
                     onTriggered: root.dismiss(toastDelegate.toastId)
                 }

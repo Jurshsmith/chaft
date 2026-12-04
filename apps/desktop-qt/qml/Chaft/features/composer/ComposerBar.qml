@@ -8,6 +8,10 @@ Rectangle {
     property string channelName: "general"
     property bool directMessage: false
     property bool editMode: false
+    property string editOriginalText: ""
+    property string editTargetLabel: ""
+    property string pausedEditLabel: ""
+    property bool editSavePending: false
     property bool replyMode: false
     property string replyLabel: ""
     property string replyAvatarId: ""
@@ -17,25 +21,142 @@ Rectangle {
     property bool operationPending: false
     property string blockedReason: ""
     property string blockedActionLabel: ""
+    property string attachmentDraftContext: ""
+    property var inspectAttachmentFile
+    property var attachmentDrafts: ({})
+    property string attachmentSendError: ""
+    property bool draftSaveFailed: false
+    property bool showDraftsAndSharing: false
+    property bool attachmentSendAvailable: true
+    property bool teammateLookupEnabled: true
+    property alias teammateSuggestions: teammateSuggestions
+    readonly property var stagedAttachments: attachmentDrafts[attachmentDraftContext] || []
+    readonly property var stagedAttachmentPaths: stagedAttachments
+        .map(function(file) { return file.path })
+        .filter(function(path) { return path.length > 0 })
+    readonly property bool attachmentSelectionInvalid:
+        stagedAttachmentPaths.length !== stagedAttachments.length
+    readonly property string captionFileName:
+        !editMode && stagedAttachments.length > 0 ? stagedAttachments[0].name : ""
+    readonly property bool inputHasFocus: messageField.activeFocus
     readonly property bool blocked: blockedReason.trim().length > 0
+    readonly property bool attachmentActionsEnabled:
+        root.enabled && !root.blocked && !root.editMode
+            && !root.operationPending && root.attachmentDraftContext.length > 0
+    readonly property bool canSubmit:
+        root.enabled && !root.blocked && !root.operationPending
+            && (root.editMode
+                ? messageField.text.trim().length > 0
+                    && messageField.text.trim() !== root.editOriginalText.trim()
+                : !root.attachmentSelectionInvalid
+                    && (root.stagedAttachments.length === 0 || root.attachmentSendAvailable)
+                    && (messageField.text.trim().length > 0
+                        || root.stagedAttachmentPaths.length > 0))
     signal sendRequested(string text)
-    signal attachRequested(string text)
-    signal fileDropped(url fileUrl, string text)
+    signal attachRequested()
     signal saveEditRequested(string text)
     signal cancelEditRequested()
+    signal resumeEditRequested()
     signal cancelReplyRequested()
     signal draftChanged(string text)
+    signal retryDraftSaveRequested()
     signal blockedActionRequested()
+    signal draftsAndSharingRequested()
     readonly property int inputHeight: Math.min(112, Math.max(40, messageField.contentHeight + 16))
+
+    onAttachmentDraftContextChanged: attachmentSendError = ""
+
+    function setAttachmentsForContext(context, files) {
+        var drafts = Object.assign({}, root.attachmentDrafts)
+        if (files.length > 0) {
+            drafts[context] = files
+        } else {
+            delete drafts[context]
+        }
+        root.attachmentDrafts = drafts
+    }
+
+    function attachmentDraftUrls() {
+        var result = {}
+        for (var context in root.attachmentDrafts) {
+            var urls = root.attachmentDrafts[context].map(function(file) { return file.url })
+            if (urls.length > 0) {
+                result[context] = urls
+            }
+        }
+        return result
+    }
+
+    function restoreAttachmentDrafts(drafts) {
+        var restored = {}
+        for (var context in drafts) {
+            var urls = Array.from(drafts[context] || [])
+            if (urls.length > 0) {
+                restored[context] = urls.map(function(url) { return root.attachmentDraftFile(url) })
+            }
+        }
+        root.attachmentDrafts = restored
+    }
+
+    function attachmentDraftFile(url) {
+        var details = root.inspectAttachmentFile(url)
+        return {
+            url: String(url),
+            path: String(details.path || ""),
+            name: String(details.name || "File"),
+            error: String(details.error || "")
+        }
+    }
+
+    function stageAttachments(context, urls) {
+        if (!root.attachmentActionsEnabled || context !== root.attachmentDraftContext
+                || typeof root.inspectAttachmentFile !== "function" || urls.length === 0) {
+            return false
+        }
+        var files = root.stagedAttachments.slice()
+        for (var i = 0; i < urls.length; ++i) {
+            var staged = root.attachmentDraftFile(urls[i])
+            if (files.some(function(file) {
+                    return file.url === staged.url || (staged.path.length > 0 && file.path === staged.path)
+                })) {
+                continue
+            }
+            files.push(staged)
+        }
+        root.attachmentSendError = ""
+        root.setAttachmentsForContext(context, files)
+        return true
+    }
+
+    function removeStagedAttachment(index) {
+        if (!root.enabled || root.editMode || root.operationPending
+                || index < 0 || index >= root.stagedAttachments.length) {
+            return
+        }
+        var files = root.stagedAttachments.slice()
+        files.splice(index, 1)
+        root.attachmentSendError = ""
+        root.setAttachmentsForContext(root.attachmentDraftContext, files)
+    }
+
+    function reconcileAttachmentSend(context, sentPaths, failedPath, failure) {
+        var remaining = (root.attachmentDrafts[context] || []).filter(function(file) {
+            return sentPaths.indexOf(file.path) === -1
+        }).map(function(file) {
+            return file.path === failedPath && failure.length > 0
+                ? Object.assign({}, file, { error: failure })
+                : file
+        })
+        root.setAttachmentsForContext(context, remaining)
+    }
 
     function clearDraft() {
         messageField.text = ""
     }
 
     function setDraft(text) {
-        messageField.text = text
-        messageField.forceActiveFocus()
-        messageField.selectAll()
+        root.restoreDraft(text)
+        root.focusDraft()
     }
 
     function restoreDraft(text) {
@@ -53,8 +174,7 @@ Rectangle {
     }
 
     function submitDraft() {
-        if (!root.enabled || root.blocked || root.operationPending
-                || messageField.text.trim().length === 0) {
+        if (!root.canSubmit) {
             return false
         }
         if (root.editMode) {
@@ -66,10 +186,10 @@ Rectangle {
     }
 
     function attachDraft() {
-        if (!root.enabled || root.blocked || root.editMode || root.operationPending) {
+        if (!root.attachmentActionsEnabled) {
             return false
         }
-        root.attachRequested(messageField.text)
+        root.attachRequested()
         return true
     }
 
@@ -79,6 +199,12 @@ Rectangle {
         }
         root.cancelEditRequested()
         return true
+    }
+
+    ComposerMentions {
+        id: teammateSuggestions
+        editor: messageField
+        available: root.teammateLookupEnabled && root.enabled && !root.editMode && !root.operationPending
     }
 
     implicitHeight: composerCardColumn.implicitHeight + 34
@@ -119,12 +245,10 @@ Rectangle {
             anchors.fill: parent
             keys: ["text/uri-list"]
             onDropped: function (drop) {
-                if (!drop.hasUrls || drop.urls.length === 0
-                        || !root.enabled || root.blocked || root.editMode || root.operationPending) {
-                    return
+                if (drop.hasUrls
+                        && root.stageAttachments(root.attachmentDraftContext, drop.urls)) {
+                    drop.acceptProposedAction()
                 }
-                root.fileDropped(drop.urls[0], messageField.text)
-                drop.acceptProposedAction()
             }
         }
 
@@ -165,13 +289,44 @@ Rectangle {
                 }
             }
 
-            Text {
-                visible: root.editMode
+            RowLayout {
+                visible: root.draftSaveFailed
                 Layout.fillWidth: true
-                text: "Editing message"
-                color: Tokens.textMuted
-                font.pixelSize: Tokens.fontSizeSm
-                elide: Text.ElideRight
+
+                Text {
+                    Layout.fillWidth: true
+                    text: "Draft changes are only here while Chaft is open."
+                    color: Tokens.warningText
+                    font.pixelSize: Tokens.fontSizeSm
+                    wrapMode: Text.WordWrap
+                    Accessible.role: Accessible.AlertMessage
+                    Accessible.name: text
+                }
+
+                Button {
+                    text: "Retry save"
+                    onClicked: root.retryDraftSaveRequested()
+                }
+            }
+
+            RowLayout {
+                visible: root.editMode || (root.pausedEditLabel.length > 0 && !root.operationPending)
+                Layout.fillWidth: true
+
+                Text {
+                    Layout.fillWidth: true
+                    text: root.editMode ? "Editing: " + root.editTargetLabel
+                        : "Unsaved edit: " + root.pausedEditLabel
+                    color: Tokens.textMuted
+                    font.pixelSize: Tokens.fontSizeSm
+                    elide: Text.ElideRight
+                }
+
+                Button {
+                    visible: !root.editMode
+                    text: "Resume edit"
+                    onClicked: root.resumeEditRequested()
+                }
             }
 
             RowLayout {
@@ -199,8 +354,79 @@ Rectangle {
                 Button {
                     text: "Cancel"
                     implicitWidth: 72
+                    enabled: !root.operationPending || root.editSavePending
                     onClicked: root.cancelReplyRequested()
                 }
+            }
+
+            ScrollView {
+                id: attachmentScroll
+                visible: !root.editMode && root.stagedAttachments.length > 0
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(106, attachmentList.implicitHeight)
+                contentWidth: availableWidth
+                contentHeight: attachmentList.implicitHeight
+                clip: true
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+
+                ColumnLayout {
+                    id: attachmentList
+                    width: attachmentScroll.availableWidth
+                    spacing: 3
+
+                    Repeater {
+                        model: root.stagedAttachments
+
+                        delegate: RowLayout {
+                            id: attachmentRow
+                            required property var modelData
+                            required property int index
+                            Layout.fillWidth: true
+                            spacing: 6
+
+                            Text {
+                                Layout.fillWidth: true
+                                textFormat: Text.PlainText
+                                text: attachmentRow.modelData.name
+                                    + (attachmentRow.modelData.error.length > 0
+                                        ? " · " + attachmentRow.modelData.error : "")
+                                color: attachmentRow.modelData.error.length > 0
+                                    ? Tokens.warningText : Tokens.textStrong
+                                font.pixelSize: Tokens.fontSizeSm
+                                wrapMode: Text.Wrap
+                            }
+
+                            Button {
+                                text: "Remove"
+                                flat: true
+                                enabled: root.enabled && !root.operationPending
+                                Accessible.name: "Remove " + attachmentRow.modelData.name
+                                onClicked: root.removeStagedAttachment(attachmentRow.index)
+                            }
+                        }
+                    }
+                }
+            }
+
+            Text {
+                visible: !root.editMode && root.attachmentSendError.length > 0
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                text: root.attachmentSendError
+                color: Tokens.warningText
+                font.pixelSize: Tokens.fontSizeSm
+                wrapMode: Text.Wrap
+                Accessible.role: Accessible.AlertMessage
+            }
+
+            Text {
+                visible: root.captionFileName.length > 0
+                Layout.fillWidth: true
+                text: "Caption for " + root.captionFileName
+                textFormat: Text.PlainText
+                color: Tokens.textStrong
+                font.pixelSize: Tokens.fontSizeSm
+                elide: Text.ElideRight
             }
 
             RowLayout {
@@ -233,7 +459,8 @@ Rectangle {
                             visible: messageField.text.length === 0
                             text: root.editMode
                                 ? "Edit message"
-                                : "Message " + (root.directMessage ? "@" : "#") + root.channelName
+                                : (root.captionFileName.length > 0 ? "Write a caption"
+                                : "Message " + (root.directMessage ? "@" : "#") + root.channelName)
                             color: Tokens.textMuted
                             font.pixelSize: Tokens.fontSizeMd
                             elide: Text.ElideRight
@@ -258,14 +485,20 @@ Rectangle {
                             selectByKeyboard: true
                             activeFocusOnTab: true
                             Accessible.role: Accessible.EditableText
-                            Accessible.name: composerPlaceholderText.text
+                            Accessible.name: root.captionFileName.length > 0
+                                ? "Caption for " + root.captionFileName
+                                : composerPlaceholderText.text
+                            Accessible.description: root.editMode ? root.editTargetLabel : ""
                             Accessible.editable: root.enabled
                             onTextChanged: root.draftChanged(text)
                             Keys.onEscapePressed: function(event) {
-                                if (root.editMode) {
+                                if (teammateSuggestions.visible) {
+                                    teammateSuggestions.clear()
+                                    event.accepted = true
+                                } else if (root.editMode) {
                                     root.cancelEdit()
                                     event.accepted = true
-                                } else if (root.replyMode) {
+                                } else if (root.replyMode && (!root.operationPending || root.editSavePending)) {
                                     root.cancelReplyRequested()
                                     event.accepted = true
                                 }
@@ -274,7 +507,9 @@ Rectangle {
                                 if (event.modifiers & Qt.ShiftModifier) {
                                     event.accepted = false
                                 } else {
-                                    root.submitDraft()
+                                    if (!teammateSuggestions.accept(teammateSuggestions.currentIndex)) {
+                                        root.submitDraft()
+                                    }
                                     event.accepted = true
                                 }
                             }
@@ -282,9 +517,20 @@ Rectangle {
                                 if (event.modifiers & Qt.ShiftModifier) {
                                     event.accepted = false
                                 } else {
-                                    root.submitDraft()
+                                    if (!teammateSuggestions.accept(teammateSuggestions.currentIndex)) {
+                                        root.submitDraft()
+                                    }
                                     event.accepted = true
                                 }
+                            }
+                            Keys.onUpPressed: function(event) {
+                                event.accepted = teammateSuggestions.move(-1)
+                            }
+                            Keys.onDownPressed: function(event) {
+                                event.accepted = teammateSuggestions.move(1)
+                            }
+                            Keys.onTabPressed: function(event) {
+                                event.accepted = teammateSuggestions.accept(teammateSuggestions.currentIndex)
                             }
                         }
                     }
@@ -293,6 +539,7 @@ Rectangle {
                 Button {
                     visible: root.editMode
                     text: "Cancel"
+                    Accessible.description: "Discard changes to this message"
                     Layout.minimumWidth: implicitWidth
                     enabled: !root.operationPending
                     Layout.alignment: Qt.AlignBottom
@@ -304,13 +551,13 @@ Rectangle {
                     id: attachButton
                     flat: true
                     visible: !root.editMode
-                    text: "Attach"
+                    text: "Add files"
                     Layout.minimumWidth: implicitWidth
-                    enabled: root.enabled && !root.blocked && !root.operationPending
+                    enabled: root.attachmentActionsEnabled
                     Layout.alignment: Qt.AlignBottom
                     Layout.bottomMargin: 3
-                    Accessible.name: "Attach file"
-                    Accessible.description: "Choose a file to attach to this draft"
+                    Accessible.name: "Add files"
+                    Accessible.description: "Choose files to attach to this draft"
                     onClicked: root.attachDraft()
 
                     HoverHandler {
@@ -320,18 +567,16 @@ Rectangle {
                     ToolTip.visible: attachHover.hovered
                     ToolTip.text: root.blocked
                         ? root.blockedReason
-                        : "Attach a file (or drop a file here)"
+                        : "Choose files or drop them here"
                 }
 
                 Button {
                     id: submitButton
                     highlighted: true
-                    text: root.operationPending
-                        ? (root.editMode ? "Saving..." : "Sending...")
-                        : (root.editMode ? "Save" : "Send")
+                    text: root.editMode ? "Save changes"
+                        : (root.operationPending && !root.editSavePending ? "Sending…" : "Send")
                     Layout.minimumWidth: implicitWidth
-                    enabled: root.enabled && !root.blocked && !root.operationPending
-                        && messageField.text.trim().length > 0
+                    enabled: root.canSubmit
                     Layout.alignment: Qt.AlignBottom
                     Layout.bottomMargin: 3
                     Accessible.name: root.editMode ? "Save edited message" : "Send message"
@@ -347,22 +592,46 @@ Rectangle {
                     ToolTip.visible: submitHover.hovered
                     ToolTip.text: root.blocked
                         ? root.blockedReason
-                        : (messageField.text.trim().length === 0
-                            ? "Type a message first"
-                            : (root.editMode ? "Save message (Enter)" : "Send message (Enter)"))
+                        : (root.attachmentSelectionInvalid && !root.editMode
+                            ? "Remove files that could not be added"
+                            : (root.captionFileName.length > 0 && !root.attachmentSendAvailable
+                                ? "Wait for the current workspace operation"
+                                : (root.editMode ? "Save changes (Enter)" : "Send message (Enter)")))
                 }
             }
 
-            Text {
+            RowLayout {
                 Layout.fillWidth: true
-                Layout.bottomMargin: 4
-                visible: messageField.activeFocus || messageField.text.length > 0 || composerDropArea.containsDrag
-                text: composerDropArea.containsDrag
-                    ? "Drop file to attach and send"
-                    : "Enter to send · Shift+Enter for new line"
-                color: composerDropArea.containsDrag ? Tokens.accent : Tokens.textMuted
-                font.pixelSize: Tokens.fontSizeXs
-                elide: Text.ElideRight
+                Layout.bottomMargin: 2
+                visible: hint.visible || draftsButton.visible
+
+                Text {
+                    id: hint
+                    Layout.fillWidth: true
+                    visible: messageField.activeFocus || messageField.text.length > 0
+                        || composerDropArea.containsDrag || root.stagedAttachmentPaths.length > 1
+                    text: composerDropArea.containsDrag
+                        ? "Drop files to add them to the draft"
+                        : (root.editMode ? "Enter to save · Shift+Enter for new line"
+                            : (root.stagedAttachmentPaths.length > 1
+                            ? "Additional files send without a caption."
+                            : "Enter to send · Shift+Enter for new line"))
+                    color: composerDropArea.containsDrag ? Tokens.accent : Tokens.textMuted
+                    font.pixelSize: Tokens.fontSizeXs
+                    elide: Text.ElideRight
+                }
+
+                Item { Layout.fillWidth: true; visible: !hint.visible }
+
+                Button {
+                    id: draftsButton
+                    objectName: "composerDraftsAndSharingButton"
+                    visible: root.showDraftsAndSharing
+                    flat: true
+                    text: "Drafts & sharing"
+                    Accessible.description: "Review local drafts and recent message sharing"
+                    onClicked: root.draftsAndSharingRequested()
+                }
             }
         }
     }

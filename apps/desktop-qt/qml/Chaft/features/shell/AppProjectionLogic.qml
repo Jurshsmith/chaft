@@ -253,45 +253,57 @@ QtObject {
 
     function queueMessageDelete(messageId) {
         var id = String(messageId || "")
-        if (id.length === 0 || root.pendingDeleteIds.indexOf(id) !== -1) {
+        var workspaceId = root.currentWorkspaceId()
+        if (id.length === 0 || workspaceId.length === 0 || root.pendingDeleteIds.indexOf(id) !== -1) {
             return
         }
         var next = root.pendingDeletes.slice()
         next.push({
             messageId: id,
+            workspaceId: workspaceId,
             deadlineMs: Date.now() + 5000
         })
         while (next.length > 8) {
-            root.dispatchMessageDelete(next.shift().messageId)
+            var index = next.findIndex(function(pending) { return !undoDeleteFocused(pending) })
+            root.dispatchMessageDelete(next.splice(index, 1)[0])
         }
         root.pendingDeletes = next
         root.schedulePendingDeleteTimer()
-        root.toastHost.show("info", "Message deleted", "Undo", "undo-delete:" + id, 5000)
+        root.toastHost.show("info", "Deleting message…", "Undo", "undo-delete:" + id, 5000)
         if (root.editingMessageId === id) {
             root.cancelEditMessage()
         }
     }
 
     function pendingDeleteIdsForRows() {
-        var ids = []
-        for (var i = 0; i < root.pendingDeletes.length; ++i) {
-            ids.push(String(root.pendingDeletes[i].messageId || ""))
-        }
-        return ids
+        var workspaceId = root.currentWorkspaceId()
+        return root.pendingDeletes.filter(function(pending) {
+            return pending.workspaceId === workspaceId
+        }).map(function(pending) { return pending.messageId }).concat(
+            Object.keys(root.pendingDeleteWrites).filter(function(id) {
+                return root.pendingDeleteWrites[id] === workspaceId
+            }))
     }
 
     function schedulePendingDeleteTimer() {
-        if (root.pendingDeletes.length === 0) {
+        var candidates = root.pendingDeletes.filter(function(pending) {
+            return !undoDeleteFocused(pending)
+        })
+        if (candidates.length === 0) {
             root.pendingDeleteTimer.stop()
             return
         }
         var now = Date.now()
-        var nextDeadline = Number(root.pendingDeletes[0].deadlineMs || now)
-        for (var i = 1; i < root.pendingDeletes.length; ++i) {
-            nextDeadline = Math.min(nextDeadline, Number(root.pendingDeletes[i].deadlineMs || now))
+        var nextDeadline = Number(candidates[0].deadlineMs || now)
+        for (var i = 1; i < candidates.length; ++i) {
+            nextDeadline = Math.min(nextDeadline, Number(candidates[i].deadlineMs || now))
         }
         root.pendingDeleteTimer.interval = Math.max(1, nextDeadline - now)
         root.pendingDeleteTimer.restart()
+    }
+
+    function undoDeleteFocused(pending) {
+        return root.toastHost.focusedActionId === "undo-delete:" + pending.messageId
     }
 
     function undoMessageDelete(messageId) {
@@ -306,8 +318,31 @@ QtObject {
         root.schedulePendingDeleteTimer()
     }
 
-    function dispatchMessageDelete(messageId) {
-        chaftController.deleteMessage(messageId)
+    function dispatchMessageDelete(pending) {
+        var writes = Object.assign({}, root.pendingDeleteWrites)
+        writes[pending.messageId] = pending.workspaceId
+        root.pendingDeleteWrites = writes
+        if (!chaftController.deleteMessage(pending.workspaceId, pending.messageId)) {
+            completeMessageDelete(pending.workspaceId, pending.messageId, false, chaftController.syncStatus)
+        }
+    }
+
+    function completeMessageDelete(workspaceId, messageId, success, message) {
+        if (root.pendingDeleteWrites[messageId] !== workspaceId) {
+            return
+        }
+        var writes = Object.assign({}, root.pendingDeleteWrites)
+        delete writes[messageId]
+        root.pendingDeleteWrites = writes
+        var errors = Object.assign({}, root.messageDeleteErrors)
+        if (success) {
+            delete errors[messageId]
+            root.toastHost.show("success", "Deleted on this device. Changes sync when peers are reachable.")
+        } else {
+            errors[messageId] = String(message || "Could not delete this message. Try again.")
+            root.toastHost.show("error", "Could not delete the message. You can try again.")
+        }
+        root.messageDeleteErrors = errors
     }
 
     function flushExpiredPendingDeletes() {
@@ -316,8 +351,8 @@ QtObject {
         var remaining = []
         for (var i = 0; i < root.pendingDeletes.length; ++i) {
             var pending = root.pendingDeletes[i]
-            if (Number(pending.deadlineMs || 0) <= now) {
-                expired.push(pending.messageId)
+            if (!undoDeleteFocused(pending) && Number(pending.deadlineMs || 0) <= now) {
+                expired.push(pending)
             } else {
                 remaining.push(pending)
             }
@@ -334,7 +369,7 @@ QtObject {
         root.pendingDeletes = []
         root.pendingDeleteTimer.stop()
         for (var i = 0; i < pending.length; ++i) {
-            root.dispatchMessageDelete(pending[i].messageId)
+            root.dispatchMessageDelete(pending[i])
         }
     }
 
@@ -361,7 +396,7 @@ QtObject {
     }
 
     function timelineWithUnreadDivider(items) {
-        if (root.normalizedSearchQuery.length > 0) {
+        if (root.normalizedSearchQuery.length > 0 || Boolean((root.timelineWindow || {}).hasMoreAfter)) {
             return items
         }
 
@@ -421,23 +456,75 @@ QtObject {
 
     function saveSelectedDraftText(text) {
         if (root.editingMessageId.length > 0) {
+            root.saveMessageEditDraft(root.editingTarget, text)
             return
         }
         root.saveDraftForKey(root.selectedComposerDraftKey(), text)
     }
 
     function saveCurrentDraft() {
-        if (root.editingMessageId.length > 0) {
+        root.saveSelectedDraftText(root.composer.draftText())
+    }
+
+    function messageEditDraftKey(workspaceId, channelId, messageId) {
+        return JSON.stringify([workspaceId, channelId, messageId])
+    }
+
+    function saveMessageEditDraft(target, text) {
+        if (target.messageId.length === 0) {
             return
         }
-        root.saveSelectedDraftText(root.composer.draftText())
+        var key = root.messageEditDraftKey(target.workspaceId, target.channelId, target.messageId)
+        if (text === target.originalText) {
+            root.discardMessageEditDraft(target)
+            return
+        }
+        var existing = root.composerEditDrafts[key]
+        if (existing && existing.text === text) {
+            return
+        }
+        var drafts = Object.assign({}, root.composerEditDrafts)
+        drafts[key] = Object.assign({}, target, { text: text, updatedAt: Date.now() })
+        root.composerEditDrafts = drafts
+        root.scheduleComposerDraftPersist()
+    }
+
+    function discardMessageEditDraft(target) {
+        var key = root.messageEditDraftKey(target.workspaceId, target.channelId, target.messageId)
+        if (!root.composerEditDrafts[key]) {
+            return
+        }
+        var drafts = Object.assign({}, root.composerEditDrafts)
+        delete drafts[key]
+        root.composerEditDrafts = drafts
+        root.scheduleComposerDraftPersist()
+    }
+
+    function latestMessageEditDraft() {
+        var workspaceId = root.currentWorkspaceId()
+        var channelId = root.selectedChannelKey
+        var latest = null
+        for (var key in root.composerEditDrafts) {
+            var draft = root.composerEditDrafts[key]
+            if (draft.workspaceId === workspaceId && draft.channelId === channelId
+                    && (!latest || draft.updatedAt > latest.updatedAt)) {
+                latest = draft
+            }
+        }
+        return latest
     }
 
     function restoreSelectedDraft(focusDraft) {
         if (root.editingMessageId.length > 0) {
             return
         }
-        root.composer.restoreDraft(root.draftTextForChannel(root.selectedChannel.channelId))
+        var wasSuppressingDraftSave = root.suppressComposerDraftSave
+        root.suppressComposerDraftSave = true
+        root.composer.restoreDraft(root.draftTextForChannel(root.selectedChannelId))
+        var replyKey = root.composerDraftKey(root.currentWorkspaceId(), root.selectedChannelId)
+        var reply = root.composerReplyDrafts[replyKey]
+        root.replyTarget = reply && reply.channelId === root.selectedChannelId ? reply : ({})
+        root.suppressComposerDraftSave = wasSuppressingDraftSave
         if (focusDraft) {
             root.focusComposer()
         }
@@ -451,8 +538,40 @@ QtObject {
         root.saveDraftForKey(root.composerDraftKey(workspaceId, channelId), "")
     }
 
+    function saveComposerReplyDraft(workspaceId, channelId, item) {
+        var key = root.composerDraftKey(workspaceId, channelId)
+        if (key.length === 0 || (!item && !root.composerReplyDrafts[key])) {
+            return
+        }
+        var drafts = Object.assign({}, root.composerReplyDrafts)
+        if (item) {
+            drafts[key] = {
+                messageId: String(item.messageId || ""),
+                channelId: channelId,
+                authorDeviceId: String(item.authorDeviceId || ""),
+                authorDisplayName: String(item.authorDisplayName || ""),
+                authorAvatarId: String(item.authorAvatarId || ""),
+                body: root.compactInlineText(item.body, "")
+            }
+        } else {
+            delete drafts[key]
+        }
+        root.composerReplyDrafts = drafts
+        root.scheduleComposerDraftPersist()
+    }
+
+    function clearSentReplyDraft(workspaceId, channelId, replyToMessageId, draftKey) {
+        var reply = root.composerReplyDrafts[draftKey]
+        if (reply && reply.messageId === replyToMessageId) {
+            root.saveComposerReplyDraft(workspaceId, channelId, null)
+        }
+    }
+
     function pendingAttachmentName(filePath) {
-        var normalized = String(filePath || "").replace(/\\/g, "/")
+        var normalized = String(filePath || "")
+        if (Qt.platform.os === "windows") {
+            normalized = normalized.replace(/\\/g, "/")
+        }
         var parts = normalized.split("/")
         return parts.length > 0 && parts[parts.length - 1].length > 0
             ? parts[parts.length - 1]
@@ -486,13 +605,20 @@ QtObject {
                     !== root.selectedChannelKey) {
             return rows
         }
-        var pendingAttachmentNameValue = root.pendingComposerOperationKind === "attachment"
-            ? root.pendingAttachmentName(root.pendingComposerOperationFilePath)
-            : ""
+        var pendingAttachments = root.pendingComposerOperationFilePaths.map(function(path) {
+            return {
+                attachmentId: "",
+                displayName: root.pendingAttachmentName(path),
+                mediaType: "application/octet-stream",
+                byteLen: 0,
+                localBlobAvailable: true
+            }
+        })
         var pendingBody = root.pendingComposerOperationText
-        if (pendingBody.trim().length === 0
-                && root.pendingComposerOperationKind === "attachment") {
-            pendingBody = "Attachment: " + pendingAttachmentNameValue
+        if (pendingBody.trim().length === 0 && pendingAttachments.length > 0) {
+            pendingBody = pendingAttachments.length === 1
+                ? "Attachment: " + pendingAttachments[0].displayName
+                : pendingAttachments.length + " attachments"
         }
         rows.push({
             kind: "message",
@@ -508,16 +634,7 @@ QtObject {
             encrypted: root.selectedChannelPrivate,
             bodyDecrypted: true,
             deleted: false,
-            attachments: root.pendingComposerOperationKind === "attachment"
-                && pendingAttachmentNameValue.length > 0
-                ? [{
-                    attachmentId: "",
-                    displayName: pendingAttachmentNameValue,
-                    mediaType: "application/octet-stream",
-                    byteLen: 0,
-                    localBlobAvailable: true
-                }]
-                : [],
+            attachments: pendingAttachments,
             reactions: ({}),
             myReactions: [],
             threadReplyCount: 0,
@@ -525,9 +642,11 @@ QtObject {
                 ? root.replyTarget
                 : null,
             pendingLocal: true,
-            deliveryState: root.pendingComposerOperationKind === "attachment"
-                ? "Saving attachment on this device..."
-                : "Saving on this device...",
+            deliveryState: pendingAttachments.length > 1
+                ? "Saving attachments on this device..."
+                : (pendingAttachments.length === 1
+                    ? "Saving attachment on this device..."
+                    : "Saving on this device..."),
             canEdit: false,
             canDelete: false
         })
@@ -536,19 +655,20 @@ QtObject {
 
     function beginComposerOperation(kind, workspaceId, channelId,
                                     replyToMessageId, messageId, text,
-                                    filePath) {
+                                    filePaths) {
         if (root.composerOperationPending) {
             return false
         }
-        root.pendingComposerOperationKind = String(kind || "")
         root.pendingComposerOperationWorkspaceId = String(workspaceId || "")
         root.pendingComposerOperationChannelId = String(channelId || "")
         root.pendingComposerOperationReplyToMessageId =
             String(replyToMessageId || "")
         root.pendingComposerOperationMessageId = String(messageId || "")
         root.pendingComposerOperationText = String(text || "")
-        root.pendingComposerOperationFilePath = String(filePath || "")
+        root.pendingComposerOperationFilePaths = Array.isArray(filePaths)
+            ? filePaths.slice() : []
         root.pendingComposerSequence += 1
+        root.pendingComposerOperationKind = String(kind || "")
         return root.composerOperationPending
     }
 
@@ -559,12 +679,11 @@ QtObject {
         root.pendingComposerOperationReplyToMessageId = ""
         root.pendingComposerOperationMessageId = ""
         root.pendingComposerOperationText = ""
-        root.pendingComposerOperationFilePath = ""
+        root.pendingComposerOperationFilePaths = []
     }
 
     function pendingComposerContextMatches(kind, workspaceId, channelId,
-                                           replyToMessageId, messageId,
-                                           filePath) {
+                                           replyToMessageId, messageId) {
         if (root.pendingComposerOperationKind !== String(kind || "")
                 || root.pendingComposerOperationWorkspaceId
                     !== String(workspaceId || "")) {
@@ -580,13 +699,8 @@ QtObject {
                     !== String(replyToMessageId || "")) {
             return false
         }
-        if (messageId !== undefined
-                && root.pendingComposerOperationMessageId
-                    !== String(messageId || "")) {
-            return false
-        }
-        return filePath === undefined
-            || root.pendingComposerOperationFilePath === String(filePath || "")
+        return messageId === undefined
+            || root.pendingComposerOperationMessageId === String(messageId || "")
     }
 
     function isPrivateRoomKeyPendingError(message) {
@@ -614,11 +728,39 @@ QtObject {
         return true
     }
 
+    property var sendIssues: ({})
+
+    function setSendIssue(draftKey, issue) {
+        if (!draftKey || (!issue && !sendIssues[draftKey])) {
+            return
+        }
+        var next = Object.assign({}, sendIssues)
+        if (issue) {
+            next[draftKey] = issue
+        } else {
+            delete next[draftKey]
+        }
+        sendIssues = next
+    }
+
     function completePendingMessageSend(workspaceId, channelId,
                                         replyToMessageId, success, message) {
+        if (root.pendingComposerContextMatches(
+                    "thread-reply", workspaceId, channelId, replyToMessageId,
+                    undefined)) {
+            var threadText = root.pendingComposerOperationText
+            var status = ""
+            if (!success) {
+                root.rememberPrivateRoomKeyPending(workspaceId, channelId, message)
+                status = root.friendlyComposerFailure(message, "Reply could not be saved. Try again.")
+            }
+            root.clearPendingComposerOperation()
+            root.threadReplyFinished(workspaceId, replyToMessageId, threadText, success, status)
+            return
+        }
         if (!root.pendingComposerContextMatches(
                     "message", workspaceId, channelId, replyToMessageId,
-                    undefined, undefined)) {
+                    undefined)) {
             return
         }
         var sentText = root.pendingComposerOperationText
@@ -630,8 +772,10 @@ QtObject {
         var visibleDraftUnchanged = selectedContext
             && root.composer.draftText() === sentText
         if (success) {
+            setSendIssue(draftKey, null)
             if (storedDraft === sentText) {
                 root.clearDraftForWorkspaceChannel(workspaceId, channelId)
+                clearSentReplyDraft(workspaceId, channelId, replyToMessageId, draftKey)
             }
             if (visibleDraftUnchanged) {
                 root.composer.clearDraft()
@@ -643,13 +787,11 @@ QtObject {
         } else {
             var keyPending = root.rememberPrivateRoomKeyPending(
                 workspaceId, channelId, message)
-            root.toastHost.show(
-                "error",
-                root.friendlyComposerFailure(message, "Message was not sent.")
+            setSendIssue(draftKey, {
+                text: root.friendlyComposerFailure(message, "Message could not be saved.")
                     + " Your draft is still here.",
-                keyPending ? "Check for key" : "",
-                keyPending ? "check-private-room-key" : "",
-                8000)
+                keyPending: keyPending
+            })
         }
         root.clearPendingComposerOperation()
     }
@@ -657,28 +799,25 @@ QtObject {
     function completePendingMessageEdit(workspaceId, messageId, success,
                                         message) {
         if (!root.pendingComposerContextMatches(
-                    "edit", workspaceId, undefined, undefined, messageId,
-                    undefined)) {
+                    "edit", workspaceId, undefined, undefined, messageId)) {
             return
         }
         var editedText = root.pendingComposerOperationText
         var channelId = root.pendingComposerOperationChannelId
-        var visibleEditUnchanged =
-            root.currentWorkspaceId() === String(workspaceId || "")
-            && root.editingMessageId === String(messageId || "")
-            && root.composer.draftText() === editedText
+        var draftKey = root.messageEditDraftKey(workspaceId, channelId, messageId)
+        var draft = root.composerEditDrafts[draftKey]
         root.clearPendingComposerOperation()
         if (success) {
-            if (visibleEditUnchanged) {
-                root.cancelEditMessage()
+            if (draft && draft.text === editedText) {
+                root.discardMessageEditDraft(draft)
             }
         } else {
             var keyPending = root.rememberPrivateRoomKeyPending(
                 workspaceId, channelId, message)
             root.toastHost.show(
                 "error",
-                root.friendlyComposerFailure(message, "Message was not updated.")
-                    + " Your edit is still here.",
+                root.friendlyComposerFailure(message, "Couldn’t save the edit.")
+                    + " Resume the edit from its conversation.",
                 keyPending ? "Check for key" : "",
                 keyPending ? "check-private-room-key" : "",
                 8000)
@@ -686,13 +825,16 @@ QtObject {
     }
 
     function completePendingAttachmentSend(workspaceId, channelId,
-                                           replyToMessageId, filePath,
-                                           success, message) {
+                                           replyToMessageId, sentFilePaths, message) {
         if (!root.pendingComposerContextMatches(
-                    "attachment", workspaceId, channelId, replyToMessageId,
-                    undefined, filePath)) {
+                    "attachment", workspaceId, channelId, replyToMessageId)) {
             return
         }
+        var sentPaths = Array.from(sentFilePaths)
+        var queuedPaths = root.pendingComposerOperationFilePaths
+        var failedPath = queuedPaths[sentPaths.length] || ""
+        var failure = failedPath.length > 0
+            ? root.friendlyComposerFailure(message, "File was not sent.") : ""
         var sentText = root.pendingComposerOperationText
         var draftKey = root.composerDraftKey(workspaceId, channelId)
         var storedDraft = String(root.composerDrafts[draftKey] || "")
@@ -701,24 +843,29 @@ QtObject {
             && root.editingMessageId.length === 0
         var visibleDraftUnchanged = selectedContext
             && root.composer.draftText() === sentText
-        if (success) {
+        root.composer.reconcileAttachmentSend(draftKey, sentPaths, failedPath, failure)
+        if (sentPaths.length > 0) {
             if (storedDraft === sentText) {
                 root.clearDraftForWorkspaceChannel(workspaceId, channelId)
+                if (failedPath.length === 0) {
+                    clearSentReplyDraft(workspaceId, channelId, replyToMessageId, draftKey)
+                }
             }
             if (visibleDraftUnchanged) {
                 root.composer.clearDraft()
-                if (root.replyTargetMessageId
-                        === String(replyToMessageId || "")) {
+                if (failedPath.length === 0
+                        && root.replyTargetMessageId === String(replyToMessageId || "")) {
                     root.cancelReplyMessage()
                 }
             }
-        } else {
+        }
+        if (failure.length > 0) {
             var keyPending = root.rememberPrivateRoomKeyPending(
                 workspaceId, channelId, message)
             root.toastHost.show(
                 "error",
-                root.friendlyComposerFailure(message, "File was not sent.")
-                    + " Your message is still here; attach the file again to retry.",
+                root.pendingAttachmentName(failedPath) + " could not be sent."
+                    + " Unsent files are still in the draft.",
                 keyPending ? "Check for key" : "",
                 keyPending ? "check-private-room-key" : "",
                 9000)
@@ -947,7 +1094,7 @@ QtObject {
     }
 
     function attachmentDetailLabel(attachment) {
-        return root.friendlyMediaLabel(attachment && attachment.mediaType)
+        return friendlyMediaLabel(attachment && attachment.mediaType)
             + " · "
             + root.byteSizeLabel(Number((attachment && attachment.byteLen) || 0))
             + ((attachment && attachment.localBlobAvailable === false) ? " · missing on this device" : "")
@@ -1039,6 +1186,41 @@ QtObject {
         return false
     }
 
+    property var messageContext: null
+    property int messageContextRequestId: 0
+    readonly property var activeTimelineMessageContext: {
+        var context = messageContext
+        return context && context.workspaceId === root.currentWorkspaceId()
+            && context.channelId === root.selectedChannelId ? context : null
+    }
+
+    property Connections messageContextSignals: Connections {
+        target: typeof chaftController !== "undefined" ? chaftController : null
+        function onTimelineMessageContextFinished(requestId, found) {
+            var context = activeTimelineMessageContext
+            if (!context || context.requestId !== requestId || context.state !== "loading") {
+                return
+            }
+            if (!root.conversationDestination) {
+                messageContext = null
+                return
+            }
+            if (!found || !chaftController.applyTimelineMessageContext(requestId)) {
+                messageContext = Object.assign({}, context, { state: "failed" })
+                return
+            }
+            messageContext = Object.assign({}, context, { state: "opened" })
+            openTimelineMessageById(context.messageId)
+        }
+    }
+
+    property Connections messageContextSelectionSignals: Connections {
+        target: root
+        function onSelectedChannelIdChanged() {
+            messageContext = null
+        }
+    }
+
     function openTimelineMessageById(messageId) {
         var targetId = String(messageId || "")
         if (targetId.length === 0) {
@@ -1063,14 +1245,24 @@ QtObject {
             })
             return true
         }
-        root.toastHost.show(
-            "info",
-            "That message is outside the loaded history. Load earlier messages "
-                + "or search for it to open it.",
-            "",
-            "",
-            6000)
-        return false
+        if (root.selectedChannelId.length === 0) {
+            return false
+        }
+        messageContextRequestId += 1
+        var context = {
+            workspaceId: root.currentWorkspaceId(),
+            channelId: root.selectedChannelId,
+            messageId: targetId,
+            requestId: messageContextRequestId,
+            state: "loading"
+        }
+        messageContext = context
+        if (!chaftController.loadTimelineMessageContext(
+                context.channelId, targetId, context.requestId)) {
+            messageContext = Object.assign({}, context, { state: "failed" })
+            return false
+        }
+        return true
     }
 
     function countMissingHistoryGaps(items) {

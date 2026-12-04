@@ -18,6 +18,7 @@
 #include <QStringList>
 #include <QSystemTrayIcon>
 #include <QTimer>
+#include <QUrl>
 #include <QVariant>
 #include <QVariantList>
 #include <QVariantMap>
@@ -25,8 +26,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 namespace chaft::desktop {
+
+#ifdef Q_OS_MACOS
+class MacNotifications;
+#endif
 
 class ChaftController : public QObject {
   Q_OBJECT
@@ -43,17 +49,21 @@ class ChaftController : public QObject {
                  peerUpdateStateChanged)
   Q_PROPERTY(qint64 peerUpdateFinishedAtMs READ peerUpdateFinishedAtMs NOTIFY
                  peerUpdateStateChanged)
+  Q_PROPERTY(QVariantMap lastPeerContact READ lastPeerContact NOTIFY
+                 lastPeerContactChanged)
   Q_PROPERTY(bool hostedStoreRefreshPending READ hostedStoreRefreshPending NOTIFY
                  hostedStoreRefreshPendingChanged)
   Q_PROPERTY(int lastRecoveryImportedChannelCount READ
                  lastRecoveryImportedChannelCount NOTIFY
                      lastRecoveryImportedChannelCountChanged)
-  Q_PROPERTY(QString defaultPeerEndpoint READ defaultPeerEndpoint WRITE
-                 setDefaultPeerEndpoint NOTIFY defaultPeerEndpointChanged)
+  Q_PROPERTY(QString defaultPeerEndpoint READ defaultPeerEndpoint NOTIFY
+                 defaultPeerEndpointChanged)
   Q_PROPERTY(QStringList backupPeerEndpoints READ backupPeerEndpoints NOTIFY
                  backupPeerEndpointsChanged)
   Q_PROPERTY(QVariantMap backupPeerStatuses READ backupPeerStatuses NOTIFY
                  backupPeerStatusesChanged)
+  Q_PROPERTY(QVariantMap backupOperation READ backupOperation NOTIFY
+                 backupOperationChanged)
   Q_PROPERTY(
       QVariantMap publishQueue READ publishQueue NOTIFY publishQueueChanged)
   Q_PROPERTY(QVariantMap workspaceStorageHealth READ workspaceStorageHealth
@@ -74,24 +84,47 @@ class ChaftController : public QObject {
                  NOTIFY inspectorPinnedChanged)
   Q_PROPERTY(bool reducedMotionEnabled READ reducedMotionEnabled WRITE
                  setReducedMotionEnabled NOTIFY reducedMotionEnabledChanged)
+  Q_PROPERTY(int textSizePercent READ textSizePercent NOTIFY textSizePercentChanged)
   Q_PROPERTY(bool notificationsEnabled READ notificationsEnabled WRITE
                  setNotificationsEnabled NOTIFY notificationSettingsChanged)
   Q_PROPERTY(bool notificationSoundEnabled READ notificationSoundEnabled WRITE
                  setNotificationSoundEnabled NOTIFY notificationSettingsChanged)
   Q_PROPERTY(bool notificationPreviewEnabled READ notificationPreviewEnabled WRITE
                  setNotificationPreviewEnabled NOTIFY notificationSettingsChanged)
+  Q_PROPERTY(QString notificationAuthorization READ notificationAuthorization NOTIFY
+                 notificationSettingsChanged)
+  Q_PROPERTY(QString openAtLoginStatus READ openAtLoginStatus NOTIFY
+                 openAtLoginStatusChanged)
   Q_PROPERTY(bool externalLinkConfirmationEnabled READ
                  externalLinkConfirmationEnabled WRITE
                      setExternalLinkConfirmationEnabled NOTIFY
                          externalLinkSettingsChanged)
   Q_PROPERTY(QVariantMap mutedChannels READ mutedChannels NOTIFY
                  mutedChannelsChanged)
-  Q_PROPERTY(QVariantMap composerDrafts READ composerDrafts WRITE
-                 setComposerDrafts NOTIFY composerDraftsChanged)
+  Q_PROPERTY(QVariantMap composerDrafts READ composerDrafts NOTIFY
+                 composerDraftsChanged)
+  Q_PROPERTY(bool composerDraftStoreChecked READ composerDraftStoreChecked
+                 NOTIFY composerDraftsChanged)
+  Q_PROPERTY(bool composerDraftStoreAvailable READ composerDraftStoreAvailable
+                 NOTIFY composerDraftsChanged)
   Q_PROPERTY(QVariantMap keyKitReminders READ keyKitReminders WRITE
                  setKeyKitReminders NOTIFY keyKitRemindersChanged)
   Q_PROPERTY(QVariantMap pendingJoinRequests READ pendingJoinRequests WRITE
                  setPendingJoinRequests NOTIFY pendingJoinRequestsChanged)
+  Q_PROPERTY(QVariantMap pendingFirstHistory READ pendingFirstHistory NOTIFY
+                 pendingFirstHistoryChanged)
+  Q_PROPERTY(QVariantMap privateRoomHistoryRecovery READ privateRoomHistoryRecovery NOTIFY
+                 privateRoomHistoryRecoveryChanged)
+  Q_PROPERTY(QVariantMap roomActivityPreferences READ roomActivityPreferences NOTIFY
+                 roomActivityPreferencesChanged)
+  Q_PROPERTY(QStringList hiddenWorkspaceIds READ hiddenWorkspaceIds NOTIFY
+                 hiddenWorkspaceIdsChanged)
+  Q_PROPERTY(QVariantMap recentMessageSharing READ recentMessageSharing NOTIFY
+                 recentMessageSharingChanged)
+  Q_PROPERTY(bool automaticSyncEnabled READ automaticSyncEnabled NOTIFY
+                 automaticSyncEnabledChanged)
+  Q_PROPERTY(bool incomingPeerConnectionsAllowed READ incomingPeerConnectionsAllowed NOTIFY
+                 incomingPeerConnectionsAllowedChanged)
   Q_PROPERTY(QVariantMap windowGeometry READ windowGeometry WRITE
                  setWindowGeometry NOTIFY windowGeometryChanged)
   Q_PROPERTY(QString lastCreatedChannelId READ lastCreatedChannelId NOTIFY
@@ -114,6 +147,10 @@ class ChaftController : public QObject {
                  channelSearchChanged)
   Q_PROPERTY(QString hostedPeerEndpoint READ hostedPeerEndpoint NOTIFY
                  hostedPeerChanged)
+  Q_PROPERTY(bool hostedPeerLoopbackOnly READ hostedPeerLoopbackOnly NOTIFY
+                 hostedPeerChanged)
+  Q_PROPERTY(QString shareableHostedPeerEndpoint READ shareableHostedPeerEndpoint
+                 NOTIFY hostedPeerChanged)
   Q_PROPERTY(bool peerHosting READ peerHosting NOTIFY hostedPeerChanged)
   Q_PROPERTY(bool peerHostingInFlight READ peerHostingInFlight NOTIFY
                  peerHostingInFlightChanged)
@@ -153,6 +190,9 @@ class ChaftController : public QObject {
                  storageFormatStatusChanged)
   Q_PROPERTY(bool encryptedBackupInFlight READ encryptedBackupInFlight NOTIFY
                  encryptedBackupInFlightChanged)
+  Q_PROPERTY(QString currentRuntimeProfileDir READ currentRuntimeProfileDir CONSTANT)
+  Q_PROPERTY(QString previousRuntimeProfileDir READ previousRuntimeProfileDir CONSTANT)
+  Q_PROPERTY(QString defaultRuntimeProfileDir READ defaultRuntimeProfileDir CONSTANT)
 
 public:
   explicit ChaftController(QVariantMap fallbackSnapshot,
@@ -166,24 +206,37 @@ public:
   QString peerUpdateState() const;
   QString peerUpdateDetail() const;
   qint64 peerUpdateFinishedAtMs() const;
+  QVariantMap lastPeerContact() const;
   bool hostedStoreRefreshPending() const;
   int lastRecoveryImportedChannelCount() const;
   QString defaultPeerEndpoint() const;
   QStringList backupPeerEndpoints() const;
   QVariantMap backupPeerStatuses() const;
+  QVariantMap backupOperation() const { return m_backupOperation; }
   QVariantMap publishQueue() const;
   QVariantMap workspaceStorageHealth() const;
   bool autoBackupEnabled() const;
   bool inspectorPinned() const;
   bool reducedMotionEnabled() const;
+  int textSizePercent() const { return m_textSizePercent; }
   bool notificationsEnabled() const;
   bool notificationSoundEnabled() const;
   bool notificationPreviewEnabled() const;
+  QString notificationAuthorization() const;
   bool externalLinkConfirmationEnabled() const;
   QVariantMap mutedChannels() const;
   QVariantMap composerDrafts() const;
+  bool composerDraftStoreChecked() const { return m_composerDraftStoreChecked; }
+  bool composerDraftStoreAvailable() const { return m_composerDraftsLoaded; }
   QVariantMap keyKitReminders() const;
   QVariantMap pendingJoinRequests() const;
+  QVariantMap pendingFirstHistory() const { return m_pendingFirstHistory; }
+  QVariantMap privateRoomHistoryRecovery() const { return m_privateRoomHistoryRecovery; }
+  QVariantMap roomActivityPreferences() const { return m_roomActivityPreferences; }
+  QStringList hiddenWorkspaceIds() const { return m_hiddenWorkspaceIds; }
+  QVariantMap recentMessageSharing() const { return m_recentMessageSharing; }
+  bool automaticSyncEnabled() const { return m_automaticSyncEnabled; }
+  bool incomingPeerConnectionsAllowed() const { return m_incomingPeerConnectionsAllowed; }
   QVariantMap windowGeometry() const;
   QString lastCreatedChannelId() const;
   QString themeId() const;
@@ -200,6 +253,8 @@ public:
   QVariantList channelSearchResults() const;
   QString channelSearchQuery() const;
   QString hostedPeerEndpoint() const;
+  bool hostedPeerLoopbackOnly() const;
+  QString shareableHostedPeerEndpoint() const;
   bool peerHosting() const;
   bool peerHostingInFlight() const;
   bool syncInFlight() const;
@@ -223,16 +278,33 @@ public:
   Q_INVOKABLE bool searchQueryHasTerms(const QString &query) const;
   Q_INVOKABLE bool copyText(const QString &text,
                             const QString &label = QString());
-  Q_INVOKABLE bool showDesktopNotification(const QString &title,
-                                           const QString &message,
-                                           bool playSound);
+  Q_INVOKABLE bool showDesktopNotification(const QString &title, const QString &message,
+                                           bool playSound, const QString &workspaceId,
+                                           const QString &channelId, const QString &messageId,
+                                           const QString &eventId);
+  Q_INVOKABLE void requestDesktopNotificationAuthorization();
+  Q_INVOKABLE bool openDesktopNotificationSettings() const;
+  Q_INVOKABLE void setDesktopUnreadBadge(int unread) const;
+  Q_INVOKABLE QVariantMap externalMessageLinkDetails(const QString &link) const;
+  Q_INVOKABLE bool openExternalMessageLink(const QString &link) const;
   Q_INVOKABLE QString readCredentialFile(const QString &filePath);
   Q_INVOKABLE bool saveKeyTransferJson(const QString &outputPath);
   Q_INVOKABLE bool saveTextFile(const QString &outputPath, const QString &text,
                                 const QString &label = QString());
-  Q_INVOKABLE bool exportWorkspaceArchive(const QString &outputPath);
+  Q_INVOKABLE bool exportWorkspaceArchive(const QString &outputPath,
+                                          bool includeDirectMessages = true,
+                                          bool includeAttachments = true);
   Q_INVOKABLE bool openContainingFolder(const QString &filePath);
+  Q_INVOKABLE bool revealSavedAttachment(const QString &filePath);
+  Q_INVOKABLE bool previewAttachment(const QString &messageId,
+                                     const QString &attachmentSelector,
+                                     int requestId);
+  QString currentRuntimeProfileDir() const;
+  QString previousRuntimeProfileDir() const;
+  QString defaultRuntimeProfileDir() const;
   Q_INVOKABLE bool switchRuntimeDirAndRestart(const QString &targetDir);
+  Q_INVOKABLE bool restartWithPreviousRuntimeProfile();
+  Q_INVOKABLE bool restartWithDefaultRuntimeProfile();
   Q_INVOKABLE bool updateWorkspaceInvitePeerEndpoint(
       const QString &peerEndpoint);
   Q_INVOKABLE void clearKeyTransferJson();
@@ -262,6 +334,9 @@ public:
                                                const QString &workspaceId,
                                                const QString &requestId);
   Q_INVOKABLE bool stageWorkspaceAccessCard();
+  Q_INVOKABLE bool runWorkspaceOwnership(const QString &workspaceId,
+                                         const QString &requestId,
+                                         const QVariantMap &command);
   Q_INVOKABLE bool stageWorkspaceInvitePackage(const QString &deviceId,
                                                const QString &role,
                                                const QString &peerEndpoint,
@@ -296,26 +371,40 @@ public:
   Q_INVOKABLE bool unlockRuntime(const QString &passphrase);
   Q_INVOKABLE void requestRuntimeUnlock();
   Q_INVOKABLE void clearRuntimeUnlock();
-  void setDefaultPeerEndpoint(const QString &peerEndpoint);
+  Q_INVOKABLE bool saveDefaultPeerEndpoint(const QString &peerEndpoint);
   void setAutoBackupEnabled(bool autoBackupEnabled);
   void setThemeId(const QString &themeId);
   void setInspectorPinned(bool inspectorPinned);
   void setReducedMotionEnabled(bool reducedMotionEnabled);
+  Q_INVOKABLE bool setTextSizePercent(int textSizePercent);
+  Q_INVOKABLE bool setRoomActivityPreference(const QString &channelId, const QString &preference,
+                                             bool enabled);
   void setNotificationsEnabled(bool notificationsEnabled);
   void setNotificationSoundEnabled(bool notificationSoundEnabled);
   void setNotificationPreviewEnabled(bool notificationPreviewEnabled);
   Q_INVOKABLE bool openStartupSettings();
+  QString openAtLoginStatus() const { return m_openAtLoginStatus; }
+  Q_INVOKABLE void refreshOpenAtLoginStatus();
+  Q_INVOKABLE bool setOpenAtLoginEnabled(bool enabled);
   void setExternalLinkConfirmationEnabled(
       bool externalLinkConfirmationEnabled);
   Q_INVOKABLE bool setChannelMuted(const QString &workspaceId,
                                    const QString &channelId, bool muted);
-  void setComposerDrafts(const QVariantMap &composerDrafts);
+  Q_INVOKABLE bool saveComposerDrafts(const QVariantMap &composerDrafts);
+  Q_INVOKABLE bool queueComposerDraftSave(const QVariantMap &composerDrafts,
+                                          int revision);
   void setKeyKitReminders(const QVariantMap &keyKitReminders);
   Q_INVOKABLE bool
   storeKeyKitReminders(const QVariantMap &keyKitReminders);
   void setPendingJoinRequests(const QVariantMap &pendingJoinRequests);
   Q_INVOKABLE bool
   storePendingJoinRequests(const QVariantMap &pendingJoinRequests);
+  Q_INVOKABLE bool rememberFirstHistory(const QString &workspaceId,
+                                        const QString &source,
+                                        int privateRoomCount);
+  Q_INVOKABLE bool dismissFirstHistory(const QString &workspaceId);
+  Q_INVOKABLE bool setAutomaticSyncEnabled(bool enabled);
+  Q_INVOKABLE bool setIncomingPeerConnectionsAllowed(bool allowed);
   bool rememberWorkspaceInviteArtifact(const QString &artifactText);
   void pruneWorkspaceInviteArtifacts(const QVariantMap &snapshot);
   bool applyPendingJoinRequestResponse(const QString &requestId,
@@ -330,10 +419,12 @@ public:
   Q_INVOKABLE bool addBackupPeerEndpoint(const QString &peerEndpoint);
   Q_INVOKABLE bool removeBackupPeerEndpoint(const QString &peerEndpoint);
   Q_INVOKABLE bool selectWorkspace(const QString &workspaceId);
+  Q_INVOKABLE bool setWorkspaceHidden(const QString &workspaceId, bool hidden);
   Q_INVOKABLE bool createWorkspace(const QString &name,
                                    const QString &defaultChannelName,
                                    const QString &accessPolicy);
-  Q_INVOKABLE bool createChannel(const QString &name, bool isPrivate);
+  Q_INVOKABLE bool createChannel(const QString &name, bool isPrivate,
+                                 const QStringList &initialMembers = {});
   Q_INVOKABLE bool updateChannelDetails(const QString &channelId,
                                         const QString &name,
                                         const QString &topic);
@@ -353,14 +444,12 @@ public:
   Q_INVOKABLE bool sendMessageReply(const QString &channelId,
                                     const QString &replyToMessageId,
                                     const QString &text);
-  Q_INVOKABLE bool sendAttachment(const QString &channelId, const QString &text,
-                                  const QString &filePath,
-                                  const QString &mediaType);
-  Q_INVOKABLE bool sendAttachmentReply(const QString &channelId,
-                                       const QString &replyToMessageId,
-                                       const QString &text,
-                                       const QString &filePath,
-                                       const QString &mediaType);
+  Q_INVOKABLE QVariantMap inspectAttachmentDraftFile(const QUrl &url) const;
+  Q_INVOKABLE bool sendAttachments(const QString &workspaceId,
+                                   const QString &channelId,
+                                   const QString &replyToMessageId,
+                                   const QString &text,
+                                   const QStringList &filePaths);
   Q_INVOKABLE bool publishDeviceKeyPackage(const QString &protocol,
                                            const QString &filePath);
   Q_INVOKABLE bool publishPeerEndpoint(const QString &endpointId,
@@ -391,11 +480,15 @@ public:
                                   const QString &outputPath);
   Q_INVOKABLE bool pruneBlobs();
   Q_INVOKABLE bool editMessage(const QString &messageId, const QString &text);
-  Q_INVOKABLE bool deleteMessage(const QString &messageId);
+  Q_INVOKABLE bool deleteMessage(const QString &workspaceId, const QString &messageId);
   Q_INVOKABLE bool addReaction(const QString &messageId,
                                const QString &reaction);
   Q_INVOKABLE bool removeReaction(const QString &messageId,
                                   const QString &reaction);
+  Q_INVOKABLE bool loadMessageReactions(const QString &workspaceId,
+                                        const QString &channelId,
+                                        const QString &messageId, int offset,
+                                        int requestId);
   Q_INVOKABLE bool markChannelRead(const QString &channelId);
   Q_INVOKABLE bool inviteMember(const QString &deviceId, const QString &role);
   Q_INVOKABLE bool recordWorkspaceJoinRequest(const QString &requestId,
@@ -436,6 +529,7 @@ public:
   Q_INVOKABLE bool reindexWorkspaceSearch();
   Q_INVOKABLE bool searchWorkspaceMessages(const QString &query);
   Q_INVOKABLE bool searchWorkspaceChannels(const QString &query);
+  Q_INVOKABLE bool searchWorkspaceMembers(const QString &query, const QString &requestToken);
   void startBackgroundReachability();
   void scheduleBackgroundReachabilityRetry(const QString &error);
   Q_INVOKABLE bool startLocalPeer(const QString &listenEndpoint);
@@ -448,7 +542,14 @@ public:
   Q_INVOKABLE bool backupConfiguredPeersIfIdle();
   Q_INVOKABLE bool publishEventWithTrustSnapshot(const QString &eventId,
                                                  const QString &peerEndpoint);
+  Q_INVOKABLE bool peerAddressAvailableForSync(const QString &peerEndpoint,
+                                             bool discovered) const;
   Q_INVOKABLE bool pullWorkspace(const QString &peerEndpoint);
+  Q_INVOKABLE bool pullPrivateRoomHistory(const QString &workspaceId, const QString &channelId,
+                                          const QString &peerEndpoint);
+  Q_INVOKABLE bool savePrivateRoomHistoryRecovery(const QString &workspaceId,
+                                                  const QString &channelId,
+                                                  const QString &phase);
   Q_INVOKABLE bool syncWorkspace(const QString &peerEndpoint);
   Q_INVOKABLE bool syncWorkspaceIfIdle(const QString &peerEndpoint);
   Q_INVOKABLE bool reconcileRuntimeSnapshotIfIdle();
@@ -456,6 +557,17 @@ public:
   Q_INVOKABLE bool loadOlderTimeline();
   Q_INVOKABLE bool loadChannelTimelineLatest(const QString &channelId);
   Q_INVOKABLE bool loadOlderChannelTimeline(const QString &channelId);
+  Q_INVOKABLE bool loadNewerChannelTimeline(const QString &channelId);
+  Q_INVOKABLE bool loadThreadReplyPage(const QString &channelId,
+                                       const QString &parentMessageId,
+                                       const QString &beforeMessageId,
+                                       int requestId);
+  Q_INVOKABLE bool loadRoomFiles(const QString &channelId, const QString &query,
+                                 const QVariantMap &cursor, int requestId);
+  Q_INVOKABLE bool loadTimelineMessageContext(const QString &channelId,
+                                              const QString &messageId,
+                                              int requestId);
+  Q_INVOKABLE bool applyTimelineMessageContext(int requestId);
   Q_INVOKABLE bool retryBlobTransfers(const QString &peerEndpoint);
   QObject *timelineModel();
   QVariantMap storageFormatStatus() const { return m_storageFormatStatus; }
@@ -475,24 +587,42 @@ signals:
   void selectedWorkspaceChanged();
   void syncStatusChanged();
   void peerUpdateStateChanged();
+  void lastPeerContactChanged();
   void hostedStoreRefreshPendingChanged();
   void localWorkspaceMutationCommitted();
   void lastRecoveryImportedChannelCountChanged();
   void defaultPeerEndpointChanged();
   void backupPeerEndpointsChanged();
   void backupPeerStatusesChanged();
+  void backupOperationChanged();
   void publishQueueChanged();
   void workspaceStorageHealthChanged();
   void autoBackupEnabledChanged();
   void themeIdChanged();
   void inspectorPinnedChanged();
   void reducedMotionEnabledChanged();
+  void textSizePercentChanged();
   void notificationSettingsChanged();
+  void openAtLoginStatusChanged();
+  void desktopNotificationActivated(const QString &workspaceId, const QString &channelId,
+                                    const QString &messageId);
   void externalLinkSettingsChanged();
   void mutedChannelsChanged();
   void composerDraftsChanged();
+  void composerDraftSaveFinished(int revision, bool success);
   void keyKitRemindersChanged();
   void pendingJoinRequestsChanged();
+  void pendingFirstHistoryChanged();
+  void privateRoomHistoryRecoveryChanged();
+  void roomActivityPreferencesChanged();
+  void hiddenWorkspaceIdsChanged();
+  void privateRoomHistoryCheckFinished(const QString &workspaceId, const QString &channelId,
+                                       const QString &outcome, const QStringList &receivedEventIds);
+  void recentMessageSharingChanged();
+  void automaticSyncEnabledChanged();
+  void incomingPeerConnectionsAllowedChanged();
+  void workspaceHistoryCheckFinished(const QString &workspaceId,
+                                     const QString &outcome);
   void windowGeometryChanged();
   void lastCreatedChannelChanged();
   void themeModeChanged();
@@ -507,6 +637,10 @@ signals:
   void syncInFlightChanged();
   void timelineLoadInFlightChanged();
   void workspaceOperationInFlightChanged();
+  void workspaceOwnershipFinished(const QString &workspaceId,
+                                  const QString &requestId,
+                                  const QVariantMap &result,
+                                  const QString &error);
   void workspaceExportAvailableChanged();
   void workspaceExportJobChanged();
   void workspaceExportFinished(bool success, const QString &outputPath,
@@ -527,6 +661,18 @@ signals:
                                          const QString &message);
   void workspaceCreateFinished(const QString &workspaceId, bool success,
                                bool selected, const QString &message);
+  void threadReplyPageFinished(const QString &workspaceId, const QString &channelId,
+                               const QString &parentMessageId, int requestId,
+                               const QVariantMap &page);
+  void timelineMessageContextFinished(int requestId, bool found);
+  void workspaceMemberSearchFinished(const QString &workspaceId, const QString &requestToken,
+                                     const QVariantMap &page);
+  void roomFilesFinished(int requestId, const QVariantMap &page,
+                         const QString &error);
+  void messageReactionPageFinished(int requestId, const QVariantMap &page);
+  void messageReactionChangeFinished(const QString &workspaceId,
+                                     const QString &messageId,
+                                     const QString &reaction, bool added, bool success);
   void messageSendFinished(const QString &workspaceId,
                            const QString &channelId,
                            const QString &replyToMessageId, bool success,
@@ -537,8 +683,17 @@ signals:
   void attachmentSendFinished(const QString &workspaceId,
                               const QString &channelId,
                               const QString &replyToMessageId,
-                              const QString &filePath, bool success,
+                              const QStringList &sentPaths,
                               const QString &message);
+  void attachmentSaveFinished(const QString &outputPath, bool success,
+                              const QString &message);
+  void attachmentPreviewFinished(const QString &workspaceId, int requestId,
+                                 const QVariantMap &preview, const QString &error);
+  void channelWriteFinished(const QString &operation, const QString &workspaceId,
+                            const QString &channelId, bool success,
+                            const QString &message);
+  void messageDeleteFinished(const QString &workspaceId, const QString &messageId,
+                             bool success, const QString &message);
   void deviceProfileUpdateFinished(const QString &workspaceId,
                                    const QString &displayName, bool success,
                                    const QString &message);
@@ -579,6 +734,10 @@ private:
   void clearStoredRuntimeUnlockPassphrase();
   void handleRuntimeUnlockFailure(const QString &error);
   void clearRuntimeSensitiveViewState();
+  void loadPrivateComposerDrafts();
+  void startQueuedComposerDraftSave();
+  void invalidateComposerDraftSaves();
+  void rememberComposerDraftWrite(const QVariantMap &drafts, bool saved);
   void loadFfi();
   bool ensureFfiReady();
   bool validateFfiPathForDispatch(const QString &path, const QString &label,
@@ -620,7 +779,7 @@ private:
   QString workspaceNameForId(const QString &workspaceId) const;
   QVariantMap loadingWorkspaceSnapshot(const QString &workspaceId) const;
   void applyWorkspaceLoadingSnapshot(const QString &workspaceId);
-  void prependTimelineWindow(const QVariantMap &pageSnapshot);
+  bool mergeTimelineWindow(const QVariantMap &pageSnapshot, bool append = false);
   QVariantMap timelineItemForEvent(const QString &eventId) const;
   bool mergeResolvedChannelsFromSearchHits(const QJsonArray &hits);
   void applyWorkspaceSearchResults(const QString &query,
@@ -657,19 +816,32 @@ private:
   void scheduleJoinResponseOutboxPoll();
   void queueStoreSnapshotHydration();
   bool persistDesktopConfig();
+  bool restartWithRuntimeProfile(const QString &targetDir,
+                                 const QString &identityFile);
+  bool restartWithSavedRuntimeProfile(const QString &targetDir,
+                                      const QString &identityFile,
+                                      bool requiresEventStore);
+  void rememberSavedMessageEvents(const QString &workspaceId,
+                                  const QString &channelId,
+                                  const QString &authorDeviceId,
+                                  const QList<QJsonObject> &savedMessages);
+  void rememberSharedMessageEvents(const QString &workspaceId,
+                                   const QJsonObject &published);
+  bool storeIncomingPeerConnectionsAllowed(bool allowed);
   bool backupPeerInCooldown(const QString &peerEndpoint,
                             const QDateTime &now) const;
   void recordBackupAttempt(const QString &peerEndpoint);
   void recordBackupResult(const QString &peerEndpoint, bool success,
                           const QString &message, int missingBlobCount = 0,
-                          int skippedGapCount = 0, bool suspectPeer = false);
-  void reconcileBackupPeerPartialStateFromRetry(const QJsonObject &value);
+                          int skippedGapCount = 0, bool suspectPeer = false,
+                          const QString &workspaceId = {});
   void recordBackupPeerErrorsFromRetry(const QJsonObject &value);
   void setBackupPeerStatus(const QString &peerEndpoint,
                            const QVariantMap &status);
-  bool startBackupWorkspace(const QString &peerEndpoint, bool persistDefault);
-  void runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
-                     const QString &peerEndpoint, DirectSyncMode mode);
+  bool startBackupWorkspace(const QString &peerEndpoint);
+  bool runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
+                     const QString &peerEndpoint, DirectSyncMode mode,
+                     const QString &recoveryChannelId = {});
   void runBlobTransferRetry(const QStringList &peerEndpoints);
   void runBlobPrune();
   void runWorkspaceSummariesRefresh(quint64 generation);
@@ -778,8 +950,8 @@ private:
                           quint64 writeGeneration);
   void runDirectEventPublishWithTrustSnapshot(const QString &eventId,
                                               const QString &peerEndpoint);
-  void runChannelCreate(const QString &channelName, bool isPrivate,
-                        quint64 generation);
+  bool runChannelCreate(const QString &channelName, bool isPrivate,
+                        const QStringList &initialMembers, quint64 generation);
   void runChannelDetailsUpdate(const QString &channelId,
                                const QString &channelName,
                                const QString &channelTopic,
@@ -855,22 +1027,25 @@ private:
                               quint64 generation);
   void runMessageSend(const QString &channelId, const QString &replyToMessageId,
                       const QString &text, quint64 generation);
-  void runMessageEdit(const QString &messageId, const QString &text,
+  bool runMessageEdit(const QString &messageId, const QString &text,
                       quint64 generation);
-  void runMessageDelete(const QString &messageId, quint64 generation);
-  void runReactionAdd(const QString &messageId, const QString &reaction,
+  void runMessageDelete(const QString &workspaceId, const QString &messageId,
+                        quint64 generation);
+  bool runReactionAdd(const QString &messageId, const QString &reaction,
                       quint64 generation);
-  void runReactionRemove(const QString &messageId, const QString &reaction,
+  bool runReactionRemove(const QString &messageId, const QString &reaction,
                          quint64 generation);
   void runAttachmentSend(const QString &channelId,
                          const QString &replyToMessageId, const QString &text,
-                         const QString &filePath, const QString &mediaType,
+                         const QStringList &filePaths,
                          quint64 generation);
   void runAttachmentSave(const QString &messageId,
                          const QString &attachmentSelector,
                          const QString &outputPath);
-  void runWorkspaceArchiveExport(const QString &outputPath,
-                                 const QString &workspaceName);
+  bool runWorkspaceArchiveExport(const QString &outputPath,
+                                 const QString &workspaceName,
+                                 bool includeDirectMessages,
+                                 bool includeAttachments);
   void runTimelinePageLoad(qulonglong timelineStart, qulonglong timelineCount,
                            quint64 generation);
   void runChannelTimelineLatestLoad(const QString &channelId,
@@ -879,7 +1054,7 @@ private:
   void runChannelTimelinePageLoad(const QString &channelId,
                                   qulonglong timelineStart,
                                   qulonglong timelineCount,
-                                  quint64 generation);
+                                  quint64 generation, bool newer = false);
   void runWorkspaceSearch(const QString &query, quint64 generation);
   void runWorkspaceChannelSearch(const QString &query, quint64 generation);
   void setSyncInFlight(bool syncInFlight);
@@ -925,6 +1100,12 @@ private:
       nullptr;
   RuntimeChannelSnapshotWindowResultJsonFn m_runtimeChannelSnapshotWindowJson =
       nullptr;
+  RuntimeWorkspaceThreadPageResultJsonFn m_runtimeWorkspaceThreadPageJson = nullptr;
+  RuntimeWorkspaceMessageContextResultJsonFn m_runtimeWorkspaceMessageContextJson = nullptr;
+  RuntimeWorkspaceMemberSearchResultJsonFn m_runtimeWorkspaceMemberSearchJson = nullptr;
+  int m_timelineMessageContextRequestId = 0;
+  quint64 m_timelineMessageContextWriteGeneration = 0;
+  QJsonObject m_timelineMessageContext;
   StoreSnapshotResultJsonFn m_storeSnapshotJson = nullptr;
   StoreSnapshotLatestResultJsonFn m_storeSnapshotLatestJson = nullptr;
   StoreSnapshotWindowResultJsonFn m_storeSnapshotWindowJson = nullptr;
@@ -988,13 +1169,16 @@ private:
   RuntimeSendAttachmentResultJsonFn m_sendAttachmentJson = nullptr;
   RuntimeSendAttachmentReplyResultJsonFn m_sendAttachmentReplyJson = nullptr;
   RuntimeSaveAttachmentResultJsonFn m_saveAttachmentJson = nullptr;
-  ExportPortableWorkspaceArchiveResultJsonFn
-      m_exportPortableWorkspaceArchiveJson = nullptr;
+  RuntimeAttachmentPreviewResultJsonFn m_attachmentPreviewJson = nullptr;
+  ExportScopedWorkspaceArchiveResultJsonFn
+      m_exportScopedWorkspaceArchiveJson = nullptr;
   RuntimePruneBlobsResultJsonFn m_pruneBlobsJson = nullptr;
+  RuntimeRoomFilesResultJsonFn m_roomFilesJson = nullptr;
   RuntimeEditMessageResultJsonFn m_editMessageJson = nullptr;
   RuntimeDeleteMessageResultJsonFn m_deleteMessageJson = nullptr;
   RuntimeAddReactionResultJsonFn m_addReactionJson = nullptr;
   RuntimeRemoveReactionResultJsonFn m_removeReactionJson = nullptr;
+  RuntimeWorkspaceMessageReactionsResultJsonFn m_workspaceMessageReactionsJson = nullptr;
   RuntimeMarkChannelReadResultJsonFn m_markChannelReadJson = nullptr;
   RuntimeInviteMemberResultJsonFn m_inviteMemberJson = nullptr;
   RuntimeCreateWorkspaceInviteResultJsonFn m_createWorkspaceInviteJson = nullptr;
@@ -1016,6 +1200,7 @@ private:
   RuntimeResolveWorkspaceJoinRequestResultJsonFn
       m_resolveWorkspaceJoinRequestJson = nullptr;
   RuntimeUpdateMemberRoleResultJsonFn m_updateMemberRoleJson = nullptr;
+  RuntimeWorkspaceOwnershipResultJsonFn m_workspaceOwnershipJson = nullptr;
   RuntimeUpdateWorkspaceAccessPolicyResultJsonFn
       m_updateWorkspaceAccessPolicyJson = nullptr;
   RuntimeRemoveMemberResultJsonFn m_removeMemberWithOpenMlsJson = nullptr;
@@ -1104,8 +1289,13 @@ private:
   RuntimeStopDirectPeerResultJsonFn m_stopDirectPeerJson = nullptr;
   RuntimeSetIdentityPassphraseFn m_setIdentityPassphrase = nullptr;
   RuntimeClearIdentityPassphraseFn m_clearIdentityPassphrase = nullptr;
+  RuntimeLoadDesktopDraftsResultJsonFn m_loadDesktopDrafts = nullptr;
+  RuntimeSaveDesktopDraftsResultJsonFn m_saveDesktopDrafts = nullptr;
   FreeStringFn m_freeString = nullptr;
   std::unique_ptr<QSystemTrayIcon> m_notificationTrayIcon;
+#ifdef Q_OS_MACOS
+  std::unique_ptr<MacNotifications> m_macNotifications;
+#endif
   QFileSystemWatcher *m_runtimeStoreWatcher = nullptr;
   QTimer *m_hostedStoreRefreshTimer = nullptr;
   bool m_ffiReady = false;
@@ -1117,7 +1307,8 @@ private:
   bool m_peerHostingInFlight = false;
   bool m_backgroundReachabilityFallbackPending = false;
   bool m_backgroundReachabilityRetryScheduled = false;
-  bool m_backgroundReachabilityStoppedByUser = false;
+  bool m_incomingPeerConnectionsAllowed = true;
+  bool m_automaticSyncEnabled = true;
   bool m_runtimeBackgroundServicesStarted = false;
   int m_backgroundReachabilityRetryAttempt = 0;
   bool m_joinRequestInboxInFlight = false;
@@ -1133,14 +1324,43 @@ private:
   bool m_autoBackupEnabled = false;
   bool m_inspectorPinned = false;
   bool m_reducedMotionEnabled = false;
+  int m_textSizePercent = 100;
   bool m_notificationsEnabled = true;
+  QString m_openAtLoginStatus = QStringLiteral("system_settings");
   bool m_notificationSoundEnabled = true;
   bool m_notificationPreviewEnabled = false;
   bool m_externalLinkConfirmationEnabled = true;
   QVariantMap m_mutedChannels;
+  struct DraftSaveGate {
+    QMutex mutex;
+    quint64 latestTicket = 0;
+  };
+  struct DraftSaveRequest {
+    QVariantMap drafts;
+    int revision;
+  };
+  static bool writeComposerDraftSnapshot(
+      const std::shared_ptr<DraftSaveGate> &gate, quint64 ticket,
+      const QVariantMap &drafts, const QByteArray &runtimeDir,
+      const QByteArray &identityFile, RuntimeSaveDesktopDraftsResultJsonFn save,
+      FreeStringFn freeString);
   QVariantMap m_composerDrafts;
+  bool m_composerDraftStoreChecked = false;
+  bool m_composerDraftsLoaded = false;
+  bool m_draftSaveNeedsRetry = false;
+  bool m_removeLegacyComposerDrafts = false;
+  bool m_legacyDraftsAwaitingMigration = false;
+  quint64 m_nextDraftSaveTicket = 0;
+  quint64 m_runningDraftSaveTicket = 0;
+  std::optional<DraftSaveRequest> m_queuedComposerDraftSave;
+  std::shared_ptr<DraftSaveGate> m_draftSaveGate = std::make_shared<DraftSaveGate>();
   QVariantMap m_keyKitReminders;
   QVariantMap m_pendingJoinRequests;
+  QVariantMap m_pendingFirstHistory;
+  QVariantMap m_privateRoomHistoryRecovery;
+  QVariantMap m_roomActivityPreferences;
+  QStringList m_hiddenWorkspaceIds;
+  QVariantMap m_recentMessageSharing;
   QVariantMap m_workspaceInviteArtifacts;
   bool m_workspaceInviteArtifactStoreCanBeRewritten = true;
   bool m_workspaceInviteArtifactStoreDirty = false;
@@ -1162,6 +1382,7 @@ private:
   QVariantMap m_defaultPeerEndpointsByWorkspace;
   QStringList m_backupPeerEndpoints;
   QVariantMap m_backupPeerStatuses;
+  QVariantMap m_backupOperation;
   QString m_deviceId;
   QString m_hostedPeerId;
   QString m_hostedPeerEndpoint;
@@ -1216,10 +1437,12 @@ private:
   quint64 m_readMarkerGeneration = 0;
   quint64 m_joinRequestInboxGeneration = 0;
   QString m_syncStatus;
+  QString m_peerUpdateWorkspaceId;
   QString m_peerUpdateState = QStringLiteral("idle");
   QString m_peerUpdateDetail;
   qint64 m_peerUpdateFinishedAtMs = 0;
   qint64 m_peerUpdateLastNotifiedFinishedAtMs = 0;
+  QVariantMap m_lastPeerContactsByWorkspace;
   QString m_keyTransferJson;
   QString m_keyTransferJoinResponseInboxEntryId;
   qsizetype m_nextBackupPeerIndex = 0;
@@ -1234,6 +1457,7 @@ private:
       nullptr;
   QVariantMap m_storageFormatStatus;
   bool m_encryptedBackupInFlight = false;
+  bool m_profileRestartPending = false;
   bool m_shutDown = false;
 };
 

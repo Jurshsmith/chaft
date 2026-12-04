@@ -55,7 +55,7 @@ Rectangle {
 
             Text {
                 Layout.fillWidth: true
-                text: "Invite teammates when you're ready, or save a recovery key backup so you can restore saved message keys on another device."
+                text: "Save a backup to decrypt earlier messages on another authorized device."
                 color: Tokens.textMuted
                 font.pixelSize: Tokens.fontSizeXs
                 wrapMode: Text.WordWrap
@@ -68,20 +68,22 @@ Rectangle {
 
             Button {
                 highlighted: true
-                text: "Invite teammates"
+                text: "Invite a teammate"
                 enabled: root.runtimeWorkReady && root.canManageWorkspaceAccess()
                 visible: root.canManageWorkspaceAccess()
                 onClicked: root.openPeopleAccess(true)
             }
 
             Button {
-                text: "Back up recovery keys"
+                objectName: "postCreateKeyBackupButton"
+                text: "Back up message keys"
                 enabled: root.runtimeWorkReady
                 onClicked: root.openPostCreateBackupPrompt()
             }
         }
 
         Button {
+            objectName: "postCreateDismissButton"
             flat: true
             text: "✕"
             padding: 0
@@ -90,15 +92,11 @@ Rectangle {
             implicitHeight: 28
             Accessible.name: "Dismiss onboarding banner"
             ToolTip.visible: hovered
-            ToolTip.text: "Dismiss (you can back up anytime in Settings → Safety)"
+            ToolTip.text: "Find key backups in Settings → Devices & keys"
             onClicked: {
-                root.setKeyKitReminder(root.currentWorkspaceId(), false)
-                root.toastHost.show(
-                    "info",
-                    "You can save a recovery key backup anytime in Settings → Safety.",
-                    "Open Safety",
-                    "open-safety-settings",
-                    5000)
+                var workspaceId = root.currentWorkspaceId()
+                root.setKeyKitReminder(workspaceId, false)
+                root.showMessageKeyBackupReminder(workspaceId)
             }
         }
     }

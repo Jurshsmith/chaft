@@ -104,6 +104,7 @@ bool nativeIrohDirectAddrIsValid(const QString &address);
 bool nativeIrohEndpointIdSyntaxIsValid(const QString &endpointId);
 bool nativeIrohRelayUrlIsValid(const QString &value);
 PeerEndpointRoute supportedPeerEndpointRoute(const QString &endpoint);
+bool directPeerEndpointUsesLoopback(const QString &endpoint);
 bool peerEndpointRouteAllowsTransport(PeerEndpointRoute route, const QString &transport);
 bool peerEndpointIsSupportedForUse(const QString &endpoint);
 bool validatePeerEndpointForPublish(const QString &endpointId, const QString &endpoint, const QString &transport, QString *error);

@@ -50,11 +50,18 @@ ScrollView {
     property bool advancedAccessToolsOpen: false
     property bool addAnotherDeviceGuideVisible: false
     property bool addAnotherDeviceOpenSaveWhenReady: false
+    property double messageKeyBackupPreparedAtMs: 0
+    property string messageKeyBackupError: ""
     property string autoLoadedKeyTransferText: ""
     property string profileSaveError: ""
     property string profileDraftWorkspaceId: ""
     property string profileDraftAvatarId: ""
     property string profileSavedAvatarId: ""
+    property var profileWorkspaceDrafts: ({})
+    property var profileSaveAttempt: null
+    property string profileSaveStatus: ""
+    readonly property bool profileSavePending: profileSaveAttempt !== null
+        && profileSaveAttempt.workspaceId === profileDraftWorkspaceId
     readonly property string standardAccessUpdateProtocol: "openmls/key-package"
     readonly property int decryptionKitPassphraseMinimumLength: 12
 
@@ -68,6 +75,8 @@ ScrollView {
         if (!setupScroll.addAnotherDeviceGuideVisible) {
             addDeviceRecoveryPassphraseField.text = ""
             addDeviceRecoveryPassphraseConfirmationField.text = ""
+            setupScroll.addAnotherDeviceOpenSaveWhenReady = false
+            setupScroll.messageKeyBackupError = ""
         }
     }
 
@@ -398,6 +407,9 @@ ScrollView {
 
     Connections {
         target: chaftController
+        function onDeviceProfileUpdateFinished(workspaceId, displayName, success, message) {
+            panelLogic.finishDisplayNameSave(workspaceId, displayName, success, message)
+        }
         function onRuntimeUnlockChanged() {
             if (!chaftController.runtimeUnlocked) {
                 workspaceKeyField.text = ""
@@ -414,6 +426,8 @@ ScrollView {
         }
         function onKeyTransferJsonChanged() {
             var transferText = String(chaftController.keyTransferJson || "")
+            setupScroll.messageKeyBackupPreparedAtMs =
+                setupScroll.keyTransferIsRecoveryBundle() ? Date.now() : 0
             if (transferText.length > 0) {
                 workspaceKeyField.text = transferText
                 setupScroll.autoLoadedKeyTransferText = transferText
@@ -443,6 +457,20 @@ ScrollView {
                 setupScroll.peopleAccessTab = "requests"
                 setupScroll.secureAccessReadyDismissed = false
             }
+        }
+        function onKeyTransferInFlightChanged() {
+            if (chaftController.keyTransferInFlight
+                    || !setupScroll.addAnotherDeviceOpenSaveWhenReady) {
+                return
+            }
+            Qt.callLater(function() {
+                if (!chaftController.keyTransferInFlight
+                        && setupScroll.addAnotherDeviceOpenSaveWhenReady) {
+                    setupScroll.addAnotherDeviceOpenSaveWhenReady = false
+                    setupScroll.messageKeyBackupError = String(chaftController.syncStatus
+                        || "Could not prepare the message key backup. Try again.")
+                }
+            })
         }
         function onWorkspaceInviteClaimFinished(success, message) {
             setupScroll.manualInviteClaimPending = false
@@ -512,12 +540,15 @@ ScrollView {
         request: setupScroll.reviewAccessRequest
         roleOptions: setupScroll.inviteRoleOptions()
         onApproveRequested: function(role, days) {
-            if (!setupScroll.approveJoinRequestWithOptions(
-                        setupScroll.reviewAccessRequest, role, days)) {
+            var request = setupScroll.reviewAccessRequest
+            if (!setupScroll.approveJoinRequestWithOptions(request, role, days)) {
                 reviewAccessRequestDialog.actionError = String(
                     chaftController.syncStatus
-                        || "Could not approve this request. Try again.")
+                        || "Could not prepare this approval. Try again.")
+                return
             }
+            reviewAccessRequestDialog.pendingRequestId = setupScroll.joinRequestId(request)
+            reviewAccessRequestDialog.finishApprovalIfReady()
         }
         onDeclineRequested: {
             reviewAccessRequestDialog.close()

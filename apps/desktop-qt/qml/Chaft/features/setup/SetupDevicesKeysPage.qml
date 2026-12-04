@@ -7,6 +7,8 @@ SetupSection {
     id: advancedAccessSection
     required property var setupScroll
     readonly property var app: setupScroll.app
+    readonly property bool hasPreparedMessageKeyBackup:
+        setupScroll.keyTransferIsCurrentWorkspaceRecoveryBundle()
     property alias addAnotherDeviceRecoveryPanel: addAnotherDeviceRecoveryPanel
     property alias addDeviceRecoveryPassphraseConfirmationField: addDeviceRecoveryPassphraseConfirmationField
     property alias addDeviceRecoveryPassphraseField: addDeviceRecoveryPassphraseField
@@ -16,7 +18,7 @@ SetupSection {
     Layout.fillWidth: true
     visible: setupScroll.category === "devices"
     title: setupScroll.addAnotherDeviceGuideVisible
-        ? "Decryption key transfer"
+        ? "Message key backups"
         : ""
     collapsible: false
 
@@ -47,7 +49,7 @@ SetupSection {
         border.color: Tokens.borderSubtle
 
         Accessible.role: Accessible.Pane
-        Accessible.name: "Create recovery key backup"
+        Accessible.name: "Back up message keys"
 
         ColumnLayout {
             id: addAnotherDeviceRecoveryLayout
@@ -59,16 +61,7 @@ SetupSection {
 
             Text {
                 Layout.fillWidth: true
-                text: "Create recovery key backup"
-                color: Tokens.textStrong
-                font.pixelSize: Tokens.fontSizeSm
-                font.weight: Font.DemiBold
-                elide: Text.ElideRight
-            }
-
-            Text {
-                Layout.fillWidth: true
-                text: "Open this kit on another device to import the workspace and private-room keys included when the kit is saved."
+                text: "Save the workspace and private-room message keys available on this Mac when you create the backup."
                 color: Tokens.textMuted
                 font.pixelSize: Tokens.fontSizeXs
                 wrapMode: Text.WordWrap
@@ -76,7 +69,7 @@ SetupSection {
 
             Text {
                 Layout.fillWidth: true
-                text: "The kit does not copy your identity, restore membership, or transfer ownership. Unless already authorized, the other device needs an invite before workspace content appears."
+                text: "Use this file on a device that already has workspace access. To move your identity, local history, and settings, use an encrypted Chaft backup in Settings → Backup."
                 color: Tokens.textMuted
                 font.pixelSize: Tokens.fontSizeXs
                 wrapMode: Text.WordWrap
@@ -84,14 +77,12 @@ SetupSection {
 
             RowLayout {
                 Layout.fillWidth: true
-                visible: !(chaftController.keyTransferJson.length > 0
-                    && setupScroll.keyTransferIsCurrentWorkspaceRecoveryBundle())
                 spacing: Tokens.space2
 
                 LabeledField {
                     id: addDeviceRecoveryPassphraseField
                     Layout.fillWidth: true
-                    label: "Kit passphrase"
+                    label: "Backup passphrase"
                     placeholderText: "Choose a passphrase (at least 12 characters)"
                     echoMode: advancedAccessSection.passphraseVisible
                         ? TextInput.Normal
@@ -120,7 +111,6 @@ SetupSection {
             LabeledField {
                 id: addDeviceRecoveryPassphraseConfirmationField
                 Layout.fillWidth: true
-                visible: addDeviceRecoveryPassphraseField.visible
                 label: "Confirm passphrase"
                 placeholderText: "Enter the passphrase again"
                 echoMode: advancedAccessSection.passphraseVisible
@@ -138,12 +128,9 @@ SetupSection {
 
             Text {
                 Layout.fillWidth: true
-                text: chaftController.keyTransferInFlight
-                    ? "Creating recovery key backup..."
-                    : (chaftController.keyTransferJson.length > 0
-                        && setupScroll.keyTransferIsCurrentWorkspaceRecoveryBundle()
-                        ? "Recovery key backup ready. Save a new one after key rotation or gaining access to another private room."
-                        : "The backup contains a point-in-time set of workspace and private-room decryption keys.")
+                text: setupScroll.addAnotherDeviceOpenSaveWhenReady
+                    ? "Preparing a fresh message key backup…"
+                    : "Create a fresh backup after keys are refreshed or you gain access to another private room."
                 color: Tokens.textMuted
                 font.pixelSize: Tokens.fontSizeXs
                 wrapMode: Text.WordWrap
@@ -154,18 +141,17 @@ SetupSection {
                 spacing: Tokens.space2
 
                 Button {
-                    Layout.fillWidth: true
-                    text: "Save recovery key backup"
+                    Layout.minimumWidth: implicitWidth
+                    text: "Create new backup…"
                     enabled: app && app.runtimeWorkReady
                         && !setupScroll.hasUnreturnedInviteResponse()
                         && !chaftController.keyTransferInFlight
-                        && ((chaftController.keyTransferJson.length > 0
-                                && setupScroll.keyTransferIsCurrentWorkspaceRecoveryBundle())
-                            || (addDeviceRecoveryPassphraseField.text.trim().length > 0
-                                && addDeviceRecoveryPassphraseField.text.length
-                                    >= setupScroll.decryptionKitPassphraseMinimumLength
-                                && addDeviceRecoveryPassphraseConfirmationField.text
-                                    === addDeviceRecoveryPassphraseField.text))
+                        && !setupScroll.addAnotherDeviceOpenSaveWhenReady
+                        && addDeviceRecoveryPassphraseField.text.trim().length > 0
+                        && addDeviceRecoveryPassphraseField.text.length
+                            >= setupScroll.decryptionKitPassphraseMinimumLength
+                        && addDeviceRecoveryPassphraseConfirmationField.text
+                            === addDeviceRecoveryPassphraseField.text
                     onClicked: setupScroll.createAddAnotherDeviceRecoveryKit()
                 }
 
@@ -178,6 +164,36 @@ SetupSection {
                         setupScroll.addAnotherDeviceGuideVisible = false
                     }
                 }
+            }
+
+            Text {
+                visible: advancedAccessSection.hasPreparedMessageKeyBackup
+                Layout.fillWidth: true
+                text: setupScroll.messageKeyBackupPreparedAtMs > 0
+                    ? "Unsaved point-in-time copy prepared "
+                        + new Date(setupScroll.messageKeyBackupPreparedAtMs).toLocaleString() + "."
+                    : "Unsaved point-in-time copy."
+                color: Tokens.textMuted
+                font.pixelSize: Tokens.fontSizeSm
+                wrapMode: Text.WordWrap
+            }
+
+            Button {
+                visible: advancedAccessSection.hasPreparedMessageKeyBackup
+                enabled: !chaftController.keyTransferInFlight
+                text: "Save prepared copy…"
+                onClicked: app.openSaveKeyTransferDialog("recovery key backup")
+            }
+
+            Text {
+                visible: setupScroll.messageKeyBackupError.length > 0
+                Layout.fillWidth: true
+                textFormat: Text.PlainText
+                text: setupScroll.messageKeyBackupError
+                color: Tokens.warningText
+                font.pixelSize: Tokens.fontSizeSm
+                wrapMode: Text.WordWrap
+                Accessible.role: Accessible.AlertMessage
             }
         }
     }
@@ -206,7 +222,7 @@ SetupSection {
 
                 Text {
                     Layout.fillWidth: true
-                    text: "Transfer keys to another device"
+                    text: "Back up message keys"
                     color: Tokens.textStrong
                     font.pixelSize: Tokens.fontSizeSm
                     font.weight: Font.DemiBold
@@ -215,7 +231,7 @@ SetupSection {
 
                 Text {
                     Layout.fillWidth: true
-                    text: "Save a passphrase-protected recovery key backup so another authorized device can decrypt earlier messages."
+                    text: "Save a passphrase-protected copy so another authorized device can decrypt earlier messages it has synced."
                     color: Tokens.textMuted
                     font.pixelSize: Tokens.fontSizeXs
                     wrapMode: Text.WordWrap
@@ -224,12 +240,35 @@ SetupSection {
                 Button {
                     Layout.fillWidth: true
                     highlighted: true
-                    text: "Create recovery key backup"
+                    text: "Back up message keys"
                     enabled: app && app.runtimeWorkReady
                         && !chaftController.keyTransferInFlight
-                    Accessible.name: "Create recovery key backup"
+                    Accessible.name: "Back up message keys"
                     onClicked: setupScroll.startAddAnotherDeviceFlow()
                 }
+            }
+        }
+
+        Flow {
+            Layout.fillWidth: true
+            spacing: Tokens.space2
+
+            Button {
+                objectName: "addNewMacGuideButton"
+                text: "Add a device"
+                onClicked: deviceChangeGuide.showGuide("add")
+            }
+
+            Button {
+                objectName: "replaceMacGuideButton"
+                text: Qt.platform.os === "osx" ? "Replace this Mac" : "Replace this device"
+                onClicked: deviceChangeGuide.showGuide("replace")
+            }
+
+            Button {
+                objectName: "retireDeviceGuideButton"
+                text: "Retire a device"
+                onClicked: deviceChangeGuide.showGuide("retire")
             }
         }
 
@@ -254,6 +293,145 @@ SetupSection {
             }
             ToolTip.visible: hovered
             ToolTip.text: "Advanced: share an access file"
+        }
+    }
+
+    Dialog {
+        id: deviceChangeGuide
+        objectName: "deviceChangeGuide"
+        property string mode: "add"
+        property string workspaceId: ""
+        property bool checkedReplacement: false
+        readonly property bool canInvite: app && app.canManageWorkspaceAccess()
+        readonly property string deviceName: Qt.platform.os === "osx" ? "Mac" : "device"
+        readonly property string workspaceName: app
+            ? String(app.workspaceSnapshot.name || "this workspace") : "this workspace"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(590, parent.width - Tokens.space4 * 2)
+        height: Math.min(deviceGuideContent.implicitHeight + topPadding + bottomPadding
+                         + header.implicitHeight, parent.height - Tokens.space4 * 2)
+        modal: true
+        closePolicy: Popup.CloseOnEscape
+        title: mode === "retire" ? "Retire a device"
+            : mode === "replace" ? "Replace this " + deviceName : "Add a device"
+
+        function showGuide(nextMode) {
+            if (!app || !chaftController.hasRuntimeWorkspace) return
+            mode = nextMode
+            workspaceId = app.currentWorkspaceId()
+            checkedReplacement = false
+            open()
+        }
+
+        function navigate(task) {
+            if (app.currentWorkspaceId() !== workspaceId) {
+                close()
+                return
+            }
+            close()
+            if (task === "backup") {
+                setupScroll.startAddAnotherDeviceFlow()
+            } else if (task === "invite") {
+                if (canInvite) app.openPeopleAccess(true)
+            } else {
+                app.openPeopleAccess(false)
+            }
+        }
+
+        contentItem: ScrollView {
+            id: deviceGuideScroll
+            contentWidth: availableWidth
+            contentHeight: deviceGuideContent.implicitHeight
+            clip: true
+
+            ColumnLayout {
+                id: deviceGuideContent
+                width: deviceGuideScroll.availableWidth
+                spacing: Tokens.space3
+
+                Text {
+                    Layout.fillWidth: true
+                    visible: deviceChangeGuide.mode !== "retire"
+                    text: deviceChangeGuide.canInvite
+                        ? "Use a workspace invitation to join " + deviceChangeGuide.workspaceName + " on the new " + deviceChangeGuide.deviceName + "."
+                        : "Ask a workspace owner or admin to invite the new " + deviceChangeGuide.deviceName + " to " + deviceChangeGuide.workspaceName + "."
+                    color: Tokens.textStrong
+                    font.pixelSize: Tokens.fontSizeSm
+                    wrapMode: Text.WordWrap
+                }
+
+                Button {
+                    flat: true
+                    visible: deviceChangeGuide.mode !== "retire" && deviceChangeGuide.canInvite
+                    text: "Open workspace invitations"
+                    onClicked: deviceChangeGuide.navigate("invite")
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    visible: deviceChangeGuide.mode !== "retire"
+                    text: "Save a message key backup. On the new " + deviceChangeGuide.deviceName
+                        + ", import it after joining, then sync and open a recent message and an older private-room message you need."
+                    color: Tokens.textStrong
+                    font.pixelSize: Tokens.fontSizeSm
+                    wrapMode: Text.WordWrap
+                }
+
+                Button {
+                    flat: true
+                    visible: deviceChangeGuide.mode !== "retire"
+                    text: "Back up message keys"
+                    onClicked: deviceChangeGuide.navigate("backup")
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    visible: deviceChangeGuide.mode === "replace"
+                    text: "Review local drafts and files on this " + deviceChangeGuide.deviceName
+                        + " before removing it. Restoring a full app backup also restores this device’s identity."
+                    color: Tokens.textMuted
+                    font.pixelSize: Tokens.fontSizeSm
+                    wrapMode: Text.WordWrap
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    visible: deviceChangeGuide.mode === "retire"
+                    text: "From another authorized device, open People & Access in " + deviceChangeGuide.workspaceName
+                        + " and verify the old device’s code before removing it. An owner or admin may need to do this."
+                    color: Tokens.textStrong
+                    font.pixelSize: Tokens.fontSizeSm
+                    wrapMode: Text.WordWrap
+                }
+
+                CheckBox {
+                    objectName: "deviceReplacementVerified"
+                    visible: deviceChangeGuide.mode === "replace"
+                    text: "I verified the new device can read the messages I need"
+                    checked: deviceChangeGuide.checkedReplacement
+                    onToggled: deviceChangeGuide.checkedReplacement = checked
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+
+                    Item { Layout.fillWidth: true }
+
+                    Button {
+                        text: "Close"
+                        onClicked: deviceChangeGuide.close()
+                    }
+
+                    Button {
+                        objectName: "deviceGuideReviewAccess"
+                        visible: deviceChangeGuide.mode !== "add"
+                        text: "Review device access"
+                        enabled: deviceChangeGuide.mode === "retire" || deviceChangeGuide.checkedReplacement
+                        onClicked: deviceChangeGuide.navigate("access")
+                    }
+                }
+            }
         }
     }
 
@@ -456,7 +634,7 @@ SetupSection {
             && text !== recoveryPassphraseField.text
                 ? "Passphrases do not match."
                 : ""
-        supportText: "Required only when creating a recovery key backup."
+        supportText: "Required when creating a message key backup."
     }
 
     RowLayout {
@@ -495,7 +673,7 @@ SetupSection {
         Button {
             Layout.fillWidth: true
             visible: chaftController.hasRuntimeWorkspace
-            text: "Save recovery key backup"
+            text: "Prepare message key backup"
             enabled: recoveryPassphraseField.text.trim().length > 0
                 && recoveryPassphraseField.text.length
                     >= setupScroll.decryptionKitPassphraseMinimumLength
@@ -536,7 +714,7 @@ SetupSection {
         Layout.fillWidth: true
         visible: !setupScroll.addAnotherDeviceGuideVisible
             && setupScroll.advancedAccessToolsOpen
-        text: "A recovery key backup imports only the keys it contains. It does not authorize this device, restore membership, or transfer ownership; without authorization, workspace content stays hidden."
+        text: "A message key backup adds the saved keys to this device. You still need workspace access to read the messages it decrypts."
         color: Tokens.warningText
         font.pixelSize: Tokens.fontSizeXs
         wrapMode: Text.WordWrap

@@ -201,16 +201,23 @@ impl BlobStore {
     }
 
     pub fn get_bytes(&self, hash: &str) -> Result<Option<Vec<u8>>, MediaError> {
+        self.get_bytes_with_limit(hash, BLOB_FILE_MAX_BYTES)
+    }
+
+    fn get_bytes_with_limit(
+        &self,
+        hash: &str,
+        byte_limit: usize,
+    ) -> Result<Option<Vec<u8>>, MediaError> {
         validate_hash(hash)?;
         let path = self.blob_path(hash)?;
-        let Some(bytes) = read_bounded_regular_file_if_present(
-            &path,
-            BLOB_FILE_MAX_BYTES,
-            |actual_bytes, max_bytes| MediaError::BlobTooLarge {
-                actual_bytes,
-                max_bytes,
-            },
-        )?
+        let Some(bytes) =
+            read_bounded_regular_file_if_present(&path, byte_limit, |actual_bytes, max_bytes| {
+                MediaError::BlobTooLarge {
+                    actual_bytes,
+                    max_bytes,
+                }
+            })?
         else {
             return Ok(None);
         };
@@ -226,11 +233,25 @@ impl BlobStore {
     }
 
     pub fn get_bytes_chunked(&self, hash: &str) -> Result<Option<Vec<u8>>, MediaError> {
+        self.get_bytes_chunked_with_limit(hash, BLOB_FILE_MAX_BYTES)
+    }
+
+    fn get_bytes_chunked_with_limit(
+        &self,
+        hash: &str,
+        byte_limit: usize,
+    ) -> Result<Option<Vec<u8>>, MediaError> {
         let Some(descriptor) = self.get_manifest(hash)? else {
             return Ok(None);
         };
         let total_len =
             usize::try_from(descriptor.byte_len).map_err(|_| MediaError::InvalidDescriptor)?;
+        if total_len > byte_limit {
+            return Err(MediaError::BlobTooLarge {
+                actual_bytes: total_len,
+                max_bytes: byte_limit,
+            });
+        }
         // Verify all chunk files exist on disk before reserving the full reassembled buffer
         // (up to 128 MiB) so an unpopulated stub manifest cannot cause upfront OOM pre-allocation.
         for chunk_hash in &descriptor.chunk_hashes {
@@ -253,10 +274,19 @@ impl BlobStore {
     }
 
     pub fn get_complete_bytes(&self, hash: &str) -> Result<Option<Vec<u8>>, MediaError> {
-        if let Some(bytes) = self.get_bytes(hash)? {
+        self.get_complete_bytes_with_limit(hash, BLOB_FILE_MAX_BYTES)
+    }
+
+    pub fn get_complete_bytes_with_limit(
+        &self,
+        hash: &str,
+        byte_limit: usize,
+    ) -> Result<Option<Vec<u8>>, MediaError> {
+        let byte_limit = byte_limit.min(BLOB_FILE_MAX_BYTES);
+        if let Some(bytes) = self.get_bytes_with_limit(hash, byte_limit)? {
             return Ok(Some(bytes));
         }
-        self.get_bytes_chunked(hash)
+        self.get_bytes_chunked_with_limit(hash, byte_limit)
     }
 
     pub fn has_blob(&self, hash: &str) -> Result<bool, MediaError> {

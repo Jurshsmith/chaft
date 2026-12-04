@@ -1,6 +1,6 @@
 use std::{ffi::c_char, io::ErrorKind, path::PathBuf};
 
-use chaft_runtime::{PortableWorkspaceExport, RuntimeError};
+use chaft_runtime::{PortableWorkspaceExport, PortableWorkspaceExportOptions, RuntimeError};
 use chaft_types::WorkspaceId;
 
 use crate::{
@@ -15,6 +15,7 @@ pub(crate) fn export_portable_workspace_archive_result(
     identity_file: *const c_char,
     workspace_id: *const c_char,
     output_path: *const c_char,
+    options: PortableWorkspaceExportOptions,
 ) -> FfiResult<PortableWorkspaceExport> {
     result_envelope(|| {
         let workspace_id = WorkspaceId(ffi_workspace_id_arg(read_c_string(
@@ -28,7 +29,11 @@ pub(crate) fn export_portable_workspace_archive_result(
 
         let runtime = open_runtime_from_ffi(data_dir, identity_file)?;
         runtime
-            .export_portable_workspace_archive(workspace_id, PathBuf::from(output_path))
+            .export_portable_workspace_archive_with_options(
+                workspace_id,
+                PathBuf::from(output_path),
+                options,
+            )
             .map_err(portable_export_error)
     })
 }

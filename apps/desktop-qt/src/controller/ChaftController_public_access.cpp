@@ -6,6 +6,10 @@
 #include "ffi/FfiStringPtr.h"
 #include "validation/PeerEndpointValidation.h"
 
+#ifdef Q_OS_MACOS
+#include "platform/MacLoginItems.h"
+#endif
+
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDateTime>
@@ -22,6 +26,7 @@
 #include <QPointer>
 #include <QSaveFile>
 #include <QScopeGuard>
+#include <QTimer>
 #include <QUrl>
 #include <QUuid>
 
@@ -122,7 +127,7 @@ bool ChaftController::stageWorkspaceAccessCard() {
     // A request card names this device as the admin contact, so only advertise
     // an endpoint hosted by this device. A generic sync peer may be stale or
     // belong to a teammate who is not authorized to receive access requests.
-    const auto peerEndpoint = m_hostedPeerEndpoint.trimmed();
+    const auto peerEndpoint = shareableHostedPeerEndpoint();
     const auto adminDeviceId = m_deviceId.trimmed();
     const auto adminDisplayName =
         profileDisplayNameForDevice(m_workspaceSnapshot, adminDeviceId);
@@ -479,7 +484,7 @@ bool ChaftController::prepareWorkspaceInviteClaim(
     const auto artifactBytes = normalizedArtifactJson.toUtf8();
     const auto displayNameBytes = normalizedDisplayName.toUtf8();
     const auto noteBytes = normalizedNote.toUtf8();
-    const auto responsePeerEndpointBytes = m_hostedPeerEndpoint.trimmed().toUtf8();
+    const auto responsePeerEndpointBytes = shareableHostedPeerEndpoint().toUtf8();
     QString error;
     const auto resultJson = takeFfiString(
         m_prepareWorkspaceInviteClaimJson(
@@ -755,37 +760,45 @@ void ChaftController::syncDefaultPeerEndpointForWorkspace(
   emit defaultPeerEndpointChanged();
 }
 
-void ChaftController::setDefaultPeerEndpoint(const QString &peerEndpoint) {
-    const auto normalized = peerEndpoint.trimmed();
-    if (!normalized.isEmpty()) {
-      QString metadataError;
-      if (!validatePeerEndpointForUse(normalized, &metadataError)) {
-        setSyncStatus(metadataError);
-        return;
-      }
-    }
-    const auto workspaceId = m_workspaceId.trimmed();
-    auto mapChanged = false;
-    if (!workspaceId.isEmpty()) {
-      if (normalized.isEmpty()) {
-        mapChanged = m_defaultPeerEndpointsByWorkspace.remove(workspaceId) > 0;
-      } else if (m_defaultPeerEndpointsByWorkspace.value(workspaceId)
-                     .toString() != normalized) {
-        m_defaultPeerEndpointsByWorkspace.insert(workspaceId, normalized);
-        mapChanged = true;
-      }
-    }
-    if (m_defaultPeerEndpoint == normalized && !mapChanged) {
-      return;
-    }
-
-    const auto endpointChanged = m_defaultPeerEndpoint != normalized;
-    m_defaultPeerEndpoint = normalized;
-    persistDesktopConfig();
-    if (endpointChanged) {
-      emit defaultPeerEndpointChanged();
-    }
+bool ChaftController::saveDefaultPeerEndpoint(const QString &peerEndpoint) {
+  const auto workspaceId = m_workspaceId.trimmed();
+  if (workspaceId.isEmpty() || m_rawEventStoreMode) {
+    setSyncStatus(QStringLiteral("open a workspace to save an address"));
+    return false;
   }
+
+  const auto normalized = peerEndpoint.trimmed();
+  QString metadataError;
+  if (normalized.isEmpty()) {
+    setSyncStatus(QStringLiteral("teammate address required"));
+    return false;
+  }
+  if (!validatePeerEndpointForUse(normalized, &metadataError)) {
+    setSyncStatus(metadataError);
+    return false;
+  }
+
+  const auto previousEndpoint = m_defaultPeerEndpoint;
+  const auto previousSavedEndpoints = m_defaultPeerEndpointsByWorkspace;
+  if (normalized == previousEndpoint &&
+      previousSavedEndpoints.value(workspaceId).toString() == normalized) {
+    return true;
+  }
+
+  m_defaultPeerEndpoint = normalized;
+  m_defaultPeerEndpointsByWorkspace.insert(workspaceId, normalized);
+  if (!persistDesktopConfig()) {
+    m_defaultPeerEndpoint = previousEndpoint;
+    m_defaultPeerEndpointsByWorkspace = previousSavedEndpoints;
+    setSyncStatus(QStringLiteral("Could not save the teammate address."));
+    return false;
+  }
+  if (previousEndpoint != normalized) {
+    setPeerUpdateState(QStringLiteral("idle"), {}, false);
+    emit defaultPeerEndpointChanged();
+  }
+  return true;
+}
 
 void ChaftController::setAutoBackupEnabled(bool autoBackupEnabled) {
     if (m_autoBackupEnabled == autoBackupEnabled) {
@@ -824,6 +837,23 @@ void ChaftController::setReducedMotionEnabled(bool reducedMotionEnabled) {
     emit reducedMotionEnabledChanged();
   }
 
+bool ChaftController::setTextSizePercent(int textSizePercent) {
+    if (normalizedDesktopTextSizePercent(textSizePercent) != textSizePercent) {
+      return false;
+    }
+    if (m_textSizePercent == textSizePercent) {
+      return true;
+    }
+    const auto previous = m_textSizePercent;
+    m_textSizePercent = textSizePercent;
+    if (!persistDesktopConfig()) {
+      m_textSizePercent = previous;
+      return false;
+    }
+    emit textSizePercentChanged();
+    return true;
+}
+
 void ChaftController::setNotificationsEnabled(bool notificationsEnabled) {
     if (m_notificationsEnabled == notificationsEnabled) {
       return;
@@ -851,23 +881,42 @@ void ChaftController::setNotificationPreviewEnabled(bool notificationPreviewEnab
     emit notificationSettingsChanged();
   }
 
-bool ChaftController::openStartupSettings() {
-    QUrl settingsUrl;
+void ChaftController::refreshOpenAtLoginStatus() {
 #if defined(Q_OS_MACOS)
-    settingsUrl = QUrl(QStringLiteral(
-        "x-apple.systempreferences:com.apple.LoginItems-Settings.extension"));
-#elif defined(Q_OS_WIN)
-    settingsUrl = QUrl(QStringLiteral("ms-settings:startupapps"));
+    const auto status = macOpenAtLoginStatus();
+    if (status != m_openAtLoginStatus) {
+      m_openAtLoginStatus = status;
+      emit openAtLoginStatusChanged();
+    }
+#endif
+  }
+
+bool ChaftController::setOpenAtLoginEnabled(bool enabled) {
+#if defined(Q_OS_MACOS)
+    const bool accepted = macSetOpenAtLoginEnabled(enabled);
+    refreshOpenAtLoginStatus();
+    if (accepted) {
+      QTimer::singleShot(300, this, &ChaftController::refreshOpenAtLoginStatus);
+    }
+    const bool reached = enabled
+        ? m_openAtLoginStatus == QStringLiteral("on") ||
+              m_openAtLoginStatus == QStringLiteral("approval_required")
+        : m_openAtLoginStatus == QStringLiteral("off");
+    return accepted || reached;
 #else
-    setSyncStatus(QStringLiteral("add Chaft to your system startup apps"));
+    Q_UNUSED(enabled)
     return false;
 #endif
-    if (!QDesktopServices::openUrl(settingsUrl)) {
-      setSyncStatus(QStringLiteral("open your system startup apps"));
-      return false;
-    }
-    setSyncStatus(QStringLiteral("startup settings opened"));
-    return true;
+  }
+
+bool ChaftController::openStartupSettings() {
+#if defined(Q_OS_MACOS)
+    return macOpenLoginItemsSettings();
+#elif defined(Q_OS_WIN)
+    return QDesktopServices::openUrl(QUrl(QStringLiteral("ms-settings:startupapps")));
+#else
+    return false;
+#endif
   }
 
 void ChaftController::setExternalLinkConfirmationEnabled(
@@ -880,6 +929,42 @@ void ChaftController::setExternalLinkConfirmationEnabled(
     persistDesktopConfig();
     emit externalLinkSettingsChanged();
   }
+
+bool ChaftController::setRoomActivityPreference(const QString &channelId,
+                                                const QString &preference,
+                                                bool enabled) {
+    if (!ensureRuntimeWorkspace() || channelId.isEmpty()
+        || (preference != QStringLiteral("favorite")
+            && preference != QStringLiteral("markedUnread"))) {
+      return false;
+    }
+    const auto key = m_workspaceId + QStringLiteral("::") + channelId;
+    auto next = m_roomActivityPreferences;
+    auto room = next.value(key).toMap();
+    if (room.value(preference).toBool() == enabled) {
+      return true;
+    }
+    if (enabled) {
+      room.insert(preference, true);
+    } else {
+      room.remove(preference);
+    }
+    if (room.isEmpty()) {
+      next.remove(key);
+    } else {
+      next.insert(key, room);
+    }
+    if (sanitizedRoomActivityPreferences(next) != next) {
+      return false;
+    }
+    m_roomActivityPreferences.swap(next);
+    if (!persistDesktopConfig()) {
+      m_roomActivityPreferences.swap(next);
+      return false;
+    }
+    emit roomActivityPreferencesChanged();
+    return true;
+}
 
 bool ChaftController::setChannelMuted(const QString &workspaceId,
                                    const QString &channelId, bool muted) {
@@ -936,16 +1021,6 @@ bool ChaftController::setChannelMuted(const QString &workspaceId,
     setSyncStatus(muted ? QStringLiteral("room muted")
                         : QStringLiteral("room unmuted"));
     return true;
-  }
-
-void ChaftController::setComposerDrafts(const QVariantMap &composerDrafts) {
-    const auto sanitized = sanitizedComposerDrafts(composerDrafts);
-    if (m_composerDrafts == sanitized) {
-      return;
-    }
-    m_composerDrafts = sanitized;
-    persistDesktopConfig();
-    emit composerDraftsChanged();
   }
 
 void ChaftController::setKeyKitReminders(const QVariantMap &keyKitReminders) {
@@ -1236,45 +1311,46 @@ bool ChaftController::addBackupPeerEndpoint(const QString &peerEndpoint) {
       return false;
     }
 
+    auto previousEndpoints = m_backupPeerEndpoints;
+    auto previousStatuses = m_backupPeerStatuses;
     m_backupPeerEndpoints.append(normalized);
     m_backupPeerEndpoints =
         normalizedBackupPeerEndpoints(m_backupPeerEndpoints);
     m_backupPeerStatuses =
         pruneBackupPeerStatuses(m_backupPeerStatuses, m_backupPeerEndpoints);
-    persistDesktopConfig();
+    if (!persistDesktopConfig()) {
+      m_backupPeerEndpoints.swap(previousEndpoints);
+      m_backupPeerStatuses.swap(previousStatuses);
+      setSyncStatus(QStringLiteral("could not save the backup address on this device"));
+      return false;
+    }
     emit backupPeerEndpointsChanged();
     emit backupPeerStatusesChanged();
-    if (!m_runtimeAccessSuspendedUntilUnlock && !m_runtimeUnlockRequired &&
-        hasRuntimeWorkspace() && m_publishPeerEndpointJson != nullptr) {
-      const auto generation = ++m_runtimeWriteGeneration;
-      runPeerEndpointPublish(
-          QStringLiteral("backup:") + normalized, normalized,
-          transportLabelForPeerEndpoint(normalized), true, false, 0,
-          QStringLiteral("backup device saved and announced"), generation,
-          QStringLiteral("full_history_with_blobs"),
-          QStringLiteral("operator_saved"));
-    } else if (m_runtimeAccessSuspendedUntilUnlock || m_runtimeUnlockRequired) {
-      setSyncStatus(QStringLiteral("backup device saved; unlock to announce"));
-    } else {
-      setSyncStatus(QStringLiteral("backup device saved"));
-    }
+    setSyncStatus(QStringLiteral("backup address saved on this device"));
     return true;
   }
 
 bool ChaftController::removeBackupPeerEndpoint(const QString &peerEndpoint) {
     const auto normalized = peerEndpoint.trimmed();
+    auto previousEndpoints = m_backupPeerEndpoints;
+    auto previousStatuses = m_backupPeerStatuses;
     const auto removed = m_backupPeerEndpoints.removeAll(normalized);
     if (removed == 0) {
       return false;
     }
 
+    m_backupPeerStatuses.remove(normalized);
+    if (!persistDesktopConfig()) {
+      m_backupPeerEndpoints.swap(previousEndpoints);
+      m_backupPeerStatuses.swap(previousStatuses);
+      setSyncStatus(QStringLiteral("could not remove the backup address from this device"));
+      return false;
+    }
     if (!m_backupPeerEndpoints.isEmpty()) {
       m_nextBackupPeerIndex %= m_backupPeerEndpoints.size();
     } else {
       m_nextBackupPeerIndex = 0;
     }
-    m_backupPeerStatuses.remove(normalized);
-    persistDesktopConfig();
     emit backupPeerEndpointsChanged();
     emit backupPeerStatusesChanged();
     setSyncStatus(QStringLiteral("backup device removed"));

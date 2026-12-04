@@ -296,7 +296,7 @@ void ChaftController::runStoreTimelinePageLoad(qulonglong timelineStart,
 
             const auto timelineCount =
                 value.value(QStringLiteral("timeline")).toArray().size();
-            guard->prependTimelineWindow(value.toVariantMap());
+            guard->mergeTimelineWindow(value.toVariantMap());
             guard->setSyncStatus(
                 QStringLiteral("loaded %1 older %2")
                     .arg(timelineCount)
@@ -1029,6 +1029,13 @@ void ChaftController::runDirectPeerStart(const QString &listenEndpoint) {
               return;
             }
             guard->setPeerHostingInFlight(false);
+            if (!guard->m_incomingPeerConnectionsAllowed) {
+              if (registeredPendingPeer && guard->takePendingStartedPeer(peerId)) {
+                stopWorkerPeer(stopFn, freeString, peerId);
+              }
+              guard->setSyncStatus(QStringLiteral("Incoming peer connections are off."));
+              return;
+            }
             if (value.isEmpty()) {
               if (guard->m_backgroundReachabilityFallbackPending) {
                 guard->scheduleBackgroundReachabilityRetry(error);
@@ -1060,12 +1067,17 @@ void ChaftController::runDirectPeerStart(const QString &listenEndpoint) {
             guard->m_hostedPeerTransport = QStringLiteral("direct-tcp");
             emit guard->hostedPeerChanged();
             guard->startRuntimeStoreWatcher();
-            guard->setSyncStatus(
-                QStringLiteral("sharing address %1").arg(endpoint));
-            guard->publishHostedPeerEndpoint(
-                guard->m_hostedPeerEndpointId, endpoint,
-                guard->m_hostedPeerTransport,
-                QStringLiteral("sharing address %1").arg(endpoint));
+            const auto sharedEndpoint = guard->shareableHostedPeerEndpoint();
+            if (sharedEndpoint.isEmpty()) {
+              guard->setSyncStatus(QStringLiteral("local address ready on this device"));
+            } else {
+              const auto status = QStringLiteral("sharing address %1").arg(sharedEndpoint);
+              guard->setSyncStatus(status);
+              guard->publishHostedPeerEndpoint(guard->m_hostedPeerEndpointId,
+                                               sharedEndpoint,
+                                               guard->m_hostedPeerTransport,
+                                               status);
+            }
             guard->queueJoinRequestInboxRefresh(false);
             guard->scheduleJoinRequestInboxPoll();
           },
@@ -1157,6 +1169,13 @@ void ChaftController::runIrohPeerStart(bool allowPublicRelays,
               return;
             }
             guard->setPeerHostingInFlight(false);
+            if (!guard->m_incomingPeerConnectionsAllowed) {
+              if (registeredPendingPeer && guard->takePendingStartedPeer(peerId)) {
+                stopWorkerPeer(stopFn, freeString, peerId);
+              }
+              guard->setSyncStatus(QStringLiteral("Incoming peer connections are off."));
+              return;
+            }
             if (value.isEmpty()) {
               if (guard->m_backgroundReachabilityFallbackPending &&
                   developmentLoopbackFallbackEnabled() &&
@@ -1264,6 +1283,9 @@ void ChaftController::runPeerStop(const QString &peerId, const QString &endpoint
                 endpoint.isEmpty()
                     ? QStringLiteral("device no longer reachable")
                     : QStringLiteral("stopped sharing %1").arg(endpoint));
+            if (guard->m_incomingPeerConnectionsAllowed) {
+              guard->startBackgroundReachability();
+            }
           },
           Qt::QueuedConnection);
     });

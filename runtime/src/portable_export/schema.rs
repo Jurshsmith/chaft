@@ -283,12 +283,13 @@ pub(crate) fn portable_export_readme() -> String {
         "Chaft portable workspace export\n\n\
          Open index.html for readable offline history. Structured records are in data/.\n\
          Each .jsonl file contains one JSON object per line. The schema is in schemas/.\n\
-         completeness.json lists anything that could not be included. SHA256SUMS covers every\n\
+         manifest.json records the selected scope. completeness.json reports known gaps within\n\
+         that scope. SHA256SUMS covers every\n\
          archive entry except the checksum file itself.\n\n\
          This is an interoperability copy, not a Chaft backup or recovery kit. It intentionally\n\
          excludes encryption keys, MLS state, device credentials, invite secrets, recovery\n\
          material, peer addresses, raw signed events, and signatures. Keep the archive private:\n\
-         it contains readable workspace content and decrypted file attachments.\n\n\
+         it contains unencrypted workspace content.\n\n\
          Format: {PORTABLE_EXPORT_KIND}\n"
     )
 }

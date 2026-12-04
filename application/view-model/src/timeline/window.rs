@@ -9,7 +9,42 @@ use crate::{
         MissingHistorySnapshot, TimelineWindowSnapshot, WorkspaceSnapshotOptions,
     },
     helpers::event_all_channel_ids,
+    timeline::signatures::{invalid_signatures_for_snapshot, verified_events_by_id},
 };
+
+pub fn channel_timeline_index_for_event(
+    state: &WorkspaceState,
+    report: &MaterializationReport,
+    events: &[SignedEvent],
+    reader: &DeviceId,
+    channel_id: &ChannelId,
+    target_event_id: &EventId,
+) -> Option<usize> {
+    let all_events = events
+        .iter()
+        .map(|event| (event.event_id.0.as_str(), event))
+        .collect::<HashMap<_, _>>();
+    let verified_events = verified_events_by_id(events);
+    let invalid_signatures = invalid_signatures_for_snapshot(events);
+    let mut index = 0;
+    let mut found = None;
+    for_each_timeline_row_ref(
+        report,
+        &verified_events,
+        &all_events,
+        state,
+        Some(reader),
+        &invalid_signatures,
+        Some(channel_id),
+        |row| {
+            if matches!(row, TimelineRowRef::Applied(event_id) if event_id == target_event_id) {
+                found = Some(index);
+            }
+            index += 1;
+        },
+    );
+    found
+}
 
 #[derive(Clone, Copy)]
 pub(crate) enum TimelineRowRef<'a> {

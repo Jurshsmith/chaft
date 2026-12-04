@@ -58,6 +58,26 @@ pub enum RuntimeError {
     InvalidWorkspaceInviteClaim,
     #[error("workspace invite response is invalid")]
     InvalidWorkspaceInviteResponse,
+    #[error("This device or its role changed. Review the member before granting ownership.")]
+    WorkspaceOwnerCandidateChanged,
+    #[error("This ownership change is no longer available. Sync the workspace and try again.")]
+    WorkspaceOwnerGrantUnavailable,
+    #[error(
+        "This acknowledgement does not match the selected workspace and device. Ask the recipient to copy it again."
+    )]
+    WorkspaceOwnerReceiptInvalid,
+    #[error("Only the current primary owner can propose or complete this transfer.")]
+    WorkspacePrimaryOwnerRequired,
+    #[error(
+        "Review the recipient’s signed co-owner acknowledgement before completing this transfer."
+    )]
+    WorkspacePrimaryTransferReceiptRequired,
+    #[error("There are fewer active guardians than the workspace policy requires.")]
+    WorkspacePrimaryTransferGuardiansUnavailable,
+    #[error(
+        "This primary ownership proposal changed, expired, or no longer matches the selected device. Sync and review the current proposal."
+    )]
+    WorkspacePrimaryTransferProposalUnavailable,
     #[error("message {message_id:?} was not found in workspace {workspace_id:?}")]
     MessageNotFound {
         workspace_id: WorkspaceId,
@@ -78,6 +98,8 @@ pub enum RuntimeError {
     },
     #[error("attachment blob {blob_hash} is not available in the local blob store")]
     AttachmentBlobMissing { blob_hash: String },
+    #[error("This file cannot be previewed. Save a copy to open it.")]
+    AttachmentPreviewUnavailable,
     #[error("attachment {blob_hash} does not include encryption metadata")]
     AttachmentNotEncrypted { blob_hash: String },
     #[error("channel {channel_id:?} was not found in workspace {workspace_id:?}")]

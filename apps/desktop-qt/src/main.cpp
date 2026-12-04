@@ -6,12 +6,26 @@
 #include "updates/UpdateController.h"
 #include "validation/PeerEndpointValidation.h"
 
+#if defined(Q_OS_MACOS)
+#include "platform/MacRuntimeMonitor.h"
+#endif
+
 #include <QApplication>
+#include <QAction>
+#include <QClipboard>
 #include <QCoreApplication>
+#include <QDesktopServices>
+#include <QEvent>
+#include <QFileInfo>
 #include <QFont>
 #include <QFontDatabase>
 #include <QGuiApplication>
 #include <QIcon>
+#include <QKeySequence>
+#include <QMenu>
+#include <QMenuBar>
+#include <QMessageBox>
+#include <QPushButton>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickWindow>
@@ -19,9 +33,13 @@
 #include <QScreen>
 #include <QStandardPaths>
 #include <QStringList>
+#include <QTimer>
 #include <QWindow>
 
 #include <cstdio>
+#include <functional>
+#include <memory>
+#include <utility>
 
 namespace {
 
@@ -52,6 +70,182 @@ bool desktopSmokeRequested() {
          value == QStringLiteral("yes") || value == QStringLiteral("on");
 }
 
+void fitDesktopWindowToDisplay(QWindow *window, bool keepPosition) {
+  if (window->windowState() &
+      (Qt::WindowMinimized | Qt::WindowMaximized | Qt::WindowFullScreen)) {
+    return;
+  }
+  QScreen *target = nullptr;
+  if (keepPosition) {
+    int bestOverlap = 0;
+    for (auto *screen : QGuiApplication::screens()) {
+      const auto overlap =
+          screen->availableGeometry().intersected(window->geometry());
+      const int area = overlap.width() * overlap.height();
+      if (area > bestOverlap) {
+        target = screen;
+        bestOverlap = area;
+      }
+    }
+  }
+  if (target == nullptr) {
+    target = window->screen() != nullptr ? window->screen()
+                                         : QGuiApplication::primaryScreen();
+  }
+  if (target == nullptr || target->availableGeometry().isEmpty()) {
+    return;
+  }
+
+  const auto contentArea = target->availableGeometry().marginsRemoved(window->frameMargins());
+  if (contentArea.isEmpty()) {
+    return;
+  }
+  const auto available = contentArea;
+  const auto width = qMin(window->width(), available.width());
+  const auto height = qMin(window->height(), available.height());
+  window->setMinimumWidth(qMin(window->minimumWidth(), available.width()));
+  window->setMinimumHeight(qMin(window->minimumHeight(), available.height()));
+  const QRect fitted(
+      keepPosition ? qBound(available.x(), window->x(), available.right() - width + 1)
+                   : available.x() + (available.width() - width) / 2,
+      keepPosition ? qBound(available.y(), window->y(), available.bottom() - height + 1)
+                   : available.y() + (available.height() - height) / 2,
+      width, height);
+  if (window->geometry() != fitted) {
+    window->setGeometry(fitted);
+  }
+}
+
+bool retryProfileStartup(chaft::desktop::SingleInstanceGuard::AcquireResult result,
+                         const QString &runtimeDir, const QString &diagnostic) {
+  using Result = chaft::desktop::SingleInstanceGuard::AcquireResult;
+  const bool profileBusy = result == Result::LockedByUnresponsivePeer;
+  QMessageBox alert(QMessageBox::Critical,
+                    QStringLiteral("Chaft couldn’t open"),
+                    profileBusy
+                        ? QStringLiteral("This Chaft profile is already in use.")
+                        : QStringLiteral("Chaft couldn’t write to its data folder."));
+  alert.setTextFormat(Qt::PlainText);
+  alert.setInformativeText(
+      profileBusy
+          ? QStringLiteral("Quit the other Chaft window and try again.")
+          : QStringLiteral("Check that you can write to the data folder and that your Mac has free storage."));
+  alert.setDetailedText(diagnostic);
+  auto *retry = alert.addButton(QMessageBox::Retry);
+  alert.addButton(QMessageBox::Close);
+  auto *copy = alert.addButton(QStringLiteral("Copy support details"),
+                               QMessageBox::ActionRole);
+  const QFileInfo profile(runtimeDir);
+  const auto folder = profile.isDir() ? profile.absoluteFilePath()
+                                      : profile.absolutePath();
+  auto *reveal = QFileInfo(folder).isDir()
+      ? alert.addButton(QStringLiteral("Show data folder"), QMessageBox::ActionRole)
+      : nullptr;
+  alert.setDefaultButton(retry);
+
+  while (true) {
+    alert.exec();
+    if (alert.clickedButton() == copy) {
+      QApplication::clipboard()->setText(diagnostic);
+      copy->setText(QStringLiteral("Details copied"));
+      continue;
+    }
+    if (reveal && alert.clickedButton() == reveal) {
+      if (!QDesktopServices::openUrl(QUrl::fromLocalFile(folder))) {
+        alert.setInformativeText(QStringLiteral("Open this folder to check your access: %1")
+                                     .arg(folder));
+      }
+      continue;
+    }
+    return alert.clickedButton() == retry;
+  }
+}
+
+#ifdef Q_OS_MACOS
+class MacActivationFilter final : public QObject {
+public:
+  explicit MacActivationFilter(std::function<void()> reopen)
+      : m_reopen(std::move(reopen)) {}
+
+protected:
+  bool eventFilter(QObject *watched, QEvent *event) override {
+    if (watched == qApp && event->type() == QEvent::ApplicationActivate) {
+      QTimer::singleShot(0, this, m_reopen);
+    }
+    return false;
+  }
+
+private:
+  std::function<void()> m_reopen;
+};
+
+std::unique_ptr<QMenuBar>
+createMacMenuBar(QQmlApplicationEngine &engine,
+                 const std::function<void()> &activateDesktopWindow) {
+  auto menuBar = std::make_unique<QMenuBar>();
+  menuBar->setNativeMenuBar(true);
+
+  const auto addAction = [&engine, activateDesktopWindow](
+      QMenu *menu, const QString &label, const QString &command,
+      const QKeySequence &shortcut = {}, QAction::MenuRole role = QAction::NoRole,
+      bool showsWindow = false) {
+    auto *action = new QAction(label, menu);
+    action->setMenuRole(role);
+    action->setShortcut(shortcut);
+    QObject::connect(action, &QAction::triggered, &engine,
+                     [&engine, command, showsWindow, activateDesktopWindow]() {
+      if (showsWindow) {
+        activateDesktopWindow();
+      }
+      if (auto *window = engine.rootObjects().value(0)) {
+        QMetaObject::invokeMethod(window, "runDesktopMenuAction",
+                                  Q_ARG(QVariant, QVariant(command)));
+      }
+    });
+    menu->addAction(action);
+  };
+
+  auto *fileMenu = menuBar->addMenu(QStringLiteral("File"));
+  addAction(fileMenu, QStringLiteral("About Chaft"), QStringLiteral("about"), {},
+            QAction::AboutRole, true);
+  addAction(fileMenu, QStringLiteral("Settings…"), QStringLiteral("settings"),
+            QKeySequence(QKeySequence::Preferences), QAction::PreferencesRole, true);
+  addAction(fileMenu, QStringLiteral("Check for Updates…"), QStringLiteral("updates"), {},
+            QAction::ApplicationSpecificRole, true);
+  addAction(fileMenu, QStringLiteral("New Message…"), QStringLiteral("new-message"),
+            QKeySequence(QKeySequence::New), QAction::NoRole, true);
+  addAction(fileMenu, QStringLiteral("New Workspace…"), QStringLiteral("new-workspace"),
+            {}, QAction::NoRole, true);
+  addAction(fileMenu, QStringLiteral("Join Workspace…"), QStringLiteral("join-workspace"),
+            {}, QAction::NoRole, true);
+  addAction(fileMenu, QStringLiteral("Close Window"), QStringLiteral("close"),
+            QKeySequence(QKeySequence::Close));
+
+  auto *editMenu = menuBar->addMenu(QStringLiteral("Edit"));
+  addAction(editMenu, QStringLiteral("Undo"), QStringLiteral("undo"), QKeySequence(QKeySequence::Undo));
+  addAction(editMenu, QStringLiteral("Redo"), QStringLiteral("redo"), QKeySequence(QKeySequence::Redo));
+  editMenu->addSeparator();
+  addAction(editMenu, QStringLiteral("Cut"), QStringLiteral("cut"), QKeySequence(QKeySequence::Cut));
+  addAction(editMenu, QStringLiteral("Copy"), QStringLiteral("copy"), QKeySequence(QKeySequence::Copy));
+  addAction(editMenu, QStringLiteral("Paste"), QStringLiteral("paste"), QKeySequence(QKeySequence::Paste));
+  addAction(editMenu, QStringLiteral("Select All"), QStringLiteral("selectAll"),
+            QKeySequence(QKeySequence::SelectAll));
+
+  auto *windowMenu = menuBar->addMenu(QStringLiteral("Window"));
+  addAction(windowMenu, QStringLiteral("Minimize"), QStringLiteral("minimize"),
+            QKeySequence(Qt::CTRL | Qt::Key_M));
+  addAction(windowMenu, QStringLiteral("Zoom"), QStringLiteral("zoom"));
+  windowMenu->addSeparator();
+  addAction(windowMenu, QStringLiteral("Main Window"), QStringLiteral("reopen"),
+            QKeySequence(Qt::CTRL | Qt::Key_0), QAction::NoRole, true);
+
+  auto *helpMenu = menuBar->addMenu(QStringLiteral("Help"));
+  addAction(helpMenu, QStringLiteral("Keyboard Shortcuts"), QStringLiteral("shortcuts"),
+            {}, QAction::NoRole, true);
+  return menuBar;
+}
+#endif
+
 } // namespace
 
 int main(int argc, char *argv[]) {
@@ -78,19 +272,32 @@ int main(int argc, char *argv[]) {
   }
 
   QApplication app(argc, argv);
+#ifdef Q_OS_MACOS
+  app.setQuitOnLastWindowClosed(false);
+#else
   app.setWindowIcon(QIcon(QStringLiteral(":/branding/chaft-mark.png")));
+#endif
+  WorkspaceOpenRequestQueue workspaceOpenRequests;
+  app.installEventFilter(&workspaceOpenRequests);
 
   const auto runtimeDir = defaultRuntimeDir();
   SingleInstanceGuard instanceGuard;
+  const bool smoke = desktopSmokeRequested();
   QString lockDiagnostic;
-  const auto acquireResult = instanceGuard.acquire(
-      runtimeDir, !desktopSmokeRequested(), &lockDiagnostic);
-  if (acquireResult == SingleInstanceGuard::AcquireResult::ActivatedExisting) {
-    return 0;
-  }
-  if (acquireResult != SingleInstanceGuard::AcquireResult::AcquiredPrimary) {
+  while (true) {
+    lockDiagnostic.clear();
+    const auto acquireResult = instanceGuard.acquire(
+        runtimeDir, !smoke, &lockDiagnostic);
+    if (acquireResult == SingleInstanceGuard::AcquireResult::ActivatedExisting) {
+      return 0;
+    }
+    if (acquireResult == SingleInstanceGuard::AcquireResult::AcquiredPrimary) {
+      break;
+    }
     std::fprintf(stderr, "%s\n", qPrintable(lockDiagnostic));
-    return 73;
+    if (smoke || !retryProfileStartup(acquireResult, runtimeDir, lockDiagnostic)) {
+      return 73;
+    }
   }
 
   installDesktopFileLogger(runtimeDir);
@@ -98,25 +305,62 @@ int main(int argc, char *argv[]) {
 
   ChaftController chaftController(initialWorkspaceSnapshot());
   UpdateController updateController;
+#ifdef Q_OS_MACOS
+  MacRuntimeMonitor runtimeMonitor;
+#endif
   QQmlApplicationEngine engine;
   engine.rootContext()->setContextProperty("initialWorkspaceSnapshot",
                                            chaftController.workspaceSnapshot());
   engine.rootContext()->setContextProperty("chaftController", &chaftController);
   engine.rootContext()->setContextProperty("updateController",
                                            &updateController);
+  engine.rootContext()->setContextProperty("workspaceOpenRequests",
+                                           &workspaceOpenRequests);
+#ifdef Q_OS_MACOS
+  engine.rootContext()->setContextProperty("desktopRuntimeMonitor", &runtimeMonitor);
+#endif
 
-  instanceGuard.setActivateCallback([&engine]() {
+  bool reopenOnActivation = false;
+  const auto activateDesktopWindow = [&engine, &reopenOnActivation]() {
     for (auto *rootObject : engine.rootObjects()) {
       if (auto *window = qobject_cast<QWindow *>(rootObject)) {
         if (window->windowState() & Qt::WindowMinimized) {
           window->showNormal();
+        } else if (!window->isVisible()) {
+          fitDesktopWindowToDisplay(window, true);
+          window->show();
         }
+        reopenOnActivation = false;
         window->raise();
         window->requestActivate();
         break;
       }
     }
-  });
+  };
+  instanceGuard.setActivateCallback(activateDesktopWindow);
+#ifdef Q_OS_MACOS
+  const auto reopenClosedWindow = [&reopenOnActivation, activateDesktopWindow]() {
+    if (reopenOnActivation) {
+      activateDesktopWindow();
+    }
+  };
+  MacActivationFilter macActivationFilter(reopenClosedWindow);
+  app.installEventFilter(&macActivationFilter);
+  QObject::connect(&app, &QGuiApplication::lastWindowClosed, &engine,
+                   [&reopenOnActivation] { reopenOnActivation = true; });
+  QObject::connect(&app, &QGuiApplication::applicationStateChanged, &engine,
+                   [reopenClosedWindow](Qt::ApplicationState state) {
+                     if (state == Qt::ApplicationActive) {
+                       reopenClosedWindow();
+                     }
+                   });
+#endif
+  QObject::connect(&workspaceOpenRequests, &WorkspaceOpenRequestQueue::pendingChanged,
+                   &engine, [&workspaceOpenRequests, activateDesktopWindow]() {
+                     if (workspaceOpenRequests.hasPending()) {
+                       activateDesktopWindow();
+                     }
+                   });
 
   QObject::connect(
       &engine, &QQmlApplicationEngine::objectCreationFailed, &app,
@@ -125,64 +369,30 @@ int main(int argc, char *argv[]) {
                    [&chaftController]() { chaftController.shutdown(); });
 
   addDesktopQmlImportPaths(&engine);
+#ifdef Q_OS_MACOS
+  const auto menuBar = createMacMenuBar(engine, activateDesktopWindow);
+#endif
   loadDesktopQml(&engine);
   for (auto *rootObject : engine.rootObjects()) {
     if (auto *window = qobject_cast<QQuickWindow *>(rootObject)) {
-      const bool hasSavedPos =
-          window->property("hasSavedWindowPosition").toBool();
-      const auto screens = QGuiApplication::screens();
-      QScreen *targetScreen = nullptr;
-      if (hasSavedPos && !screens.isEmpty()) {
-        const QRect windowRect(window->x(), window->y(),
-                               qMax(1, window->width()),
-                               qMax(1, window->height()));
-        int bestOverlapArea = -1;
-        for (auto *candidate : screens) {
-          if (candidate == nullptr) {
-            continue;
-          }
-          const QRect overlap =
-              candidate->availableGeometry().intersected(windowRect);
-          const int area =
-              overlap.isValid() ? overlap.width() * overlap.height() : 0;
-          if (area > bestOverlapArea) {
-            bestOverlapArea = area;
-            targetScreen = candidate;
-          }
-        }
-        if (bestOverlapArea <= 0) {
-          targetScreen = QGuiApplication::screenAt(windowRect.center());
-        }
+      fitDesktopWindowToDisplay(window, window->property("hasSavedWindowPosition").toBool());
+      const auto fitOnDisplayChange = [window]() {
+        QTimer::singleShot(0, window, [window] { fitDesktopWindowToDisplay(window, true); });
+      };
+      const auto watchAvailableGeometry = [window, fitOnDisplayChange](QScreen *screen) {
+        QObject::connect(screen, &QScreen::availableGeometryChanged, window,
+                         fitOnDisplayChange);
+      };
+      for (auto *screen : QGuiApplication::screens()) {
+        watchAvailableGeometry(screen);
       }
-      if (targetScreen == nullptr) {
-        targetScreen = window->screen() ? window->screen()
-                                        : QGuiApplication::primaryScreen();
-      }
-      if (targetScreen != nullptr) {
-        const auto avail = targetScreen->availableGeometry();
-        if (avail.width() > 0 && avail.height() > 0) {
-          const int clampedW = qMin(window->width(), avail.width());
-          const int clampedH = qMin(window->height(), avail.height());
-          window->setMinimumWidth(qMin(window->minimumWidth(), avail.width()));
-          window->setMinimumHeight(qMin(window->minimumHeight(), avail.height()));
-          if (clampedW != window->width() || clampedH != window->height()) {
-            window->resize(clampedW, clampedH);
-          }
-          if (hasSavedPos) {
-            const int maxX =
-                avail.x() + qMax(0, avail.width() - window->width());
-            const int maxY =
-                avail.y() + qMax(0, avail.height() - window->height());
-            window->setX(qBound(avail.x(), window->x(), maxX));
-            window->setY(qBound(avail.y(), window->y(), maxY));
-          } else {
-            window->setX(avail.x() +
-                         qMax(0, avail.width() - window->width()) / 2);
-            window->setY(avail.y() +
-                         qMax(0, avail.height() - window->height()) / 2);
-          }
-        }
-      }
+      QObject::connect(&app, &QGuiApplication::screenAdded, window,
+                       [watchAvailableGeometry, fitOnDisplayChange](QScreen *screen) {
+                         watchAvailableGeometry(screen);
+                         fitOnDisplayChange();
+                       });
+      QObject::connect(&app, &QGuiApplication::screenRemoved, window,
+                       fitOnDisplayChange);
       break;
     }
   }

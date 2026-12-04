@@ -1,0 +1,289 @@
+import QtQuick
+import QtTest
+import Chaft
+
+TestCase {
+    id: testCase
+    name: "PeerRouteConsent"
+
+    readonly property string savedAddress: "direct+tcp://192.0.2.10:4100"
+    readonly property string draftAddress: "direct+tcp://192.0.2.20:4100"
+    readonly property string knownAddress: "direct+tcp://192.0.2.30:4100"
+    readonly property string backupAddress: "direct+tcp://192.0.2.40:4100"
+
+    property QtObject peerEndpointField: QtObject {
+        property string text: ""
+    }
+    property QtObject chaftController: QtObject {
+        property string deviceId: "local-device"
+        property string defaultPeerEndpoint: ""
+        property var backupPeerEndpoints: []
+        property bool peerHosting: false
+        property string syncStatus: ""
+        property string unavailableAddress: ""
+        property var lastPeerContact: ({})
+        property string lastSyncEndpoint: ""
+        property string sharedEventId: ""
+        property string sharedEventEndpoint: ""
+        property bool saveAllowed: true
+
+        function peerAddressAvailableForSync(endpoint, _discovered) {
+            return endpoint.length > 0 && endpoint !== unavailableAddress
+                && testCase.supportedPeerEndpointRouteKind(endpoint) !== "unsupported"
+        }
+
+        function syncWorkspace(endpoint) {
+            lastSyncEndpoint = endpoint
+            return true
+        }
+
+        function syncWorkspaceIfIdle(endpoint) {
+            return syncWorkspace(endpoint)
+        }
+
+        function publishEventWithTrustSnapshot(eventId, endpoint) {
+            sharedEventId = eventId
+            sharedEventEndpoint = endpoint
+            return true
+        }
+
+        function saveDefaultPeerEndpoint(endpoint) {
+            if (!saveAllowed) {
+                syncStatus = "Could not save the teammate address."
+                return false
+            }
+            defaultPeerEndpoint = endpoint
+            return true
+        }
+    }
+
+    property QtObject toastHost: QtObject {
+        property string lastMessage: ""
+
+        function show(_tone, message, _actionLabel, _actionId, _timeout) {
+            lastMessage = message
+        }
+    }
+
+    property bool smokePrivateRoomRepairSavedAddressActive: false
+    property bool runtimeWorkReady: true
+    property bool workspaceOperationInFlight: false
+    property bool pendingEntryDisplayNameUpdateInFlight: false
+    property bool autoSyncEnabled: true
+    property var peerEndpointHints: []
+    property var backupPeerEndpointHints: []
+    property var workspaceSnapshot: ({workspaceId: "workspace-one"})
+    property var members: []
+    property string peerEndpointFormError: ""
+    property string selectedWorkspace: "workspace-one"
+    property string lastInfo: ""
+
+    property AppPeerLogic peerLogic: AppPeerLogic { root: testCase }
+    property AppLifecycleLogic lifecycleLogic: AppLifecycleLogic { root: testCase }
+
+    function supportedPeerEndpointRouteKind(endpoint) {
+        return peerLogic.supportedPeerEndpointRouteKind(endpoint)
+    }
+
+    function directTcpAddressIsValid(address) {
+        return peerLogic.directTcpAddressIsValid(address)
+    }
+
+    function splitHostPort(address) {
+        return peerLogic.splitHostPort(address)
+    }
+
+    function validTcpPort(port) {
+        return peerLogic.validTcpPort(port)
+    }
+
+    function validDirectTcpHost(host, bracketedIpv6) {
+        return peerLogic.validDirectTcpHost(host, bracketedIpv6)
+    }
+
+    function containsAsciiWhitespace(value) {
+        return peerLogic.containsAsciiWhitespace(value)
+    }
+
+    function isPeerEndpointExpired(peer) {
+        return peerLogic.isPeerEndpointExpired(peer)
+    }
+
+    function preferredSyncPeerEndpoint() {
+        return peerLogic.preferredSyncPeerEndpoint()
+    }
+
+    function preferredBackupPeerEndpoint() {
+        return peerLogic.preferredBackupPeerEndpoint()
+    }
+
+    function peerEndpointFormValue() {
+        return peerLogic.peerEndpointFormValue()
+    }
+
+    function peerEndpointFormIsValid() {
+        return peerLogic.peerEndpointFormIsValid()
+    }
+
+    function memberByDeviceId(deviceId) {
+        return members.find(function(member) { return member.deviceId === deviceId }) || null
+    }
+
+    function shortDeviceId(deviceId) { return peerLogic.shortDeviceId(deviceId) }
+    function physicalMsTimeLabel(value) { return value > 0 ? "Today" : "" }
+    function pendingJoinPeerEndpointTargetsCurrentWorkspace() { return false }
+    function currentWorkspaceId() { return selectedWorkspace }
+    function messageShareTarget(eventId) { return lifecycleLogic.messageShareTarget(eventId) }
+    function peerEndpointDetailLabel(peer) { return peer.displayName }
+    function showInfo(title, _message) { lastInfo = title }
+
+    function init() {
+        chaftController.defaultPeerEndpoint = savedAddress
+        chaftController.backupPeerEndpoints = [backupAddress]
+        chaftController.lastSyncEndpoint = ""
+        chaftController.sharedEventId = ""
+        chaftController.sharedEventEndpoint = ""
+        chaftController.saveAllowed = true
+        chaftController.syncStatus = ""
+        chaftController.unavailableAddress = ""
+        chaftController.lastPeerContact = ({})
+        toastHost.lastMessage = ""
+        peerEndpointField.text = draftAddress
+        peerEndpointFormError = ""
+        peerEndpointHints = []
+        backupPeerEndpointHints = []
+        selectedWorkspace = "workspace-one"
+        workspaceSnapshot = {workspaceId: selectedWorkspace}
+        members = []
+        lastInfo = ""
+    }
+
+    function test_sync_and_backup_use_saved_addresses_while_editing() {
+        compare(peerLogic.preferredSyncPeerEndpoint(), savedAddress)
+        compare(peerLogic.preferredManualBackupPeerEndpoint(), backupAddress)
+        compare(peerLogic.preferredRetryPeerEndpoint(), "")
+        lifecycleLogic.syncSelectedPeerIfReady()
+        compare(chaftController.lastSyncEndpoint, savedAddress)
+
+        peerEndpointField.text = "invalid address"
+        lifecycleLogic.syncSelectedPeerIfReady()
+        compare(chaftController.lastSyncEndpoint, savedAddress)
+        compare(peerLogic.preferredManualBackupPeerEndpoint(), backupAddress)
+    }
+
+    function test_draft_does_not_create_a_route() {
+        chaftController.defaultPeerEndpoint = ""
+        chaftController.backupPeerEndpoints = []
+        lifecycleLogic.syncSelectedPeerIfReady()
+        compare(chaftController.lastSyncEndpoint, "")
+        compare(peerLogic.preferredManualBackupPeerEndpoint(), "")
+        compare(peerLogic.preferredRetryPeerEndpoint(), "")
+
+        peerEndpointHints = [{endpoint: knownAddress, deviceId: "known-teammate"}]
+        lifecycleLogic.syncSelectedPeerIfReady()
+        compare(chaftController.lastSyncEndpoint, knownAddress)
+    }
+
+    function test_teammate_choices_use_current_workspace_sources() {
+        chaftController.defaultPeerEndpoint = ""
+        members = [
+            {deviceId: "local-device", displayName: "You", role: "owner"},
+            {deviceId: "teammate-device", displayName: "Mira Chen", role: "admin"}
+        ]
+        peerEndpointHints = [
+            {deviceId: "local-device", endpoint: backupAddress},
+            {deviceId: "teammate-device", endpoint: draftAddress, expiresAtMs: 1},
+            {deviceId: "teammate-device", endpoint: knownAddress}
+        ]
+        var choices = peerLogic.syncTeammateOptions()
+        compare(choices.length, 1)
+        compare(choices[0].label, "Mira Chen")
+        compare(choices[0].endpoint, knownAddress)
+
+        chaftController.unavailableAddress = knownAddress
+        compare(peerLogic.preferredSyncPeerEndpoint(), "")
+        choices = peerLogic.syncTeammateOptions()
+        compare(choices.length, 1)
+        compare(choices[0].label, "Mira Chen")
+        compare(choices[0].endpoint, "")
+        compare(chaftController.defaultPeerEndpoint, "")
+        chaftController.lastPeerContact = {deviceId: "teammate-device", contactedAtMs: 42}
+        compare(peerLogic.lastPeerContactLabel(), "Last contact Today via Mira Chen’s address")
+        selectedWorkspace = "workspace-two"
+        compare(peerLogic.syncTeammateOptions().length, 0)
+    }
+
+    function test_available_routes_keep_teammates_without_addresses_visible() {
+        members = [
+            {deviceId: "local-device", displayName: "You"},
+            {deviceId: "device-with-route", displayName: "Mira Chen"},
+            {deviceId: "device-without-route", displayName: "Riley Chen"},
+            {deviceId: "device-with-expired-route", displayName: "Taylor Chen"}
+        ]
+        peerEndpointHints = [
+            {deviceId: "device-with-route", endpoint: knownAddress},
+            {deviceId: "device-with-expired-route", endpoint: backupAddress, expiresAtMs: 1}
+        ]
+
+        var choices = peerLogic.syncTeammateOptions()
+        compare(choices.map(function(choice) { return choice.key }),
+            ["saved", "device-with-route", "device-without-route", "device-with-expired-route"])
+        compare(choices.map(function(choice) { return choice.endpoint }),
+            [savedAddress, knownAddress, "", ""])
+        compare(choices[2].name, "Riley Chen")
+        compare(choices[3].name, "Taylor Chen")
+
+        peerEndpointHints = peerEndpointHints.concat([
+            {deviceId: "device-without-route", endpoint: draftAddress}
+        ])
+        choices = peerLogic.syncTeammateOptions()
+        compare(choices.filter(function(choice) { return choice.key === "device-without-route" }).length, 1)
+        compare(choices.find(function(choice) { return choice.key === "device-without-route" }).endpoint, draftAddress)
+        compare(chaftController.defaultPeerEndpoint, savedAddress)
+    }
+
+    function test_sync_once_and_save_have_distinct_effects() {
+        verify(peerLogic.connectPeerEndpointFromField())
+        compare(chaftController.lastSyncEndpoint, draftAddress)
+        compare(chaftController.defaultPeerEndpoint, savedAddress)
+        lifecycleLogic.syncSelectedPeerIfReady()
+        compare(chaftController.lastSyncEndpoint, savedAddress)
+
+        verify(peerLogic.savePeerEndpointFromField())
+        compare(chaftController.defaultPeerEndpoint, draftAddress)
+        lifecycleLogic.syncSelectedPeerIfReady()
+        compare(chaftController.lastSyncEndpoint, draftAddress)
+    }
+
+    function test_save_error_preserves_draft_and_previous_route() {
+        chaftController.saveAllowed = false
+        verify(!peerLogic.savePeerEndpointFromField())
+        compare(chaftController.defaultPeerEndpoint, savedAddress)
+        compare(peerEndpointField.text, draftAddress)
+        compare(peerEndpointFormError, chaftController.syncStatus)
+        compare(toastHost.lastMessage, "")
+    }
+
+    function test_message_share_preview_requires_confirmation_of_the_same_target() {
+        peerEndpointHints = [{endpoint: savedAddress, displayName: "Test teammate"}]
+        var preview = messageShareTarget("test-event")
+        compare(preview.endpoint, savedAddress)
+        compare(preview.label, "Test teammate")
+        compare(chaftController.sharedEventId, "")
+
+        chaftController.defaultPeerEndpoint = knownAddress
+        verify(!lifecycleLogic.confirmMessageShare(preview))
+        compare(chaftController.sharedEventId, "")
+        compare(lastInfo, "Peer changed")
+
+        chaftController.defaultPeerEndpoint = savedAddress
+        selectedWorkspace = "workspace-two"
+        verify(!lifecycleLogic.confirmMessageShare(preview))
+        compare(chaftController.sharedEventId, "")
+
+        selectedWorkspace = "workspace-one"
+        verify(lifecycleLogic.confirmMessageShare(preview))
+        compare(chaftController.sharedEventId, "test-event")
+        compare(chaftController.sharedEventEndpoint, savedAddress)
+    }
+}

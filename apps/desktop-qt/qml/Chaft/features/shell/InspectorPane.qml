@@ -6,6 +6,12 @@ import Chaft
 Rectangle {
     id: inspectorRoot
     required property var root
+    Keys.onEscapePressed: function(event) {
+        event.accepted = root.compactInspectorVisible
+        if (event.accepted) {
+            root.closeInspectorDetails()
+        }
+    }
     property alias inspectorColumn: inspectorColumn
     property alias inspectorPeopleSectionHeader: roomInfoPanel.peopleActionsSection
     property string activeSection: "room"
@@ -22,15 +28,14 @@ Rectangle {
         }
     }
 
-    Layout.fillHeight: true
-    Layout.preferredWidth: inspectorRoot.root.inspectorPanelWidth
-    Layout.minimumWidth: visible ? inspectorRoot.root.inspectorPanelWidth : 0
-    visible: inspectorRoot.root.conversationDestination
-        && inspectorRoot.root.hasWorkspaceContent
-        && ((inspectorRoot.root.pinnedInspectorAvailable && chaftController.inspectorPinned)
-            || (!inspectorRoot.root.pinnedInspectorAvailable && inspectorRoot.root.compactInspectorOpen)
-            || inspectorRoot.root.inspectorItemKey.length > 0)
+    function focusCloseButton() {
+        closeButton.forceActiveFocus(Qt.TabFocusReason)
+    }
+
+    visible: inspectorRoot.root.inspectorVisible
+    radius: inspectorRoot.root.compactInspectorVisible ? Tokens.radiusMd : 0
     color: Tokens.surfaceRaised
+    border.width: 1
     border.color: Tokens.borderSubtle
 
     ScrollView {
@@ -111,21 +116,17 @@ Rectangle {
                         }
 
                         Button {
-                            visible: inspectorRoot.root.inspectorItemKey.length > 0
-                                || (!inspectorRoot.root.pinnedInspectorAvailable
-                                    && inspectorRoot.root.compactInspectorOpen)
+                            id: closeButton
+                            objectName: "inspectorCloseButton"
+                            visible: inspectorRoot.root.compactInspectorOpen
+                                || inspectorRoot.root.inspectorItemKey.length > 0
                             text: "Close"
                             Layout.minimumWidth: implicitWidth
-                            Accessible.name: inspectorRoot.root.inspectorItemKey.length > 0
+                            Accessible.name: inspectorRoot.root.pinnedInspectorAvailable
+                                && inspectorRoot.root.inspectorItemKey.length > 0
                                 ? "Close message details"
                                 : "Close details panel"
-                            onClicked: {
-                                if (inspectorRoot.root.inspectorItemKey.length > 0) {
-                                    inspectorRoot.root.inspectorItemKey = ""
-                                } else {
-                                    inspectorRoot.root.compactInspectorOpen = false
-                                }
-                            }
+                            onClicked: inspectorRoot.root.closeInspectorDetails()
                         }
                     }
 
@@ -136,18 +137,16 @@ Rectangle {
                         Button {
                             Layout.fillWidth: true
                             text: "Room"
-                            checkable: true
-                            checked: inspectorRoot.activeSection === "room"
+                            selected: inspectorRoot.activeSection === "room"
+                            Accessible.role: Accessible.PageTab
                             onClicked: inspectorRoot.activeSection = "room"
                         }
 
                         Button {
                             Layout.fillWidth: true
-                            text: inspectorRoot.root.channelAttachments.length > 0
-                                ? "Files (" + String(inspectorRoot.root.channelAttachments.length) + ")"
-                                : "Files"
-                            checkable: true
-                            checked: inspectorRoot.activeSection === "files"
+                            text: "Recent files"
+                            selected: inspectorRoot.activeSection === "files"
+                            Accessible.role: Accessible.PageTab
                             onClicked: inspectorRoot.activeSection = "files"
                         }
 
@@ -155,8 +154,8 @@ Rectangle {
                             visible: inspectorRoot.hasSelectedMessage
                             Layout.fillWidth: true
                             text: "Thread"
-                            checkable: true
-                            checked: inspectorRoot.activeSection === "message"
+                            selected: inspectorRoot.activeSection === "message"
+                            Accessible.role: Accessible.PageTab
                             onClicked: inspectorRoot.activeSection = "message"
                         }
                     }
@@ -177,11 +176,24 @@ Rectangle {
                 ChannelMediaPanel {
                     Layout.fillWidth: true
                     visible: inspectorRoot.activeSection === "files"
-                    attachments: inspectorRoot.root.channelAttachments
                     recentAttachments: inspectorRoot.root.recentChannelAttachments
+                    previewLimit: inspectorRoot.root.recentChannelAttachmentLimit
                     runtimeReady: inspectorRoot.root.runtimeWorkReady
+                    attachmentFetchStatus: function(messageId, selector) {
+                        return inspectorRoot.root.attachmentFetchState(messageId, selector)
+                    }
+                    supportsAttachmentPreview: function(attachment) {
+                        return inspectorRoot.root.supportsAttachmentPreview(attachment)
+                    }
+                    onPreviewRequested: function(messageId, attachment) {
+                        inspectorRoot.root.showAttachmentPreview(messageId, attachment)
+                    }
+                    onBrowseRequested: inspectorRoot.root.showRoomFiles()
                     onSaveRequested: function(messageId, attachment) {
                         inspectorRoot.root.openSaveAttachmentDialog(messageId, attachment)
+                    }
+                    onFetchRequested: function(messageId, attachment) {
+                        inspectorRoot.root.fetchAttachment(messageId, attachment)
                     }
                     onCopyRequested: function(attachment) {
                         inspectorRoot.root.copyAttachmentSelector(attachment)
@@ -195,6 +207,7 @@ Rectangle {
                     visible: inspectorRoot.activeSection === "message"
                         && inspectorRoot.hasSelectedMessage
                     root: inspectorRoot.root
+                    replyViewport: inspectorScroll.contentItem
                 }
             }
         }

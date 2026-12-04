@@ -245,58 +245,14 @@ impl LocalRuntime {
         attachment_selector: impl AsRef<str>,
         output_path: impl AsRef<Path>,
     ) -> Result<SavedAttachment, RuntimeError> {
-        validate_workspace_id_reference(&workspace_id)?;
-        validate_message_id_reference(&message_id)?;
-        let attachment_selector = attachment_selector.as_ref().to_owned();
         let output_path = output_path.as_ref();
         validate_runtime_path(output_path, "attachment output path")?;
-        let events = self.materialized_workspace_events(&workspace_id)?;
-        let mut state = WorkspaceState::new(workspace_id.clone());
-        state.apply_batch(&events)?;
-        let (channel_id, attachment, attachment_index) = Self::message_attachment_from_state(
-            &state,
-            self.identity.device_id(),
+        let (channel_id, attachment, plaintext) = self.open_local_attachment(
             &workspace_id,
             &message_id,
-            &attachment_selector,
+            attachment_selector.as_ref(),
+            false,
         )?;
-        let encrypted =
-            attachment
-                .encryption
-                .as_ref()
-                .ok_or_else(|| RuntimeError::AttachmentNotEncrypted {
-                    blob_hash: attachment.blob_hash.clone(),
-                })?;
-        let ciphertext = self
-            .open_blob_store()?
-            .get_complete_bytes(&attachment.blob_hash)?
-            .ok_or_else(|| RuntimeError::AttachmentBlobMissing {
-                blob_hash: attachment.blob_hash.clone(),
-            })?;
-        let sealed = sealed_payload_from_encrypted_blob_ref(encrypted, ciphertext);
-        let workspace_key = self.load_workspace_key(&workspace_id)?;
-        let content_key = self
-            .content_key_for_materialized_payload(
-                &workspace_id,
-                &channel_id,
-                &state,
-                workspace_key.as_ref(),
-                &sealed.key_id,
-            )?
-            .ok_or_else(|| RuntimeError::ContentKeyMissing {
-                workspace_id: workspace_id.clone(),
-                channel_id: channel_id.clone(),
-                key_id: sealed.key_id.clone(),
-            })?;
-        let plaintext = open_attachment_blob(
-            content_key.content_key(),
-            &sealed,
-            &workspace_id,
-            &channel_id,
-            &message_id,
-            attachment_index as u32,
-        )?;
-
         write_attachment_export_file(output_path, &plaintext)?;
 
         Ok(SavedAttachment {
@@ -310,6 +266,95 @@ impl LocalRuntime {
             byte_len: attachment.byte_len,
             output_path: output_path.to_string_lossy().into_owned(),
         })
+    }
+
+    pub fn read_local_attachment_preview(
+        &self,
+        workspace_id: &WorkspaceId,
+        message_id: &MessageId,
+        attachment_selector: &str,
+    ) -> Result<(AttachmentRef, Vec<u8>), RuntimeError> {
+        let (_, attachment, bytes) =
+            self.open_local_attachment(workspace_id, message_id, attachment_selector, true)?;
+        Ok((attachment, bytes))
+    }
+
+    fn open_local_attachment(
+        &self,
+        workspace_id: &WorkspaceId,
+        message_id: &MessageId,
+        attachment_selector: &str,
+        for_preview: bool,
+    ) -> Result<(ChannelId, AttachmentRef, Vec<u8>), RuntimeError> {
+        validate_workspace_id_reference(workspace_id)?;
+        validate_message_id_reference(message_id)?;
+        let events = self.materialized_workspace_events(workspace_id)?;
+        let mut state = WorkspaceState::new(workspace_id.clone());
+        state.apply_batch(&events)?;
+        if for_preview
+            && state
+                .messages
+                .get(message_id)
+                .is_some_and(|message| message.deleted)
+        {
+            return Err(RuntimeError::AttachmentPreviewUnavailable);
+        }
+        let (channel_id, attachment, attachment_index) = Self::message_attachment_from_state(
+            &state,
+            self.identity.device_id(),
+            workspace_id,
+            message_id,
+            attachment_selector,
+        )?;
+        let encrypted =
+            attachment
+                .encryption
+                .as_ref()
+                .ok_or_else(|| RuntimeError::AttachmentNotEncrypted {
+                    blob_hash: attachment.blob_hash.clone(),
+                })?;
+        let blob_store = self.open_blob_store()?;
+        let ciphertext = if for_preview {
+            let byte_limit = match attachment.media_type.as_str() {
+                "image/png" | "image/jpeg" => 4 * 1024 * 1024,
+                "text/plain" | "text/markdown" | "text/csv" | "application/json" => 512 * 1024,
+                _ => return Err(RuntimeError::AttachmentPreviewUnavailable),
+            };
+            if encrypted.plaintext_byte_len > byte_limit as u64 {
+                return Err(RuntimeError::AttachmentPreviewUnavailable);
+            }
+            blob_store.get_complete_bytes_with_limit(&attachment.blob_hash, byte_limit + 16)?
+        } else {
+            blob_store.get_complete_bytes(&attachment.blob_hash)?
+        }
+        .ok_or_else(|| RuntimeError::AttachmentBlobMissing {
+            blob_hash: attachment.blob_hash.clone(),
+        })?;
+        let sealed = sealed_payload_from_encrypted_blob_ref(encrypted, ciphertext);
+        let workspace_key = self.load_workspace_key(workspace_id)?;
+        let content_key = self
+            .content_key_for_materialized_payload(
+                workspace_id,
+                &channel_id,
+                &state,
+                workspace_key.as_ref(),
+                &sealed.key_id,
+            )?
+            .ok_or_else(|| RuntimeError::ContentKeyMissing {
+                workspace_id: workspace_id.clone(),
+                channel_id: channel_id.clone(),
+                key_id: sealed.key_id.clone(),
+            })?;
+        let plaintext = open_attachment_blob(
+            content_key.content_key(),
+            &sealed,
+            workspace_id,
+            &channel_id,
+            message_id,
+            attachment_index as u32,
+        )?;
+
+        Ok((channel_id, attachment, plaintext))
     }
 
     pub fn prune_unreferenced_blobs(&self) -> Result<PrunedBlobCache, RuntimeError> {

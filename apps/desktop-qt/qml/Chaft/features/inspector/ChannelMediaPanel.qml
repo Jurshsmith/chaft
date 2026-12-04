@@ -1,18 +1,24 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 import Chaft
 
 ColumnLayout {
     id: root
-    property var attachments: []
     property var recentAttachments: []
+    property int previewLimit: 6
     property bool runtimeReady: false
-    readonly property int attachmentCount: (attachments || []).length
+    property var attachmentFetchStatus: null
+    property var supportsAttachmentPreview: null
+    readonly property int attachmentCount: (recentAttachments || []).length
     signal saveRequested(string messageId, var attachment)
+    signal previewRequested(string messageId, var attachment)
+    signal fetchRequested(string messageId, var attachment)
     signal copyRequested(var attachment)
     signal jumpToMessageRequested(string messageId)
+    signal browseRequested()
 
     Layout.fillWidth: true
     spacing: 8
@@ -62,35 +68,21 @@ ColumnLayout {
             + ((attachment && attachment.localBlobAvailable === false) ? " · missing on this device" : "");
     }
 
-    RowLayout {
-        Layout.fillWidth: true
-        spacing: 8
-
-        Text {
-            Layout.fillWidth: true
-            text: "Media"
-            color: Tokens.textStrong
-            font.pixelSize: Tokens.fontSizeLg
-            font.weight: Font.DemiBold
-        }
-
-        Text {
-            text: String(root.attachmentCount)
-            color: Tokens.textMuted
-            font.pixelSize: Tokens.fontSizeSm
-            font.weight: Font.DemiBold
-            Accessible.role: Accessible.StaticText
-            Accessible.name: root.attachmentCount === 1 ? "1 conversation file" : String(root.attachmentCount) + " conversation files"
-        }
-    }
-
     Text {
         Layout.fillWidth: true
-        visible: root.attachmentCount === 0
-        text: "No conversation files"
+        text: root.attachmentCount === 0
+            ? "No files in the loaded messages."
+            : "Up to " + root.previewLimit + " recent files from the loaded messages."
         color: Tokens.textMuted
         font.pixelSize: Tokens.fontSizeSm
-        elide: Text.ElideRight
+        wrapMode: Text.WordWrap
+    }
+
+    Button {
+        objectName: "browseRoomFilesButton"
+        text: "Browse room files"
+        enabled: root.runtimeReady
+        onClicked: root.browseRequested()
     }
 
     ColumnLayout {
@@ -111,8 +103,18 @@ ColumnLayout {
                 detailText: root.attachmentDetailLabel(attachmentRow.modelData)
                 selector: root.attachmentSelectorFor(attachmentRow.modelData)
                 runtimeReady: root.runtimeReady
+                previewAvailable: root.supportsAttachmentPreview
+                    ? root.supportsAttachmentPreview(attachmentRow.modelData) : false
+                fetchState: root.attachmentFetchStatus
+                    ? root.attachmentFetchStatus(messageId, selector) : ""
                 onSaveRequested: function (messageId, attachment) {
                     root.saveRequested(messageId, attachment);
+                }
+                onPreviewRequested: function (messageId, attachment) {
+                    root.previewRequested(messageId, attachment)
+                }
+                onFetchRequested: function (messageId, attachment) {
+                    root.fetchRequested(messageId, attachment)
                 }
                 onCopyRequested: function (attachment) {
                     root.copyRequested(attachment);

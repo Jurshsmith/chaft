@@ -138,6 +138,25 @@ impl WorkspaceAccessIndex {
             .is_some_and(|channel| !channel.is_private || channel.members.contains(device_id))
     }
 
+    pub fn authorize_member_removal(
+        &self,
+        author_device_id: &DeviceId,
+        removed_device_id: &DeviceId,
+    ) -> Result<(), AuthorizationError> {
+        let author_role = self.require_rooted_member(author_device_id)?;
+        let removed_role = self.require_rooted_member(removed_device_id)?;
+        if self.effective_root_owner_device_id() == Some(removed_device_id) {
+            return Err(AuthorizationError::WorkspaceRootCannotBeRemoved {
+                device_id: removed_device_id.clone(),
+            });
+        }
+        if matches!(removed_role, WorkspaceRole::Owner | WorkspaceRole::Admin) {
+            require_role(author_role, Action::ManagePrivilegedRoles)
+        } else {
+            require_role(author_role, Action::RemoveMember)
+        }
+    }
+
     pub fn authorize_and_apply(&mut self, event: &SignedEvent) -> Result<(), AuthorizationError> {
         self.authorize(event)?;
         self.apply_authorized(event);
@@ -338,18 +357,7 @@ impl WorkspaceAccessIndex {
                 Ok(())
             }
             EventBody::MemberRemoved { removed_device_id } => {
-                let author_role = self.require_rooted_member(&event.event.author_device_id)?;
-                let removed_role = self.require_rooted_member(removed_device_id)?;
-                if self.effective_root_owner_device_id() == Some(removed_device_id) {
-                    return Err(AuthorizationError::WorkspaceRootCannotBeRemoved {
-                        device_id: removed_device_id.clone(),
-                    });
-                }
-                if matches!(removed_role, WorkspaceRole::Owner | WorkspaceRole::Admin) {
-                    require_role(author_role, Action::ManagePrivilegedRoles)
-                } else {
-                    require_role(author_role, Action::RemoveMember)
-                }
+                self.authorize_member_removal(&event.event.author_device_id, removed_device_id)
             }
             EventBody::ChannelCreated { channel_id, .. } => {
                 let author_role = self.require_rooted_member(&event.event.author_device_id)?;

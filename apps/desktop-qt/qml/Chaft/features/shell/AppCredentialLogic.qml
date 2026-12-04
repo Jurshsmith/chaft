@@ -2,9 +2,66 @@ import QtQuick
 import Chaft
 
 QtObject {
+    id: handoffLogic
     required property var root
 
-    function confirmMemberRoleChange(deviceId, displayLabel, role) {
+    readonly property var nativeOpenQueue: typeof workspaceOpenRequests !== "undefined"
+        ? workspaceOpenRequests : null
+    readonly property bool nativePreviewAvailable: Boolean(root.workspaceEntryDialog
+        && !root.workspaceEntryDialog.visible
+        && !root.workspaceRequestsDialog.visible
+        && !root.confirmDialog.visible
+        && !root.composerContextBusy
+        && !chaftController.runtimeLocked
+        && !chaftController.runtimeUnlockRequired
+        && root.canOpenNotificationTarget())
+
+    property Connections nativeOpenConnection: Connections {
+        target: handoffLogic.nativeOpenQueue
+        function onPendingChanged() { Qt.callLater(handoffLogic.presentNativeWorkspaceRequest) }
+    }
+
+    Component.onCompleted: Qt.callLater(handoffLogic.presentNativeWorkspaceRequest)
+    onNativePreviewAvailableChanged: {
+        if (nativePreviewAvailable) {
+            Qt.callLater(handoffLogic.presentNativeWorkspaceRequest)
+        }
+    }
+
+    function presentNativeWorkspaceRequest() {
+        if (!nativePreviewAvailable || !nativeOpenQueue || !nativeOpenQueue.hasPending) {
+            return
+        }
+        var request = nativeOpenQueue.peekNext()
+        var source = String(request.source || "")
+        var text = request.file ? chaftController.readCredentialFile(source) : source
+        var credential = root.parsedCredentialObject(text)
+        var kind = String((credential && credential.kind) || "")
+        var invite = kind === "chaft.workspace-invite.v1"
+            || kind === "chaft.workspace-invite.v2"
+            || kind === "chaft.workspace-invite-response.v1"
+        var accessRequest = kind === "chaft.workspace-join-request.v1"
+            || kind === "chaft.workspace-invite-claim.v1"
+        var recoverKeys = request.format === "recovery"
+            && root.credentialRecoveryBundleObject(credential) !== null
+        var supported = (request.format === "invite" && invite)
+            || (request.format === "request" && accessRequest)
+            || (request.format === "workspace" && kind === "chaft.workspace-card.v1")
+            || (request.format === "access" && (invite
+                || root.credentialWorkspaceKeyObject(credential) !== null))
+            || recoverKeys
+        if (!supported) {
+            nativeOpenQueue.takeNext()
+            root.toastHost.show("warning", "Could not open this Chaft link or file.", "", "", 5000)
+            return
+        }
+        if (root.openWorkspaceEntry("join", recoverKeys ? "restore" : "join")) {
+            root.loadWorkspaceCredentialText(text)
+            nativeOpenQueue.takeNext()
+        }
+    }
+
+    function confirmMemberRoleChange(deviceId, displayLabel, role, directoryMember) {
         var normalizedDeviceId = String(deviceId || "").trim()
         var normalizedRole = root.normalizedRole(role)
         if (normalizedDeviceId.length === 0 || normalizedRole.length === 0) {
@@ -15,6 +72,12 @@ QtObject {
             label = "this person"
         }
         var member = root.memberByDeviceId(normalizedDeviceId)
+        if (!member && directoryMember && directoryMember.deviceId === normalizedDeviceId) {
+            member = directoryMember
+        }
+        if (!member || !root.canChangeMemberRole(member)) {
+            return false
+        }
         var currentRole = root.normalizedRole(member ? member.role : "")
         if (currentRole === normalizedRole) {
             return false
@@ -38,7 +101,8 @@ QtObject {
                 + ". " + consequence
                 + " The change takes effect after their device receives it.",
             "Change to " + nextRoleLabel,
-            "update-member-role:" + normalizedDeviceId + "::" + normalizedRole,
+            "update-member-role:" + encodeURIComponent(root.currentWorkspaceId())
+                + "::" + encodeURIComponent(normalizedDeviceId) + "::" + normalizedRole,
             grantsAccessManagement || removesAccessManagement)
         return true
     }
@@ -202,23 +266,28 @@ QtObject {
     function workspaceDisplayName(workspace) {
         var row = workspace || {}
         var name = String(row.name || row.workspaceName || "").trim()
-        if (name.length > 0) {
+        var workspaceId = String(row.workspaceId || "").trim()
+        if (name.length > 0 && name !== workspaceId) {
             return name
         }
-        var workspaceId = String(row.workspaceId || "").trim()
         return workspaceId.length > 0
-            ? root.shortAccessIdentifier(workspaceId)
+            ? "Workspace unavailable"
             : "Workspace"
     }
 
     function workspaceRailItemsForSummaries(summaries) {
-        var items = []
-        for (var i = 0; i < summaries.length; i += 1) {
-            items.push(summaries[i])
-        }
-
         var selectedId = String(chaftController.selectedWorkspaceId
             || root.workspaceSnapshot.workspaceId || "")
+        var hidden = Array.from(chaftController.hiddenWorkspaceIds || [])
+        var items = []
+        for (var i = 0; i < summaries.length; i += 1) {
+            var summary = summaries[i]
+            var workspaceId = String(summary.workspaceId || "")
+            if (workspaceId === selectedId || hidden.indexOf(workspaceId) < 0) {
+                items.push(summary)
+            }
+        }
+
         if (selectedId.length === 0) {
             return items
         }
@@ -231,7 +300,8 @@ QtObject {
 
         items.push({
             workspaceId: selectedId,
-            name: root.workspaceSnapshot.name || selectedId
+            name: root.workspaceSnapshot.workspaceId === selectedId
+                ? root.workspaceSnapshot.name : ""
         })
         return items
     }
@@ -254,6 +324,20 @@ QtObject {
                     && !root.keyTransferIsInviteResponse())) {
             return false
         }
+        var response = root.parsedCredentialObject(inviteText)
+        var responseRequestId = String((response && response.requestId) || "").trim()
+        var pendingRequest = root.pendingAccessRequestRowByRequestId(responseRequestId)
+        if (forceOpen !== true) {
+            if (pendingRequest.reminderHidden !== true) {
+                root.toastHost.show(
+                    "success",
+                    "Workspace access is ready to review.",
+                    "Open access",
+                    "open-received-approval",
+                    9000)
+            }
+            return false
+        }
         if (root.workspaceEntryDialog.createOperationPending) {
             root.toastHost.show(
                 "success",
@@ -273,35 +357,8 @@ QtObject {
                 9000)
             return false
         }
-        var response = root.parsedCredentialObject(inviteText)
-        var responseRequestId = String((response && response.requestId) || "").trim()
-        var pendingRequest = root.pendingAccessRequestRowByRequestId(responseRequestId)
         var pendingDisplayName = String(
             (pendingRequest && pendingRequest.displayName) || "").trim()
-        var existingText = String(root.workspaceEntryDialog.credentialsText || "").trim()
-        var secureResponse = root.keyTransferIsInviteResponse()
-        var shouldForce = forceOpen === true
-        var waitingForThisApproval = root.workspaceEntryDialog.visible
-            && root.workspaceEntryDialog.joinRequestPrepared
-            && responseRequestId.length > 0
-            && responseRequestId
-                === String(root.workspaceEntryDialog.joinRequestPreparedRequestId || "").trim()
-        if (root.workspaceEntryDialog.visible
-                && existingText.length > 0
-                && existingText !== inviteText
-                && !waitingForThisApproval
-                && !shouldForce) {
-            root.toastHost.show(
-                "success",
-                secureResponse
-                    ? "Encrypted access received. Finish the open handoff or open it when ready."
-                    : "Approval received. Finish the open handoff or open the new invite when ready.",
-                "Open",
-                "open-received-approval",
-                9000)
-            return false
-        }
-
         root.workspaceEntryDialog.beginReceivedApproval(
             pendingDisplayName, responseRequestId)
         root.openWorkspaceEntry("join", "received-approval")
@@ -314,19 +371,7 @@ QtObject {
             }
             root.workspaceEntryDialog.clearCredentialImportFailure()
             root.loadWorkspaceCredentialText(currentInviteText)
-            var endpoint = root.credentialPeerEndpoint(currentInviteText)
-            if (endpoint.length > 0) {
-                root.workspaceEntryDialog.peerEndpointText = endpoint
-            }
         })
-        root.toastHost.show(
-            "success",
-            secureResponse
-                ? "Encrypted access received. Review it and join when ready."
-                : "Approval received. Review the invite and join when ready.",
-            "Open",
-            "open-received-approval",
-            7000)
         return true
     }
 
@@ -560,7 +605,7 @@ QtObject {
         return root.workspaceCardAdminLabel(card) + " in Chaft"
     }
 
-    function credentialImportSummary(credentials, restoreMode, peerEndpoint, passphrase) {
+    function credentialImportSummary(credentials, peerEndpoint, passphrase) {
         var text = String(credentials || "").trim()
         if (text.length === 0) {
             return ({
@@ -622,7 +667,7 @@ QtObject {
             })
         }
 
-        if (kind === "chaft.workspace-join-request.v1") {
+        if (kind === "chaft.workspace-join-request.v1" || kind === "chaft.workspace-invite-claim.v1") {
             row = root.credentialSummaryRow("From", parsed.displayName || "Unnamed teammate")
             if (row !== null) {
                 rows.push(row)
@@ -653,7 +698,7 @@ QtObject {
             }
             return ({
                 title: "Access request",
-                message: "Send this to a workspace admin. It is not an invite, so it cannot join the workspace yet.",
+                message: "A workspace admin can review this request before granting access.",
                 rows: rows,
                 canImport: false,
                 warning: true
@@ -804,20 +849,22 @@ QtObject {
 
         var workspaceKey = root.credentialWorkspaceKeyObject(parsed)
         if (workspaceKey !== null) {
+            var historyAddress = String(peerEndpoint || "").trim()
+                || root.credentialPeerEndpoint(text)
             row = root.credentialSummaryRow("Workspace",
                 parsed.workspaceName || root.shortAccessIdentifier(workspaceKey.workspaceId || parsed.workspaceId))
             if (row !== null) {
                 rows.push(row)
             }
             row = root.credentialSummaryRow("History",
-                String(peerEndpoint || "").trim().length > 0 ? "Ready to fetch" : "Fetch later")
+                historyAddress.length > 0 ? "Ready to fetch" : "Fetch later")
             if (row !== null) {
                 rows.push(row)
             }
             return ({
                 title: "Workspace ready to join",
-                message: String(peerEndpoint || "").trim().length > 0
-                    ? "Chaft can join and fetch history from the saved teammate address."
+                message: historyAddress.length > 0
+                    ? "Chaft can join and fetch history from the teammate address."
                     : "Chaft can join now. Add a reachable teammate later to fetch history.",
                 rows: rows,
                 canImport: true,
@@ -834,9 +881,8 @@ QtObject {
         })
     }
 
-    function credentialCanSubmit(credentials, restoreMode, passphrase) {
-        return root.credentialImportSummary(
-            credentials, restoreMode, "", passphrase).canImport === true
+    function credentialCanSubmit(credentials, passphrase) {
+        return root.credentialImportSummary(credentials, "", passphrase).canImport === true
     }
 
     function credentialImportFailureSummary(source, status) {
@@ -933,8 +979,13 @@ QtObject {
             root.clearPendingWorkspaceImport()
             root.workspaceEntryDialog.clearCredentialImportFailure()
             if (peerEndpoint.length > 0) {
-                chaftController.defaultPeerEndpoint = peerEndpoint
-                root.pendingJoinPeerEndpoint = peerEndpoint
+                if (completedWorkspaceId === chaftController.selectedWorkspaceId
+                        && !chaftController.defaultPeerEndpoint) {
+                    chaftController.saveDefaultPeerEndpoint(peerEndpoint)
+                }
+                var endpoints = Object.assign({}, root.pendingJoinPeerEndpoints)
+                endpoints[completedWorkspaceId] = peerEndpoint
+                root.pendingJoinPeerEndpoints = endpoints
                 root.rememberJoinWaitingForPeer(
                     completedWorkspaceId,
                     false,
@@ -1003,10 +1054,6 @@ QtObject {
         }
         root.workspaceEntryDialog.credentialsText = normalized
         root.rebindWorkspaceEntryIdentity(normalized)
-        var endpoint = root.credentialPeerEndpoint(normalized)
-        if (endpoint.length > 0) {
-            root.workspaceEntryDialog.peerEndpointText = endpoint
-        }
         return true
     }
 

@@ -583,9 +583,50 @@ bool ChaftController::searchWorkspaceChannels(const QString &query) {
     return true;
   }
 
+bool ChaftController::setAutomaticSyncEnabled(bool enabled) {
+    if (m_automaticSyncEnabled == enabled) {
+      return true;
+    }
+    const auto previous = m_automaticSyncEnabled;
+    m_automaticSyncEnabled = enabled;
+    if (!persistDesktopConfig()) {
+      m_automaticSyncEnabled = previous;
+      setSyncStatus(QStringLiteral("Could not save the automatic sync setting."));
+      return false;
+    }
+    emit automaticSyncEnabledChanged();
+    return true;
+  }
+
+bool ChaftController::storeIncomingPeerConnectionsAllowed(bool allowed) {
+    if (m_incomingPeerConnectionsAllowed == allowed) {
+      return true;
+    }
+    const auto previous = m_incomingPeerConnectionsAllowed;
+    m_incomingPeerConnectionsAllowed = allowed;
+    if (!persistDesktopConfig()) {
+      m_incomingPeerConnectionsAllowed = previous;
+      setSyncStatus(QStringLiteral("Could not save the incoming connections setting."));
+      return false;
+    }
+    emit incomingPeerConnectionsAllowedChanged();
+    return true;
+  }
+
+bool ChaftController::setIncomingPeerConnectionsAllowed(bool allowed) {
+    if (!allowed) {
+      return stopLocalPeer();
+    }
+    if (!storeIncomingPeerConnectionsAllowed(true)) {
+      return false;
+    }
+    startBackgroundReachability();
+    return true;
+  }
+
 void ChaftController::startBackgroundReachability() {
     if (!m_ffiReady || m_rawEventStoreMode || m_peerHostingInFlight ||
-        peerHosting() || m_backgroundReachabilityStoppedByUser ||
+        peerHosting() || !m_incomingPeerConnectionsAllowed ||
         !backgroundReachabilityEnabled()) {
       return;
     }
@@ -615,7 +656,7 @@ void ChaftController::startBackgroundReachability() {
 void ChaftController::scheduleBackgroundReachabilityRetry(const QString &error) {
     m_backgroundReachabilityFallbackPending = false;
     if (!backgroundReachabilityEnabled() ||
-        m_backgroundReachabilityStoppedByUser ||
+        !m_incomingPeerConnectionsAllowed ||
         m_backgroundReachabilityRetryScheduled || peerHosting()) {
       if (!error.trimmed().isEmpty()) {
         setSyncStatus(error);
@@ -666,7 +707,9 @@ bool ChaftController::startLocalPeer(const QString &listenEndpoint) {
       setSyncStatus(metadataError);
       return false;
     }
-    m_backgroundReachabilityStoppedByUser = false;
+    if (!storeIncomingPeerConnectionsAllowed(true)) {
+      return false;
+    }
     m_backgroundReachabilityFallbackPending = false;
     setSyncStatus(QStringLiteral("creating sharing address..."));
     runDirectPeerStart(listen);
@@ -707,7 +750,9 @@ bool ChaftController::startLocalIrohPeer() {
       return false;
     }
 
-    m_backgroundReachabilityStoppedByUser = false;
+    if (!storeIncomingPeerConnectionsAllowed(true)) {
+      return false;
+    }
     m_backgroundReachabilityFallbackPending = false;
     setSyncStatus(QStringLiteral("creating relay address..."));
     runIrohPeerStart(allowPublicRelays, allowPublicDiscovery, true);
@@ -715,19 +760,21 @@ bool ChaftController::startLocalIrohPeer() {
   }
 
 bool ChaftController::stopLocalPeer() {
-    m_backgroundReachabilityStoppedByUser = true;
-    m_backgroundReachabilityFallbackPending = false;
-    m_backgroundReachabilityRetryScheduled = false;
-    if (m_hostedPeerId.isEmpty()) {
-      return true;
-    }
-    if (m_peerHostingInFlight) {
-      setSyncStatus(QStringLiteral("address sharing already updating"));
-      return false;
-    }
-    if (m_stopDirectPeerJson == nullptr) {
+    if (!m_hostedPeerId.isEmpty() && m_stopDirectPeerJson == nullptr) {
       setSyncStatus(QStringLiteral("address sharing controls unavailable"));
       return false;
+    }
+    if (!storeIncomingPeerConnectionsAllowed(false)) {
+      return false;
+    }
+    m_backgroundReachabilityFallbackPending = false;
+    m_backgroundReachabilityRetryScheduled = false;
+    if (m_peerHostingInFlight) {
+      return true;
+    }
+    if (m_hostedPeerId.isEmpty()) {
+      setSyncStatus(QStringLiteral("Incoming peer connections are off."));
+      return true;
     }
 
     setSyncStatus(QStringLiteral("stopping address sharing..."));
@@ -737,12 +784,13 @@ bool ChaftController::stopLocalPeer() {
   }
 
 bool ChaftController::refreshHostedPeerEndpointHint() {
-    if (!peerHosting() || m_hostedPeerEndpoint.isEmpty() ||
+    const auto endpoint = shareableHostedPeerEndpoint();
+    if (!peerHosting() || endpoint.isEmpty() ||
         m_hostedPeerEndpointId.isEmpty() || m_hostedPeerTransport.isEmpty()) {
       return false;
     }
 
-    publishHostedPeerEndpoint(m_hostedPeerEndpointId, m_hostedPeerEndpoint,
+    publishHostedPeerEndpoint(m_hostedPeerEndpointId, endpoint,
                               m_hostedPeerTransport,
                               QStringLiteral("sharing address refreshed"));
     return true;
@@ -767,21 +815,20 @@ bool ChaftController::publishWorkspace(const QString &peerEndpoint) {
       return false;
     }
 
-    setDefaultPeerEndpoint(endpoint);
     setSyncStatus(QStringLiteral("sharing updates..."));
     runDirectSync(m_publishWorkspaceJson, endpoint, DirectSyncMode::Publish);
     return true;
   }
 
 bool ChaftController::backupWorkspace(const QString &peerEndpoint) {
-    return startBackupWorkspace(peerEndpoint, true);
+    return startBackupWorkspace(peerEndpoint);
   }
 
 bool ChaftController::backupWorkspaceIfIdle(const QString &peerEndpoint) {
     if (workspaceOperationInFlight()) {
       return false;
     }
-    return startBackupWorkspace(peerEndpoint, false);
+    return startBackupWorkspace(peerEndpoint);
   }
 
 bool ChaftController::backupConfiguredPeersIfIdle() {
@@ -809,7 +856,7 @@ bool ChaftController::backupConfiguredPeersIfIdle() {
       }
 
       m_nextBackupPeerIndex = (index + 1) % m_backupPeerEndpoints.size();
-      return startBackupWorkspace(endpoint, false);
+      return startBackupWorkspace(endpoint);
     }
 
     if (sawCoolingPeer) {
@@ -858,10 +905,17 @@ bool ChaftController::publishEventWithTrustSnapshot(const QString &eventId,
       return false;
     }
 
-    setDefaultPeerEndpoint(endpoint);
     setSyncStatus(QStringLiteral("sharing message support info..."));
     runDirectEventPublishWithTrustSnapshot(normalizedEventId, endpoint);
     return true;
+  }
+
+bool ChaftController::peerAddressAvailableForSync(const QString &peerEndpoint,
+                                                 bool discovered) const {
+    QString error;
+    return validatePeerEndpointForUse(peerEndpoint, &error) &&
+           (!discovered || !directPeerEndpointUsesLoopback(peerEndpoint) ||
+            developmentLoopbackFallbackEnabled());
   }
 
 bool ChaftController::pullWorkspace(const QString &peerEndpoint) {
@@ -883,10 +937,31 @@ bool ChaftController::pullWorkspace(const QString &peerEndpoint) {
       return false;
     }
 
-    setDefaultPeerEndpoint(endpoint);
     setSyncStatus(QStringLiteral("fetching updates..."));
-    runDirectSync(m_pullWorkspaceJson, endpoint, DirectSyncMode::Pull);
-    return true;
+    return runDirectSync(m_pullWorkspaceJson, endpoint, DirectSyncMode::Pull);
+  }
+
+bool ChaftController::pullPrivateRoomHistory(const QString &workspaceId,
+                                              const QString &channelId,
+                                              const QString &peerEndpoint) {
+    if (!ensureRuntimeWorkspace() || workspaceOperationInFlight() ||
+        m_pullWorkspaceJson == nullptr || workspaceId != m_workspaceId ||
+        m_workspaceSnapshot.value(QStringLiteral("workspaceId")).toString() != workspaceId) {
+      return false;
+    }
+    const auto rooms = m_workspaceSnapshot.value(QStringLiteral("channels")).toList();
+    const auto room = std::find_if(rooms.cbegin(), rooms.cend(), [&channelId](const QVariant &row) {
+      const auto channel = row.toMap();
+      return channel.value(QStringLiteral("channelId")).toString() == channelId &&
+             channel.value(QStringLiteral("isPrivate")).toBool() &&
+             !channel.value(QStringLiteral("directMessage")).toBool();
+    });
+    QString error;
+    if (room == rooms.cend() || !validatePeerEndpointForUse(peerEndpoint, &error)) {
+      setSyncStatus(error.isEmpty() ? QStringLiteral("Private room unavailable.") : error);
+      return false;
+    }
+    return runDirectSync(m_pullWorkspaceJson, peerEndpoint, DirectSyncMode::Pull, channelId);
   }
 
 bool ChaftController::syncWorkspace(const QString &peerEndpoint) {
@@ -908,14 +983,13 @@ bool ChaftController::syncWorkspace(const QString &peerEndpoint) {
       return false;
     }
 
-    setDefaultPeerEndpoint(endpoint);
     setSyncStatus(QStringLiteral("sharing and fetching updates..."));
     runDirectSync(m_syncWorkspaceJson, endpoint, DirectSyncMode::Sync);
     return true;
   }
 
 bool ChaftController::syncWorkspaceIfIdle(const QString &peerEndpoint) {
-    if (workspaceOperationInFlight()) {
+    if (!m_automaticSyncEnabled || workspaceOperationInFlight()) {
       return false;
     }
     return syncWorkspace(peerEndpoint);
@@ -1107,6 +1181,25 @@ bool ChaftController::loadOlderChannelTimeline(const QString &channelId) {
     return true;
   }
 
+bool ChaftController::loadNewerChannelTimeline(const QString &channelId) {
+    if (!ensureRuntimeWorkspace() || m_timelineLoadInFlight
+        || m_runtimeChannelSnapshotWindowJson == nullptr
+        || channelId.isEmpty()
+        || channelId != m_workspaceSnapshot.value(QStringLiteral("timelineChannelId")).toString()) {
+      return false;
+    }
+    const auto window = m_workspaceSnapshot.value(QStringLiteral("timelineWindow")).toMap();
+    const auto itemCount = window.value(QStringLiteral("itemCount")).toULongLong();
+    if (itemCount == 0 || !window.value(QStringLiteral("hasMoreAfter")).toBool()) {
+      return false;
+    }
+    const auto start = window.value(QStringLiteral("startIndex")).toULongLong() + itemCount - 1;
+    const auto limit = std::max<std::size_t>(2, configuredTimelineLimit());
+    setSyncStatus(QStringLiteral("loading newer room history..."));
+    runChannelTimelinePageLoad(channelId, start, limit, ++m_timelinePageGeneration, true);
+    return true;
+  }
+
 bool ChaftController::retryBlobTransfers(const QString &peerEndpoint) {
     if (!ensureRuntimeWorkspace()) {
       return false;
@@ -1127,7 +1220,6 @@ bool ChaftController::retryBlobTransfers(const QString &peerEndpoint) {
         setSyncStatus(metadataError);
         return false;
       }
-      setDefaultPeerEndpoint(endpoint);
     }
     const auto peerEndpoints = orderedBlobRetryPeerEndpoints(
         endpoint, m_backupPeerEndpoints, m_backupPeerStatuses,

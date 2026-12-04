@@ -1,14 +1,17 @@
 import QtQuick
-import QtQuick.Layouts
+import QtQuick.Controls
 import Chaft
 
-RowLayout {
+Item {
     id: root
     property string primaryLabel: ""
     property string channelLabel: ""
     property string timeLabel: ""
+    property string timeDescription: timeLabel
 
-    spacing: 8
+    implicitWidth: authorText.implicitWidth + timeText.implicitWidth + channelText.implicitWidth
+        + Tokens.space2 * 2
+    implicitHeight: labels.implicitHeight
 
     Accessible.role: Accessible.StaticText
     Accessible.name: root.accessibleLabel()
@@ -21,41 +24,54 @@ RowLayout {
         if (channelLabel.length > 0) {
             parts.push(channelLabel)
         }
-        if (timeLabel.length > 0) {
-            parts.push(timeLabel)
+        if (timeDescription.length > 0) {
+            parts.push(timeDescription)
         }
         return parts.join(", ")
     }
 
-    Text {
-        Layout.maximumWidth: Math.max(80, root.width - 140)
-        text: root.primaryLabel
-        color: Tokens.textStrong
-        font.pixelSize: Tokens.fontSizeMd
-        font.weight: Font.DemiBold
-        elide: Text.ElideRight
-    }
+    Row {
+        id: labels
+        anchors.left: parent.left
+        anchors.verticalCenter: parent.verticalCenter
+        spacing: Tokens.space2
 
-    Text {
-        text: root.timeLabel
-        visible: text.length > 0
-        color: Tokens.textMuted
-        font.family: Tokens.fontMono
-        font.pixelSize: Tokens.fontSizeXs
-        font.weight: Font.Medium
-    }
+        Text {
+            id: authorText
+            anchors.verticalCenter: parent.verticalCenter
+            width: Math.max(0, Math.min(implicitWidth, root.width
+                - (timeText.visible ? timeText.width + labels.spacing : 0)
+                - (channelText.visible ? channelText.width + labels.spacing : 0)))
+            text: root.primaryLabel
+            color: Tokens.textStrong
+            font.pixelSize: Tokens.fontSizeLg
+            font.weight: Font.DemiBold
+            elide: Text.ElideRight
+        }
 
-    Text {
-        Layout.maximumWidth: Math.min(160, implicitWidth)
-        text: root.channelLabel
-        visible: text.length > 0
-        color: Tokens.textMuted
-        font.pixelSize: Tokens.fontSizeXs
-        font.weight: Font.DemiBold
-        elide: Text.ElideRight
-    }
+        Text {
+            id: timeText
+            anchors.verticalCenter: parent.verticalCenter
+            width: Math.min(root.width * 0.36, implicitWidth)
+            text: root.timeLabel
+            visible: text.length > 0
+            color: Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeXs
+            elide: Text.ElideRight
+            ToolTip.visible: timeHover.hovered && root.timeDescription.length > 0
+            ToolTip.text: root.timeDescription
+            HoverHandler { id: timeHover }
+        }
 
-    Item {
-        Layout.fillWidth: true
+        Text {
+            id: channelText
+            anchors.verticalCenter: parent.verticalCenter
+            width: Math.min(root.width * 0.28, implicitWidth)
+            text: root.channelLabel
+            visible: text.length > 0
+            color: Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeXs
+            elide: Text.ElideRight
+        }
     }
 }

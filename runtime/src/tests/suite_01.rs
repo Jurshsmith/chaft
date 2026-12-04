@@ -1128,6 +1128,7 @@ fn runtime_creates_one_encrypted_device_scoped_personal_channel() {
     assert_eq!(personal_channel.name, "dm-you");
     assert!(personal_channel.is_private);
     assert!(!personal_channel.direct_message);
+    assert!(personal_channel.personal_notes);
     assert_eq!(
         personal_channel.member_device_ids,
         vec![runtime.device_id().0.clone()]
@@ -1146,6 +1147,147 @@ fn runtime_creates_one_encrypted_device_scoped_personal_channel() {
         .unwrap();
     assert_eq!(after_restart.channel_id, first.channel_id);
     assert_eq!(after_restart.event_id, first.event_id);
+}
+
+#[test]
+fn direct_message_routing_reuses_only_the_exact_unshared_audience() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let alice = LocalRuntime::open(tempdir.path().join("alice"), None).unwrap();
+    let bob = LocalRuntime::open(tempdir.path().join("bob"), None).unwrap();
+    let casey = LocalRuntime::open(tempdir.path().join("casey"), None).unwrap();
+    let workspace_id = WorkspaceId(
+        alice
+            .create_workspace("Routing", "general")
+            .unwrap()
+            .workspace_id,
+    );
+    for teammate in [&bob, &casey] {
+        alice
+            .invite_member(
+                workspace_id.clone(),
+                teammate.device_id().clone(),
+                WorkspaceRole::Member,
+            )
+            .unwrap();
+    }
+
+    let same_named_room = alice
+        .create_channel(workspace_id.clone(), "dm-same-name", true)
+        .unwrap();
+    let room_id = ChannelId(same_named_room.channel_id);
+    alice
+        .add_channel_member(
+            workspace_id.clone(),
+            room_id.clone(),
+            bob.device_id().clone(),
+        )
+        .unwrap();
+    alice
+        .add_channel_member(
+            workspace_id.clone(),
+            room_id.clone(),
+            casey.device_id().clone(),
+        )
+        .unwrap();
+
+    let bob_dm = alice
+        .create_direct_message_channel(workspace_id.clone(), "Same name", bob.device_id().clone())
+        .unwrap();
+    let casey_dm = alice
+        .create_direct_message_channel(workspace_id.clone(), "Same name", casey.device_id().clone())
+        .unwrap();
+    assert_ne!(bob_dm.channel_id, room_id.0);
+    assert_ne!(bob_dm.channel_id, casey_dm.channel_id);
+    let reopened = alice
+        .create_direct_message_channel(workspace_id.clone(), "New name", bob.device_id().clone())
+        .unwrap();
+    assert_eq!(reopened.channel_id, bob_dm.channel_id);
+
+    let expanded = ChannelId(bob_dm.channel_id);
+    alice
+        .add_channel_member(
+            workspace_id.clone(),
+            expanded.clone(),
+            casey.device_id().clone(),
+        )
+        .unwrap();
+    alice
+        .remove_channel_member(
+            workspace_id.clone(),
+            expanded.clone(),
+            casey.device_id().clone(),
+        )
+        .unwrap();
+    let fresh = alice
+        .create_direct_message_channel(workspace_id.clone(), "New name", bob.device_id().clone())
+        .unwrap();
+    assert_ne!(fresh.channel_id, expanded.0);
+
+    let snapshot = alice.decrypted_workspace_snapshot(workspace_id).unwrap();
+    assert!(
+        snapshot
+            .channels
+            .iter()
+            .filter(|channel| channel.channel_id == room_id.0 || channel.channel_id == expanded.0)
+            .all(|channel| !channel.direct_message)
+    );
+    assert!(
+        snapshot
+            .channels
+            .iter()
+            .any(|channel| channel.channel_id == fresh.channel_id && channel.direct_message)
+    );
+}
+
+#[test]
+fn notes_do_not_reuse_a_previously_shared_room() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let alice = LocalRuntime::open(tempdir.path().join("alice"), None).unwrap();
+    let bob = LocalRuntime::open(tempdir.path().join("bob"), None).unwrap();
+    let workspace_id = WorkspaceId(
+        alice
+            .create_workspace("Notes routing", "general")
+            .unwrap()
+            .workspace_id,
+    );
+    alice
+        .invite_member(
+            workspace_id.clone(),
+            bob.device_id().clone(),
+            WorkspaceRole::Member,
+        )
+        .unwrap();
+    let old_notes = alice
+        .create_direct_message_channel(workspace_id.clone(), "You", alice.device_id().clone())
+        .unwrap();
+    let previously_shared = ChannelId(old_notes.channel_id);
+    alice
+        .add_channel_member(
+            workspace_id.clone(),
+            previously_shared.clone(),
+            bob.device_id().clone(),
+        )
+        .unwrap();
+    alice
+        .remove_channel_member(
+            workspace_id.clone(),
+            previously_shared.clone(),
+            bob.device_id().clone(),
+        )
+        .unwrap();
+    let fresh = alice
+        .create_direct_message_channel(workspace_id.clone(), "You", alice.device_id().clone())
+        .unwrap();
+    assert_ne!(fresh.channel_id, previously_shared.0);
+
+    let snapshot = alice.decrypted_workspace_snapshot(workspace_id).unwrap();
+    let notes_channels = snapshot
+        .channels
+        .iter()
+        .filter(|channel| channel.personal_notes)
+        .map(|channel| channel.channel_id.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(notes_channels, vec![fresh.channel_id.as_str()]);
 }
 
 #[test]

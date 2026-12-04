@@ -447,6 +447,104 @@ fn portable_archive_contains_readable_and_structured_records() {
 }
 
 #[test]
+fn readable_archive_applies_private_scope_options_and_preserves_legacy_defaults() {
+    let runtime_dir = tempdir().unwrap();
+    let participant_dir = tempdir().unwrap();
+    let output_dir = tempdir().unwrap();
+    let runtime = LocalRuntime::open(runtime_dir.path(), None).unwrap();
+    let participant = LocalRuntime::open(participant_dir.path(), None).unwrap();
+    let created = runtime.create_workspace("Scope", "general").unwrap();
+    let workspace_id = WorkspaceId(created.workspace_id);
+    runtime
+        .invite_member(
+            workspace_id.clone(),
+            participant.device_id().clone(),
+            WorkspaceRole::Member,
+        )
+        .unwrap();
+    let direct = runtime
+        .create_direct_message_channel(
+            workspace_id.clone(),
+            "Private conversation",
+            participant.device_id().clone(),
+        )
+        .unwrap();
+    for (channel, caption, file_name) in [
+        (created.channel_id, "Public room caption", "room-proof.txt"),
+        (
+            direct.channel_id,
+            "Direct message caption",
+            "direct-proof.txt",
+        ),
+    ] {
+        let path = output_dir.path().join(file_name);
+        fs::write(&path, format!("{file_name} content")).unwrap();
+        runtime
+            .send_message_with_attachment_file(
+                workspace_id.clone(),
+                ChannelId(channel),
+                caption,
+                &path,
+                "text/plain",
+            )
+            .unwrap();
+    }
+
+    for (file_name, directs, files) in [
+        ("legacy.zip", true, true),
+        ("rooms.zip", false, false),
+        ("messages.zip", true, false),
+        ("room-files.zip", false, true),
+    ] {
+        let path = output_dir.path().join(file_name);
+        let report = if file_name == "legacy.zip" {
+            runtime.export_portable_workspace_archive(workspace_id.clone(), &path)
+        } else {
+            runtime.export_portable_workspace_archive_with_options(
+                workspace_id.clone(),
+                &path,
+                PortableWorkspaceExportOptions {
+                    include_direct_messages: directs,
+                    include_attachments: files,
+                },
+            )
+        }
+        .unwrap();
+
+        let channel_count = 1 + usize::from(directs);
+        assert_eq!(report.channel_count, channel_count);
+        assert_eq!(report.message_count, channel_count);
+        assert_eq!(report.attachment_count, channel_count * usize::from(files));
+        assert_eq!(report.included_attachment_count, report.attachment_count);
+        assert_eq!(report.missing_attachment_count, 0);
+        let manifest: serde_json::Value =
+            serde_json::from_slice(&read_zip_entry(&path, "manifest.json")).unwrap();
+        assert_eq!(manifest["selection"]["includesDirectMessages"], directs);
+        assert_eq!(manifest["selection"]["includesAttachments"], files);
+        let entries = archive_entry_names(&path);
+        let channels = String::from_utf8(read_zip_entry(&path, "data/channels.jsonl")).unwrap();
+        let messages = String::from_utf8(read_zip_entry(&path, "data/messages.jsonl")).unwrap();
+        let attachments =
+            String::from_utf8(read_zip_entry(&path, "data/attachments.jsonl")).unwrap();
+        let index = String::from_utf8(read_zip_entry(&path, "index.html")).unwrap();
+        assert!(messages.contains("Public room caption"));
+        assert_eq!(channels.contains("Private conversation"), directs);
+        assert_eq!(messages.contains("Direct message caption"), directs);
+        assert_eq!(index.contains("Private conversation"), directs);
+        assert_eq!(attachments.contains("room-proof.txt"), files);
+        assert_eq!(attachments.contains("direct-proof.txt"), directs && files);
+        assert_eq!(entries.iter().any(|name| name.starts_with("files/")), files);
+        if !files {
+            assert!(attachments.is_empty());
+            for message in messages.lines() {
+                let row: serde_json::Value = serde_json::from_str(message).unwrap();
+                assert_eq!(row["attachmentIds"], json!([]));
+            }
+        }
+    }
+}
+
+#[test]
 fn portable_export_does_not_overwrite_an_existing_destination() {
     let runtime_dir = tempdir().unwrap();
     let output_dir = tempdir().unwrap();

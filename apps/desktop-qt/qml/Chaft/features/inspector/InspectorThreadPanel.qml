@@ -9,17 +9,232 @@ ColumnLayout {
     id: root
     property int replyCount: 0
     property var replyPreviews: []
+    property string threadActivityKey: ""
+    property Flickable replyViewport: null
+    property var loadedReplies: []
+    property int fullReplyCount: 0
+    property string nextBeforeId: ""
+    property var requestReplyPage: null
+    property string pendingReplyPage: ""
+    property string failedReplyPage: ""
+    property bool latestReplyRefreshNeeded: false
+    property var pendingReplyViewport: null
+    property int replyPageRequestId: 0
+    property string replyPageError: ""
+    property string channelId: ""
     property bool runtimeReady: false
     property bool operationPending: false
+    property bool replySending: false
     property bool replyBlocked: false
     property var sendThreadReplyHandler: null
     property string workspaceId: ""
     property string messageId: ""
     property bool messageDeleted: false
-    readonly property bool hasReplies: replyCount > 0
+    property var threadDrafts: ({})
+    property var storeThreadDraft: null
+    property string replyStatus: ""
+    readonly property string activeDraftKey: root.draftKey(root.workspaceId, root.messageId)
+    readonly property int totalReplyCount: Math.max(replyCount, fullReplyCount)
+    readonly property bool hasReplies: totalReplyCount > 0 || threadActivityKey.length > 0
+    readonly property string previewRevision: JSON.stringify([replyCount, replyPreviews])
+    readonly property bool replyPagePending: pendingReplyPage.length > 0
+    onActiveDraftKeyChanged: {
+        replyStatus = ""
+        root.resetReplyPage()
+    }
+    onChannelIdChanged: root.resetReplyPage()
+    onVisibleChanged: root.queueLatestReplies()
+    onRuntimeReadyChanged: {
+        if (root.runtimeReady) {
+            root.queueLatestReplies()
+        } else {
+            root.resetReplyPage()
+        }
+    }
+    onThreadActivityKeyChanged: root.queueLatestReplies()
+    onPreviewRevisionChanged: root.queueLatestReplies()
+    onRequestReplyPageChanged: root.queueLatestReplies()
     signal replySelected(string messageId)
     signal sendThreadReplyRequested(string messageId, string text)
-    signal loadOlderRepliesRequested
+
+    readonly property var visibleReplies: typeof root.requestReplyPage === "function"
+        ? root.loadedReplies : root.replyPreviews
+
+    Timer {
+        id: latestReplyTimer
+        interval: 80
+        onTriggered: {
+            if (root.latestReplyRefreshNeeded && !root.replyPagePending) {
+                root.latestReplyRefreshNeeded = false
+                root.loadReplyPage("", "latest")
+            }
+        }
+    }
+
+    Timer {
+        id: replyViewportTimer
+        interval: 32
+        onTriggered: root.restoreReplyViewport()
+    }
+
+    function resetReplyPage() {
+        root.replyPageRequestId += 1
+        root.pendingReplyPage = ""
+        root.failedReplyPage = ""
+        root.replyPageError = ""
+        root.nextBeforeId = ""
+        root.fullReplyCount = 0
+        root.loadedReplies = []
+        root.latestReplyRefreshNeeded = false
+        root.pendingReplyViewport = null
+        replyViewportTimer.stop()
+        root.queueLatestReplies()
+    }
+
+    function queueLatestReplies() {
+        if (root.visible && root.runtimeReady && root.hasReplies && root.messageId.length > 0
+                && typeof root.requestReplyPage === "function") {
+            root.latestReplyRefreshNeeded = true
+            latestReplyTimer.restart()
+        }
+    }
+
+    function loadOlderReplies() {
+        if (root.nextBeforeId.length > 0) {
+            root.loadReplyPage(root.nextBeforeId, "older")
+        }
+    }
+
+    function loadReplyPage(beforeId, kind) {
+        if (!root.runtimeReady || !root.visible || root.replyPagePending
+                || typeof root.requestReplyPage !== "function") {
+            return
+        }
+        root.replyPageError = ""
+        root.failedReplyPage = ""
+        root.replyPageRequestId += 1
+        root.pendingReplyPage = kind
+        if (!root.requestReplyPage(root.channelId, root.messageId, beforeId, root.replyPageRequestId)) {
+            root.failReplyPage(kind)
+        }
+    }
+
+    function failReplyPage(kind) {
+        root.pendingReplyPage = ""
+        root.failedReplyPage = kind
+        root.replyPageError = kind === "older" ? "Couldn’t load older replies." : "Couldn’t load replies."
+    }
+
+    function completeReplyPage(workspaceId, channelId, parentMessageId, requestId, page) {
+        if (!root.replyPagePending || requestId !== root.replyPageRequestId
+                || workspaceId !== root.workspaceId || channelId !== root.channelId
+                || parentMessageId !== root.messageId) {
+            return
+        }
+        const kind = root.pendingReplyPage
+        root.pendingReplyPage = ""
+        if (!page || page.replies === undefined || page.replies === null) {
+            root.failReplyPage(kind)
+            return
+        }
+        const anchor = root.captureReplyViewport()
+        const incoming = Array.from(page.replies)
+        const byId = new Map(root.loadedReplies.map(function(reply) {
+            return [reply.messageId, reply]
+        }))
+        const hasOverlap = incoming.some(function(reply) { return byId.has(reply.messageId) })
+        for (const reply of incoming) {
+            byId.set(reply.messageId, reply)
+        }
+        if (!page.hasOlder || kind === "older" || !hasOverlap) {
+            root.nextBeforeId = page.hasOlder && incoming.length > 0 ? incoming[0].messageId : ""
+        }
+        root.fullReplyCount = Number(page.totalCount || 0)
+        root.loadedReplies = Array.from(byId.values()).sort(function(a, b) {
+            return Number(a.physicalMs) - Number(b.physicalMs) || Number(a.logical) - Number(b.logical)
+                || String(a.eventId || "").localeCompare(String(b.eventId || ""))
+        })
+        if (anchor) {
+            root.pendingReplyViewport = anchor
+            replyViewportTimer.restart()
+        }
+        if (root.latestReplyRefreshNeeded) {
+            latestReplyTimer.restart()
+        }
+    }
+
+    function captureReplyViewport() {
+        const viewport = root.replyViewport
+        if (!viewport) {
+            return null
+        }
+        const top = viewport.contentY
+        for (let index = 0; index < replyRows.count; ++index) {
+            const row = replyRows.itemAt(index)
+            if (!row) {
+                continue
+            }
+            const y = row.mapToItem(viewport.contentItem, 0, 0).y
+            if (y + row.height > top && y < top + viewport.height) {
+                return { messageId: row.replyMessageId, offset: y - top, key: root.activeDraftKey }
+            }
+        }
+        return null
+    }
+
+    function restoreReplyViewport() {
+        const anchor = root.pendingReplyViewport
+        const viewport = root.replyViewport
+        root.pendingReplyViewport = null
+        if (!anchor || !viewport || root.activeDraftKey !== anchor.key || viewport.moving) {
+            return
+        }
+        const index = root.visibleReplies.findIndex(function(reply) {
+            return reply.messageId === anchor.messageId
+        })
+        const row = index >= 0 ? replyRows.itemAt(index) : null
+        if (row) {
+            const y = row.mapToItem(viewport.contentItem, 0, 0).y
+            const bottom = viewport.originY + Math.max(0, viewport.contentHeight - viewport.height)
+            viewport.contentY = Math.min(bottom, Math.max(viewport.originY, y - anchor.offset))
+        }
+    }
+
+    function draftKey(workspaceId, messageId) {
+        return JSON.stringify([workspaceId, messageId])
+    }
+
+    function draftText(key) {
+        const draft = root.threadDrafts[key]
+        return typeof draft === "string" ? draft : String((draft || {}).text || "")
+    }
+
+    function setDraft(key, text) {
+        if (root.draftText(key) === text) {
+            return
+        }
+        var next = Object.assign({}, root.threadDrafts)
+        if (text.length > 0) {
+            next[key] = { channelId: root.channelId, text: text }
+        } else {
+            delete next[key]
+        }
+        if (typeof root.storeThreadDraft === "function") {
+            root.storeThreadDraft(next)
+        } else {
+            root.threadDrafts = next
+        }
+    }
+
+    function completeReply(workspaceId, messageId, text, success, status) {
+        var key = root.draftKey(workspaceId, messageId)
+        if (success && root.draftText(key) === text) {
+            root.setDraft(key, "")
+        }
+        if (key === root.activeDraftKey) {
+            root.replyStatus = success ? "" : String(status || "Reply could not be saved. Try again.")
+        }
+    }
 
     function submitInlineReply() {
         var rawText = inlineReplyField.text
@@ -27,15 +242,13 @@ ColumnLayout {
                 || root.replyBlocked || root.messageId.length === 0 || root.messageDeleted) {
             return false
         }
-        root.sendThreadReplyRequested(root.messageId, rawText)
-        if (typeof root.sendThreadReplyHandler === "function") {
-            if (Boolean(root.sendThreadReplyHandler(root.messageId, rawText))) {
-                inlineReplyField.text = ""
-                return true
-            }
+        root.setDraft(root.activeDraftKey, rawText)
+        root.replyStatus = ""
+        if (typeof root.sendThreadReplyHandler !== "function"
+                || !root.sendThreadReplyHandler(root.messageId, rawText)) {
             return false
         }
-        inlineReplyField.text = ""
+        root.sendThreadReplyRequested(root.messageId, rawText)
         return true
     }
 
@@ -44,7 +257,7 @@ ColumnLayout {
     spacing: 8
 
     Accessible.name: "Thread"
-    Accessible.description: root.replyCountLabel(root.replyCount)
+    Accessible.description: root.replyCountLabel(root.totalReplyCount)
 
     function authorLabel(authorDisplayName, authorDeviceId) {
         var displayName = String(authorDisplayName || "").trim();
@@ -60,14 +273,6 @@ ColumnLayout {
         return value === 1 ? "1 reply" : String(value) + " replies";
     }
 
-    function overflowLabel(count, previews) {
-        var hidden = Number(count || 0) - ((previews || []).length);
-        if (hidden <= 0) {
-            return "";
-        }
-        return "Load " + String(hidden) + (hidden === 1 ? " older reply" : " older replies");
-    }
-
     RowLayout {
         Layout.fillWidth: true
         spacing: 8
@@ -81,7 +286,7 @@ ColumnLayout {
         }
 
         Rectangle {
-            visible: root.hasReplies
+            visible: root.totalReplyCount > 0
             Layout.preferredWidth: Math.max(70, threadCountText.implicitWidth + 16)
             Layout.preferredHeight: 22
             radius: Tokens.radiusSm
@@ -92,7 +297,7 @@ ColumnLayout {
             Text {
                 id: threadCountText
                 anchors.centerIn: parent
-                text: root.replyCountLabel(root.replyCount)
+                text: root.replyCountLabel(root.totalReplyCount)
                 color: Tokens.accent
                 font.pixelSize: Tokens.fontSizeXs
                 font.weight: Font.DemiBold
@@ -111,13 +316,51 @@ ColumnLayout {
         wrapMode: Text.WordWrap
     }
 
+    Button {
+        objectName: "loadOlderThreadRepliesButton"
+        flat: true
+        Layout.alignment: Qt.AlignLeft
+        visible: root.nextBeforeId.length > 0
+        enabled: root.runtimeReady && !root.operationPending && !root.replyPagePending
+        text: root.pendingReplyPage === "older" ? "Loading older replies…" : "Load older replies"
+        onClicked: root.loadOlderReplies()
+    }
+
+    Text {
+        Layout.fillWidth: true
+        visible: root.hasReplies && root.visibleReplies.length === 0
+            && root.replyPageError.length === 0
+        text: "Opening replies…"
+        color: Tokens.textMuted
+        font.pixelSize: Tokens.fontSizeXs
+    }
+
+    RowLayout {
+        Layout.fillWidth: true
+        visible: root.replyPageError.length > 0
+        Text {
+            Layout.fillWidth: true
+            text: root.replyPageError
+            color: Tokens.dangerText
+            font.pixelSize: Tokens.fontSizeXs
+            wrapMode: Text.WordWrap
+            Accessible.role: Accessible.AlertMessage
+        }
+        Button {
+            text: "Retry"
+            flat: true
+            onClicked: root.failedReplyPage === "older" ? root.loadOlderReplies() : root.queueLatestReplies()
+        }
+    }
+
     ColumnLayout {
         Layout.fillWidth: true
         visible: root.hasReplies
         spacing: 6
 
         Repeater {
-            model: root.replyPreviews
+            id: replyRows
+            model: root.visibleReplies
 
             delegate: Rectangle {
                 id: replyRow
@@ -182,9 +425,10 @@ ColumnLayout {
                         Text {
                             Layout.fillWidth: true
                             text: replyRow.modelData.deleted ? "(deleted)" : replyRow.bodyText
+                            textFormat: Text.PlainText
                             color: replyRow.modelData.deleted ? Tokens.textMuted : Tokens.textStrong
                             font.pixelSize: Tokens.fontSizeSm
-                            wrapMode: Text.WordWrap
+                            wrapMode: Text.Wrap
                         }
                     }
                 }
@@ -210,15 +454,6 @@ ColumnLayout {
         }
     }
 
-    Button {
-        flat: true
-        Layout.alignment: Qt.AlignLeft
-        visible: root.overflowLabel(root.replyCount, root.replyPreviews).length > 0
-        enabled: root.runtimeReady && !root.operationPending
-        text: root.overflowLabel(root.replyCount, root.replyPreviews)
-        onClicked: root.loadOlderRepliesRequested()
-    }
-
     RowLayout {
         Layout.fillWidth: true
         spacing: Tokens.space2
@@ -227,23 +462,38 @@ ColumnLayout {
             id: inlineReplyField
             objectName: "inspectorInlineReplyField"
             Layout.fillWidth: true
+            text: root.draftText(root.activeDraftKey)
             enabled: root.runtimeReady && !root.operationPending && !root.replyBlocked
                 && root.messageId.length > 0 && !root.messageDeleted
             placeholderText: root.replyBlocked
                 ? "Preparing private-room access..."
                 : "Reply in thread..."
             Accessible.name: "Reply in thread"
+            onTextEdited: {
+                root.setDraft(root.activeDraftKey, text)
+                root.replyStatus = ""
+            }
             onAccepted: root.submitInlineReply()
         }
 
         Button {
             highlighted: true
-            text: "Reply"
+            text: root.replySending ? "Saving…" : "Reply"
             enabled: root.runtimeReady && !root.operationPending && !root.replyBlocked
                 && root.messageId.length > 0 && !root.messageDeleted
                 && inlineReplyField.text.trim().length > 0
             Accessible.name: "Send thread reply"
             onClicked: root.submitInlineReply()
         }
+    }
+
+    Text {
+        Layout.fillWidth: true
+        visible: root.replyStatus.length > 0
+        text: root.replyStatus
+        textFormat: Text.PlainText
+        color: Tokens.dangerText
+        font.pixelSize: Tokens.fontSizeSm
+        wrapMode: Text.WordWrap
     }
 }

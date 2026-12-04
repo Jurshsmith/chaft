@@ -891,6 +891,175 @@ fn runtime_sends_encrypted_reply_with_snapshot_context() {
 }
 
 #[test]
+fn thread_read_pages_by_exact_reply_within_its_parent_and_room() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let runtime = LocalRuntime::open(tempdir.path(), None).unwrap();
+    let created = runtime
+        .create_workspace("Thread paging", "general")
+        .unwrap();
+    let workspace_id = WorkspaceId(created.workspace_id);
+    let channel_id = ChannelId(created.channel_id);
+    let send = |body| {
+        let sent = runtime
+            .send_message(workspace_id.clone(), channel_id.clone(), body)
+            .unwrap();
+        MessageId(sent.message_id)
+    };
+    let parent_id = send("parent");
+    let other_id = send("another parent");
+    let long = "A reply with meaningful formatting.\n\n".to_owned() + &"Long detail. ".repeat(12);
+    let older = (0..30)
+        .map(|i| {
+            let body = if i == 0 || i == 29 {
+                long.as_str().to_owned()
+            } else {
+                format!("reply {i}")
+            };
+            runtime
+                .send_message_reply(
+                    workspace_id.clone(),
+                    channel_id.clone(),
+                    parent_id.clone(),
+                    &body,
+                )
+                .unwrap()
+        })
+        .collect::<Vec<_>>();
+    let page = runtime
+        .decrypted_workspace_thread_page(
+            workspace_id.clone(),
+            channel_id.clone(),
+            parent_id.clone(),
+            MessageId(older[29].message_id.clone()),
+        )
+        .unwrap();
+    assert!(page.has_older);
+    assert_eq!(page.replies.len(), 24);
+    assert_eq!(page.replies[0].reply.body, "reply 5");
+    assert_eq!(page.replies[23].reply.body, "reply 28");
+
+    let earliest = runtime
+        .decrypted_workspace_thread_page(
+            workspace_id.clone(),
+            channel_id.clone(),
+            parent_id.clone(),
+            MessageId(page.replies[0].reply.message_id.clone()),
+        )
+        .unwrap();
+    assert!(!earliest.has_older);
+    assert_eq!(earliest.replies.len(), 5);
+    assert_eq!(earliest.replies[0].reply.body, long);
+
+    let latest = runtime
+        .decrypted_workspace_thread_page(
+            workspace_id.clone(),
+            channel_id.clone(),
+            parent_id.clone(),
+            None,
+        )
+        .unwrap();
+    assert!(latest.has_older);
+    assert_eq!(latest.replies.len(), 24);
+    assert_eq!(latest.replies[23].reply.body, long);
+    assert_eq!(latest.total_count, 30);
+
+    assert!(matches!(
+        runtime.decrypted_workspace_thread_page(workspace_id, channel_id, parent_id, other_id),
+        Err(RuntimeError::MessageNotFound { .. })
+    ));
+}
+
+#[test]
+fn anchored_history_includes_the_exact_old_message_and_its_room_neighbors() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let runtime = LocalRuntime::open(tempdir.path(), None).unwrap();
+    let created = runtime
+        .create_workspace("Message context", "general")
+        .unwrap();
+    let workspace_id = WorkspaceId(created.workspace_id);
+    let channel_id = ChannelId(created.channel_id);
+    let other_channel = runtime
+        .create_channel(workspace_id.clone(), "another room", false)
+        .unwrap();
+    let other_channel_id = ChannelId(other_channel.channel_id);
+    let messages = (0..12)
+        .map(|i| {
+            let sent = runtime
+                .send_message(
+                    workspace_id.clone(),
+                    channel_id.clone(),
+                    format!("message {i}"),
+                )
+                .unwrap();
+            MessageId(sent.message_id)
+        })
+        .collect::<Vec<_>>();
+    let anchored = runtime
+        .decrypted_workspace_channel_snapshot_around_message(
+            workspace_id.clone(),
+            channel_id,
+            messages[3].clone(),
+            3,
+        )
+        .unwrap();
+    assert_eq!(
+        anchored.timeline[1].message_id.as_deref(),
+        Some(messages[3].0.as_str())
+    );
+    assert_eq!(
+        anchored.timeline[0].message_id.as_deref(),
+        Some(messages[2].0.as_str())
+    );
+    assert_eq!(
+        anchored.timeline[2].message_id.as_deref(),
+        Some(messages[4].0.as_str())
+    );
+    assert!(anchored.timeline_window.has_more_after);
+    assert!(matches!(
+        runtime.decrypted_workspace_channel_snapshot_around_message(
+            workspace_id,
+            other_channel_id,
+            messages[3].clone(),
+            3,
+        ),
+        Err(RuntimeError::MessageNotFound { .. })
+    ));
+}
+
+#[test]
+fn member_search_includes_devices_outside_the_loaded_page() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let runtime = LocalRuntime::open(tempdir.path(), None).unwrap();
+    let created = runtime
+        .create_workspace("Member directory", "general")
+        .unwrap();
+    let workspace_id = WorkspaceId(created.workspace_id);
+    for device in ["dev_alpha", "dev_bravo", "dev_target"] {
+        runtime
+            .invite_member(
+                workspace_id.clone(),
+                DeviceId(device.to_owned()),
+                WorkspaceRole::Member,
+            )
+            .unwrap();
+    }
+    let loaded = runtime
+        .list_workspace_member_page(workspace_id.clone(), 0, 2)
+        .unwrap();
+    assert!(
+        !loaded
+            .members
+            .iter()
+            .any(|member| member.device_id == "dev_target")
+    );
+    let found = runtime
+        .search_workspace_members(workspace_id, "DEV_ TARGET", 2)
+        .unwrap();
+    assert_eq!(found.total_count, 1);
+    assert_eq!(found.members[0].device_id, "dev_target");
+}
+
+#[test]
 fn runtime_adds_reaction_to_existing_message() {
     let tempdir = tempfile::tempdir().unwrap();
     let runtime = LocalRuntime::open(tempdir.path(), None).unwrap();
@@ -1242,4 +1411,53 @@ fn runtime_rejects_oversized_attachment_file_path_before_file_stat() {
         read_attachment_file_with_limit(&PathBuf::from("a".repeat(RUNTIME_PATH_MAX_BYTES + 1))),
         "attachment file path",
     );
+}
+
+#[test]
+fn local_attachment_preview_is_bounded_and_ignores_deleted_files() {
+    let runtime_dir = tempfile::tempdir().unwrap();
+    let sample_dir = tempfile::tempdir().unwrap();
+    let runtime = LocalRuntime::open(runtime_dir.path(), None).unwrap();
+    let created = runtime.create_workspace("Preview", "general").unwrap();
+    let workspace = WorkspaceId(created.workspace_id);
+    let channel = ChannelId(created.channel_id);
+    let source = sample_dir.path().join("notes.txt");
+    let text = b"Local text preview remains plain.";
+    std::fs::write(&source, text).unwrap();
+    let sent = runtime
+        .send_message_with_attachment_file(
+            workspace.clone(),
+            channel.clone(),
+            "Preview",
+            &source,
+            "text/plain",
+        )
+        .unwrap();
+    let message = MessageId(sent.message_id);
+    let selector = format!("att_{}_0", message.0);
+    let (_, bytes) = runtime
+        .read_local_attachment_preview(&workspace, &message, &selector)
+        .unwrap();
+    assert_eq!(bytes, text);
+    runtime
+        .delete_message(workspace.clone(), message.clone())
+        .unwrap();
+    assert!(matches!(
+        runtime.read_local_attachment_preview(&workspace, &message, &selector),
+        Err(RuntimeError::AttachmentPreviewUnavailable)
+    ));
+
+    std::fs::write(&source, vec![b'x'; 512 * 1024 + 1]).unwrap();
+    let oversized = runtime
+        .send_message_with_attachment_file(workspace.clone(), channel, "", &source, "text/plain")
+        .unwrap();
+    let selector = format!("att_{}_0", oversized.message_id);
+    assert!(matches!(
+        runtime.read_local_attachment_preview(
+            &workspace,
+            &MessageId(oversized.message_id),
+            &selector
+        ),
+        Err(RuntimeError::AttachmentPreviewUnavailable)
+    ));
 }

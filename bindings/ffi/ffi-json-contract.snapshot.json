@@ -496,6 +496,32 @@
       "workspaceName": "string"
     }
   },
+  "chaft_export_portable_workspace_archive_with_options": {
+    "error": "null",
+    "ok": "bool",
+    "value": {
+      "archiveBytes": "number",
+      "archiveSha256": "string",
+      "attachmentCount": "number",
+      "channelCount": "number",
+      "corruptEventCount": "null",
+      "gapCount": "number",
+      "generatedAt": "string",
+      "includedAttachmentCount": "number",
+      "invalidSignatureCount": "number",
+      "kind": "string",
+      "memberCount": "number",
+      "messageCount": "number",
+      "missingAttachmentCount": "number",
+      "outputPath": "string",
+      "schemaVersion": "number",
+      "storageIntegrityAssessment": "string",
+      "unavailableMessageBodyCount": "number",
+      "warningCount": "number",
+      "workspaceId": "string",
+      "workspaceName": "string"
+    }
+  },
   "chaft_runtime_ack_join_request_inbox_entry_result_json": {
     "error": "null",
     "ok": "bool",
@@ -676,6 +702,17 @@
       }
     }
   },
+  "chaft_runtime_load_desktop_drafts_result_json": {
+    "error": "null",
+    "ok": "bool",
+    "value": {
+      "drafts": {
+        "text": {
+          "wrk_demo::chn_general": "string"
+        }
+      }
+    }
+  },
   "chaft_runtime_publish_event_with_trust_snapshot_direct_result_json.error": {
     "error": {
       "code": "string",
@@ -765,6 +802,13 @@
         "arrayOf": "empty"
       },
       "workspaceId": "string"
+    }
+  },
+  "chaft_runtime_save_desktop_drafts_result_json": {
+    "error": "null",
+    "ok": "bool",
+    "value": {
+      "saved": "bool"
     }
   },
   "chaft_runtime_search_workspace_channels_result_json": {
@@ -944,6 +988,26 @@
       "accessPolicy": "string",
       "eventId": "string",
       "workspaceId": "string"
+    }
+  },
+  "chaft_runtime_workspace_message_reactions_result_json": {
+    "error": "null",
+    "ok": "bool",
+    "value": {
+      "groups": {
+        "arrayOf": {
+          "count": "number",
+          "mine": "bool",
+          "names": {
+            "arrayOf": "string"
+          },
+          "reaction": "string",
+          "unlistedCount": "number"
+        }
+      },
+      "nextOffset": "null",
+      "totalGroups": "number",
+      "totalReactions": "number"
     }
   },
   "chaft_runtime_workspace_publish_queue_result_json": {

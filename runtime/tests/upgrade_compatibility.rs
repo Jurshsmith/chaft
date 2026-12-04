@@ -85,7 +85,21 @@ fn legacy_canary_v0_data_dir_upgrades_losslessly_with_automatic_pre_upgrade_snap
     }
     fs::write(data_dir.join("desktop.json"), b"{\"theme\":\"dark\"}\n").unwrap();
 
-    // 3. Re-open with the upgraded runtime: must auto-snapshot and migrate cleanly.
+    // 3. Re-open concurrently as desktop startup does. Both readers must share one snapshot.
+    let barrier = std::sync::Barrier::new(4);
+    std::thread::scope(|scope| {
+        let opens: Vec<_> = (0..4)
+            .map(|_| {
+                scope.spawn(|| {
+                    barrier.wait();
+                    LocalRuntime::open(data_dir, None).unwrap();
+                })
+            })
+            .collect();
+        for opened in opens {
+            opened.join().unwrap();
+        }
+    });
     let upgraded = LocalRuntime::open(data_dir, None).unwrap();
     let status = upgraded.storage_format_status().unwrap();
     assert_eq!(

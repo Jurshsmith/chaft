@@ -237,12 +237,17 @@ void ChaftController::setPeerUpdateState(const QString &state, const QString &de
     const auto normalizedState = state.trimmed().toLower();
     const auto normalizedDetail = friendlyRuntimeStatusText(detail);
     const auto nowMs = QDateTime::currentMSecsSinceEpoch();
-    const auto finishedAt = finished ? nowMs : m_peerUpdateFinishedAtMs;
-    const auto stateChanged = m_peerUpdateState != normalizedState ||
+    const auto workspaceChanged = m_peerUpdateWorkspaceId != m_workspaceId;
+    const auto finishedAt = finished ? nowMs
+        : (workspaceChanged || normalizedState == QStringLiteral("idle")
+               ? 0
+               : m_peerUpdateFinishedAtMs);
+    const auto stateChanged = workspaceChanged || m_peerUpdateState != normalizedState ||
                               m_peerUpdateDetail != normalizedDetail;
     if (!stateChanged && !finished) {
       return;
     }
+    m_peerUpdateWorkspaceId = m_workspaceId;
     m_peerUpdateState = normalizedState;
     m_peerUpdateDetail = normalizedDetail;
     m_peerUpdateFinishedAtMs = finishedAt;
@@ -356,6 +361,12 @@ void ChaftController::handleRuntimeUnlockFailure(const QString &error) {
   }
 
 void ChaftController::clearRuntimeSensitiveViewState() {
+    invalidateComposerDraftSaves();
+    m_composerDraftStoreChecked = false;
+    m_composerDraftsLoaded = false;
+    m_draftSaveNeedsRetry = false;
+    m_composerDrafts.clear();
+    emit composerDraftsChanged();
     m_lastAppliedRuntimeWriteGeneration = ++m_runtimeWriteGeneration;
     ++m_messageSearchGeneration;
     ++m_channelSearchGeneration;
@@ -428,6 +439,10 @@ void ChaftController::loadFfi() {
       m_clearIdentityPassphrase =
           reinterpret_cast<RuntimeClearIdentityPassphraseFn>(
               m_library.resolve("chaft_runtime_clear_identity_passphrase"));
+      m_loadDesktopDrafts = reinterpret_cast<RuntimeLoadDesktopDraftsResultJsonFn>(
+          m_library.resolve("chaft_runtime_load_desktop_drafts_result_json"));
+      m_saveDesktopDrafts = reinterpret_cast<RuntimeSaveDesktopDraftsResultJsonFn>(
+          m_library.resolve("chaft_runtime_save_desktop_drafts_result_json"));
       m_runtimeSnapshotJson =
           reinterpret_cast<RuntimeSnapshotResultJsonFn>(m_library.resolve(
               "chaft_decrypted_workspace_snapshot_from_runtime_result_json"));
@@ -447,6 +462,15 @@ void ChaftController::loadFfi() {
           reinterpret_cast<RuntimeChannelSnapshotWindowResultJsonFn>(
               m_library.resolve("chaft_decrypted_workspace_channel_snapshot_"
                                 "from_runtime_window_result_json"));
+      m_runtimeWorkspaceThreadPageJson =
+          reinterpret_cast<RuntimeWorkspaceThreadPageResultJsonFn>(
+              m_library.resolve("chaft_runtime_workspace_thread_page_result_json"));
+      m_runtimeWorkspaceMessageContextJson =
+          reinterpret_cast<RuntimeWorkspaceMessageContextResultJsonFn>(
+              m_library.resolve("chaft_runtime_workspace_message_context_result_json"));
+      m_runtimeWorkspaceMemberSearchJson =
+          reinterpret_cast<RuntimeWorkspaceMemberSearchResultJsonFn>(
+              m_library.resolve("chaft_runtime_search_workspace_members_result_json"));
       m_storeSnapshotJson = reinterpret_cast<StoreSnapshotResultJsonFn>(
           m_library.resolve("chaft_workspace_snapshot_from_store_result_json"));
       m_storeSnapshotLatestJson =
@@ -598,11 +622,17 @@ void ChaftController::loadFfi() {
       m_saveAttachmentJson =
           reinterpret_cast<RuntimeSaveAttachmentResultJsonFn>(
               m_library.resolve("chaft_runtime_save_attachment_result_json"));
-      m_exportPortableWorkspaceArchiveJson =
-          reinterpret_cast<ExportPortableWorkspaceArchiveResultJsonFn>(
-              m_library.resolve("chaft_export_portable_workspace_archive"));
+      m_attachmentPreviewJson =
+          reinterpret_cast<RuntimeAttachmentPreviewResultJsonFn>(
+              m_library.resolve("chaft_runtime_attachment_preview_result_json"));
+      m_exportScopedWorkspaceArchiveJson =
+          reinterpret_cast<ExportScopedWorkspaceArchiveResultJsonFn>(
+              m_library.resolve(
+                  "chaft_export_portable_workspace_archive_with_options"));
       m_pruneBlobsJson = reinterpret_cast<RuntimePruneBlobsResultJsonFn>(
           m_library.resolve("chaft_runtime_prune_blobs_result_json"));
+      m_roomFilesJson = reinterpret_cast<RuntimeRoomFilesResultJsonFn>(
+          m_library.resolve("chaft_runtime_room_files_result_json"));
       m_editMessageJson = reinterpret_cast<RuntimeEditMessageResultJsonFn>(
           m_library.resolve("chaft_runtime_edit_message_result_json"));
       m_deleteMessageJson = reinterpret_cast<RuntimeDeleteMessageResultJsonFn>(
@@ -612,6 +642,9 @@ void ChaftController::loadFfi() {
       m_removeReactionJson =
           reinterpret_cast<RuntimeRemoveReactionResultJsonFn>(
               m_library.resolve("chaft_runtime_remove_reaction_result_json"));
+      m_workspaceMessageReactionsJson =
+          reinterpret_cast<RuntimeWorkspaceMessageReactionsResultJsonFn>(
+              m_library.resolve("chaft_runtime_workspace_message_reactions_result_json"));
       m_markChannelReadJson =
           reinterpret_cast<RuntimeMarkChannelReadResultJsonFn>(
               m_library.resolve("chaft_runtime_mark_channel_read_result_json"));
@@ -666,6 +699,9 @@ void ChaftController::loadFfi() {
       m_updateMemberRoleJson =
           reinterpret_cast<RuntimeUpdateMemberRoleResultJsonFn>(
               m_library.resolve("chaft_runtime_update_member_role_result_json"));
+      m_workspaceOwnershipJson =
+          reinterpret_cast<RuntimeWorkspaceOwnershipResultJsonFn>(
+              m_library.resolve("chaft_runtime_workspace_ownership_result_json"));
       m_updateWorkspaceAccessPolicyJson =
           reinterpret_cast<RuntimeUpdateWorkspaceAccessPolicyResultJsonFn>(
               m_library.resolve(

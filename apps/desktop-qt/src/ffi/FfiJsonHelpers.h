@@ -22,6 +22,17 @@ QString resultErrorCodeFromJson(const QByteArray &json);
 bool isPeerProtocolFailureCode(const QString &code);
 int jsonCountOrArraySize(const QJsonObject &object, const QString &countField,
                          const QString &arrayField);
+
+struct WorkspaceHistoryCheck {
+  QString outcome = QStringLiteral("failed");
+  int receivedEventCount = 0;
+  int pendingEventCount = 0;
+};
+
+WorkspaceHistoryCheck workspaceHistoryCheckFromJson(
+    const QJsonObject &pullResult, const QJsonObject &snapshot,
+    const QString &workspaceId);
+
 int openMlsCatchupEventCountFromJson(const QJsonObject &openMlsCatchup);
 int openMlsCatchupLocalGeneratedCountFromJson(
     const QJsonObject &openMlsCatchup);
@@ -78,7 +89,10 @@ void addDesktopQmlImportPaths(QQmlApplicationEngine *engine);
 void loadDesktopQml(QQmlApplicationEngine *engine);
 [[noreturn]] void finishDesktopSmoke(int code);
 QString defaultRuntimeDir();
+QString installedDefaultRuntimeDir();
+QString defaultRuntimeIdentityFile(const QString &runtimeDir);
 QString activeRuntimeDirPointerPath();
+QJsonObject readRuntimeProfileSelection();
 QString friendlyRuntimeStatusText(const QString &status);
 bool replaceTargetWithStagedFile(const QString &stagedPath,
                                  const QString &targetPath,

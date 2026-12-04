@@ -8,6 +8,7 @@ Dialog {
     property string message: ""
     property string confirmLabel: "Confirm"
     property bool destructive: false
+    property bool cancelFirst: false
     property string contextId: ""
     signal confirmed(string contextId)
 
@@ -22,7 +23,7 @@ Dialog {
 
     onOpened: {
         Qt.callLater(function() {
-            if (root.destructive) {
+            if (root.destructive || root.cancelFirst) {
                 cancelButton.forceActiveFocus()
             } else {
                 confirmButton.forceActiveFocus()
@@ -58,6 +59,7 @@ Dialog {
                 id: messageText
                 width: parent.width
                 text: root.message
+                textFormat: Text.PlainText
                 color: Tokens.textStrong
                 font.pixelSize: Tokens.fontSizeSm
                 wrapMode: Text.Wrap

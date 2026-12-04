@@ -680,7 +680,7 @@ pub(crate) fn channel_snapshots_from_state_report(
     reader_device_id: Option<&DeviceId>,
     body_overrides_by_event_id: &HashMap<String, String>,
 ) -> Vec<ChannelSnapshot> {
-    let channel_projection = channel_projection_by_channel(
+    let mut channel_projection = channel_projection_by_channel(
         state,
         report,
         verified_events_by_id,
@@ -713,12 +713,14 @@ pub(crate) fn channel_snapshots_from_state_report(
                 .iter()
                 .map(|device_id| device_id.0.clone())
                 .collect(),
-            direct_message: channel.direct_message,
+            direct_message: channel.is_one_to_one_direct_message(),
             direct_message_participant_device_ids: channel
                 .direct_message_participant_device_ids
                 .iter()
                 .map(|device_id| device_id.0.clone())
                 .collect(),
+            personal_notes: reader_device_id
+                .is_some_and(|device| channel.is_personal_notes_for(device)),
             // The pure event projection cannot inspect device-local key state.
             // Keep private access unknown/fail-closed until LocalRuntime can
             // annotate it from this device's actual key material.
@@ -732,6 +734,11 @@ pub(crate) fn channel_snapshots_from_state_report(
                 .unread_counts
                 .get(&channel.channel_id)
                 .copied()
+                .unwrap_or_default(),
+            unread_notification_events: channel_projection
+                .unread_notification_events
+                .remove(&channel.channel_id)
+                .map(Vec::from)
                 .unwrap_or_default(),
             latest_activity: channel_projection
                 .latest_activity
@@ -1055,6 +1062,32 @@ impl WorkspaceMemberPage {
 
     pub fn from_state(state: &WorkspaceState, start_index: usize, limit: usize) -> Self {
         member_page_from_sorted_members(member_snapshots_from_state(state), start_index, limit)
+    }
+
+    pub fn search(state: &WorkspaceState, query: &str, limit: usize) -> Self {
+        let terms = query
+            .split_whitespace()
+            .map(str::to_lowercase)
+            .collect::<Vec<_>>();
+        let mut members = member_snapshots_from_state(state);
+        members.retain(|member| {
+            let device_id = DeviceId(member.device_id.clone());
+            let person_name = state
+                .person_device_links
+                .get(&device_id)
+                .and_then(|link| state.person_profiles.get(&link.person_id))
+                .map(|profile| profile.display_name.as_str())
+                .unwrap_or_default();
+            let search_text = format!(
+                "{} {} {}",
+                member.device_id,
+                member.display_name.as_deref().unwrap_or_default(),
+                person_name,
+            )
+            .to_lowercase();
+            terms.iter().all(|term| search_text.contains(term))
+        });
+        member_page_from_sorted_members(members, 0, limit)
     }
 }
 

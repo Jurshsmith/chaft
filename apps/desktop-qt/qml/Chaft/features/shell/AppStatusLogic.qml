@@ -1,9 +1,41 @@
 import QtQuick
+import QtQuick.Window
 import Chaft
 
 QtObject {
     id: statusLogicRoot
     required property var root
+    property int composerDraftRevision: 0
+    property Connections composerDraftSaveConnection: Connections {
+        target: typeof chaftController !== "undefined" ? chaftController : null
+        ignoreUnknownSignals: true
+        function onComposerDraftSaveFinished(revision, success) {
+            statusLogicRoot.finishComposerDraftSave(revision, success)
+        }
+    }
+    property var pendingNotificationTarget: null
+    readonly property double demoTime: Date.now()
+    readonly property var demoWorkspaceSnapshot: ({
+        workspaceId: "demo-workspace",
+        name: "Studio Workspace",
+        accessPolicy: "invite_only",
+        channels: [
+            { channelId: "demo-launch", name: "launch", topic: "A shared space for the next release", unreadCount: 0, isPrivate: false },
+            { channelId: "demo-design", name: "design", topic: "Notes from the design team", unreadCount: 0, isPrivate: false }
+        ],
+        timeline: [
+            demoMessage("1", "demo-launch", "mira", "Mira Chen", 360, "The first build is ready for a quiet walkthrough. Leave any questions here."),
+            demoMessage("2", "demo-launch", "joy", "Joy Okafor", 344, "I’ll check the welcome flow on my Mac and share what I find."),
+            demoMessage("3", "demo-launch", "mira", "Mira Chen", 337, "Thank you. We can review it together before we send the invite."),
+            demoMessage("4", "demo-design", "sam", "Sam Rivera", 290, "The updated room layout is ready for review. Take a look when you have a moment.")
+        ]
+    })
+    property Timer notificationOpenTimer: Timer {
+        interval: 300
+        repeat: true
+        running: statusLogicRoot.pendingNotificationTarget !== null
+        onTriggered: statusLogicRoot.openPendingNotificationTarget()
+    }
 
     function channelAccessHistoryToggleText(limit, expanded) {
         var rows = root.selectedChannelAccessHistory || []
@@ -36,19 +68,9 @@ QtObject {
                 rows.push(root.memberAccessRow(member, deviceId))
             }
         }
-        var unnamedCount = 0
         for (var j = 0; j < rows.length; j += 1) {
             if (String(rows[j].supportLabel || "").length > 0) {
-                unnamedCount += 1
-            }
-        }
-        if (unnamedCount > 1) {
-            var unnamedIndex = 0
-            for (var k = 0; k < rows.length; k += 1) {
-                if (String(rows[k].supportLabel || "").length > 0) {
-                    unnamedIndex += 1
-                    rows[k].grantDisplayLabel = "Unnamed teammate " + String(unnamedIndex)
-                }
+                rows[j].grantDisplayLabel = "Unnamed teammate · " + rows[j].deviceId.slice(-8)
             }
         }
         return rows
@@ -130,14 +152,6 @@ QtObject {
             : "No room members are listed in this snapshot."
     }
 
-    function privateRoomHistoryHelperLabel() {
-        var labels = root.privateRoomAccessMemberLabels(2, false)
-        if (labels.length > 0) {
-            return root.humanList(labels)
-        }
-        return "someone with this room's history"
-    }
-
     function selectedChannelPeopleSummary() {
         var count = root.selectedChannelMemberCount
         if (root.selectedChannelDirectMessage) {
@@ -192,217 +206,11 @@ QtObject {
         return "No messages in this room yet"
     }
 
-    function privateRoomReadabilityTitle() {
-        if (root.smokePrivateRoomRepairFailureActive) {
-            return "Waiting for room history"
-        }
-        if (root.selectedChannelLockedMessageCount > 0) {
-            return "Needs room access here"
-        }
-        if (root.selectedChannelLoadedMessageCount > 0) {
-            return "Loaded messages readable"
-        }
-        return "Waiting for room history"
-    }
-
-    function privateRoomReadabilityText() {
-        if (root.smokePrivateRoomRepairFailureActive) {
-            return "History did not load here yet. Ask someone with access to keep Chaft open, then fetch again."
-        }
-        var locked = Number(root.selectedChannelLockedMessageCount || 0)
-        if (locked > 0) {
-            return String(locked) + " loaded "
-                + (locked === 1 ? "message is" : "messages are")
-                + " locked here. Fetch history from a teammate who can read "
-                + (locked === 1 ? "it" : "them")
-                + ", or ask an admin to add you again."
-        }
-        if (root.selectedChannelLoadedMessageCount > 0) {
-            return "Messages already loaded in this private room are readable here. "
-                + "Older history may still arrive when a teammate is reachable."
-        }
-        return "No messages are loaded in this private room yet. "
-            + "Fetch history from a teammate to check what can load here."
-    }
-
     function privateRoomKeyRefreshText() {
         if (root.canManageWorkspaceAccess()) {
             return "Use after adding or removing access."
         }
         return "Admins can protect new messages after access changes."
-    }
-
-    function privateRoomHistoryHelpText() {
-        var helper = root.privateRoomHistoryHelperLabel()
-        if (root.selectedChannelLockedMessageCount > 0) {
-            return "Copy a note for " + helper
-                + " to keep Chaft open. If it stays locked, ask an admin to add you again."
-        }
-        if (root.selectedChannelLoadedMessageCount === 0) {
-            return "Copy a note for " + helper
-                + " to keep Chaft open while you fetch history."
-        }
-        return "Copy a note for a teammate if older private history is missing."
-    }
-
-    function privateRoomHistoryRepairActionVisible() {
-        return root.smokePrivateRoomRepairFailureActive
-            || (root.selectedChannelPrivate
-            && !root.selectedChannelDirectMessage
-            && (root.selectedChannelLockedMessageCount > 0
-                || root.selectedChannelLoadedMessageCount === 0))
-    }
-
-    function privateRoomHistoryRepairFailedVisible() {
-        return root.privateRoomHistoryRepairActionVisible()
-            && root.selectedChannelKey.length > 0
-            && (root.smokePrivateRoomRepairFailureActive
-                || root.lastPrivateRoomHistoryRepairFailedChannelId === root.selectedChannelKey)
-    }
-
-    function privateRoomHistoryRepairFailedText() {
-        if (!root.privateRoomHistoryRepairFailedVisible()) {
-            return ""
-        }
-        var helper = root.privateRoomHistoryHelperLabel()
-        if (root.preferredSyncPeerEndpoint().length === 0
-                && !root.smokePrivateRoomRepairSavedAddressActive) {
-            return "No teammate address is saved yet. Add one from someone with this room's history, or open People & Access to message someone who can help."
-        }
-        if (chaftController.syncInFlight) {
-            return "Checking the saved teammate address now. If history still does not load, ask "
-                + helper + " to keep Chaft open."
-        }
-        return "The saved teammate address did not answer. Ask " + helper
-            + " to keep Chaft open, or open People & Access to message someone who can help."
-    }
-
-    function privateRoomHistoryRepairActionLabel() {
-        if (root.preferredSyncPeerEndpoint().length > 0 && chaftController.syncInFlight) {
-            return "Fetching..."
-        }
-        if (root.privateRoomHistoryRepairFailedVisible()
-                && root.preferredSyncPeerEndpoint().length > 0) {
-            return "Fetch again"
-        }
-        return root.preferredSyncPeerEndpoint().length > 0 ? "Fetch history" : "Add address"
-    }
-
-    function privateRoomHistoryRepairChangeAddressVisible() {
-        return root.privateRoomHistoryRepairFailedVisible()
-            && root.preferredSyncPeerEndpoint().length > 0
-    }
-
-    function privateRoomHistoryRepairActionEnabled() {
-        return root.preferredSyncPeerEndpoint().length === 0
-            || !root.workspaceOperationInFlight
-    }
-
-    function privateRoomHistoryRepairActionTooltip() {
-        if (root.preferredSyncPeerEndpoint().length > 0 && chaftController.syncInFlight) {
-            return "Chaft is already fetching history"
-        }
-        return root.preferredSyncPeerEndpoint().length > 0
-            ? "Fetch history from a reachable teammate"
-            : "Add a teammate address"
-    }
-
-    function handlePrivateRoomHistoryRepairAction() {
-        if (root.preferredSyncPeerEndpoint().length === 0) {
-            return root.focusPeerAddressField()
-        }
-        root.lastPrivateRoomHistoryRepairFailedChannelId = ""
-        if (root.pullWorkspaceFromPreferredPeer()) {
-            root.pendingPrivateRoomHistoryRepairCompletion = true
-            root.pendingPrivateRoomHistoryRepairChannelId = root.selectedChannelKey
-            root.pendingPrivateRoomHistoryRepairRoomName = root.selectedChannelDisplayName
-            root.toastHost.show("info", "Fetching room history", "", "", 3000)
-            return true
-        }
-        root.lastPrivateRoomHistoryRepairFailedChannelId = root.selectedChannelKey
-        root.toastHost.show(
-            "warning",
-            "History could not fetch yet. Ask someone with room access to keep Chaft open, then fetch again.",
-            "Copy help",
-            "copy-private-room-help",
-            7000)
-        return false
-    }
-
-    function handlePrivateRoomHistoryRepairCompletion() {
-        if (!root.pendingPrivateRoomHistoryRepairCompletion
-                || chaftController.syncInFlight) {
-            return
-        }
-        var status = String(chaftController.syncStatus || "").trim()
-        if (status.length === 0) {
-            return
-        }
-        var channelId = String(root.pendingPrivateRoomHistoryRepairChannelId || "").trim()
-        var roomName = String(root.pendingPrivateRoomHistoryRepairRoomName || "private room").trim()
-        root.pendingPrivateRoomHistoryRepairCompletion = false
-        root.pendingPrivateRoomHistoryRepairChannelId = ""
-        root.pendingPrivateRoomHistoryRepairRoomName = ""
-        if (root.historySyncStatusSucceeded(status)) {
-            if (channelId.length > 0
-                    && root.lastPrivateRoomHistoryRepairFailedChannelId === channelId) {
-                root.lastPrivateRoomHistoryRepairFailedChannelId = ""
-            }
-            root.toastHost.show(
-                "success",
-                "History fetch finished. Check #" + roomName + " for newly loaded messages.",
-                "",
-                "",
-                4500)
-            return
-        }
-        root.lastPrivateRoomHistoryRepairFailedChannelId = channelId.length > 0
-            ? channelId
-            : root.selectedChannelKey
-        root.toastHost.show(
-            "warning",
-            "History still needs a reachable teammate. Ask someone with room access to keep Chaft open, then fetch again.",
-            "Copy help",
-            "copy-private-room-help",
-            8000)
-    }
-
-    function privateRoomHelpCopyText() {
-        var workspaceName = String(root.workspaceSnapshot.name || "Workspace").trim()
-        var roomName = String(root.selectedChannelDisplayName || "room").trim()
-        var helper = root.privateRoomHistoryHelperLabel()
-        var nextStep = root.selectedChannelLockedMessageCount > 0
-            ? "Keep Chaft open while I fetch history. If it stays locked, an admin may need to add me again."
-            : "Keep Chaft open while I fetch history."
-        var lines = [
-            "Please help me fetch private-room history in Chaft.",
-            nextStep,
-            "",
-            "Workspace: " + workspaceName,
-            "Room: #" + roomName,
-            "Status: " + root.privateRoomReadabilityTitle(),
-            "What I see: " + root.privateRoomReadabilityText(),
-            "Who can help: " + helper,
-            "People with room access: " + root.privateRoomAccessPeopleText(),
-            "This device: " + root.supportDeviceCodeLabel(chaftController.deviceId)
-        ]
-        var endpoint = root.preferredSyncPeerEndpoint()
-        if (endpoint.length > 0) {
-            lines.push("Saved teammate address: " + endpoint)
-        }
-        if (root.privateRoomHistoryRepairFailedVisible()) {
-            lines.push(root.preferredSyncPeerEndpoint().length > 0
-                ? "Last fetch: the saved teammate address did not answer. Send a fresh address if this one changed."
-                : "Last fetch: no reachable teammate address was saved.")
-        }
-        return lines.join("\n")
-    }
-
-    function copyPrivateRoomHelpNote() {
-        return root.copyTextToClipboard(
-            root.privateRoomHelpCopyText(),
-            "private room help"
-        )
     }
 
     function privateRoomKeyRefreshUnavailableReason() {
@@ -422,17 +230,19 @@ QtObject {
     }
 
     function confirmRefreshSelectedPrivateRoomKey() {
-        if (!root.selectedChannelPrivate || root.selectedChannelDirectMessage
-                || root.selectedChannelKey.length === 0) {
+        if (!root.selectedChannelCanRefreshKey) {
             return false
         }
+        var workspace = String(root.workspaceSnapshot.name || "this workspace")
+        var roomLabel = "#" + root.selectedChannelDisplayName
         root.confirmDialog.ask(
-            "Protect new messages",
-            "Protect future messages in #" + root.selectedChannelDisplayName
-                + "? People who still have room access keep access.",
-            "Protect",
-            "rotate-channel-key:" + root.selectedChannelKey,
-            false)
+            "Protect new messages in " + roomLabel + "?",
+            "Refresh access for " + roomLabel + " in " + workspace
+                + ". People with room access may need to sync this change before reading new messages.",
+            "Refresh access",
+            "rotate-channel-key:" + encodeURIComponent(root.currentWorkspaceId())
+                + "::" + encodeURIComponent(root.selectedChannelKey),
+            true)
         return true
     }
 
@@ -446,7 +256,22 @@ QtObject {
         if (index < 0 || index >= candidates.length) {
             return false
         }
-        var deviceId = String(candidates[index].deviceId || "").trim()
+        var candidate = candidates[index]
+        var deviceId = String(candidate.deviceId || "").trim()
+        if (deviceId.length > 0 && String(candidate.supportLabel || "").length > 0) {
+            root.confirmDialog.ask(
+                "Add an unnamed device?",
+                "Device " + root.shortDeviceId(deviceId) + " will receive access to #"
+                    + root.selectedChannelDisplayName + " in "
+                    + String(root.workspaceSnapshot.name || "this workspace")
+                    + ". Verify the full device code with your teammate before continuing.",
+                "Add device",
+                "grant-unnamed-channel-device:" + encodeURIComponent(root.currentWorkspaceId())
+                    + "::" + encodeURIComponent(root.selectedChannelKey)
+                    + "::" + encodeURIComponent(deviceId),
+                false)
+            return true
+        }
         return deviceId.length > 0
             && chaftController.addChannelMember(root.selectedChannelKey, deviceId)
     }
@@ -480,13 +305,20 @@ QtObject {
     }
 
     function toggleSelectedChannelArchived() {
-        if (!root.runtimeWorkReady || root.selectedChannelKey.length === 0
-                || root.selectedChannelDirectMessage) {
+        if (!root.selectedChannelCanArchive) {
             return false
         }
-        return chaftController.updateChannelArchive(
-            root.selectedChannelKey,
-            !root.selectedChannelArchived)
+        var archive = !root.selectedChannelArchived
+        var room = "#" + root.selectedChannelDisplayName
+        root.confirmDialog.ask(
+            (archive ? "Archive " : "Restore ") + room + "?",
+            archive ? "This moves " + room + " to Archived for workspace members. You can read its history and restore it from there."
+                : "This returns " + room + " to Rooms for workspace members.",
+            archive ? "Archive room" : "Restore room",
+            "archive-room:" + encodeURIComponent(root.currentWorkspaceId()) + "::"
+                + encodeURIComponent(root.selectedChannelKey) + "::" + String(archive),
+            archive)
+        return true
     }
 
     function confirmLeaveSelectedPrivateRoom() {
@@ -534,11 +366,7 @@ QtObject {
 
     function channelIsDirectMessage(channel) {
         var row = channel || {}
-        if (row.directMessage === true) {
-            return true
-        }
-        var name = String(row.name || "").trim().toLowerCase()
-        return Boolean(row.isPrivate) && name.indexOf("dm-") === 0
+        return row.isPrivate === true && (row.directMessage === true || row.personalNotes === true)
     }
 
     function channelDisplayName(channel) {
@@ -580,7 +408,11 @@ QtObject {
                 if (member !== null) {
                     var displayName = String(member.displayName || "").trim()
                     if (displayName.length > 0) {
-                        return displayName
+                        var sameName = root.members.some(function(other) {
+                            return String(other.deviceId || "") !== deviceId
+                                && String(other.displayName || "").trim().toLowerCase() === displayName.toLowerCase()
+                        })
+                        return sameName ? displayName + " · " + deviceId.slice(-8) : displayName
                     }
                 }
                 return ""
@@ -612,8 +444,7 @@ QtObject {
                 && normalizedDeviceId === localDeviceId
             ? "You"
             : displayLabel
-        var existing = root.existingDirectMessageChannel(
-            normalizedDeviceId, normalizedDisplayLabel)
+        var existing = root.existingDirectMessageChannel(normalizedDeviceId)
         if (String(existing.channelId || "").length > 0) {
             return root.selectChannelId(existing.channelId, true)
         }
@@ -630,45 +461,29 @@ QtObject {
         }).join(" ")
     }
 
-    function directMessageSlug(displayLabel, deviceId) {
-        var source = String(displayLabel || "").trim().toLowerCase()
-        if (source.length === 0) {
-            source = String(deviceId || "").trim().slice(0, 12).toLowerCase()
-        }
-        var slug = ""
-        var lastDash = false
-        for (var i = 0; i < source.length; i += 1) {
-            var ch = source.charAt(i)
-            var isDigit = ch >= "0" && ch <= "9"
-            var isLetter = ch.toLowerCase() !== ch.toUpperCase()
-            if (isLetter || isDigit) {
-                slug += ch
-                lastDash = false
-            } else if (!lastDash && slug.length > 0) {
-                slug += "-"
-                lastDash = true
-            }
-        }
-        while (slug.charAt(slug.length - 1) === "-") {
-            slug = slug.slice(0, -1)
-        }
-        return slug.length > 0 ? slug : "person"
-    }
-
-    function existingDirectMessageChannel(deviceId, displayLabel) {
-        var expectedName = "dm-" + root.directMessageSlug(displayLabel, deviceId)
-        var source = root.channels || []
+    function existingDirectMessageChannel(deviceId) {
+        var localDeviceId = String(chaftController.deviceId || "").trim()
         var targetDeviceId = String(deviceId || "").trim()
+        if (localDeviceId.length === 0 || targetDeviceId.length === 0) {
+            return ({})
+        }
+        var source = root.channels || []
         for (var i = 0; i < source.length; i += 1) {
             var channel = source[i] || {}
-            var participantIds = root.channelDirectMessageParticipantDeviceIds(channel)
-            for (var participantIndex = 0; participantIndex < participantIds.length; participantIndex += 1) {
-                if (String(participantIds[participantIndex] || "").trim() === targetDeviceId) {
-                    return channel
-                }
+            if (!root.channelIsDirectMessage(channel)) {
+                continue
             }
-            if (root.channelIsDirectMessage(channel)
-                    && String(channel.name || "").trim().toLowerCase() === expectedName) {
+            var participantIds = root.channelDirectMessageParticipantDeviceIds(channel)
+            var memberIds = root.channelMemberDeviceIds(channel)
+            var selfChat = targetDeviceId === localDeviceId
+            var expectedCount = selfChat ? 1 : 2
+            if ((selfChat ? channel.personalNotes === true : channel.directMessage === true)
+                    && participantIds.length === expectedCount
+                    && memberIds.length === expectedCount
+                    && participantIds.indexOf(localDeviceId) !== -1
+                    && participantIds.indexOf(targetDeviceId) !== -1
+                    && memberIds.indexOf(localDeviceId) !== -1
+                    && memberIds.indexOf(targetDeviceId) !== -1) {
                 return channel
             }
         }
@@ -757,7 +572,7 @@ QtObject {
     }
 
     function notificationWorkspaceScopeLabel() {
-        var count = (root.workspaceRailItems || []).length
+        var count = (chaftController.workspaceSummaries || []).length
         if (count > 1) {
             return "all " + String(count) + " workspaces"
         }
@@ -777,81 +592,147 @@ QtObject {
         return "Muted and archived rooms stay quiet. Add Chaft to startup for live alerts after sign-in."
     }
 
-    function unreadNotificationMessage(count) {
-        var value = root.positiveUnreadCount(count)
-        if (value === 1) {
-            return "1 unread message"
+    function unreadNotificationSnapshot() {
+        var selectedId = root.currentWorkspaceId()
+        var sources = ({})
+        var summaries = chaftController.workspaceSummaries || []
+        for (var summary of summaries) {
+            var workspaceId = String(summary.workspaceId || "")
+            if (workspaceId.length > 0) {
+                statusLogicRoot.addNotificationSources(sources, workspaceId, summary.unreadChannels || [], false)
+            }
         }
-        return String(value) + " unread messages"
+        if (String(root.workspaceSnapshot.workspaceId || "") === selectedId) {
+            statusLogicRoot.addNotificationSources(sources, selectedId, root.channels || [], true)
+        }
+        return { workspaceId: selectedId, sources: sources }
     }
 
-    function unreadNotificationPreviewMessage(count) {
-        if (!chaftController.notificationPreviewEnabled) {
-            return root.unreadNotificationMessage(count)
-                + (root.positiveUnreadCount(count) === 1
-                    ? ". Open Chaft to read it."
-                    : ". Open Chaft to read them.")
-        }
-        var channels = root.channels || []
-        for (var i = 0; i < channels.length; i += 1) {
-            var channel = channels[i] || {}
-            if (root.channelMuted(channel)
-                    || root.channelArchived(channel)
-                    || root.positiveUnreadCount(channel.unreadCount) <= 0) {
+    function addNotificationSources(sources, workspaceId, channels, selected) {
+        for (var channel of channels) {
+            var channelId = String(channel.channelId || "")
+            if (channelId.length === 0) {
                 continue
             }
-            var label = root.channelDisplayName(channel)
-            var activity = root.channelActivityLabel(channel)
-            if (activity.length > 0) {
-                return label + " - " + activity
-            }
-            if (label.length > 0) {
-                return root.unreadNotificationMessage(count) + " in " + label
-            }
+            var key = JSON.stringify([workspaceId, channelId])
+            var isQuiet = root.mutedChannels[root.channelMuteKey(workspaceId, channelId)] === true
+                || channel.archived === true
+            sources[key] = { workspaceId: workspaceId, channelId: channelId,
+                name: selected ? root.channelDisplayName(channel) : String(channel.name || ""),
+                privateRoom: channel.isPrivate === true,
+                quiet: isQuiet, events: channel.unreadNotificationEvents || [] }
         }
-        var selectedWorkspaceId = String(chaftController.selectedWorkspaceId
-            || root.workspaceSnapshot.workspaceId
-            || "")
-        var summaries = chaftController.workspaceSummaries || []
-        for (var j = 0; j < summaries.length; j += 1) {
-            var summary = summaries[j] || {}
-            var summaryId = String(summary.workspaceId || "")
-            if (summaryId.length > 0 && summaryId === selectedWorkspaceId) {
-                continue
-            }
-            var summaryUnread = root.workspaceSummaryUnreadCount(summary)
-            if (summaryUnread <= 0) {
-                continue
-            }
-            var workspaceName = root.workspaceDisplayName(summary)
-            if (workspaceName.length > 0) {
-                return root.unreadNotificationMessage(summaryUnread)
-                    + " in " + workspaceName
-            }
-        }
-        return root.unreadNotificationMessage(count)
     }
 
     function updateUnreadNotificationBaseline() {
-        root.lastNotificationUnreadCount = root.totalUnreadCount
+        root.lastNotificationUnreadSnapshot = root.notificationUnreadSnapshot
     }
 
     function handleUnreadNotificationCountChanged() {
-        var count = root.totalUnreadCount
-        if (!root.unreadNotificationsReady) {
-            root.lastNotificationUnreadCount = count
+        var current = root.notificationUnreadSnapshot
+        var previous = root.lastNotificationUnreadSnapshot
+        root.lastNotificationUnreadSnapshot = current
+        if (!root.unreadNotificationsReady || current.workspaceId !== previous.workspaceId
+                || !root.runtimeWorkReady || !chaftController.notificationsEnabled) {
             return
         }
-        if (count > root.lastNotificationUnreadCount
-                && !root.active
-                && root.runtimeWorkReady
-                && chaftController.notificationsEnabled) {
-            chaftController.showDesktopNotification(
-                "Chaft",
-                root.unreadNotificationPreviewMessage(count),
-                chaftController.notificationSoundEnabled)
+        for (var key of Object.keys(current.sources)) {
+            var source = current.sources[key]
+            if (source.quiet || (root.active && root.visible && root.conversationDestination
+                    && !root.searchHasTerms && source.workspaceId === root.currentWorkspaceId()
+                    && source.channelId === root.selectedChannelId && root.selectedChannelTimelineReady
+                    && !root.timelineWindow.hasMoreAfter && root.timelineView.isNearLatest())) {
+                continue
+            }
+            var before = previous.sources[key]
+            var seenIds = new Set((before ? before.events : []).map(function(event) { return event.eventId }))
+            var arrivals = source.events.filter(function(event) {
+                return String(event.eventId || "").length > 0 && String(event.messageId || "").length > 0
+                    && !seenIds.has(event.eventId)
+                    && (before || Number(event.physicalMs || 0) >= root.notificationSessionStartedAt)
+            })
+            if (arrivals.length > 0) {
+                statusLogicRoot.alertForConversation(source, arrivals)
+            }
         }
-        root.lastNotificationUnreadCount = count
+    }
+
+    function alertForConversation(source, arrivals) {
+        var newest = arrivals[arrivals.length - 1]
+        var message = arrivals.length === 1 ? "New message" : "New messages"
+        if (chaftController.notificationPreviewEnabled && !source.privateRoom && source.name.length > 0) {
+            var author = String(newest.authorDisplayName || "").trim()
+            message = arrivals.length === 1 && author.length > 0
+                ? "New message from " + author + " in " + source.name
+                : message + " in " + source.name
+        }
+        chaftController.showDesktopNotification("Chaft", message,
+            chaftController.notificationSoundEnabled, source.workspaceId, source.channelId,
+            newest.messageId, newest.eventId)
+    }
+
+    function openNotificationTarget(workspaceId, channelId, messageId) {
+        if (!workspaceId || !channelId || !messageId) {
+            return
+        }
+        if (root.visibility === Window.Minimized) {
+            root.showNormal()
+        } else if (!root.visible) {
+            root.show()
+        }
+        root.raise()
+        root.requestActivate()
+        statusLogicRoot.pendingNotificationTarget = {
+            workspaceId: workspaceId, channelId: channelId, messageId: messageId,
+            expiresAt: Date.now() + 20000
+        }
+        statusLogicRoot.openPendingNotificationTarget()
+    }
+
+    function openPendingNotificationTarget() {
+        var target = statusLogicRoot.pendingNotificationTarget
+        if (target === null) {
+            return
+        }
+        if (Date.now() >= target.expiresAt) {
+            statusLogicRoot.pendingNotificationTarget = null
+            root.toastHost.show("info", "Open the conversation from the workspace to see this message.")
+            return
+        }
+        if (!root.runtimeWorkReady || !root.canOpenNotificationTarget()) {
+            return
+        }
+        if (target.workspaceId !== root.currentWorkspaceId()) {
+            if (!(chaftController.workspaceSummaries || []).some(function(item) {
+                    return item.workspaceId === target.workspaceId
+                })
+                    || !root.selectWorkspaceId(target.workspaceId)) {
+                statusLogicRoot.pendingNotificationTarget = null
+                root.toastHost.show("info", "This workspace is unavailable.")
+            }
+            return
+        }
+        if (target.workspaceId !== String(root.workspaceSnapshot.workspaceId || "")
+                || root.channels.length === 0) {
+            return
+        }
+        if (!root.hasChannelId(target.channelId)) {
+            if (root.channelCount > root.channels.length && root.selectChannelId(target.channelId, false)) {
+                return
+            }
+            statusLogicRoot.pendingNotificationTarget = null
+            root.toastHost.show("info", "This conversation is unavailable.")
+            return
+        }
+        if (root.selectedChannelKey !== target.channelId || !root.conversationDestination || root.searchHasTerms) {
+            root.selectChannelId(target.channelId, false)
+            return
+        }
+        if (!root.selectedChannelTimelineReady || root.workspaceOperationInFlight) {
+            return
+        }
+        statusLogicRoot.pendingNotificationTarget = null
+        root.openTimelineMessageById(target.messageId)
     }
 
     function screenAvailableWidthLimit() {
@@ -908,11 +789,11 @@ QtObject {
     }
 
     function restoredWindowX() {
-        return root.restoredWindowCoordinate("x")
+        return statusLogicRoot.restoredWindowCoordinate("x")
     }
 
     function restoredWindowY() {
-        return root.restoredWindowCoordinate("y")
+        return statusLogicRoot.restoredWindowCoordinate("y")
     }
 
     function persistWindowGeometry() {
@@ -936,32 +817,80 @@ QtObject {
 
     function loadPersistedComposerDrafts() {
         if (!root.runtimeAccessReady) {
-            root.clearPersistedDrafts()
+            root.clearComposerDraftView()
             return
         }
-        root.composerDrafts = chaftController.composerDrafts || ({})
+        if (!chaftController.composerDraftStoreChecked || root.composerDraftsDirty) {
+            return
+        }
+        var drafts = chaftController.composerDrafts || ({})
+        root.composerDrafts = drafts.text || ({})
+        root.composerReplyDrafts = drafts.replies || ({})
+        root.composerThreadDrafts = drafts.threads || ({})
+        root.composerEditDrafts = drafts.edits || ({})
+        root.suppressComposerDraftSave = true
+        root.composer.restoreAttachmentDrafts(drafts.files || ({}))
+        root.suppressComposerDraftSave = false
+        root.restoreSelectedDraft(false)
+    }
+
+    function currentComposerDrafts() {
+        return {
+            text: root.composerDrafts,
+            replies: root.composerReplyDrafts,
+            threads: root.composerThreadDrafts,
+            edits: root.composerEditDrafts,
+            files: root.composer.attachmentDraftUrls()
+        }
+    }
+
+    function finishComposerDraftSave(revision, saved) {
+        if (revision !== composerDraftRevision || !root.composerDraftsDirty) {
+            return
+        }
+        root.composerDraftSaveFailed = !saved
+        root.composerDraftsDirty = !saved
+    }
+
+    function queueComposerDraftSave() {
+        if (root.composerDraftsDirty && (!root.runtimeAccessReady
+                || !chaftController.queueComposerDraftSave(currentComposerDrafts(), composerDraftRevision))) {
+            finishComposerDraftSave(composerDraftRevision, false)
+        }
     }
 
     function persistComposerDrafts() {
-        if (!root.runtimeAccessReady) {
-            chaftController.composerDrafts = ({})
-            return
+        if (!root.composerDraftsDirty) {
+            return true
         }
-        chaftController.composerDrafts = root.composerDrafts || ({})
+        root.composerDraftPersistTimer.stop()
+        const saved = root.runtimeAccessReady && chaftController.saveComposerDrafts(currentComposerDrafts())
+        finishComposerDraftSave(composerDraftRevision, saved)
+        return saved
     }
 
     function scheduleComposerDraftPersist() {
-        if (!root.runtimeAccessReady) {
-            root.clearPersistedDrafts()
+        if (root.suppressComposerDraftSave || !root.runtimeAccessReady
+                || !chaftController.composerDraftStoreChecked) {
             return
         }
+        composerDraftRevision += 1
+        root.composerDraftsDirty = true
         root.composerDraftPersistTimer.restart()
     }
 
-    function clearPersistedDrafts() {
+    function clearComposerDraftView() {
         root.composerDraftPersistTimer.stop()
+        composerDraftRevision += 1
+        root.suppressComposerDraftSave = true
         root.composerDrafts = ({})
-        chaftController.composerDrafts = ({})
+        root.composerReplyDrafts = ({})
+        root.composerThreadDrafts = ({})
+        root.composerEditDrafts = ({})
+        root.composer.restoreAttachmentDrafts({})
+        root.composerDraftsDirty = false
+        root.composerDraftSaveFailed = false
+        root.suppressComposerDraftSave = false
     }
 
     function startDemoTour() {
@@ -969,10 +898,20 @@ QtObject {
             return
         }
         root.demoTourActive = true
+        root.ensureSelectedChannelInSnapshot()
     }
 
     function exitDemoTour() {
+        root.searchField.clear()
+        root.searchQuery = ""
         root.demoTourActive = false
+    }
+
+    function demoMessage(id, channel, author, name, minutesAgo, body) {
+        return { kind: "message", messageId: "demo-message-" + id, eventId: "demo-event-" + id,
+            channelId: channel, authorDeviceId: "demo-" + author, authorDisplayName: name,
+            physicalMs: demoTime - minutesAgo * 60 * 1000, body: body,
+            encrypted: true, attachmentCount: 0, canEdit: false, canDelete: false }
     }
 
     function applyThemeChoice(themeId) {
@@ -1026,7 +965,6 @@ QtObject {
                 root.pendingSmokePrivateChannelRepairFailedSelection = false
                 root.pendingSmokePrivateChannelRepairFailedSavedAddress = false
                 if (repairFailed) {
-                    root.lastPrivateRoomHistoryRepairFailedChannelId = rows[i].channelId
                 }
                 root.selectChannelId(rows[i].channelId, true)
                 Qt.callLater(function() {
@@ -1069,9 +1007,11 @@ QtObject {
                     && rows[i].isPrivate === true) {
                 root.pendingSmokePrivateChannelInspectorSelection = false
                 root.syncDrawerOpen = false
-                chaftController.inspectorPinned = true
                 root.inspectorSmokeScrollOffsetY = 0
-                root.selectChannelId(rows[i].channelId, true)
+                root.selectChannelId(rows[i].channelId, false)
+                if (!root.inspectorVisible) {
+                    root.toggleConversationInspector()
+                }
                 return
             }
         }
@@ -1079,15 +1019,18 @@ QtObject {
 
     function syncDrawerSummaryText() {
         if (chaftController.syncInFlight) {
-            return "Checking for newer messages..."
+            return "Exchanging workspace updates…"
         }
         if (root.preferredSyncPeerEndpoint().length === 0) {
-            return "Messages stay on this device until you add a teammate address."
+            return "Messages stay on this device until a teammate can connect."
+        }
+        if (chaftController.peerUpdateState === "failed") {
+            return "The last check didn’t finish. Messages are still saved on this device."
         }
         if (root.autoSyncEnabled) {
-            return "Chaft checks the saved teammate address automatically."
+            return "Messages sync automatically when a teammate’s device is reachable."
         }
-        return "A teammate address is saved. Update whenever you are ready."
+        return "Automatic exchange is paused. You can check for new messages here."
     }
 
     readonly property bool macosShortcuts: Qt.platform.os === "osx"
@@ -1099,6 +1042,14 @@ QtObject {
     // { id, label, shortcut, enabled(), run() }. The palette evaluates
     // enabled() while building rows, so state stays live while it is open.
     readonly property var paletteActions: [
+        {
+            id: "drafts-sharing",
+            label: "Drafts & sharing",
+            keywords: "outbox resume saved sent",
+            shortcut: "",
+            enabled: function () { return root.draftsSharingDialog && root.draftsSharingDialog.available },
+            run: function () { root.draftsSharingDialog.open() }
+        },
         {
             id: "new-channel",
             label: "New room",
@@ -1113,7 +1064,7 @@ QtObject {
             keywords: "dm direct message person",
             shortcut: "",
             enabled: function () { return chaftController.hasRuntimeWorkspace },
-            run: function () { root.openPeopleAccess(false) }
+            run: function () { root.commandPalette.openForPeople() }
         },
         {
             id: "invite-people",
@@ -1130,14 +1081,11 @@ QtObject {
             label: "Toggle details panel",
             keywords: "inspector info thread files room",
             shortcut: "",
-            enabled: function () { return root.hasWorkspaceContent },
-            run: function () {
-                if (root.pinnedInspectorAvailable) {
-                    chaftController.inspectorPinned = !chaftController.inspectorPinned
-                } else {
-                    root.compactInspectorOpen = !root.compactInspectorOpen
-                }
-            }
+            enabled: function () {
+                return root.conversationDestination && root.hasWorkspaceContent
+                    && !root.searchHasTerms
+            },
+            run: function () { root.toggleConversationInspector() }
         },
         {
             id: "toggle-mute-room",
@@ -1186,6 +1134,16 @@ QtObject {
             shortcut: statusLogicRoot.primaryKeyLabel + "F",
             enabled: function () { return root.hasWorkspaceContent },
             run: function () { root.focusSearch() }
+        },
+        {
+            id: "next-unread",
+            label: "Next unread conversation",
+            keywords: "unread messages",
+            shortcut: statusLogicRoot.primaryKeyLabel + statusLogicRoot.shiftKeyLabel + "U",
+            enabled: function () {
+                return root.runtimeWorkReady && root.unreadConversations.length > 0
+            },
+            run: function () { root.openNextUnreadConversation() }
         },
         {
             id: "jump-latest",
@@ -1268,14 +1226,15 @@ QtObject {
         },
         {
             id: "toggle-live-sync",
-            label: "Toggle automatic updates",
+            label: "Toggle automatic sync",
             keywords: "sync auto peer",
             shortcut: "",
-            enabled: function () {
-                return root.runtimeWorkReady
-                    && root.preferredSyncPeerEndpoint().length > 0
-            },
-            run: function () { root.autoSyncEnabled = !root.autoSyncEnabled }
+            enabled: function () { return root.runtimeWorkReady },
+            run: function () {
+                if (!chaftController.setAutomaticSyncEnabled(!root.autoSyncEnabled)) {
+                    root.toastHost.show("warning", "Could not save the automatic sync setting.", "", "", 5000)
+                }
+            }
         },
         {
             id: "sync-now",
@@ -1342,6 +1301,10 @@ QtObject {
     readonly property var shortcutRows: [
         { label: "Open command palette", keys: statusLogicRoot.primaryKeyLabel + "K" },
         { label: "Focus search", keys: statusLogicRoot.primaryKeyLabel + "F" },
+        {
+            label: "Next unread conversation",
+            keys: statusLogicRoot.primaryKeyLabel + statusLogicRoot.shiftKeyLabel + "U"
+        },
         {
             label: "Focus composer",
             keys: statusLogicRoot.primaryKeyLabel + statusLogicRoot.shiftKeyLabel + "M"

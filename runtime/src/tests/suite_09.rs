@@ -665,6 +665,65 @@ fn composite_member_removal_revokes_openmls_before_workspace_membership() {
     );
 }
 
+#[test]
+fn composite_member_removal_authorizes_before_changing_encryption_keys() {
+    let owner_dir = tempfile::tempdir().unwrap();
+    let admin_dir = tempfile::tempdir().unwrap();
+    let owner = LocalRuntime::open(owner_dir.path(), None).unwrap();
+    let admin = LocalRuntime::open(admin_dir.path(), None).unwrap();
+    let created = owner
+        .create_workspace("Removal authority", "general")
+        .unwrap();
+    let workspace_id = WorkspaceId(created.workspace_id);
+    let owner_id = owner.device_id().clone();
+    let admin_id = admin.device_id().clone();
+    owner
+        .invite_member(workspace_id.clone(), admin_id.clone(), WorkspaceRole::Admin)
+        .unwrap();
+    admin
+        .import_workspace_key(owner.export_workspace_key(workspace_id.clone()).unwrap())
+        .unwrap();
+    for event in owner.workspace_events(&workspace_id).unwrap() {
+        admin.store.append_event(&event).unwrap();
+    }
+
+    let events = owner.workspace_events(&workspace_id).unwrap();
+    let owner_key = owner.export_workspace_key(workspace_id.clone()).unwrap();
+    let admin_key = admin.export_workspace_key(workspace_id.clone()).unwrap();
+    assert!(matches!(
+        owner.remove_member_with_openmls(workspace_id.clone(), owner_id.clone()),
+        Err(RuntimeError::Authorization(
+            AuthorizationError::WorkspaceRootCannotBeRemoved { .. }
+        ))
+    ));
+    assert!(matches!(
+        owner.remove_member_with_key_rotation(workspace_id.clone(), owner_id),
+        Err(RuntimeError::Authorization(
+            AuthorizationError::WorkspaceRootCannotBeRemoved { .. }
+        ))
+    ));
+    assert!(matches!(
+        admin.remove_member_with_openmls(workspace_id.clone(), admin_id.clone()),
+        Err(RuntimeError::Authorization(
+            AuthorizationError::InsufficientRole { .. }
+        ))
+    ));
+    assert!(matches!(
+        admin.remove_member_with_key_rotation(workspace_id.clone(), admin_id),
+        Err(RuntimeError::Authorization(
+            AuthorizationError::InsufficientRole { .. }
+        ))
+    ));
+    let admin_events = admin.workspace_events(&workspace_id).unwrap();
+    assert_eq!(
+        owner.workspace_events(&workspace_id).unwrap().len(),
+        events.len()
+    );
+    assert_eq!(admin_events.len(), events.len());
+    assert!(owner.export_workspace_key(workspace_id.clone()).unwrap() == owner_key);
+    assert!(admin.export_workspace_key(workspace_id).unwrap() == admin_key);
+}
+
 #[tokio::test]
 async fn channel_member_grant_allows_private_channel_reply_after_pull() {
     let alice_dir = tempfile::tempdir().unwrap();

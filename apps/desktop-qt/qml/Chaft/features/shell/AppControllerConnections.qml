@@ -2,11 +2,24 @@ import QtQuick
 import Chaft
 
 Item {
+    id: controllerConnections
     required property var root
     visible: false
 
+    function refreshUnreadBadge() {
+        chaftController.setDesktopUnreadBadge(root.runtimeWorkReady ? root.totalUnreadCount : 0)
+    }
+
+    Component.onCompleted: refreshUnreadBadge()
+    Connections {
+        target: root
+        function onTotalUnreadCountChanged() { controllerConnections.refreshUnreadBadge() }
+        function onRuntimeWorkReadyChanged() { controllerConnections.refreshUnreadBadge() }
+    }
+
     Connections {
         target: chaftController
+        function onNotificationSettingsChanged() { controllerConnections.refreshUnreadBadge() }
         function onWorkspaceSnapshotChanged() {
             var channelChanged = root.ensureSelectedChannelInSnapshot()
             if (root.pendingDraftRestoreWorkspaceId.length > 0
@@ -19,6 +32,7 @@ Item {
                 root.pendingDraftRestoreWorkspaceId = ""
             }
             root.handleAccessRequestNotification()
+            Qt.callLater(root.openPendingNotificationTarget)
             root.scheduleMarkSelectedChannelRead()
             root.restorePendingEntryDisplayNameFromRequests()
             root.applyPendingEntryDisplayName()
@@ -46,12 +60,29 @@ Item {
             root.completePendingMessageEdit(
                 workspaceId, messageId, success, message)
         }
+        function onMessageDeleteFinished(workspaceId, messageId, success, message) {
+            root.completeMessageDelete(workspaceId, messageId, success, message)
+        }
+        function onChannelWriteFinished(operation, workspaceId, _channelId, success, message) {
+            if ((operation !== "archive" && operation !== "restore") || workspaceId !== root.currentWorkspaceId()) {
+                return
+            }
+            if (success) {
+                root.toastHost.show("success", operation === "archive" ? "Room moved to Archived" : "Room restored")
+            } else {
+                root.toastHost.show("error", String(message || "Could not update the room. Try again."))
+            }
+        }
         function onAttachmentSendFinished(workspaceId, channelId,
-                                          replyToMessageId, filePath,
-                                          success, message) {
+                                          replyToMessageId, sentPaths, message) {
             root.completePendingAttachmentSend(
-                workspaceId, channelId, replyToMessageId, filePath,
-                success, message)
+                workspaceId, channelId, replyToMessageId, sentPaths, message)
+        }
+        function onAttachmentSaveFinished(outputPath, success, message) {
+            root.showAttachmentSaveResult(outputPath, success, message)
+        }
+        function onDesktopNotificationActivated(workspaceId, channelId, messageId) {
+            root.openNotificationTarget(workspaceId, channelId, messageId)
         }
         function onSelectedWorkspaceChanged() {
             root.hostedRuntimeReconcileDue = true
@@ -103,16 +134,12 @@ Item {
         }
         function onSyncInFlightChanged() {
             if (!chaftController.syncInFlight) {
-                root.handlePendingJoinPullStatus()
-                root.handlePrivateRoomHistoryRepairCompletion()
                 root.applyPendingEntryDisplayName()
                 root.scheduleMarkSelectedChannelRead()
                 root.scheduleControllerIdleWork()
                 Qt.callLater(function() {
                     root.openPostCreateCheckpointIfReady()
                 })
-                root.pendingJoinPullCompletionTimer.restart()
-                root.pendingPrivateRoomHistoryRepairCompletionTimer.restart()
             }
         }
         function onTimelineLoadInFlightChanged() {
@@ -135,10 +162,12 @@ Item {
                 }
             }
         }
-        function onSyncStatusChanged() {
-            root.handlePendingJoinPullStatus()
-            root.handlePrivateRoomHistoryRepairCompletion()
-            root.maybeClearJoinWaitingForPeerFromStatus()
+        function onPrivateRoomHistoryCheckFinished(workspaceId, channelId, outcome, receivedEventIds) {
+            root.privateRoomRecovery.finishFetch(workspaceId, channelId, outcome, receivedEventIds)
+        }
+        function onWorkspaceHistoryCheckFinished(workspaceId, outcome) {
+            root.handleFirstHistoryCheckFinished(workspaceId, outcome)
+            root.finishAttachmentFetch(workspaceId, outcome)
         }
         function onWorkspaceCredentialImportFinished(source, workspaceId,
                                                      success, message) {
@@ -254,26 +283,31 @@ Item {
                 "",
                 success ? 4500 : 6000)
         }
+        function onComposerDraftsChanged() {
+            if (!chaftController.composerDraftStoreChecked) {
+                return
+            }
+            if (!chaftController.composerDraftStoreAvailable) {
+                root.toastHost.show("warning", "Saved drafts couldn’t be opened. New changes stay here while Chaft is open.")
+                return
+            }
+            root.loadPersistedComposerDrafts()
+        }
         function onRuntimeUnlockChanged() {
             if (chaftController.runtimeUnlockRequired) {
                 root.runtimeUnlockDismissed = false
             }
-            if (!chaftController.runtimeUnlocked) {
-                root.saveCurrentDraft()
+            if (!root.runtimeAccessReady) {
+                root.clearComposerDraftView()
                 root.inspectorItemKey = ""
                 root.replyTarget = ({})
-                root.editingMessageId = ""
+                root.editingTarget = ({})
                 root.searchQuery = ""
                 root.suppressComposerDraftSave = true
                 root.composer.clearDraft()
                 root.suppressComposerDraftSave = false
-                root.attachmentDialog.pendingText = ""
-                root.attachmentDialog.pendingWorkspaceId = ""
-                root.attachmentDialog.pendingChannelId = ""
-                root.attachmentDialog.pendingReplyToMessageId = ""
-            } else {
-                root.loadPersistedComposerDrafts()
-                root.restoreSelectedDraft(false)
+                root.attachmentDialog.pendingDraftContext = ""
+                root.attachmentDialog.close()
             }
         }
     }

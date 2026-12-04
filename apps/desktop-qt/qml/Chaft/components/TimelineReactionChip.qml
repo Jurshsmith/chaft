@@ -11,40 +11,35 @@ Rectangle {
     property bool actionsEnabled: false
     property bool messageDeleted: false
     property bool warningRow: false
-    readonly property bool canToggle: actionsEnabled && reaction.length > 0 && messageId.length > 0 && !messageDeleted && !warningRow
-    signal removeRequested(string messageId, string reaction)
-    signal addRequested(string messageId, string reaction)
+    readonly property bool canShowDetails: actionsEnabled && reaction.length > 0 && messageId.length > 0 && !messageDeleted && !warningRow
+    signal detailsRequested()
 
     width: Math.max(48, reactionLabel.implicitWidth + countPill.width + 22)
     height: 26
     radius: Tokens.radiusPill
     color: mine
-        ? (reactionMouse.containsMouse && canToggle ? Tokens.accentSoft : Tokens.secureSurface)
-        : (reactionMouse.containsMouse && canToggle ? Tokens.hoverWash : Tokens.surfaceRaised)
+        ? (reactionMouse.containsMouse && canShowDetails ? Tokens.accentSoft : Tokens.secureSurface)
+        : (reactionMouse.containsMouse && canShowDetails ? Tokens.hoverWash : Tokens.surfaceRaised)
     border.width: root.activeFocus ? 2 : 1
     border.color: root.activeFocus
         ? Tokens.accent
         : (mine ? Tokens.accentBorder : Tokens.cardBorder)
-    activeFocusOnTab: canToggle
+    activeFocusOnTab: canShowDetails
 
     Behavior on color {
         enabled: Tokens.motionEnabled
         ColorAnimation { duration: Tokens.motionQuickMs; easing.type: Easing.OutCubic }
     }
 
-    Accessible.role: canToggle ? Accessible.Button : Accessible.StaticText
+    Accessible.role: canShowDetails ? Accessible.Button : Accessible.StaticText
     Accessible.name: reaction + " " + String(count)
-    Accessible.description: canToggle ? (mine ? "Remove reaction" : "Add reaction") : "Reaction count"
+    Accessible.description: !canShowDetails ? "Reaction count"
+        : (mine ? "You reacted. See who reacted or remove your reaction" : "See who reacted or add your reaction")
     Accessible.onPressAction: root.activate()
 
     function activate() {
-        if (!root.canToggle) {
-            return;
-        }
-        if (root.mine) {
-            root.removeRequested(root.messageId, root.reaction);
-        } else {
-            root.addRequested(root.messageId, root.reaction);
+        if (root.canShowDetails) {
+            root.detailsRequested()
         }
     }
 
@@ -86,17 +81,18 @@ Rectangle {
         id: reactionMouse
         anchors.fill: parent
         scrollGestureEnabled: false
-        enabled: root.canToggle
+        enabled: root.canShowDetails
         hoverEnabled: true
         cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
         onClicked: root.activate()
     }
 
     ToolTip.visible: reactionMouse.containsMouse && reactionMouse.enabled
-    ToolTip.text: (root.mine ? "Remove " : "Add ") + root.reaction
+    ToolTip.text: "See who reacted " + root.reaction
 
     Keys.onPressed: function (event) {
-        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
+        if (root.canShowDetails
+                && (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space)) {
             root.activate();
             event.accepted = true;
         }

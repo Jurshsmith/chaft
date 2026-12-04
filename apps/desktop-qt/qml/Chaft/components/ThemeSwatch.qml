@@ -6,6 +6,7 @@ Rectangle {
     id: root
     property var themeData: null
     property bool active: false
+    property string activeDescription: "Current theme."
     readonly property string themeName: themeData ? themeData.name : ""
     readonly property string themeTagline: themeData ? themeData.tagline : ""
     signal chosen(string themeId)
@@ -15,14 +16,14 @@ Rectangle {
     radius: Tokens.radiusMd
     color: themeData ? themeData.surfaceBase : "transparent"
     border.width: active ? 2 : 1
-    border.color: active
+    border.color: activeFocus ? Tokens.textStrong : active
         ? Tokens.accent
         : (swatchMouse.containsMouse ? Tokens.accentBorder : Tokens.borderSubtle)
     activeFocusOnTab: true
 
     Accessible.role: Accessible.Button
     Accessible.name: "Theme " + themeName
-    Accessible.description: (active ? "Current theme. " : "Apply theme. ") + themeTagline
+    Accessible.description: (active ? activeDescription : "Apply theme.") + " " + themeTagline
     Accessible.onPressAction: root.choose()
 
     function choose() {

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use chaft_app::WorkspaceChannelPage;
+use chaft_app::{UnreadNotificationEvent, WorkspaceChannelPage};
 use chaft_core::WorkspaceState;
 use chaft_types::{SignedEvent, WorkspaceId};
 use serde::{Deserialize, Serialize};
@@ -28,6 +28,12 @@ pub struct LocalWorkspaceUnreadChannelSummary {
     pub channel_id: String,
     pub unread_count: u32,
     pub archived: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    #[serde(default)]
+    pub is_private: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unread_notification_events: Vec<UnreadNotificationEvent>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,6 +140,9 @@ impl LocalRuntime {
                 channel_id: channel.channel_id,
                 unread_count: channel.unread_count,
                 archived: channel.archived,
+                name: channel.name,
+                is_private: channel.is_private,
+                unread_notification_events: channel.unread_notification_events,
             })
             .collect::<Vec<_>>();
         let unread_count = unread_channels

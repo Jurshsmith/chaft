@@ -35,6 +35,21 @@ pub(crate) const PORTABLE_EXPORT_SCHEMA_PATH: &str =
 
 pub(crate) static PORTABLE_EXPORT_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PortableWorkspaceExportOptions {
+    pub include_direct_messages: bool,
+    pub include_attachments: bool,
+}
+
+impl Default for PortableWorkspaceExportOptions {
+    fn default() -> Self {
+        Self {
+            include_direct_messages: true,
+            include_attachments: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PortableWorkspaceExport {
@@ -494,6 +509,20 @@ impl LocalRuntime {
         workspace_id: WorkspaceId,
         output_path: impl AsRef<Path>,
     ) -> Result<PortableWorkspaceExport, RuntimeError> {
+        self.export_portable_workspace_archive_with_options(
+            workspace_id,
+            output_path,
+            PortableWorkspaceExportOptions::default(),
+        )
+    }
+
+    /// Writes the requested subset of the readable workspace projection.
+    pub fn export_portable_workspace_archive_with_options(
+        &self,
+        workspace_id: WorkspaceId,
+        output_path: impl AsRef<Path>,
+        options: PortableWorkspaceExportOptions,
+    ) -> Result<PortableWorkspaceExport, RuntimeError> {
         let output_path = output_path.as_ref();
         let reported_output_path = output_path.to_path_buf();
         validate_runtime_path(output_path, "portable export output path")?;
@@ -505,7 +534,7 @@ impl LocalRuntime {
         fs::create_dir_all(parent)?;
         let output_path = self.validate_portable_export_destination(output_path, parent)?;
 
-        let mut context = self.portable_export_projection(&workspace_id)?;
+        let mut context = self.portable_export_projection(&workspace_id, options)?;
         let (publication, temp_file) = create_portable_export_temp_file(&output_path)?;
         let export_result = (|| -> Result<PortableWorkspaceExport, RuntimeError> {
             let mut archive = ArchiveBuilder::new(temp_file);
@@ -601,8 +630,8 @@ impl LocalRuntime {
                     sync_completeness: "not_assessed".to_owned(),
                     readable_channels_only: true,
                     includes_private_channels: true,
-                    includes_direct_messages: true,
-                    includes_attachments: true,
+                    includes_direct_messages: options.include_direct_messages,
+                    includes_attachments: options.include_attachments,
                     message_state: "current".to_owned(),
                 },
                 cutoff: PortableCutoff {
@@ -783,6 +812,7 @@ impl LocalRuntime {
     fn portable_export_projection(
         &self,
         workspace_id: &WorkspaceId,
+        options: PortableWorkspaceExportOptions,
     ) -> Result<PortableProjectionContext, RuntimeError> {
         let (raw_events, source_changed_during_capture) =
             self.stable_portable_export_events(workspace_id)?;
@@ -815,15 +845,18 @@ impl LocalRuntime {
             .map(|event| (event.event_id.clone(), event))
             .collect::<HashMap<_, _>>();
 
-        let readable_channel_ids = state
+        let selected_channel_ids = state
             .channels
-            .keys()
-            .filter(|channel_id| state.channel_accessible_to(channel_id, self.identity.device_id()))
-            .cloned()
+            .iter()
+            .filter(|(channel_id, channel)| {
+                (options.include_direct_messages || !channel.direct_message)
+                    && state.channel_accessible_to(channel_id, self.identity.device_id())
+            })
+            .map(|(channel_id, _)| channel_id.clone())
             .collect::<HashSet<_>>();
         let visible_raw_events = raw_events
             .iter()
-            .filter(|event| portable_event_is_visible(event, &state, &readable_channel_ids))
+            .filter(|event| portable_event_is_visible(event, &state, &selected_channel_ids))
             .cloned()
             .collect::<Vec<_>>();
         let visible_raw_event_ids = visible_raw_events
@@ -838,14 +871,14 @@ impl LocalRuntime {
             .count();
         let accepted_event_count = verified
             .iter()
-            .filter(|event| portable_event_is_visible(event, &state, &readable_channel_ids))
+            .filter(|event| portable_event_is_visible(event, &state, &selected_channel_ids))
             .count();
         let workspace_key = self.load_workspace_key(workspace_id)?;
         let encrypted_body_event_ids = state
             .messages
             .values()
             .filter(|message| {
-                readable_channel_ids.contains(&message.channel_id)
+                selected_channel_ids.contains(&message.channel_id)
                     && !message.deleted
                     && message.sealed_markdown.is_some()
             })
@@ -862,7 +895,7 @@ impl LocalRuntime {
         for message in state
             .messages
             .values()
-            .filter(|message| readable_channel_ids.contains(&message.channel_id))
+            .filter(|message| selected_channel_ids.contains(&message.channel_id))
         {
             if let Some(created_event) = event_by_id.get(&message.author_event_id) {
                 actor_device_ids.insert(created_event.event.author_device_id.clone());
@@ -879,7 +912,7 @@ impl LocalRuntime {
             name: state.name.clone().unwrap_or_else(|| "Workspace".to_owned()),
             access_policy: workspace_access_policy_name(state.access_policy).to_owned(),
         };
-        let mut channels = readable_channel_ids
+        let mut channels = selected_channel_ids
             .iter()
             .filter_map(|channel_id| state.channels.get(channel_id))
             .map(|channel| PortableChannelRecord {
@@ -942,7 +975,7 @@ impl LocalRuntime {
                 && state
                     .messages
                     .get(message_id)
-                    .is_some_and(|message| readable_channel_ids.contains(&message.channel_id))
+                    .is_some_and(|message| selected_channel_ids.contains(&message.channel_id))
             {
                 latest_edits.insert(message_id.clone(), event);
             }
@@ -954,7 +987,7 @@ impl LocalRuntime {
         for message in state
             .messages
             .values()
-            .filter(|message| readable_channel_ids.contains(&message.channel_id))
+            .filter(|message| selected_channel_ids.contains(&message.channel_id))
         {
             let Some(created_event) = event_by_id.get(&message.author_event_id).copied() else {
                 continue;
@@ -988,7 +1021,12 @@ impl LocalRuntime {
             };
 
             let mut attachment_ids = Vec::new();
-            for (attachment_index, attachment) in message.attachments.iter().enumerate() {
+            let attachment_refs = if options.include_attachments {
+                message.attachments.as_slice()
+            } else {
+                &[]
+            };
+            for (attachment_index, attachment) in attachment_refs.iter().enumerate() {
                 let attachment_id = portable_attachment_id(
                     &message.channel_id,
                     &message.message_id,
@@ -1100,7 +1138,7 @@ impl LocalRuntime {
             .into_iter()
             .filter(|gap| {
                 events_by_id.get(&gap.event_id).is_some_and(|event| {
-                    portable_event_is_visible(event, &state, &readable_channel_ids)
+                    portable_event_is_visible(event, &state, &selected_channel_ids)
                 })
             })
             .map(|gap| PortableHistoryGap {
@@ -1115,7 +1153,7 @@ impl LocalRuntime {
             .collect::<Vec<_>>();
         let visible_applied_events = applied_events
             .iter()
-            .filter(|event| portable_event_is_visible(event, &state, &readable_channel_ids))
+            .filter(|event| portable_event_is_visible(event, &state, &selected_channel_ids))
             .cloned()
             .collect::<Vec<_>>();
         let causal_frontier_event_ids = causal_frontier(&visible_applied_events);

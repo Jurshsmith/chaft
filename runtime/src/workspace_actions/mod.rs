@@ -11,8 +11,6 @@ use crate::{
     runtime_validation::validate_metadata_field_size,
 };
 
-pub(super) const PERSONAL_CHANNEL_NAME: &str = "dm-you";
-
 pub(super) fn normalize_avatar_id(avatar_id: &str) -> Result<String, RuntimeError> {
     let avatar_id = avatar_id.trim().to_owned();
     validate_metadata_field_size("avatar ID", &avatar_id, AVATAR_ID_MAX_BYTES)?;

@@ -10,6 +10,8 @@ ColumnLayout {
     property alias identityProfileSection: identityProfileSection
     property alias displayNameField: displayNameField
     property alias profileAvatarPicker: profileAvatarPicker
+    readonly property string profileNameValidationError: displayNameField.text.trim().length > 0
+        ? chaftController.deviceDisplayNameValidationError(displayNameField.text) : ""
     Layout.fillWidth: true
     spacing: Tokens.space4
 
@@ -30,10 +32,11 @@ ColumnLayout {
             identityId: String(chaftController.deviceId || "")
             displayName: displayNameField.text.trim()
             usedAvatarIds: app ? app.usedWorkspaceAvatarIds() : []
-            editable: app && app.runtimeWorkReady
+            editable: app && app.runtimeWorkReady && !setupScroll.profileSavePending
             onAvatarChosen: function(nextAvatarId) {
                 setupScroll.profileDraftAvatarId = nextAvatarId
                 setupScroll.profileSaveError = ""
+                setupScroll.profileSaveStatus = ""
             }
         }
 
@@ -44,22 +47,28 @@ ColumnLayout {
 
             LabeledField {
                 id: displayNameField
+                objectName: "profileDisplayNameField"
                 Layout.fillWidth: true
                 label: "Your name"
                 placeholderText: "e.g. Ada Lovelace"
                 requiredField: true
-                maximumLength: 80
-                supportText: "This is how teammates see you."
-                errorText: setupScroll.profileSaveError
+                maximumLength: 128
+                enabled: !setupScroll.profileSavePending
+                supportText: "Teammates in this workspace see this name."
+                errorText: setupScroll.profileSaveError || profilePrefsRoot.profileNameValidationError
                 Component.onCompleted: setupScroll.syncDisplayNameDraft(true)
-                onEdited: setupScroll.profileSaveError = ""
+                onEdited: {
+                    setupScroll.profileSaveError = ""
+                    setupScroll.profileSaveStatus = ""
+                }
                 onAccepted: setupScroll.saveDisplayNameDraft()
             }
         }
 
         Rectangle {
             Layout.fillWidth: true
-            visible: chaftController.hasRuntimeWorkspace && setupScroll.profileDraftDirty()
+            visible: chaftController.hasRuntimeWorkspace
+                && (setupScroll.profileDraftDirty() || setupScroll.profileSavePending)
             implicitHeight: profileDirtyRow.implicitHeight + Tokens.space2 * 2
             radius: Tokens.radiusSm
             color: Tokens.accentSoft
@@ -76,7 +85,7 @@ ColumnLayout {
 
                 Text {
                     Layout.fillWidth: true
-                    text: "You have unsaved profile changes."
+                    text: setupScroll.profileSavePending ? "Saving profile…" : "You have unsaved profile changes."
                     color: Tokens.textStrong
                     font.pixelSize: Tokens.fontSizeXs
                     font.weight: Font.Medium
@@ -86,17 +95,30 @@ ColumnLayout {
                 Button {
                     flat: true
                     text: "Discard"
+                    enabled: !setupScroll.profileSavePending
                     onClicked: setupScroll.syncDisplayNameDraft(true)
                 }
 
                 Button {
+                    objectName: "saveProfileButton"
                     highlighted: true
                     text: "Save"
                     enabled: app && app.runtimeWorkReady
+                        && setupScroll.profileSaveAttempt === null
                         && displayNameField.text.trim().length > 0
+                        && profilePrefsRoot.profileNameValidationError.length === 0
                     onClicked: setupScroll.saveDisplayNameDraft()
                 }
             }
+        }
+
+        Text {
+            Layout.fillWidth: true
+            visible: setupScroll.profileSaveStatus.length > 0
+            text: setupScroll.profileSaveStatus
+            color: Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeSm
+            wrapMode: Text.WordWrap
         }
 
         Rectangle {
@@ -178,6 +200,12 @@ ColumnLayout {
                 onClicked: setupScroll.app.copyTextToClipboard(chaftController.deviceId, "support code")
             }
         }
+    }
+
+    SetupWorkspaceManagement {
+        Layout.fillWidth: true
+        visible: setupScroll.category === "workspace" && chaftController.hasRuntimeWorkspace
+        app: profilePrefsRoot.app
     }
 
     SetupSection {
@@ -352,19 +380,52 @@ ColumnLayout {
         }
 
         CheckBox {
-            text: "Preview text"
+            text: "Show open-room names and senders"
             enabled: chaftController.notificationsEnabled
             checked: chaftController.notificationPreviewEnabled
             onToggled: chaftController.notificationPreviewEnabled = checked
-            Accessible.name: "Notification preview text"
+            Accessible.name: text
         }
 
         Text {
             Layout.fillWidth: true
-            text: "Hidden by default so message content stays off your lock screen."
+            text: "Private rooms and direct messages use generic alerts. Message text stays inside Chaft."
             color: Tokens.textMuted
             font.pixelSize: Tokens.fontSizeXs
             wrapMode: Text.WordWrap
+        }
+
+        Text {
+            Layout.fillWidth: true
+            visible: Qt.platform.os === "osx" && chaftController.notificationsEnabled
+            text: {
+                switch (chaftController.notificationAuthorization) {
+                case "allowed": return "macOS allows Chaft notifications."
+                case "denied": return "macOS blocks Chaft notifications. Allow them in System Settings → Notifications."
+                case "alerts_disabled": return "macOS has banners turned off for Chaft. Change the alert style in System Settings → Notifications."
+                case "not_requested": return "Allow macOS notifications to receive alerts outside the app."
+                case "checking": return "Checking macOS notification settings…"
+                default: return "macOS alerts are unavailable here. You can still see unread messages in Chaft."
+                }
+            }
+            color: Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeXs
+            wrapMode: Text.WordWrap
+        }
+
+        Button {
+            visible: Qt.platform.os === "osx" && chaftController.notificationsEnabled
+                && chaftController.notificationAuthorization === "not_requested"
+            text: "Allow macOS notifications"
+            onClicked: chaftController.requestDesktopNotificationAuthorization()
+        }
+
+        Button {
+            visible: Qt.platform.os === "osx" && chaftController.notificationsEnabled
+                && (chaftController.notificationAuthorization === "denied"
+                    || chaftController.notificationAuthorization === "alerts_disabled")
+            text: "Open Notification Settings"
+            onClicked: chaftController.openDesktopNotificationSettings()
         }
 
         Text {
@@ -385,21 +446,11 @@ ColumnLayout {
         }
     }
 
-    SetupSection {
+    StartupSettingsSection {
         Layout.fillWidth: true
         visible: setupScroll.category === "preferences"
-        title: "Startup"
-        collapsible: false
-        defaultExpanded: true
-
-        Button {
-            Layout.fillWidth: true
-            text: "Startup settings"
-            Accessible.name: "Open startup settings"
-            ToolTip.visible: hovered
-            ToolTip.text: "Choose whether Chaft launches when you sign in"
-            onClicked: chaftController.openStartupSettings()
-        }
+            && (Qt.platform.os === "osx" || Qt.platform.os === "windows")
+        controller: chaftController
     }
 
     SetupSection {
@@ -430,9 +481,58 @@ ColumnLayout {
     SetupSection {
         Layout.fillWidth: true
         visible: setupScroll.category === "preferences"
-        title: "Motion"
+        title: "Accessibility"
         collapsible: false
         defaultExpanded: true
+
+        RowLayout {
+            Layout.fillWidth: true
+
+            Text {
+                Layout.fillWidth: true
+                text: "Text size"
+                color: Tokens.textStrong
+                font.pixelSize: Tokens.fontSizeSm
+                wrapMode: Text.WordWrap
+            }
+
+            ComboBox {
+                id: desktopTextSize
+                objectName: "desktopTextSize"
+                property bool saveFailed: false
+                model: [
+                    { label: "Standard", size: 100 },
+                    { label: "Larger", size: 112 },
+                    { label: "Extra large", size: 125 }
+                ]
+                textRole: "label"
+                valueRole: "size"
+                Accessible.name: "Text size"
+                currentIndex: selectedSizeIndex()
+
+                function selectedSizeIndex() {
+                    return chaftController.textSizePercent === 125 ? 2
+                        : chaftController.textSizePercent === 112 ? 1 : 0
+                }
+
+                onActivated: function(index) {
+                    saveFailed = !chaftController.setTextSizePercent(valueAt(index))
+                    currentIndex = Qt.binding(function() {
+                        return desktopTextSize.selectedSizeIndex()
+                    })
+                }
+            }
+        }
+
+        Text {
+            Layout.fillWidth: true
+            visible: desktopTextSize.saveFailed
+            text: "Couldn’t save the text size. Try again."
+            color: Tokens.dangerText
+            font.pixelSize: Tokens.fontSizeSm
+            wrapMode: Text.WordWrap
+            Accessible.role: Accessible.AlertMessage
+        }
 
         CheckBox {
             text: "Reduced motion"
@@ -454,6 +554,19 @@ ColumnLayout {
     SetupSection {
         Layout.fillWidth: true
         visible: setupScroll.category === "preferences"
+        title: "Software updates"
+        collapsible: false
+
+        Button {
+            Layout.fillWidth: true
+            text: "Check for updates"
+            onClicked: app.openSoftwareUpdates(true)
+        }
+    }
+
+    SetupSection {
+        Layout.fillWidth: true
+        visible: setupScroll.category === "preferences"
         title: "Appearance"
         collapsible: false
         defaultExpanded: true
@@ -468,11 +581,8 @@ ColumnLayout {
         Text {
             Layout.fillWidth: true
             text: app && app.systemThemeMode
-                ? "System " + (app.systemPrefersDark ? "dark" : "light") + " active (Default Dark: "
-                    + Themes.themeById(app.resolvedDarkThemeId).name + ", Default Light: "
-                    + Themes.themeById(app.resolvedLightThemeId).name
-                    + "). Picking a theme below updates your default dark or light appearance."
-                : Tokens.activeTheme.name + " — " + Tokens.activeTheme.tagline
+                ? (app.systemPrefersDark ? "Dark appearance is active." : "Light appearance is active.")
+                : Tokens.activeTheme.name
             color: Tokens.textMuted
             font.pixelSize: Tokens.fontSizeXs
             wrapMode: Text.WordWrap
@@ -497,7 +607,9 @@ ColumnLayout {
                     required property var modelData
 
                     themeData: darkThemeSwatchDelegate.modelData
-                    active: darkThemeSwatchDelegate.modelData.id === Tokens.activeThemeId
+                    active: darkThemeSwatchDelegate.modelData.id === (app && app.systemThemeMode
+                        ? app.resolvedDarkThemeId : Tokens.activeThemeId)
+                    activeDescription: app && app.systemThemeMode ? "Default dark appearance." : "Current theme."
                     onChosen: function (themeId) {
                         setupScroll.applyThemeChoice(themeId)
                     }
@@ -524,7 +636,9 @@ ColumnLayout {
                     required property var modelData
 
                     themeData: lightThemeSwatchDelegate.modelData
-                    active: lightThemeSwatchDelegate.modelData.id === Tokens.activeThemeId
+                    active: lightThemeSwatchDelegate.modelData.id === (app && app.systemThemeMode
+                        ? app.resolvedLightThemeId : Tokens.activeThemeId)
+                    activeDescription: app && app.systemThemeMode ? "Default light appearance." : "Current theme."
                     onChosen: function (themeId) {
                         setupScroll.applyThemeChoice(themeId)
                     }

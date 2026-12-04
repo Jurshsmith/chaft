@@ -59,6 +59,7 @@ TestCase {
         wait(0)
         compare(toastHost.entries.length, toastHost.maxVisible)
         compare(toastHost.entries[0].message.indexOf("Toast item number 3") >= 0, true)
-        verify(toastHost.implicitHeight > 0)
+        tryVerify(function() { return toastHost.implicitHeight > 0 }, 2000,
+                  "The remaining toast delegates should lay out at the narrow width")
     }
 }

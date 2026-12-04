@@ -9,6 +9,8 @@ Item {
     property string secondaryLabel: ""
     property bool selected: false
     property int unreadCount: 0
+    property bool markedUnread: false
+    property bool favorite: false
     property bool privateChannel: false
     property bool directMessage: false
     property string avatarId: ""
@@ -27,7 +29,8 @@ Item {
     readonly property string selectedLabel: selected
         ? (directMessage ? "Current direct message" : "Current room")
         : (directMessage ? "Open direct message" : "Open room")
-    readonly property string unreadLabel: unreadCount > 0 ? String(unreadCount) + " unread" : "No unread messages"
+    readonly property string unreadLabel: unreadCount > 0 ? String(unreadCount) + " unread"
+        : markedUnread ? "Marked unread" : "No unread messages"
     readonly property string mutedLabel: muted ? ". Muted" : ""
     implicitWidth: 220
     implicitHeight: hasSecondaryLabel ? 50 : 36
@@ -38,8 +41,9 @@ Item {
     signal activated
 
     Accessible.role: Accessible.Button
-    Accessible.name: (directMessage ? "Direct message with " : "# ") + label
-    Accessible.description: channelKindLabel + ". " + selectedLabel + ". " + unreadLabel + mutedLabel + (hasDraft ? ". Draft saved" : "")
+    Accessible.name: (directMessage ? "Direct message with " : channelKindLabel + " ") + label
+    Accessible.description: selectedLabel + ". " + unreadLabel + mutedLabel
+        + (favorite ? ". Favorite" : "") + (hasDraft ? ". Draft saved" : "")
     Accessible.onPressAction: {
         if (channelMouse.enabled) {
             root.activated();
@@ -99,7 +103,7 @@ Item {
 
         Text {
             width: parent.width
-            text: root.itemPrefix + root.label
+            text: (root.favorite ? "★ " : "") + root.itemPrefix + root.label
             color: root.selected
                 ? Tokens.sidebarTextStrong
                 : (root.muted || root.archived ? Tokens.sidebarTextMuted : Tokens.sidebarText)
@@ -127,7 +131,7 @@ Item {
         id: privateLock
         visible: root.showPrivateAffordance
         anchors.verticalCenter: parent.verticalCenter
-        anchors.right: root.unreadCount > 0 ? unreadBadge.left : parent.right
+        anchors.right: unreadBadge.visible ? unreadBadge.left : parent.right
         anchors.rightMargin: 8
         width: 13
         height: 15
@@ -167,12 +171,12 @@ Item {
 
     Rectangle {
         id: unreadBadge
-        visible: root.unreadCount > 0
+        visible: root.unreadCount > 0 || root.markedUnread
         anchors.verticalCenter: parent.verticalCenter
         anchors.right: parent.right
         anchors.rightMargin: 8
-        width: Math.max(22, unreadCountText.implicitWidth + 10)
-        height: 20
+        width: root.unreadCount > 0 ? Math.max(22, unreadCountText.implicitWidth + 10) : 8
+        height: root.unreadCount > 0 ? 20 : 8
         radius: Tokens.radiusPill
         color: root.muted ? Tokens.surfaceRaised : Tokens.accent
         border.width: root.muted ? 1 : 0
@@ -180,6 +184,7 @@ Item {
 
         Text {
             id: unreadCountText
+            visible: root.unreadCount > 0
             anchors.centerIn: parent
             text: String(root.unreadCount)
             color: root.muted ? Tokens.sidebarTextMuted : Tokens.textOnAccent

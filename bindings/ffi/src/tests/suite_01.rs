@@ -54,6 +54,25 @@ fn ffi_json_contract_snapshot_matches_declared_shapes() {
 
     let tempdir = tempfile::tempdir().unwrap();
     let data_dir = CString::new(tempdir.path().to_string_lossy().as_bytes()).unwrap();
+    let draft_payload = c"{\"text\":{\"wrk_demo::chn_general\":\"Private draft\"}}";
+    insert_contract_shape(
+        &mut contract,
+        "chaft_runtime_save_desktop_drafts_result_json",
+        parse_ffi_json(unsafe {
+            chaft_runtime_save_desktop_drafts_result_json(
+                data_dir.as_ptr(),
+                std::ptr::null(),
+                draft_payload.as_ptr(),
+            )
+        }),
+    );
+    insert_contract_shape(
+        &mut contract,
+        "chaft_runtime_load_desktop_drafts_result_json",
+        parse_ffi_json(unsafe {
+            chaft_runtime_load_desktop_drafts_result_json(data_dir.as_ptr(), std::ptr::null())
+        }),
+    );
     let workspace_name = CString::new("FFI Contract Workspace").unwrap();
     let channel_name = CString::new("general").unwrap();
     let created = parse_ffi_json(unsafe {
@@ -101,6 +120,22 @@ fn ffi_json_contract_snapshot_matches_declared_shapes() {
                 std::ptr::null(),
                 runtime_workspace_id.as_ptr(),
                 portable_export_path_c.as_ptr(),
+            )
+        }),
+    );
+    let scoped_path = portable_export_dir.path().join("room-messages.zip");
+    let scoped_path_c = CString::new(scoped_path.to_string_lossy().as_bytes()).unwrap();
+    insert_contract_shape(
+        &mut contract,
+        "chaft_export_portable_workspace_archive_with_options",
+        parse_ffi_json(unsafe {
+            chaft_export_portable_workspace_archive_with_options(
+                data_dir.as_ptr(),
+                std::ptr::null(),
+                runtime_workspace_id.as_ptr(),
+                scoped_path_c.as_ptr(),
+                false,
+                false,
             )
         }),
     );
@@ -542,6 +577,32 @@ fn ffi_json_contract_snapshot_matches_declared_shapes() {
                 std::ptr::null(),
                 runtime_workspace_id.as_ptr(),
                 unsupported_peer.as_ptr(),
+            )
+        }),
+    );
+
+    let reaction = c"✅";
+    let added_reaction = parse_ffi_json(unsafe {
+        chaft_runtime_add_reaction_result_json(
+            data_dir.as_ptr(),
+            std::ptr::null(),
+            runtime_workspace_id.as_ptr(),
+            reply_to.as_ptr(),
+            reaction.as_ptr(),
+        )
+    });
+    assert_eq!(added_reaction["ok"], true);
+    insert_contract_shape(
+        &mut contract,
+        "chaft_runtime_workspace_message_reactions_result_json",
+        parse_ffi_json(unsafe {
+            chaft_runtime_workspace_message_reactions_result_json(
+                data_dir.as_ptr(),
+                std::ptr::null(),
+                runtime_workspace_id.as_ptr(),
+                runtime_channel_id.as_ptr(),
+                reply_to.as_ptr(),
+                0,
             )
         }),
     );

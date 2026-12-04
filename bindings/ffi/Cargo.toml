@@ -10,6 +10,7 @@ version.workspace = true
 crate-type = ["cdylib", "rlib", "staticlib"]
 
 [dependencies]
+base64 = "0.22.1"
 chaft-access-queue = { path = "../../storage/access-queue" }
 chaft-app = { path = "../../application/view-model" }
 chaft-ffi-abi = { path = "c-abi" }

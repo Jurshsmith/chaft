@@ -50,8 +50,7 @@ Rectangle {
             Layout.preferredWidth: 112
             highlighted: true
             enabled: banner.root.runtimeWorkReady
-                && (banner.root.preferredSyncPeerEndpoint().length === 0
-                    || !banner.root.workspaceOperationInFlight)
+                && !banner.root.workspaceOperationInFlight
             onClicked: banner.root.handleFirstSyncWaitingAction()
         }
 

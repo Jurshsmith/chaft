@@ -17,10 +17,50 @@ const char *chaft_core_version(void);
 uint32_t chaft_ffi_abi_version(void);
 bool chaft_runtime_set_identity_passphrase(const char *data_dir, const char *passphrase);
 bool chaft_runtime_clear_identity_passphrase(const char *data_dir);
+char *chaft_runtime_load_desktop_drafts_result_json(
+    const char *data_dir,
+    const char *identity_file
+);
+char *chaft_runtime_save_desktop_drafts_result_json(
+    const char *data_dir,
+    const char *identity_file,
+    const char *drafts_json
+);
 void chaft_string_free(char *value);
 
 /* exports_snapshot.rs */
+char *chaft_runtime_workspace_thread_page_result_json(
+    const char *data_dir,
+    const char *identity_file,
+    const char *workspace_id,
+    const char *channel_id,
+    const char *parent_message_id,
+    const char *before_message_id
+);
+char *chaft_runtime_workspace_message_context_result_json(
+    const char *data_dir,
+    const char *identity_file,
+    const char *workspace_id,
+    const char *channel_id,
+    const char *message_id,
+    size_t timeline_limit
+);
+char *chaft_runtime_workspace_message_reactions_result_json(
+    const char *data_dir,
+    const char *identity_file,
+    const char *workspace_id,
+    const char *channel_id,
+    const char *message_id,
+    size_t offset
+);
 char *chaft_demo_workspace_snapshot_json(void);
+char *chaft_runtime_search_workspace_members_result_json(
+    const char *data_dir,
+    const char *identity_file,
+    const char *workspace_id,
+    const char *query,
+    size_t limit
+);
 char *chaft_workspace_snapshot_from_events_result_json(
     const char *workspace_id,
     const char *events_json
@@ -353,11 +393,34 @@ char *chaft_runtime_save_attachment_result_json(
     const char *blob_hash,
     const char *output_path
 );
+char *chaft_runtime_attachment_preview_result_json(
+    const char *data_dir,
+    const char *identity_file,
+    const char *workspace_id,
+    const char *message_id,
+    const char *attachment_selector
+);
 char *chaft_export_portable_workspace_archive(
     const char *data_dir,
     const char *identity_file,
     const char *workspace_id,
     const char *output_path
+);
+char *chaft_runtime_room_files_result_json(
+    const char *data_dir,
+    const char *identity_file,
+    const char *workspace_id,
+    const char *channel_id,
+    const char *query,
+    const char *cursor
+);
+char *chaft_export_portable_workspace_archive_with_options(
+    const char *data_dir,
+    const char *identity_file,
+    const char *workspace_id,
+    const char *output_path,
+    bool include_direct_messages,
+    bool include_attachments
 );
 char *chaft_runtime_prune_blobs_result_json(const char *data_dir, const char *identity_file);
 char *chaft_runtime_edit_message_result_json(
@@ -501,6 +564,12 @@ char *chaft_runtime_update_member_role_result_json(
     const char *workspace_id,
     const char *device_id,
     const char *role
+);
+char *chaft_runtime_workspace_ownership_result_json(
+    const char *data_dir,
+    const char *identity_file,
+    const char *workspace_id,
+    const char *command_json
 );
 char *chaft_runtime_update_workspace_access_policy_result_json(
     const char *data_dir,

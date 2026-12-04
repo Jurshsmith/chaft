@@ -196,7 +196,11 @@ impl LocalRuntime {
                     payload_plan.add_file((*rel).to_owned(), src.to_path_buf())?;
                 }
             }
-            for optional_name in ["desktop.json", "workspace-invite-artifacts.json"] {
+            for optional_name in [
+                "desktop.json",
+                "workspace-invite-artifacts.json",
+                crate::desktop_drafts::DRAFT_FILE,
+            ] {
                 let src = self.paths.data_dir.join(optional_name);
                 if is_regular_file_no_follow(&src) {
                     payload_plan.add_file(optional_name.to_owned(), src)?;

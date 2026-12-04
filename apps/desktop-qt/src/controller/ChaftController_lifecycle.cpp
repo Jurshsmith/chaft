@@ -6,6 +6,11 @@
 #include "ffi/FfiStringPtr.h"
 #include "validation/PeerEndpointValidation.h"
 
+#ifdef Q_OS_MACOS
+#include "platform/MacNotifications.h"
+#include "platform/MacRuntimeMonitor.h"
+#endif
+
 #include <QApplication>
 #include <QClipboard>
 #include <QCoreApplication>
@@ -19,10 +24,12 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
+#include <QLockFile>
 #include <QMetaObject>
 #include <QMutex>
 #include <QPointer>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QSaveFile>
 #include <QScopeGuard>
 #include <QUrl>
@@ -36,7 +43,7 @@ namespace chaft::desktop {
 ChaftController::ChaftController(QVariantMap fallbackSnapshot,
                            QObject *parent)
     : QObject(parent), m_runtimeDir(defaultRuntimeDir()),
-        m_identityFile(qEnvironmentVariable("CHAFT_IDENTITY_FILE")),
+        m_identityFile(defaultRuntimeIdentityFile(m_runtimeDir)),
         m_identityPassphrase(normalizedEnvironmentPassphrase(
             qEnvironmentVariable("CHAFT_IDENTITY_PASSPHRASE"))),
         m_eventStorePath(normalizedEnvironmentPath(
@@ -55,6 +62,27 @@ ChaftController::ChaftController(QVariantMap fallbackSnapshot,
             &ChaftController::workspaceExportAvailableChanged);
     connect(this, &ChaftController::runtimeUnlockChanged, this,
             &ChaftController::workspaceExportAvailableChanged);
+    connect(this, &ChaftController::selectedWorkspaceChanged, this,
+            &ChaftController::peerUpdateStateChanged);
+    connect(this, &ChaftController::selectedWorkspaceChanged, this,
+            &ChaftController::lastPeerContactChanged);
+#ifdef Q_OS_MACOS
+    m_macNotifications = std::make_unique<MacNotifications>(this);
+    refreshOpenAtLoginStatus();
+    connect(m_macNotifications.get(), &MacNotifications::authorizationChanged,
+            this, &ChaftController::notificationSettingsChanged);
+    connect(m_macNotifications.get(), &MacNotifications::activated,
+            this, &ChaftController::desktopNotificationActivated);
+    if (auto *gui = qobject_cast<QGuiApplication *>(QCoreApplication::instance())) {
+      connect(gui, &QGuiApplication::applicationStateChanged, this,
+              [this](Qt::ApplicationState state) {
+                if (state == Qt::ApplicationActive) {
+                  m_macNotifications->refreshAuthorization();
+                  refreshOpenAtLoginStatus();
+                }
+              });
+    }
+#endif
     m_runtimeStoreWatcher = new QFileSystemWatcher(this);
     m_hostedStoreRefreshTimer = new QTimer(this);
     m_hostedStoreRefreshTimer->setSingleShot(true);
@@ -117,17 +145,24 @@ ChaftController::ChaftController(QVariantMap fallbackSnapshot,
       m_backupPeerStatuses = loadedConfig.backupPeerStatuses;
     }
     m_autoBackupEnabled = loadedConfig.autoBackupEnabled;
+    m_automaticSyncEnabled = loadedConfig.automaticSyncEnabled;
+    m_incomingPeerConnectionsAllowed = loadedConfig.incomingPeerConnectionsAllowed;
     m_inspectorPinned = loadedConfig.inspectorPinned;
     m_reducedMotionEnabled = loadedConfig.reducedMotionEnabled;
+    m_textSizePercent = loadedConfig.textSizePercent;
     m_notificationsEnabled = loadedConfig.notificationsEnabled;
     m_notificationSoundEnabled = loadedConfig.notificationSoundEnabled;
     m_notificationPreviewEnabled = loadedConfig.notificationPreviewEnabled;
     m_externalLinkConfirmationEnabled =
         loadedConfig.externalLinkConfirmationEnabled;
     m_mutedChannels = loadedConfig.mutedChannels;
-    m_composerDrafts = loadedConfig.composerDrafts;
     m_keyKitReminders = loadedConfig.keyKitReminders;
     m_pendingJoinRequests = loadedConfig.pendingJoinRequests;
+    m_pendingFirstHistory = loadedConfig.pendingFirstHistory;
+    m_privateRoomHistoryRecovery = loadedConfig.privateRoomHistoryRecovery;
+    m_roomActivityPreferences = loadedConfig.roomActivityPreferences;
+    m_hiddenWorkspaceIds = loadedConfig.hiddenWorkspaceIds;
+    m_recentMessageSharing = loadedConfig.recentMessageSharing;
     const auto loadedWorkspaceInviteArtifacts =
         loadWorkspaceInviteArtifacts(m_runtimeDir);
     m_workspaceInviteArtifacts = loadedWorkspaceInviteArtifacts.artifacts;
@@ -234,11 +269,22 @@ QString ChaftController::selectedWorkspaceId() const { return m_workspaceId; }
 
 QString ChaftController::syncStatus() const { return m_syncStatus; }
 
-QString ChaftController::peerUpdateState() const { return m_peerUpdateState; }
+QString ChaftController::peerUpdateState() const {
+  return m_peerUpdateWorkspaceId == m_workspaceId ? m_peerUpdateState
+                                                 : QStringLiteral("idle");
+}
 
-QString ChaftController::peerUpdateDetail() const { return m_peerUpdateDetail; }
+QString ChaftController::peerUpdateDetail() const {
+  return m_peerUpdateWorkspaceId == m_workspaceId ? m_peerUpdateDetail : QString();
+}
 
-qint64 ChaftController::peerUpdateFinishedAtMs() const { return m_peerUpdateFinishedAtMs; }
+qint64 ChaftController::peerUpdateFinishedAtMs() const {
+  return m_peerUpdateWorkspaceId == m_workspaceId ? m_peerUpdateFinishedAtMs : 0;
+}
+
+QVariantMap ChaftController::lastPeerContact() const {
+  return m_lastPeerContactsByWorkspace.value(m_workspaceId).toMap();
+}
 
 bool ChaftController::hostedStoreRefreshPending() const {
     return m_hostedStoreRefreshPending;
@@ -328,6 +374,21 @@ QString ChaftController::channelSearchQuery() const { return m_channelSearchQuer
 
 QString ChaftController::hostedPeerEndpoint() const { return m_hostedPeerEndpoint; }
 
+bool ChaftController::hostedPeerLoopbackOnly() const {
+  return directPeerEndpointUsesLoopback(m_hostedPeerEndpoint);
+}
+
+QString ChaftController::shareableHostedPeerEndpoint() const {
+#if defined(Q_OS_MACOS)
+  if (MacRuntimeMonitor::directListenerAddressUnavailable(m_hostedPeerEndpoint)) {
+    return {};
+  }
+#endif
+  return hostedPeerLoopbackOnly() && !developmentLoopbackFallbackEnabled()
+             ? QString{}
+             : m_hostedPeerEndpoint.trimmed();
+}
+
 bool ChaftController::peerHosting() const { return !m_hostedPeerId.isEmpty(); }
 
 bool ChaftController::peerHostingInFlight() const { return m_peerHostingInFlight; }
@@ -345,7 +406,7 @@ bool ChaftController::workspaceOperationInFlight() const {
 
 bool ChaftController::workspaceExportAvailable() const {
     return hasRuntimeWorkspace() && !runtimeLocked() &&
-           m_exportPortableWorkspaceArchiveJson != nullptr &&
+           m_exportScopedWorkspaceArchiveJson != nullptr &&
            m_freeString != nullptr;
   }
 
@@ -420,26 +481,103 @@ bool ChaftController::copyText(const QString &text,
     return true;
   }
 
-bool ChaftController::showDesktopNotification(const QString &title,
-                                           const QString &message,
-                                           bool playSound) {
+QVariantMap ChaftController::externalMessageLinkDetails(const QString &link) const {
+  const QUrl url(link.trimmed(), QUrl::StrictMode);
+  if (!url.isValid()) {
+    return {};
+  }
+
+  const auto scheme = url.scheme();
+  QString destination;
+  if (scheme == QStringLiteral("mailto")) {
+    destination = url.path(QUrl::FullyEncoded);
+  } else if ((scheme == QStringLiteral("https") || scheme == QStringLiteral("http")) &&
+             !url.host().isEmpty() && url.userInfo().isEmpty()) {
+    destination = url.host(QUrl::FullyEncoded);
+    const auto asciiHost = QUrl::toAce(url.host());
+    if (!asciiHost.isEmpty()) {
+      destination = QString::fromLatin1(asciiHost);
+    } else if (destination.contains(QLatin1Char(':'))) {
+      destination = QStringLiteral("[%1]").arg(destination);
+    }
+    if (url.port() >= 0) {
+      destination += QStringLiteral(":%1").arg(url.port());
+    }
+  }
+  if (destination.isEmpty()) {
+    return {};
+  }
+
+  return {{QStringLiteral("url"), url.toString(QUrl::FullyEncoded)},
+          {QStringLiteral("destination"), destination},
+          {QStringLiteral("mail"), scheme == QStringLiteral("mailto")}};
+}
+
+bool ChaftController::openExternalMessageLink(const QString &link) const {
+  const auto url = externalMessageLinkDetails(link).value(QStringLiteral("url")).toString();
+  return !url.isEmpty() && QDesktopServices::openUrl(QUrl(url, QUrl::StrictMode));
+}
+
+QString ChaftController::notificationAuthorization() const {
+#ifdef Q_OS_MACOS
+    return m_macNotifications->authorization();
+#else
+    return QSystemTrayIcon::isSystemTrayAvailable() ? QStringLiteral("available")
+                                                 : QStringLiteral("unavailable");
+#endif
+  }
+
+void ChaftController::requestDesktopNotificationAuthorization() {
+#ifdef Q_OS_MACOS
+    m_macNotifications->requestAuthorization();
+#endif
+  }
+
+bool ChaftController::openDesktopNotificationSettings() const {
+#ifdef Q_OS_MACOS
+  return QDesktopServices::openUrl(QUrl(QStringLiteral(
+      "x-apple.systempreferences:com.apple.preference.notifications")));
+#else
+  return false;
+#endif
+}
+
+void ChaftController::setDesktopUnreadBadge(int unread) const {
+#ifdef Q_OS_MACOS
+  qGuiApp->setBadgeNumber(m_notificationsEnabled ? qBound(0, unread, 100) : 0);
+#else
+  Q_UNUSED(unread);
+#endif
+}
+
+bool ChaftController::showDesktopNotification(const QString &title, const QString &message,
+                                             bool playSound, const QString &workspaceId,
+                                             const QString &channelId, const QString &messageId,
+                                             const QString &eventId) {
     const auto notificationTitle = title.trimmed().left(96);
     const auto notificationMessage = message.trimmed().left(360);
-    if (notificationTitle.isEmpty() || notificationMessage.isEmpty()) {
+    if (!m_notificationsEnabled || notificationTitle.isEmpty() || notificationMessage.isEmpty()) {
       return false;
     }
-
+#ifdef Q_OS_MACOS
+    return m_macNotifications->show(notificationTitle, notificationMessage, playSound,
+                                   workspaceId, channelId, messageId, eventId);
+#else
+    Q_UNUSED(workspaceId);
+    Q_UNUSED(channelId);
+    Q_UNUSED(messageId);
+    Q_UNUSED(eventId);
+    if (!ensureNotificationTrayIcon()) {
+      return false;
+    }
     if (playSound) {
       QApplication::beep();
     }
-    if (!ensureNotificationTrayIcon()) {
-      return playSound;
-    }
-
     m_notificationTrayIcon->showMessage(
         notificationTitle, notificationMessage, QSystemTrayIcon::Information,
         6000);
     return true;
+#endif
   }
 
 QString ChaftController::readCredentialFile(const QString &filePath) {
@@ -590,7 +728,9 @@ bool ChaftController::saveTextFile(const QString &outputPath, const QString &tex
     return true;
   }
 
-bool ChaftController::exportWorkspaceArchive(const QString &outputPath) {
+bool ChaftController::exportWorkspaceArchive(const QString &outputPath,
+                                             bool includeDirectMessages,
+                                             bool includeAttachments) {
     if (m_workspaceExportJob.value(QStringLiteral("state")).toString() ==
         QStringLiteral("running")) {
       setSyncStatus(QStringLiteral("workspace export is already running"));
@@ -602,13 +742,17 @@ bool ChaftController::exportWorkspaceArchive(const QString &outputPath) {
     const auto workspaceName =
         m_workspaceSnapshot.value(QStringLiteral("name")).toString();
     const auto failBeforeDispatch =
-        [this, &requestedOutputPath, &workspaceId,
-         &workspaceName](const QString &message) {
+        [this, &requestedOutputPath, &workspaceId, &workspaceName,
+         includeDirectMessages, includeAttachments](const QString &message) {
           setWorkspaceExportJob(
               QVariantMap{{QStringLiteral("state"), QStringLiteral("failed")},
                           {QStringLiteral("workspaceId"), workspaceId},
                           {QStringLiteral("workspaceName"), workspaceName},
                           {QStringLiteral("outputPath"), requestedOutputPath},
+                          {QStringLiteral("includesDirectMessages"),
+                           includeDirectMessages},
+                          {QStringLiteral("includesAttachments"),
+                           includeAttachments},
                           {QStringLiteral("error"), message},
                           {QStringLiteral("finishedAtMs"),
                            QDateTime::currentMSecsSinceEpoch()}});
@@ -647,10 +791,17 @@ bool ChaftController::exportWorkspaceArchive(const QString &outputPath) {
                     {QStringLiteral("workspaceId"), m_workspaceId},
                     {QStringLiteral("workspaceName"), workspaceName},
                     {QStringLiteral("outputPath"), normalizedOutputPath},
+                    {QStringLiteral("includesDirectMessages"),
+                     includeDirectMessages},
+                    {QStringLiteral("includesAttachments"), includeAttachments},
                     {QStringLiteral("startedAtMs"),
                      QDateTime::currentMSecsSinceEpoch()}});
     setSyncStatus(QStringLiteral("exporting workspace..."));
-    runWorkspaceArchiveExport(normalizedOutputPath, workspaceName);
+    if (!runWorkspaceArchiveExport(normalizedOutputPath, workspaceName,
+                                   includeDirectMessages, includeAttachments)) {
+      return failBeforeDispatch(
+          QStringLiteral("Could not start the export. Try again."));
+    }
     return true;
   }
 
@@ -672,18 +823,156 @@ bool ChaftController::openContainingFolder(const QString &filePath) {
     return true;
   }
 
+QString ChaftController::currentRuntimeProfileDir() const {
+    return QFileInfo(m_runtimeDir).absoluteFilePath();
+}
+
+static QJsonObject selectionForRuntimeProfile(const QString &runtimeDir) {
+    const auto selection = readRuntimeProfileSelection();
+    const auto activeDir = selection.value(QStringLiteral("runtimeDir")).toString();
+    const auto current = QFileInfo(runtimeDir).canonicalFilePath();
+    if (current.isEmpty() || QFileInfo(activeDir).canonicalFilePath() != current) {
+      return {};
+    }
+    return selection;
+}
+
+struct RuntimeProfileLocation {
+  QString directory;
+  QString identityFile;
+  bool requiresEventStore = false;
+};
+
+static bool sameRuntimeProfile(const QString &left, const QString &right) {
+    const auto canonicalLeft = QFileInfo(left).canonicalFilePath();
+    return !canonicalLeft.isEmpty() && canonicalLeft == QFileInfo(right).canonicalFilePath();
+}
+
+static RuntimeProfileLocation savedRuntimeProfile(
+    const QJsonObject &selection, QStringView directoryKey,
+    QStringView identityKey, QStringView requiresStoreKey) {
+    auto directory = normalizedDesktopPath(selection.value(directoryKey).toString());
+    if (!QFileInfo(directory).isAbsolute()) {
+      return {};
+    }
+    const auto historyMarker = selection.value(requiresStoreKey);
+    const bool requiresStore = !loadSelectedWorkspaceId(directory).isEmpty() ||
+        (historyMarker.isBool() ? historyMarker.toBool()
+                               : QFileInfo(QDir(directory).filePath(QStringLiteral("events.db"))).isFile());
+    return {std::move(directory), selection.value(identityKey).toString(),
+            requiresStore};
+}
+
+static RuntimeProfileLocation originalRuntimeProfile(const QJsonObject &selection) {
+    auto profile = savedRuntimeProfile(selection, u"defaultRuntimeDir",
+                                       u"defaultIdentityFile",
+                                       u"defaultRequiresEventStore");
+    if (!profile.directory.isEmpty()) {
+      return profile;
+    }
+    // Selections written before the default profile was retained can only
+    // recover the installation default independently of the previous profile.
+    const auto installationDefault = installedDefaultRuntimeDir();
+    const auto previous = savedRuntimeProfile(selection, u"previousRuntimeDir",
+                                              u"previousIdentityFile",
+                                              u"previousRequiresEventStore");
+    if (sameRuntimeProfile(previous.directory, installationDefault)) {
+      return previous;
+    }
+    if (sameRuntimeProfile(selection.value(QStringLiteral("runtimeDir")).toString(),
+                           installationDefault)) {
+      profile.identityFile = selection.value(QStringLiteral("identityFile")).toString();
+    }
+    profile.directory = installationDefault;
+    profile.requiresEventStore = !loadSelectedWorkspaceId(profile.directory).isEmpty() ||
+        QFileInfo(QDir(profile.directory).filePath(QStringLiteral("events.db"))).isFile();
+    return profile;
+}
+
+QString ChaftController::previousRuntimeProfileDir() const {
+    const auto selection = selectionForRuntimeProfile(m_runtimeDir);
+    return savedRuntimeProfile(selection, u"previousRuntimeDir",
+                               u"previousIdentityFile", u"previousRequiresEventStore").directory;
+}
+
+QString ChaftController::defaultRuntimeProfileDir() const {
+    const auto selection = selectionForRuntimeProfile(m_runtimeDir);
+    if (selection.isEmpty()) {
+      return {};
+    }
+    const auto profile = originalRuntimeProfile(selection);
+    return sameRuntimeProfile(profile.directory, m_runtimeDir) ? QString() : profile.directory;
+}
+
+bool ChaftController::restartWithPreviousRuntimeProfile() {
+    const auto profile = savedRuntimeProfile(selectionForRuntimeProfile(m_runtimeDir),
+        u"previousRuntimeDir", u"previousIdentityFile", u"previousRequiresEventStore");
+    return restartWithSavedRuntimeProfile(
+        profile.directory, profile.identityFile, profile.requiresEventStore);
+}
+
+bool ChaftController::restartWithDefaultRuntimeProfile() {
+    const auto selection = selectionForRuntimeProfile(m_runtimeDir);
+    const auto profile = selection.isEmpty() ? RuntimeProfileLocation()
+                                              : originalRuntimeProfile(selection);
+    return restartWithSavedRuntimeProfile(
+        profile.directory, profile.identityFile, profile.requiresEventStore);
+}
+
+bool ChaftController::restartWithSavedRuntimeProfile(const QString &targetDir,
+                                                     const QString &identityFile,
+                                                     bool requiresEventStore) {
+    const QFileInfo folder(targetDir);
+    if (!folder.isAbsolute() || !folder.isDir()) {
+      setSyncStatus(QStringLiteral("This profile folder is no longer available."));
+      return false;
+    }
+    const QDir directory(targetDir);
+    const QFileInfo events(directory.filePath(QStringLiteral("events.db")));
+    const QFileInfo identity(identityFile.isEmpty()
+        ? directory.filePath(QStringLiteral("device.json")) : identityFile);
+    if ((requiresEventStore || events.exists() || events.isSymLink()) && !events.isFile()) {
+      setSyncStatus(QStringLiteral("The saved workspace history is missing from this profile."));
+      return false;
+    }
+    if ((!identityFile.isEmpty() || requiresEventStore || identity.exists() || identity.isSymLink())
+        && !identity.isFile()) {
+      setSyncStatus(QStringLiteral("The device identity file for this profile is unavailable."));
+      return false;
+    }
+    return restartWithRuntimeProfile(targetDir, identityFile);
+}
+
 bool ChaftController::switchRuntimeDirAndRestart(const QString &targetDir) {
+    return restartWithRuntimeProfile(targetDir, {});
+}
+
+bool ChaftController::restartWithRuntimeProfile(const QString &targetDir,
+                                                const QString &identityFile) {
+    if (m_profileRestartPending || workspaceOperationInFlight() ||
+        m_encryptedBackupInFlight || m_attachmentSaveInFlightCount > 0 ||
+        m_workspaceExportJob.value(QStringLiteral("state")).toString() ==
+            QStringLiteral("running")) {
+      setSyncStatus(QStringLiteral("Wait for the current operation to finish before restarting."));
+      return false;
+    }
     const auto normalizedDir = normalizedDesktopPath(targetDir);
     const QFileInfo targetInfo(normalizedDir);
     const auto canonicalTarget = targetInfo.canonicalFilePath();
-    if (normalizedDir.isEmpty() || canonicalTarget.isEmpty() ||
+    if (!targetInfo.isAbsolute() || canonicalTarget.isEmpty() ||
         !QFileInfo(canonicalTarget).isDir()) {
-      setSyncStatus(QStringLiteral("Chosen workspace folder is no longer available."));
+      setSyncStatus(QStringLiteral("This profile folder is no longer available."));
       return false;
     }
     const auto canonicalCurrent = QFileInfo(m_runtimeDir).canonicalFilePath();
     if (!canonicalCurrent.isEmpty() && canonicalTarget == canonicalCurrent) {
-      setSyncStatus(QStringLiteral("Chaft is already using that workspace folder."));
+      setSyncStatus(QStringLiteral("Chaft is already using this profile."));
+      return false;
+    }
+    if (!identityFile.isEmpty() &&
+        (!desktopPathWithinLimit(identityFile) || !QFileInfo(identityFile).isAbsolute() ||
+         !QFileInfo(identityFile).isFile())) {
+      setSyncStatus(QStringLiteral("The device identity file for this profile is unavailable."));
       return false;
     }
     const auto pointerPath = activeRuntimeDirPointerPath();
@@ -696,25 +985,78 @@ bool ChaftController::switchRuntimeDirAndRestart(const QString &targetDir) {
       setSyncStatus(QStringLiteral("Could not create application settings folder."));
       return false;
     }
-    QSaveFile pointerFile(pointerPath);
-    if (!pointerFile.open(QIODevice::WriteOnly)) {
-      setSyncStatus(QStringLiteral("Could not save workspace folder selection."));
+    QLockFile switchLock(pointerPath + QStringLiteral(".lock"));
+    if (!switchLock.tryLock()) {
+      setSyncStatus(QStringLiteral("Another Chaft window is changing profiles. Try again."));
       return false;
     }
-    const QJsonObject payload{{QStringLiteral("runtimeDir"), canonicalTarget}};
-    const auto bytes = QJsonDocument(payload).toJson(QJsonDocument::Compact) + '\n';
-    if (pointerFile.write(bytes) != static_cast<qint64>(bytes.size()) ||
-        !pointerFile.commit()) {
-      setSyncStatus(QStringLiteral("Could not save workspace folder selection."));
+    const auto originalSelection = readRuntimeProfileSelection();
+    const auto saveSelection = [&pointerPath](const QJsonObject &selection) {
+      QSaveFile file(pointerPath);
+      const auto bytes = QJsonDocument(selection).toJson(QJsonDocument::Compact) + '\n';
+      return file.open(QIODevice::WriteOnly) &&
+             file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner) &&
+             file.write(bytes) == static_cast<qint64>(bytes.size()) && file.commit();
+    };
+    QJsonObject selection = originalSelection;
+    for (const auto &key : {"identityFile", "previousRuntimeDir", "previousIdentityFile",
+                           "previousRequiresEventStore", "defaultIdentityFile"}) {
+      selection.remove(QString::fromLatin1(key));
+    }
+    selection.insert(QStringLiteral("runtimeDir"), canonicalTarget);
+    if (!identityFile.isEmpty()) {
+      selection.insert(QStringLiteral("identityFile"), identityFile);
+    }
+    const auto currentIdentity = m_identityFile.isEmpty()
+        ? QString() : QFileInfo(m_identityFile).absoluteFilePath();
+    const auto currentRequiresStore = !m_workspaceId.isEmpty() || !m_workspaceSummaries.isEmpty();
+    const RuntimeProfileLocation currentProfile{
+        m_rawEventStoreMode ? QString() : canonicalCurrent, currentIdentity, currentRequiresStore};
+    const auto hadSelectedProfile = QFileInfo(
+        originalSelection.value(QStringLiteral("runtimeDir")).toString()).isAbsolute();
+    auto defaultProfile = !hadSelectedProfile && !currentProfile.directory.isEmpty()
+        ? currentProfile : originalRuntimeProfile(originalSelection);
+    if (sameRuntimeProfile(currentProfile.directory, defaultProfile.directory)) {
+      defaultProfile = currentProfile;
+    }
+    selection.insert(QStringLiteral("defaultRuntimeDir"), defaultProfile.directory);
+    selection.insert(QStringLiteral("defaultRequiresEventStore"), defaultProfile.requiresEventStore);
+    if (!defaultProfile.identityFile.isEmpty()) {
+      selection.insert(QStringLiteral("defaultIdentityFile"), defaultProfile.identityFile);
+    }
+    if (!m_rawEventStoreMode && !canonicalCurrent.isEmpty()) {
+      selection.insert(QStringLiteral("previousRuntimeDir"), canonicalCurrent);
+      selection.insert(QStringLiteral("previousRequiresEventStore"), currentRequiresStore);
+      if (!currentIdentity.isEmpty()) {
+        selection.insert(QStringLiteral("previousIdentityFile"), currentIdentity);
+      }
+    }
+    if (!saveSelection(selection)) {
+      setSyncStatus(QStringLiteral("Could not save the profile selection."));
       return false;
     }
 
-    const auto exePath = QCoreApplication::applicationFilePath();
-    const QStringList args{QStringLiteral("--runtime-dir"), canonicalTarget};
-    if (!QProcess::startDetached(exePath, args)) {
-      setSyncStatus(QStringLiteral("Workspace folder saved, but Chaft could not reopen automatically."));
+    QProcess relaunch;
+    auto environment = QProcessEnvironment::systemEnvironment();
+    for (const auto &name : {"CHAFT_RUNTIME_DIR", "CHAFT_EVENT_STORE",
+                             "CHAFT_WORKSPACE_ID", "CHAFT_IDENTITY_FILE",
+                             "CHAFT_IDENTITY_PASSPHRASE", "CHAFT_PEER_ENDPOINT"}) {
+      environment.remove(QString::fromLatin1(name));
+    }
+    relaunch.setProcessEnvironment(environment);
+    relaunch.setProgram(QCoreApplication::applicationFilePath());
+    QStringList arguments{QStringLiteral("--runtime-dir"), canonicalTarget};
+    if (!identityFile.isEmpty()) {
+      arguments.append({QStringLiteral("--identity-file"), identityFile});
+    }
+    relaunch.setArguments(arguments);
+    if (!relaunch.startDetached()) {
+      setSyncStatus(saveSelection(originalSelection)
+          ? QStringLiteral("Chaft could not restart. Your current profile is still selected.")
+          : QStringLiteral("Profile selection saved. Open Chaft again to continue."));
       return false;
     }
+    m_profileRestartPending = true;
     QTimer::singleShot(150, QCoreApplication::instance(), &QCoreApplication::quit);
     return true;
   }
@@ -855,7 +1197,7 @@ bool ChaftController::stageWorkspaceInviteArtifact(const QString &inviteId) {
         artifact.value(QStringLiteral("peerEndpoint")).toString().trimmed();
     const auto routeChanged =
         !artifactPeerEndpoint.isEmpty() &&
-        artifactPeerEndpoint != m_hostedPeerEndpoint.trimmed();
+        artifactPeerEndpoint != shareableHostedPeerEndpoint();
     setKeyTransferJson(artifactText);
     setSyncStatus(
         routeChanged
@@ -913,7 +1255,7 @@ bool ChaftController::stageWorkspaceJoinRequest(const QString &displayName,
     const auto normalizedSourceInviteId = sourceInviteId.trimmed();
     const auto normalizedSourceDisplayName = sourceDisplayName.trimmed();
     const auto normalizedSourceApprovalPolicy = sourceApprovalPolicy.trimmed();
-    const auto normalizedResponsePeerEndpoint = m_hostedPeerEndpoint.trimmed();
+    const auto normalizedResponsePeerEndpoint = shareableHostedPeerEndpoint();
     QString metadataError;
     if (!validateMetadataTextForWrite(
             normalizedDeviceId, kMaxDeviceIdReferenceBytes,

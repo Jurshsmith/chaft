@@ -813,6 +813,24 @@ fn runtime_attachment_ffi_sends_encrypted_file_metadata() {
     let message_id_c = CString::new(message_id).unwrap();
     let attachment_id_c = CString::new(attachment_id.as_str()).unwrap();
     let output_path_c = CString::new(output_path.to_string_lossy().as_bytes()).unwrap();
+    let preview = parse_ffi_json(unsafe {
+        chaft_runtime_attachment_preview_result_json(
+            data_dir.as_ptr(),
+            std::ptr::null(),
+            workspace_id_c.as_ptr(),
+            message_id_c.as_ptr(),
+            attachment_id_c.as_ptr(),
+        )
+    });
+    assert_eq!(
+        preview["value"],
+        json!({
+            "displayName": "brief.txt",
+            "mediaType": "text/plain",
+            "content": ATTACHMENT_TEXT
+        })
+    );
+    assert!(!output_path.exists());
     let saved_json = unsafe {
         take_ffi_string(chaft_runtime_save_attachment_result_json(
             data_dir.as_ptr(),

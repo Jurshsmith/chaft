@@ -144,9 +144,11 @@ add_library(ChaftDesktopCore STATIC
     src/controller/ChaftController.h
     src/controller/ChaftController_access_inboxes.cpp
     src/controller/ChaftController_access_mutations.cpp
+    src/controller/ChaftController_files_and_archive.cpp
     src/controller/ChaftController_lifecycle.cpp
     src/controller/ChaftController_messaging_and_search.cpp
     src/controller/ChaftController_public_access.cpp
+    src/controller/ChaftController_drafts.cpp
     src/controller/ChaftController_public_security_sync.cpp
     src/controller/ChaftController_public_workspace.cpp
     src/controller/ChaftController_security_keys.cpp
@@ -171,6 +173,31 @@ add_library(ChaftDesktopCore STATIC
     src/validation/PeerEndpointValidation.cpp
     src/validation/PeerEndpointValidation.h
 )
+if(APPLE)
+    enable_language(OBJCXX)
+    set_target_properties(ChaftDesktopCore PROPERTIES OBJCXX_STANDARD 20)
+    target_sources(ChaftDesktopCore PRIVATE
+        src/platform/MacLoginItems.h
+        src/platform/MacLoginItems.mm
+        src/platform/MacNotifications.h
+        src/platform/MacNotifications.mm
+        src/platform/MacRuntimeMonitor.h
+        src/platform/MacRuntimeMonitor.mm
+        src/updates/MacUpdateImage.cpp
+        src/updates/MacUpdateImage.h
+    )
+    set_source_files_properties(
+        src/platform/MacLoginItems.mm src/platform/MacNotifications.mm
+        src/platform/MacRuntimeMonitor.mm
+        PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    find_library(CHAFT_USER_NOTIFICATIONS_FRAMEWORK UserNotifications REQUIRED)
+    find_library(CHAFT_SERVICE_MANAGEMENT_FRAMEWORK ServiceManagement REQUIRED)
+    find_library(CHAFT_SYSTEM_CONFIGURATION_FRAMEWORK SystemConfiguration REQUIRED)
+    find_library(CHAFT_APP_KIT_FRAMEWORK AppKit REQUIRED)
+    target_link_libraries(ChaftDesktopCore PUBLIC
+        ${CHAFT_USER_NOTIFICATIONS_FRAMEWORK} ${CHAFT_SERVICE_MANAGEMENT_FRAMEWORK}
+        ${CHAFT_SYSTEM_CONFIGURATION_FRAMEWORK} ${CHAFT_APP_KIT_FRAMEWORK})
+endif()
 target_include_directories(ChaftDesktopCore PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
     "${CMAKE_SOURCE_DIR}/bindings/ffi/include"
@@ -327,11 +354,13 @@ qt_add_qml_module(ChaftDesktop
         qml/Chaft/components/AvatarMark.qml
         qml/Chaft/components/AvatarPicker.qml
         qml/Chaft/components/AttachmentRow.qml
+        qml/Chaft/components/AttachmentPreviewDialog.qml
         qml/Chaft/components/BrandMark.qml
         qml/Chaft/components/MemberRow.qml
         qml/Chaft/components/OnboardingActionCard.qml
         qml/Chaft/components/PeerMeshBackdrop.qml
         qml/Chaft/components/PeerRouteChip.qml
+        qml/Chaft/components/ReactionDetailsDialog.qml
         qml/Chaft/components/ReactionPicker.qml
         qml/Chaft/components/SavedBackupPeerRow.qml
         qml/Chaft/components/SetupSection.qml
@@ -359,6 +388,7 @@ qt_add_qml_module(ChaftDesktop
         qml/Chaft/features/onboarding/WorkspaceEntryDialog.qml
         qml/Chaft/features/onboarding/WorkspaceEntryJoinRequestStep.qml
         qml/Chaft/features/onboarding/WorkspaceEntryLogic.qml
+        qml/Chaft/features/onboarding/WorkspaceRequestList.qml
         qml/Chaft/features/palette/CommandPalette.qml
         qml/Chaft/features/palette/ShortcutOverlay.qml
         qml/Chaft/features/setup/SetupAccessLogic.qml
@@ -369,6 +399,8 @@ qt_add_qml_module(ChaftDesktop
         qml/Chaft/features/setup/SetupPeopleAccessPage.qml
         qml/Chaft/features/setup/SetupPeopleHistoryPart.qml
         qml/Chaft/features/setup/SetupProfilePreferencesPage.qml
+        qml/Chaft/features/setup/StartupSettingsSection.qml
+        qml/Chaft/features/setup/SetupWorkspaceManagement.qml
         qml/Chaft/features/shell/AppActionsLogic.qml
         qml/Chaft/features/shell/AppControllerConnections.qml
         qml/Chaft/features/shell/AppCredentialLogic.qml
@@ -386,6 +418,8 @@ qt_add_qml_module(ChaftDesktop
         qml/Chaft/features/shell/ChannelSidebarPane.qml
         qml/Chaft/features/shell/ConversationPane.qml
         qml/Chaft/features/shell/FirstSyncWaitingBanner.qml
+        qml/Chaft/features/shell/PrivateRoomRecovery.qml
+        qml/Chaft/features/shell/PrivateRoomHistoryCard.qml
         qml/Chaft/features/shell/InspectorPane.qml
         qml/Chaft/features/shell/PostCreateOnboardingBanner.qml
         qml/Chaft/features/shell/SyncStatusPopover.qml
@@ -394,11 +428,16 @@ qt_add_qml_module(ChaftDesktop
         qml/Chaft/features/setup/ReviewAccessRequestDialog.qml
         qml/Chaft/features/setup/SettingsView.qml
         qml/Chaft/features/setup/DataPortabilityPanel.qml
+        qml/Chaft/features/timeline/TimelineMessageActionsMenu.qml
         qml/Chaft/features/timeline/TimelineView.qml
+        qml/Chaft/features/shell/WorkspaceSearchPane.qml
         qml/Chaft/features/composer/ComposerBar.qml
+        qml/Chaft/features/composer/ComposerMentions.qml
+        qml/Chaft/features/composer/DraftsSharingDialog.qml
         qml/Chaft/features/inspector/ChannelMediaPanel.qml
         qml/Chaft/features/inspector/InspectorThreadPanel.qml
         qml/Chaft/features/inspector/MessageDetailsPanel.qml
+        qml/Chaft/features/inspector/RoomFileCatalogDialog.qml
         qml/Chaft/features/inspector/RoomInfoPanel.qml
 )
 
@@ -412,10 +451,14 @@ qt_add_qml_module(ChaftStyleModule
         qml/ChaftStyle/CheckBox.qml
         qml/ChaftStyle/ComboBox.qml
         qml/ChaftStyle/Dialog.qml
+        qml/ChaftStyle/DialogButtonBox.qml
+        qml/ChaftStyle/ItemDelegate.qml
+        qml/ChaftStyle/Label.qml
         qml/ChaftStyle/Menu.qml
         qml/ChaftStyle/MenuItem.qml
         qml/ChaftStyle/MenuSeparator.qml
         qml/ChaftStyle/ScrollBar.qml
+        qml/ChaftStyle/TextArea.qml
         qml/ChaftStyle/TextField.qml
         qml/ChaftStyle/ToolTip.qml
 )
@@ -461,6 +504,9 @@ if(BUILD_TESTING)
         qt_add_executable(ChaftDesktopTests
             tests/cpp/tst_DesktopCore.cpp
         )
+        if(APPLE)
+            target_sources(ChaftDesktopTests PRIVATE tests/cpp/MacRuntimeMonitorFixture.mm)
+        endif()
         target_link_libraries(ChaftDesktopTests PRIVATE
             ChaftDesktopCore
             Qt6::Test

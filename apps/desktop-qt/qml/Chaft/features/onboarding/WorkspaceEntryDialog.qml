@@ -39,7 +39,6 @@ Dialog {
     readonly property var credentialSummary: root.app
         ? root.app.credentialImportSummary(
             credentialsArea.text,
-            root.keyKitMode,
             peerEndpointField.text,
             recoveryPassphraseField.text)
         : ({ title: "", message: "", rows: [], canImport: false, warning: false })
@@ -49,6 +48,14 @@ Dialog {
         ? root.app.parsedCredentialObject(credentialsArea.text)
         : null
     readonly property string credentialKind: String((root.credentialObject && root.credentialObject.kind) || "")
+    readonly property bool incomingAccessRequest:
+        root.credentialKind === "chaft.workspace-join-request.v1"
+        || root.credentialKind === "chaft.workspace-invite-claim.v1"
+    readonly property bool canReviewIncomingAccessRequest:
+        root.incomingAccessRequest && root.app.runtimeWorkReady
+        && root.app.canManageWorkspaceAccess()
+        && String(root.credentialObject.workspaceId || "") === root.app.currentWorkspaceId()
+        && String(root.app.workspaceSnapshot.workspaceId || "") === root.app.currentWorkspaceId()
     readonly property var recoveryBundle: root.app
         ? root.app.credentialRecoveryBundleObject(root.credentialObject)
         : null
@@ -91,7 +98,9 @@ Dialog {
             || root.workspaceCard !== null
             || root.workspaceInvite !== null
             || root.claimableInvite !== null
-            || root.workspaceInviteResponse !== null)
+            || root.workspaceInviteResponse !== null
+            || root.incomingAccessRequest
+            || root.app.credentialWorkspaceKeyObject(root.credentialObject) !== null)
     readonly property var workspaceCard: root.app
         ? root.app.workspaceCardObjectFromCredentials(credentialsArea.text)
         : null
@@ -137,8 +146,10 @@ Dialog {
     property string joinRequestPreparedRequestId: ""
     property string joinRequestDirectSubmitError: ""
     property string joinRequestSaveOperationToken: ""
+    property string joinRequestSavedPath: ""
     property bool joinRequestNoteExpanded: false
     property bool connectionOptionsExpanded: false
+    property bool createOptionsExpanded: false
     property bool recoveryPassphraseVisible: false
     property bool credentialImportPending: false
     property bool createOperationPending: false
@@ -162,7 +173,6 @@ Dialog {
 
     property alias displayNameField: displayNameField
     property alias joinRequestNoteArea: joinRequestColumn.joinRequestNoteArea
-    property alias preparedRequestActionsMenu: joinRequestColumn.preparedRequestActionsMenu
 
     WorkspaceEntryLogic {
         id: entryLogic
@@ -186,14 +196,23 @@ Dialog {
                 : "transparent"
         border.width: segment.activeFocus ? 2 : 0
         border.color: Tokens.accent
-        activeFocusOnTab: true
+        activeFocusOnTab: segment.active
         opacity: segment.enabled ? 1 : 0.5
 
         Accessible.role: Accessible.RadioButton
         Accessible.name: segment.label
         Accessible.checked: segment.active
         Accessible.description: segment.active ? "Selected mode" : "Switch mode"
-        Accessible.onPressAction: segment.chosen()
+        Accessible.onPressAction: segment.choose()
+
+        function choose() {
+            if (segment.enabled) {
+                segment.forceActiveFocus()
+                if (!segment.active) {
+                    segment.chosen()
+                }
+            }
+        }
 
         Text {
             anchors.centerIn: parent
@@ -209,27 +228,26 @@ Dialog {
             hoverEnabled: true
             enabled: segment.enabled
             cursorShape: Qt.PointingHandCursor
-            onClicked: segment.chosen()
+            onClicked: segment.choose()
         }
 
         Keys.onPressed: function (event) {
             if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
-                segment.chosen();
-                event.accepted = true;
+                segment.choose()
+                event.accepted = true
             } else if ((event.key === Qt.Key_Left || event.key === Qt.Key_Right)
                     && segment.siblingSegment !== null && segment.enabled) {
-                segment.siblingSegment.forceActiveFocus();
-                segment.siblingSegment.chosen();
-                event.accepted = true;
+                segment.siblingSegment.choose()
+                event.accepted = true
             }
         }
     }
 
     function focusInitialField() {
-        if (root.displayNameEditorVisible) {
-            displayNameField.forceFieldFocus()
-        } else if (root.createMode) {
+        if (root.createMode) {
             createNameField.forceFieldFocus()
+        } else if (root.displayNameEditorVisible) {
+            displayNameField.forceFieldFocus()
         } else {
             credentialsArea.forceActiveFocus()
         }
@@ -261,6 +279,7 @@ Dialog {
         root.joinRequestPreparedRequestId = ""
         root.joinRequestDirectSubmitError = ""
         root.joinRequestSaveOperationToken = ""
+        root.joinRequestSavedPath = ""
         root.joinRequestNoteExpanded = false
         root.connectionOptionsExpanded = false
         root.recoveryPassphraseVisible = false
@@ -272,7 +291,7 @@ Dialog {
         root.clearCredentialImportFailure()
         root.app.workspaceEntryMode = mode
         root.app.workspaceEntryIntent = intent
-        Qt.callLater(root.focusInitialField)
+        entryBodyScroll.contentItem.contentY = 0
     }
 
     function selectedCredentialTitle() {
@@ -324,7 +343,7 @@ Dialog {
         root.avatarIdText = ""
         credentialsArea.text = ""
         recoveryPassphraseField.text = ""
-        peerEndpointField.text = chaftController.defaultPeerEndpoint
+        peerEndpointField.text = ""
         joinRequestNoteArea.text = ""
         root.joinRequestPrepared = false
         root.joinRequestPreparedAction = "prepared"
@@ -333,8 +352,10 @@ Dialog {
         root.joinRequestPreparedRequestId = ""
         root.joinRequestDirectSubmitError = ""
         root.joinRequestSaveOperationToken = ""
+        root.joinRequestSavedPath = ""
         root.joinRequestNoteExpanded = false
         root.connectionOptionsExpanded = false
+        root.createOptionsExpanded = false
         root.recoveryPassphraseVisible = false
         root.displayNameEditing = false
         root.receivedApprovalDisplayNamePreserved = false
@@ -349,7 +370,7 @@ Dialog {
         // dropping the identity captured when the request was signed.
         credentialsArea.text = ""
         recoveryPassphraseField.text = ""
-        peerEndpointField.text = chaftController.defaultPeerEndpoint
+        peerEndpointField.text = ""
         joinRequestNoteArea.text = ""
         root.joinRequestPrepared = false
         root.joinRequestPreparedAction = "prepared"
@@ -358,6 +379,7 @@ Dialog {
         root.joinRequestPreparedRequestId = String(requestId || "").trim()
         root.joinRequestDirectSubmitError = ""
         root.joinRequestSaveOperationToken = ""
+        root.joinRequestSavedPath = ""
         root.joinRequestNoteExpanded = false
         root.connectionOptionsExpanded = false
         root.recoveryPassphraseVisible = false
@@ -451,12 +473,9 @@ Dialog {
     function joinRequestSourceDisplayName() { return entryLogic.joinRequestSourceDisplayName() }
     function joinRequestSourceApprovalPolicy() { return entryLogic.joinRequestSourceApprovalPolicy() }
     function joinRequestDeliveryLabel() { return entryLogic.joinRequestDeliveryLabel() }
-    function joinRequestNextStepLabel() { return entryLogic.joinRequestNextStepLabel() }
     function joinRequestDisplayNameLabel() { return entryLogic.joinRequestDisplayNameLabel() }
     function joinRequestPreparedMessage() { return entryLogic.joinRequestPreparedMessage() }
-    function joinRequestPreparedBadgeLabel() { return entryLogic.joinRequestPreparedBadgeLabel() }
     function joinRequestPreparedTitle() { return entryLogic.joinRequestPreparedTitle() }
-    function joinRequestPreparedSourceLabel() { return entryLogic.joinRequestPreparedSourceLabel() }
     function prepareJoinRequest(action) { return entryLogic.prepareJoinRequest(action) }
     function joinRequestCanSendDirect() { return entryLogic.joinRequestCanSendDirect() }
     function startWorkspaceAccess() { return entryLogic.startWorkspaceAccess() }
@@ -482,8 +501,6 @@ Dialog {
                 if (!root.app.recordPendingAccessRequestFromCurrentJoinRequest("sent")) {
                     root.joinRequestDirectSubmitError =
                         "Request sent, but Chaft could not save its pending response details. Keep this dialog open and restore disk access."
-                    root.joinRequestPreparedAction = "send-failed"
-                    return
                 }
                 root.joinRequestPreparedAction = "sent"
                 return
@@ -498,7 +515,7 @@ Dialog {
         target: root.app
 
         function onKeyTransferFileSaveFinished(success, label, artifactKind,
-                                               operationToken) {
+                                               operationToken, writtenPath) {
             if (!root.visible || !root.joinRequestPrepared) {
                 return
             }
@@ -515,7 +532,8 @@ Dialog {
                 return
             }
             root.joinRequestSaveOperationToken = ""
-            if (!success) {
+            root.joinRequestSavedPath = String(writtenPath || "")
+            if (root.joinRequestSavedPath.length === 0) {
                 root.joinRequestDirectSubmitError = String(
                     chaftController.syncStatus
                         || (root.secureInviteClaim
@@ -524,7 +542,8 @@ Dialog {
                 root.joinRequestPreparedAction = "save-failed"
                 return
             }
-            root.joinRequestDirectSubmitError = ""
+            root.joinRequestDirectSubmitError = success ? ""
+                : "The file is saved. Chaft couldn’t save its response tracking. Restore disk access before closing."
             root.joinRequestPreparedAction = "save"
         }
     }
@@ -554,9 +573,7 @@ Dialog {
             "runtime_import_recovery_bundle_failed: crypto open failed")
     }
 
-    ColumnLayout {
-        anchors.left: parent.left
-        anchors.right: parent.right
+    contentItem: ColumnLayout {
         spacing: Tokens.space3
 
         RowLayout {
@@ -628,6 +645,7 @@ Dialog {
 
                 EntryModeSegment {
                     id: createModeSegment
+                    objectName: "workspaceCreateMode"
                     label: "Create"
                     active: root.createMode
                     siblingSegment: joinModeSegment
@@ -637,6 +655,7 @@ Dialog {
 
                 EntryModeSegment {
                     id: joinModeSegment
+                    objectName: "workspaceJoinMode"
                     label: "Join or restore"
                     active: !root.createMode
                     siblingSegment: createModeSegment
@@ -650,11 +669,13 @@ Dialog {
 
         ScrollView {
             id: entryBodyScroll
+            objectName: "workspaceEntryBody"
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(
-                entryBodyStack.implicitHeight,
-                Math.max(180, root.app.height - 220))
+            Layout.fillHeight: true
+            Layout.minimumHeight: 0
+            Layout.preferredHeight: entryBodyStack.implicitHeight
             clip: true
+            contentHeight: entryBodyStack.implicitHeight
             contentWidth: availableWidth
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
             ScrollBar.vertical.policy: ScrollBar.AsNeeded
@@ -737,6 +758,7 @@ Dialog {
                         font.pixelSize: Tokens.fontSizeSm
                         wrapMode: TextEdit.WrapAnywhere
                         onTextChanged: {
+                            peerEndpointField.text = ""
                             if (root.visible) {
                                 credentialIdentityRebindTimer.restart()
                             }
@@ -878,6 +900,22 @@ Dialog {
                 }
             }
 
+            LabeledField {
+                id: createNameField
+                Layout.fillWidth: true
+                visible: root.createMode
+                label: "Workspace name"
+                placeholderText: "e.g. Skunkworks"
+                enabled: !root.createOperationPending
+                onAccepted: {
+                    if (root.createIdentityVisible && !root.displayNameReady) {
+                        displayNameField.forceFieldFocus()
+                    } else {
+                        root.app.submitWorkspaceCreate()
+                    }
+                }
+            }
+
             ColumnLayout {
                 id: identityColumn
                 Layout.fillWidth: true
@@ -886,6 +924,7 @@ Dialog {
 
                 AvatarPicker {
                     Layout.fillWidth: true
+                    visible: !root.createMode
                     avatarId: root.avatarIdText
                     workspaceId: root.app ? root.app.currentWorkspaceId() : ""
                     identityId: String(chaftController.deviceId || "")
@@ -908,6 +947,12 @@ Dialog {
                     errorText: text.trim().length > 0
                         ? chaftController.deviceDisplayNameValidationError(text)
                         : ""
+                    onAccepted: {
+                        if (root.createMode && root.displayNameReady
+                                && createNameField.text.trim().length > 0) {
+                            root.app.submitWorkspaceCreate()
+                        }
+                    }
                 }
 
                 Text {
@@ -1015,7 +1060,7 @@ Dialog {
                         Layout.fillWidth: true
                         text: root.restoreCredentialSelected
                             ? "Matching history must already be on this device or come from a reachable teammate. Use a newer kit if recent content remains locked."
-                            : "Invites let you join; Chaft loads history when a teammate is reachable."
+                            : "Chaft can save this address for this workspace and fetch history when your teammate is reachable."
                         color: Tokens.textMuted
                         font.pixelSize: Tokens.fontSizeXs
                         wrapMode: Text.WordWrap
@@ -1110,108 +1155,6 @@ Dialog {
                     }
                 }
 
-                RowLayout {
-                    Layout.fillWidth: true
-                    Layout.topMargin: Tokens.space1
-                    spacing: Tokens.space2
-
-                    Item {
-                        Layout.fillWidth: true
-                    }
-
-                    Button {
-                        visible: !root.joinRequestPrepared
-                            || root.joinRequestPreparedAction === "send-failed"
-                            || root.joinRequestPreparedAction === "save-failed"
-                            || root.joinRequestCanEditDetails()
-                        text: !root.joinRequestPrepared
-                            ? "Cancel"
-                            : ((root.joinRequestPreparedAction === "send-failed"
-                                || root.joinRequestPreparedAction === "save-failed")
-                                ? "Close"
-                                : "Edit details")
-                        enabled: !chaftController.joinRequestSubmitInFlight
-                            && !root.credentialImportPending
-                        onClicked: {
-                            if (!root.joinRequestPrepared
-                                    || root.joinRequestPreparedAction === "send-failed"
-                                    || root.joinRequestPreparedAction === "save-failed") {
-                                root.close()
-                            } else {
-                                root.editJoinRequest()
-                            }
-                        }
-                    }
-
-                    EntryPrimaryButton {
-                        visible: !root.requestAccessContext
-                            || root.workspaceCardAllowsRequests
-                        text: root.credentialImportPending
-                            ? (root.keyKitMode
-                                ? "Importing keys..."
-                                : "Joining...")
-                            : (root.requestAccessContext
-                                ? (chaftController.joinRequestSubmitInFlight
-                                    ? (root.secureInviteClaim ? "Joining..." : "Sending...")
-                                    : (root.secureInviteClaim ? "Join workspace" : "Request access"))
-                                : (root.joinRequestPrepared
-                                    ? (root.joinRequestPreparedAction === "sending"
-                                        ? (root.secureInviteClaim ? "Joining..." : "Sending...")
-                                        : (root.joinRequestPreparedAction === "sent"
-                                                || root.joinRequestPreparedAction === "copied"
-                                                || root.joinRequestPreparedAction === "save"
-                                            ? "Close"
-                                            : (root.joinRequestPreparedAction === "save-failed"
-                                                ? "Try saving again"
-                                                : (root.joinRequestPreparedAction === "send-failed"
-                                                    ? "Try again"
-                                                : (root.joinRequestCanSendDirect()
-                                                    ? (root.secureInviteClaim
-                                                        ? "Join workspace"
-                                                        : "Send request")
-                                                    : "Copy request")))))
-                                    : (root.keyKitMode
-                                        ? "Import keys"
-                                        : "Join workspace")))
-                        enabled: root.requestAccessContext
-                            ? (root.app.runtimeAccessReady
-                                && root.displayNameReady
-                                && !chaftController.keyTransferInFlight
-                                && !chaftController.joinRequestSubmitInFlight)
-                            : (root.joinRequestPrepared
-                                ? (root.joinRequestPreparedAction !== "sending"
-                                    && root.app.runtimeAccessReady
-                                    && !chaftController.keyTransferInFlight
-                                    && !chaftController.joinRequestSubmitInFlight)
-                                : (root.app.runtimeAccessReady
-                                    && !root.credentialImportPending
-                                    && (!root.joinIdentityVisible || root.displayNameReady)
-                                    && root.app.credentialCanSubmit(
-                                        credentialsArea.text,
-                                        root.restoreMode,
-                                        recoveryPassphraseField.text)))
-                        onClicked: {
-                            if (root.requestAccessContext) {
-                                root.startWorkspaceAccess()
-                            } else if (root.joinRequestPrepared) {
-                                if (root.joinRequestPreparedAction === "sent"
-                                        || root.joinRequestPreparedAction === "copied"
-                                        || root.joinRequestPreparedAction === "save") {
-                                    root.finishPreparedJoinRequest()
-                                } else if (root.joinRequestPreparedAction === "save-failed") {
-                                    root.savePreparedJoinRequest()
-                                } else if (root.joinRequestPreparedAction === "send-failed"
-                                        || root.joinRequestCanSendDirect()) {
-                                    root.sendPreparedJoinRequest()
-                                } else {
-                                    root.copyPreparedJoinRequest()
-                                }
-                            } else {
-                                root.app.submitWorkspaceJoin()
-                            }
-                        }
-                    }
-                }
             }
 
             ColumnLayout {
@@ -1219,18 +1162,19 @@ Dialog {
                 visible: root.createMode
                 spacing: Tokens.space2
 
-                LabeledField {
-                    id: createNameField
-                    Layout.fillWidth: true
-                    label: "Workspace name"
-                    placeholderText: "e.g. Skunkworks"
+                Button {
+                    flat: true
+                    text: root.createOptionsExpanded ? "Hide workspace options" : "Workspace options"
+                    checkable: true
+                    checked: root.createOptionsExpanded
                     enabled: !root.createOperationPending
-                    onAccepted: root.app.submitWorkspaceCreate()
+                    onToggled: root.createOptionsExpanded = checked
                 }
 
                 LabeledField {
                     id: createChannelField
                     Layout.fillWidth: true
+                    visible: root.createOptionsExpanded
                     label: "First room"
                     placeholderText: "general"
                     enabled: !root.createOperationPending
@@ -1239,6 +1183,7 @@ Dialog {
 
                 Text {
                     Layout.fillWidth: true
+                    visible: root.createOptionsExpanded
                     text: "Who can join"
                     color: Tokens.textStrong
                     font.pixelSize: Tokens.fontSizeXs
@@ -1250,6 +1195,7 @@ Dialog {
                     id: createAccessPolicyBox
 
                     Layout.fillWidth: true
+                    visible: root.createOptionsExpanded
                     model: root.createAccessPolicyOptions
                     textRole: "label"
                     valueRole: "value"
@@ -1259,17 +1205,10 @@ Dialog {
 
                 Text {
                     Layout.fillWidth: true
+                    visible: root.createOptionsExpanded
                     text: String(root.createAccessPolicyOptions[
                         Math.max(0, createAccessPolicyBox.currentIndex)
                     ].description || "")
-                    color: Tokens.textMuted
-                    font.pixelSize: Tokens.fontSizeXs
-                    wrapMode: Text.WordWrap
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    text: "You can start chatting now, then invite teammates or save a recovery key backup."
                     color: Tokens.textMuted
                     font.pixelSize: Tokens.fontSizeXs
                     wrapMode: Text.WordWrap
@@ -1286,39 +1225,158 @@ Dialog {
                     Accessible.name: root.createOperationError
                 }
 
-                RowLayout {
-                    Layout.fillWidth: true
-                    Layout.topMargin: Tokens.space1
-                    spacing: Tokens.space2
+            }
+        }
+        }
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 1
+            color: Tokens.borderSubtle
+        }
 
-                    Item {
-                        Layout.fillWidth: true
+        RowLayout {
+            objectName: "workspaceJoinFooter"
+            visible: !root.createMode
+            Layout.fillWidth: true
+            Layout.topMargin: Tokens.space1
+            spacing: Tokens.space2
+
+            Item {
+                Layout.fillWidth: true
+            }
+
+            Button {
+                visible: !root.joinRequestPrepared
+                    || root.joinRequestPreparedAction === "send-failed"
+                    || root.joinRequestPreparedAction === "save-failed"
+                    || root.joinRequestCanEditDetails()
+                text: !root.joinRequestPrepared
+                    ? "Cancel"
+                    : ((root.joinRequestPreparedAction === "send-failed"
+                        || root.joinRequestPreparedAction === "save-failed")
+                        ? "Close"
+                        : "Edit details")
+                enabled: !chaftController.joinRequestSubmitInFlight
+                    && !root.credentialImportPending
+                onClicked: {
+                    if (!root.joinRequestPrepared
+                            || root.joinRequestPreparedAction === "send-failed"
+                            || root.joinRequestPreparedAction === "save-failed") {
+                        root.close()
+                    } else {
+                        root.editJoinRequest()
                     }
+                }
+            }
 
-                    Button {
-                        text: "Cancel"
-                        enabled: !root.createOperationPending
-                        onClicked: root.close()
-                    }
-
-                    EntryPrimaryButton {
-                        text: root.createOperationPending
-                            ? "Creating..."
-                            : "Create workspace"
-                        enabled: !root.createOperationPending
+            EntryPrimaryButton {
+                objectName: root.incomingAccessRequest ? "reviewIncomingAccessRequest" : "joinWorkspacePrimary"
+                visible: root.incomingAccessRequest ? root.canReviewIncomingAccessRequest
+                    : !root.requestAccessContext || root.workspaceCardAllowsRequests
+                text: root.incomingAccessRequest ? "Review request"
+                    : root.credentialImportPending
+                    ? (root.keyKitMode
+                        ? "Importing keys..."
+                        : "Joining...")
+                    : (root.requestAccessContext
+                        ? (chaftController.joinRequestSubmitInFlight
+                            ? (root.secureInviteClaim ? "Joining..." : "Sending...")
+                            : (root.secureInviteClaim ? "Join workspace" : "Request access"))
+                        : (root.joinRequestPrepared
+                            ? (root.joinRequestPreparedAction === "sending"
+                                ? (root.secureInviteClaim ? "Joining..." : "Sending...")
+                                : (root.joinRequestPreparedAction === "sent"
+                                        || root.joinRequestPreparedAction === "copied"
+                                        || root.joinRequestPreparedAction === "save"
+                                    ? "Close"
+                                    : (root.joinRequestPreparedAction === "save-failed"
+                                        ? "Try saving again"
+                                        : (root.joinRequestPreparedAction === "send-failed"
+                                            ? "Try again"
+                                        : (root.joinRequestCanSendDirect()
+                                            ? (root.secureInviteClaim
+                                                ? "Join workspace"
+                                                : "Send request")
+                                            : "Copy request")))))
+                            : (root.keyKitMode
+                                ? "Import keys"
+                                : "Join workspace")))
+                enabled: root.incomingAccessRequest ? root.canReviewIncomingAccessRequest
+                    : root.requestAccessContext
+                    ? (root.app.runtimeAccessReady
+                        && root.displayNameReady
+                        && !chaftController.keyTransferInFlight
+                        && !chaftController.joinRequestSubmitInFlight)
+                    : (root.joinRequestPrepared
+                        ? (root.joinRequestPreparedAction !== "sending"
                             && root.app.runtimeAccessReady
-                            && createNameField.text.trim().length > 0
-                            && (!root.createIdentityVisible || root.displayNameReady)
-                        onClicked: root.app.submitWorkspaceCreate()
+                            && !chaftController.keyTransferInFlight
+                            && !chaftController.joinRequestSubmitInFlight)
+                        : (root.app.runtimeAccessReady
+                            && !root.credentialImportPending
+                            && (!root.joinIdentityVisible || root.displayNameReady)
+                            && root.app.credentialCanSubmit(
+                                credentialsArea.text,
+                                recoveryPassphraseField.text)))
+                onClicked: {
+                    if (root.incomingAccessRequest) {
+                        if (root.canReviewIncomingAccessRequest
+                                && root.app.setupPanel.reviewIncomingAccessRequest(credentialsArea.text)) {
+                            root.close()
+                        }
+                    } else if (root.requestAccessContext) {
+                        root.startWorkspaceAccess()
+                    } else if (root.joinRequestPrepared) {
+                        if (root.joinRequestPreparedAction === "sent"
+                                || root.joinRequestPreparedAction === "copied"
+                                || root.joinRequestPreparedAction === "save") {
+                            root.finishPreparedJoinRequest()
+                        } else if (root.joinRequestPreparedAction === "save-failed") {
+                            root.savePreparedJoinRequest()
+                        } else if (root.joinRequestPreparedAction === "send-failed"
+                                || root.joinRequestCanSendDirect()) {
+                            root.sendPreparedJoinRequest()
+                        } else {
+                            root.copyPreparedJoinRequest()
+                        }
+                    } else {
+                        root.app.submitWorkspaceJoin()
                     }
                 }
             }
         }
+
+        RowLayout {
+            objectName: "workspaceCreateFooter"
+            visible: root.createMode
+            Layout.fillWidth: true
+            Layout.topMargin: Tokens.space1
+            spacing: Tokens.space2
+
+            Item {
+                Layout.fillWidth: true
+            }
+
+            Button {
+                text: "Cancel"
+                enabled: !root.createOperationPending
+                onClicked: root.close()
+            }
+
+            EntryPrimaryButton {
+                text: root.createOperationPending
+                    ? "Creating..."
+                    : "Create workspace"
+                enabled: !root.createOperationPending
+                    && root.app.runtimeAccessReady
+                    && createNameField.text.trim().length > 0
+                    && (!root.createIdentityVisible || root.displayNameReady)
+                onClicked: root.app.submitWorkspaceCreate()
+            }
         }
     }
 
     onOpened: {
-        peerEndpointField.text = chaftController.defaultPeerEndpoint
         if (!AvatarCatalog.isValid(root.avatarIdText)) {
             var savedAvatarId = root.app
                 ? root.app.avatarIdForDevice(
@@ -1347,7 +1405,8 @@ Dialog {
                 && !root.displayNameReady) {
             root.displayNameEditing = true
             Qt.callLater(function() {
-                if (root.visible && root.displayNameEditorVisible) {
+                if (root.visible && root.displayNameEditorVisible
+                        && !createModeSegment.activeFocus && !joinModeSegment.activeFocus) {
                     displayNameField.forceFieldFocus()
                 }
             })

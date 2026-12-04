@@ -1,9 +1,14 @@
 #![allow(unsafe_code)]
 
+use chaft_types::{ChannelId, MessageId, WorkspaceId};
 use std::ffi::c_char;
 
 use crate::{
-    envelope::{ffi_catch_c_string, into_c_string},
+    envelope::{ffi_catch_c_string, ffi_error, into_c_string, result_envelope},
+    id_args::{
+        ffi_channel_id_arg, ffi_message_id_arg, ffi_optional_message_id_arg, ffi_workspace_id_arg,
+    },
+    input::read_c_string,
     runtime_query::*,
     snapshot::{
         decrypted_workspace_channel_snapshot_from_runtime_latest_result,
@@ -16,6 +21,129 @@ use crate::{
     },
 };
 
+/// Returns locally available replies to one message, newest first page by default.
+///
+/// # Safety
+///
+/// Arguments are pointers to NUL-terminated UTF-8 strings. Only `identity_file`
+/// may be null. Release the returned result string with `chaft_string_free`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn chaft_runtime_workspace_thread_page_result_json(
+    data_dir: *const c_char,
+    identity_file: *const c_char,
+    workspace_id: *const c_char,
+    channel_id: *const c_char,
+    parent_message_id: *const c_char,
+    before_message_id: *const c_char,
+) -> *mut c_char {
+    let result = result_envelope(|| {
+        let workspace_id = WorkspaceId(ffi_workspace_id_arg(read_c_string(
+            workspace_id,
+            "workspace_id",
+        )?)?);
+        let channel_id = ChannelId(ffi_channel_id_arg(read_c_string(
+            channel_id,
+            "channel_id",
+        )?)?);
+        let parent_id = MessageId(ffi_message_id_arg(read_c_string(
+            parent_message_id,
+            "parent_message_id",
+        )?)?);
+        let before_id = ffi_optional_message_id_arg(Some(read_c_string(
+            before_message_id,
+            "before_message_id",
+        )?))?;
+        crate::open_runtime_from_ffi(data_dir, identity_file)?
+            .decrypted_workspace_thread_page(workspace_id, channel_id, parent_id, before_id)
+            .map_err(|error| ffi_error("runtime_workspace_thread_page_failed", error.to_string()))
+    });
+    into_c_string(&result)
+}
+
+/// Loads the local room history surrounding one exact message.
+///
+/// # Safety
+///
+/// Arguments are pointers to NUL-terminated UTF-8 strings. Only `identity_file`
+/// may be null. Release the returned result string with `chaft_string_free`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn chaft_runtime_workspace_message_context_result_json(
+    data_dir: *const c_char,
+    identity_file: *const c_char,
+    workspace_id: *const c_char,
+    channel_id: *const c_char,
+    message_id: *const c_char,
+    timeline_limit: usize,
+) -> *mut c_char {
+    let result = result_envelope(|| {
+        let workspace_id = WorkspaceId(ffi_workspace_id_arg(read_c_string(
+            workspace_id,
+            "workspace_id",
+        )?)?);
+        let channel_id = ChannelId(ffi_channel_id_arg(read_c_string(
+            channel_id,
+            "channel_id",
+        )?)?);
+        let message_id = MessageId(ffi_message_id_arg(read_c_string(
+            message_id,
+            "message_id",
+        )?)?);
+        crate::open_runtime_from_ffi(data_dir, identity_file)?
+            .decrypted_workspace_channel_snapshot_around_message(
+                workspace_id,
+                channel_id,
+                message_id,
+                timeline_limit,
+            )
+            .map_err(|error| {
+                ffi_error(
+                    "runtime_workspace_message_context_failed",
+                    error.to_string(),
+                )
+            })
+    });
+    into_c_string(&result)
+}
+
+/// Reads locally available reactions for one exact message in a room.
+///
+/// # Safety
+///
+/// Arguments are pointers to NUL-terminated UTF-8 strings. Only `identity_file`
+/// may be null. Release the returned result string with `chaft_string_free`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn chaft_runtime_workspace_message_reactions_result_json(
+    data_dir: *const c_char,
+    identity_file: *const c_char,
+    workspace_id: *const c_char,
+    channel_id: *const c_char,
+    message_id: *const c_char,
+    offset: usize,
+) -> *mut c_char {
+    into_c_string(&result_envelope(|| {
+        let workspace_id = WorkspaceId(ffi_workspace_id_arg(read_c_string(
+            workspace_id,
+            "workspace_id",
+        )?)?);
+        let channel_id = ChannelId(ffi_channel_id_arg(read_c_string(
+            channel_id,
+            "channel_id",
+        )?)?);
+        let message_id = MessageId(ffi_message_id_arg(read_c_string(
+            message_id,
+            "message_id",
+        )?)?);
+        crate::open_runtime_from_ffi(data_dir, identity_file)?
+            .workspace_message_reaction_page(workspace_id, channel_id, message_id, offset)
+            .map_err(|error| {
+                ffi_error(
+                    "runtime_workspace_message_reactions_failed",
+                    error.to_string(),
+                )
+            })
+    }))
+}
+
 /// Returns an owned JSON `WorkspaceSnapshot` for desktop bootstrap previews.
 ///
 /// The caller owns the returned string and must release it with
@@ -23,6 +151,39 @@ use crate::{
 #[unsafe(no_mangle)]
 pub extern "C" fn chaft_demo_workspace_snapshot_json() -> *mut c_char {
     ffi_catch_c_string(|| into_c_string(&demo_workspace_snapshot()))
+}
+
+/// Searches all locally known members of the selected workspace.
+///
+/// # Safety
+///
+/// Arguments are pointers to NUL-terminated UTF-8 strings. Only `identity_file`
+/// may be null. Release the returned result string with `chaft_string_free`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn chaft_runtime_search_workspace_members_result_json(
+    data_dir: *const c_char,
+    identity_file: *const c_char,
+    workspace_id: *const c_char,
+    query: *const c_char,
+    limit: usize,
+) -> *mut c_char {
+    let result = result_envelope(|| {
+        let workspace_id = WorkspaceId(ffi_workspace_id_arg(read_c_string(
+            workspace_id,
+            "workspace_id",
+        )?)?);
+        let query = read_c_string(query, "query")?;
+        if query.len() > 512 {
+            return Err(ffi_error(
+                "query_too_large",
+                "Member search is limited to 512 bytes.",
+            ));
+        }
+        crate::open_runtime_from_ffi(data_dir, identity_file)?
+            .search_workspace_members(workspace_id, &query, limit)
+            .map_err(|error| ffi_error("runtime_workspace_member_search_failed", error.to_string()))
+    });
+    into_c_string(&result)
 }
 
 /// Builds a workspace snapshot from a UTF-8 workspace ID and JSON array of

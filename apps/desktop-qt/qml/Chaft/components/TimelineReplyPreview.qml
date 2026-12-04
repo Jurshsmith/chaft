@@ -9,11 +9,12 @@ Rectangle {
     property string workspaceId: ""
     property string authorDeviceId: ""
     property string authorDisplayName: ""
+    property bool highlighted: false
 
-    implicitHeight: 28
+    implicitHeight: Tokens.controlHeightSm
     visible: label.length > 0
     radius: Tokens.radiusSm
-    color: Tokens.hoverWash
+    color: root.highlighted ? Tokens.hoverWash : "transparent"
     border.width: 0
 
     Accessible.role: Accessible.StaticText
@@ -31,7 +32,7 @@ Rectangle {
             Layout.topMargin: 5
             Layout.bottomMargin: 5
             radius: 2
-            color: Tokens.accent
+            color: root.highlighted ? Tokens.accent : Tokens.borderSubtle
         }
 
         AvatarMark {
@@ -50,8 +51,7 @@ Rectangle {
             Layout.fillWidth: true
             text: root.label
             color: Tokens.textMuted
-            font.pixelSize: Tokens.fontSizeXs
-            font.weight: Font.Medium
+            font.pixelSize: Tokens.fontSizeSm
             elide: Text.ElideRight
         }
     }

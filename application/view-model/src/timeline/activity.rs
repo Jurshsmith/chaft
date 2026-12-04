@@ -1,10 +1,13 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, VecDeque};
 
 use chaft_core::{MaterializationReport, MessageView, WorkspaceState};
 use chaft_types::{ChannelId, DeviceId, EventBody, EventId, SignedEvent};
 
 use crate::{
-    dto::{ChannelActivitySnapshot, THREAD_REPLY_PREVIEW_LIMIT, WorkspaceSnapshotOptions},
+    dto::{
+        ChannelActivitySnapshot, MAX_UNREAD_NOTIFICATION_EVENTS, THREAD_REPLY_PREVIEW_LIMIT,
+        UnreadNotificationEvent, WorkspaceSnapshotOptions,
+    },
     helpers::profile_avatar_id,
     timeline::{
         render::{ThreadReplyIndex, thread_reply_index, timeline_window_message_ids},
@@ -299,6 +302,7 @@ pub(crate) fn body_override_event_id_for_message(message: &MessageView) -> Optio
 pub(crate) struct ChannelProjection {
     pub(crate) latest_activity: HashMap<ChannelId, ChannelActivitySnapshot>,
     pub(crate) unread_counts: HashMap<ChannelId, u32>,
+    pub(crate) unread_notification_events: HashMap<ChannelId, VecDeque<UnreadNotificationEvent>>,
 }
 
 pub(crate) fn channel_projection_by_channel(
@@ -334,6 +338,7 @@ pub(crate) fn channel_projection_by_channel(
     let mut projection = ChannelProjection {
         latest_activity: HashMap::new(),
         unread_counts: HashMap::new(),
+        unread_notification_events: HashMap::new(),
     };
     for (index, event_id) in report.applied_events.iter().enumerate() {
         let Some(event) = verified_events_by_id.get(event_id.0.as_str()) else {
@@ -378,6 +383,32 @@ pub(crate) fn channel_projection_by_channel(
             .entry(channel_id.clone())
             .or_default();
         *count = count.saturating_add(1);
+        let Some(message_id) = event_timeline_message_id(event) else {
+            continue;
+        };
+        if state
+            .messages
+            .get(message_id)
+            .is_none_or(|message| message.deleted)
+        {
+            continue;
+        }
+        let recent_events = projection
+            .unread_notification_events
+            .entry(channel_id.clone())
+            .or_default();
+        if recent_events.len() == MAX_UNREAD_NOTIFICATION_EVENTS {
+            recent_events.pop_front();
+        }
+        recent_events.push_back(UnreadNotificationEvent {
+            event_id: event_id.0.clone(),
+            message_id: message_id.0.clone(),
+            author_display_name: state
+                .profiles
+                .get(&event.event.author_device_id)
+                .map(|profile| profile.display_name.clone()),
+            physical_ms: event.event.timestamp.physical_ms,
+        });
     }
 
     projection

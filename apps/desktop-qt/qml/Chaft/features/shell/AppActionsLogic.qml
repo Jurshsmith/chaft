@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtCore
 import Chaft
 
 QtObject {
@@ -52,6 +53,32 @@ QtObject {
         return true
     }
 
+    function showMessageKeyBackupReminder(workspaceId) {
+        root.toastHost.show(
+            "info",
+            "Back up message keys anytime in Settings → Devices & keys.",
+            "Open key backup",
+            "open-message-key-backup:" + encodeURIComponent(workspaceId),
+            6000)
+    }
+
+    function openMessageKeyBackup(workspaceId) {
+        if (root.currentWorkspaceId() !== workspaceId
+                && !root.selectWorkspaceId(workspaceId)) {
+            return false
+        }
+        if (!root.openSettings("devices")) {
+            return false
+        }
+        Qt.callLater(function() {
+            if (root.settingsDestination && root.settingsCategory === "devices"
+                    && root.currentWorkspaceId() === workspaceId) {
+                root.setupPanel.openMessageKeyBackup()
+            }
+        })
+        return true
+    }
+
     function submitWorkspaceJoin() {
         var credentials = root.workspaceEntryDialog.credentialsText.trim()
         var parsedCredential = root.parsedCredentialObject(credentials)
@@ -83,7 +110,6 @@ QtObject {
         root.workspaceEntryDialog.clearCredentialImportFailure()
         if (!root.credentialCanSubmit(
                     credentials,
-                    root.workspaceEntryDialog.restoreMode,
                     root.workspaceEntryDialog.recoveryPassphraseText)) {
             return false
         }
@@ -91,7 +117,6 @@ QtObject {
         var peerEndpoint = root.workspaceEntryDialog.peerEndpointText.trim()
         if (peerEndpoint.length === 0 && packagePeerEndpoint.length > 0) {
             peerEndpoint = packagePeerEndpoint
-            root.workspaceEntryDialog.peerEndpointText = peerEndpoint
         }
         // Whitespace-only input is blank, but leading and trailing whitespace
         // in a real passphrase is significant and must reach crypto unchanged.
@@ -196,21 +221,11 @@ QtObject {
         return root.channels.length > 0 ? 0 : -1
     }
 
-    function composerContextChangeBlocked() {
-        if (root.composerOperationPending) {
+    function composerContextChangeBlocked(requireIdle) {
+        if (requireIdle && root.composerOperationPending) {
             root.toastHost.show(
                 "info",
-                "Wait for the current message operation to finish before "
-                    + "leaving this conversation.",
-                "",
-                "",
-                4000)
-            return true
-        }
-        if (root.editingMessageId.length > 0) {
-            root.toastHost.show(
-                "info",
-                "Save or cancel the message edit before leaving this conversation.",
+                "Wait for the current message to save before locking Chaft.",
                 "",
                 "",
                 4000)
@@ -220,7 +235,15 @@ QtObject {
     }
 
     function lockWorkspace() {
-        if (root.composerContextChangeBlocked()) {
+        if (root.composerContextChangeBlocked(true)) {
+            return false
+        }
+        root.saveCurrentDraft()
+        if (!root.persistComposerDrafts()) {
+            root.confirmDialog.ask(
+                "Lock without saving drafts?",
+                "Chaft couldn’t save your latest drafts to this device.",
+                "Lock anyway", "lock-with-unsaved-drafts", true)
             return false
         }
         chaftController.clearRuntimeUnlock()
@@ -249,10 +272,14 @@ QtObject {
         }
         root.saveCurrentDraft()
         root.mainDestination = "conversation"
+        if (root.searchHasTerms) {
+            root.searchField.text = ""
+            root.searchQuery = ""
+        }
         if (root.selectedChannelId !== normalizedChannelId) {
             root.selectedChannelId = normalizedChannelId
-            root.cancelReplyMessage()
         }
+        root.clearMarkedUnread(normalizedChannelId)
         if (focusDraft) {
             Qt.callLater(function() {
                 if (root.conversationDestination && root.hasWorkspaceContent) {
@@ -310,10 +337,7 @@ QtObject {
             return false
         }
         root.mainDestination = "conversation"
-        if (root.editingMessageId.length > 0) {
-            root.editingMessageId = ""
-        }
-        root.cancelReplyMessage()
+        root.leaveMessageEditor(false)
         return true
     }
 
@@ -326,12 +350,17 @@ QtObject {
     }
 
     function focusSearch() {
+        root.mainDestination = "conversation"
         root.searchField.forceActiveFocus()
         root.searchField.selectAll()
     }
 
     function focusComposer() {
         root.mainDestination = "conversation"
+        if (root.searchHasTerms) {
+            root.searchField.text = ""
+            root.searchQuery = ""
+        }
         root.composer.focusDraft()
     }
 
@@ -346,76 +375,16 @@ QtObject {
     }
 
     function activateSearchResult() {
-        if (root.normalizedSearchQuery.length > 0 && root.runtimeSearchReady && root.runtimeSearchTimeline.length > 0) {
-            return root.openTimelineMessageById(
-                root.runtimeSearchTimeline[0].messageId)
-        }
-        if (root.normalizedSearchQuery.length > 0 && root.filteredChannels.length > 0) {
-            root.selectChannelId(root.filteredChannels[0].channelId, false)
-            root.searchField.text = ""
-            root.searchQuery = ""
-            root.focusComposer()
-            return true
-        }
-        root.focusComposer()
-        return false
-    }
-
-    function hasOpenModalDialog() {
-        var dialogs = [
-            root.workspaceEntryDialog,
-            root.confirmDialog,
-            root.externalLinkDialog,
-            root.infoDialog,
-            root.postCreateExportDialog,
-            root.workspaceCredentialDialog,
-            root.setupPanel ? root.setupPanel.invitePeopleDialog : null,
-            root.setupPanel ? root.setupPanel.reviewAccessRequestDialog : null
-        ]
-        for (var i = 0; i < dialogs.length; i += 1) {
-            var dlg = dialogs[i]
-            if (dlg && dlg.opened) {
-                return dlg
-            }
-        }
-        return null
+        return root.searchResultsPane.activateSelection()
     }
 
     function dismissFocusedState() {
-        var openModal = hasOpenModalDialog()
-        if (openModal) {
-            if ((openModal.closePolicy & Popup.CloseOnEscape) !== 0
-                    && typeof openModal.close === "function") {
-                openModal.close()
-            }
-            return true
-        }
-        if (root.commandPalette && root.commandPalette.opened) {
-            root.commandPalette.close()
-            return true
-        }
-        if (root.shortcutOverlay && root.shortcutOverlay.opened) {
-            root.shortcutOverlay.close()
-            return true
-        }
         if (root.syncDrawerOpen) {
             root.syncDrawerOpen = false
             return true
         }
-        if (!root.pinnedInspectorAvailable && root.compactInspectorOpen) {
-            root.compactInspectorOpen = false
-            return true
-        }
         if (!root.conversationDestination) {
             return root.closeMainDestination(true)
-        }
-        if (root.composer.cancelEdit()) {
-            root.focusComposer()
-            return true
-        }
-        if (root.cancelReplyMessage()) {
-            root.focusComposer()
-            return true
         }
         if (root.searchQuery.length > 0) {
             root.searchField.text = ""
@@ -423,17 +392,29 @@ QtObject {
             root.focusComposer()
             return true
         }
+        if (root.composer.inputHasFocus && root.composer.cancelEdit()) {
+            return true
+        }
+        if (root.cancelReplyMessage()) {
+            root.focusComposer()
+            return true
+        }
         return false
     }
 
     function scheduleMarkSelectedChannelRead() {
-        if (!root.runtimeWorkReady) {
+        if (!root.runtimeWorkReady || root.searchHasTerms || !hasLatestTimelineWindow()) {
             return
         }
         if (String(root.selectedChannel.channelId || "").length === 0) {
             return
         }
         root.markReadDebounce.restart()
+    }
+
+    function hasLatestTimelineWindow() {
+        return !Boolean((root.timelineWindow || {}).hasMoreAfter)
+            && !Boolean(root.timelineMessageContext && root.timelineMessageContext.state === "loading")
     }
 
     function markSelectedChannelRead() {
@@ -446,6 +427,7 @@ QtObject {
                 || root.normalizedSearchQuery.length > 0
                 || !root.timelineView.visible
                 || !root.selectedChannelTimelineReady
+                || !hasLatestTimelineWindow()
                 || root.timelineChannelId !== channelId
                 || root.timelineView.pendingInitialScroll
                 || root.timelineView.pendingUnreadScroll
@@ -464,7 +446,9 @@ QtObject {
 
     function beginEditMessage(messageId, body) {
         var normalizedMessageId = String(messageId || "")
-        if (normalizedMessageId.length === 0) {
+        var workspaceId = root.currentWorkspaceId()
+        var channelId = root.selectedChannelKey
+        if (normalizedMessageId.length === 0 || workspaceId.length === 0 || channelId.length === 0) {
             return false
         }
         if (root.composerOperationPending) {
@@ -476,26 +460,42 @@ QtObject {
                 4000)
             return false
         }
-        if (root.editingMessageId.length > 0
-                && root.editingMessageId !== normalizedMessageId) {
-            root.toastHost.show(
-                "info",
-                "Save or cancel the current edit before editing another message.",
-                "",
-                "",
-                4000)
-            return false
-        }
         root.saveCurrentDraft()
-        root.cancelReplyMessage()
-        root.editingMessageId = normalizedMessageId
-        root.composer.setDraft(String(body || ""))
+        var key = root.messageEditDraftKey(workspaceId, channelId, normalizedMessageId)
+        var savedDraft = root.composerEditDrafts[key]
+        root.editingTarget = {
+            workspaceId: workspaceId,
+            channelId: channelId,
+            messageId: normalizedMessageId,
+            originalText: String(body || "")
+        }
+        var previouslySuppressingSave = root.suppressComposerDraftSave
+        root.suppressComposerDraftSave = true
+        root.replyTarget = ({})
+        root.composer.setDraft(savedDraft ? savedDraft.text : root.editingTarget.originalText)
+        root.suppressComposerDraftSave = previouslySuppressingSave
+        root.focusComposer()
         return true
     }
 
     function cancelEditMessage() {
-        root.editingMessageId = ""
-        root.restoreSelectedDraft(false)
+        if (root.editingMessageId.length > 0) {
+            root.discardMessageEditDraft(root.editingTarget)
+            root.leaveMessageEditor(true)
+        }
+    }
+
+    function leaveMessageEditor(focusDraft) {
+        if (root.editingMessageId.length === 0) {
+            return
+        }
+        root.editingTarget = ({})
+        root.restoreSelectedDraft(focusDraft)
+    }
+
+    function resumeMessageEdit() {
+        var draft = root.pausedMessageEdit
+        return draft && root.beginEditMessage(draft.messageId, draft.originalText)
     }
 
     function beginReplyMessage(item) {
@@ -504,7 +504,7 @@ QtObject {
         if (messageId.length === 0 || channelId !== String(root.selectedChannel.channelId || "")) {
             return false
         }
-        if (root.composerOperationPending) {
+        if (root.composerOperationPending && root.pendingComposerOperationKind !== "edit") {
             root.toastHost.show(
                 "info",
                 "Wait for the current message operation to finish.",
@@ -514,15 +514,11 @@ QtObject {
             return false
         }
         if (root.editingMessageId.length > 0) {
-            root.toastHost.show(
-                "info",
-                "Save or cancel the current edit before replying.",
-                "",
-                "",
-                4000)
-            return false
+            root.saveCurrentDraft()
+            root.leaveMessageEditor(false)
         }
-        root.replyTarget = item
+        root.saveComposerReplyDraft(root.currentWorkspaceId(), channelId, item)
+        root.replyTarget = root.composerReplyDrafts[root.selectedComposerDraftKey()] || ({})
         root.focusComposer()
         return true
     }
@@ -531,6 +527,7 @@ QtObject {
         if (root.replyTargetMessageId.length === 0) {
             return false
         }
+        root.saveComposerReplyDraft(root.currentWorkspaceId(), root.selectedChannelKey, null)
         root.replyTarget = ({})
         return true
     }
@@ -745,6 +742,9 @@ QtObject {
         if (String(parsed.kind || "") === "chaft.workspace-invite.v1"
                 || String(parsed.kind || "") === "chaft.workspace-invite.v2") {
             return root.artifactLink("chaft-invite:", root.inviteArtifactObject(parsed))
+        }
+        if (String(parsed.kind || "") === "chaft.workspace-invite-response.v1") {
+            return root.artifactLink("chaft-invite:", parsed)
         }
         if (String(parsed.kind || "") === "chaft.workspace-join-request.v1"
                 || String(parsed.kind || "") === "chaft.workspace-invite-claim.v1") {
@@ -1011,6 +1011,15 @@ QtObject {
     function pendingAccessRequestRows(requests) {
         var rows = []
         var source = requests || {}
+        var receivedApproval = chaftController.keyTransferFromJoinResponseInbox
+            ? root.parsedCredentialObject(chaftController.keyTransferJson) : null
+        if (receivedApproval && (receivedApproval.inviteeDeviceId !== chaftController.deviceId
+                || (receivedApproval.kind !== "chaft.workspace-invite.v1"
+                    && receivedApproval.kind !== "chaft.workspace-invite-response.v1"))) {
+            receivedApproval = null
+        }
+        var approvalRequestId = String((receivedApproval && receivedApproval.requestId) || "").trim()
+        var approvalWorkspaceId = String((receivedApproval && receivedApproval.workspaceId) || "").trim()
         for (var key in source) {
             if (Object.prototype.hasOwnProperty.call(source, key)) {
                 var row = root.copyMap(source[key])
@@ -1037,6 +1046,7 @@ QtObject {
                 row.deliveryHasAddress = String(row.deliveryPeerEndpoint || "").trim().length > 0
                 row.sourceLabel = root.joinRequestSourceLabel(row)
                 row.status = String(row.status || "ready_to_send").trim()
+                row.reminderHidden = row.reminderHidden === true
                 var secureClaim = String(row.sourceType || "").trim()
                     === "invite_claim"
                 var badgeLabels = {
@@ -1081,7 +1091,11 @@ QtObject {
                         unverified_response: "Unverified response"
                     }
                 }
-                if (row.key === root.pendingAccessRequestSendingKey) {
+                if (approvalRequestId.length > 0
+                        && approvalWorkspaceId === String(row.workspaceId || "").trim()
+                        && approvalRequestId === String(row.requestId || row.key).trim()) {
+                    row.status = "approved"
+                } else if (row.key === root.pendingAccessRequestSendingKey) {
                     row.status = "sending"
                 } else if (row.key === root.pendingAccessRequestSentUnpersistedKey
                            && (row.status === "ready_to_send"

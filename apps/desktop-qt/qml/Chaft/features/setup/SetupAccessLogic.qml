@@ -216,7 +216,9 @@ QtObject {
     }
 
     function canShareCurrentInviteForJoinRequest(request) {
+        var invite = setupScroll.workspaceInviteForJoinRequest(request)
         return String((request && request.status) || "").trim().toLowerCase() === "approved"
+            && (invite === null || setupScroll.workspaceInviteStatus(invite) === "invited")
             && setupScroll.invitePackageRequestId().length > 0
             && setupScroll.invitePackageRequestId() === setupScroll.joinRequestId(request)
             && setupScroll.keyTransferIsInvitePackage()
@@ -945,7 +947,6 @@ QtObject {
                     setupScroll.joinRequestId(request),
                     String(request.responsePeerEndpoint || "").trim())) {
             setupScroll.loadedJoinRequestText = ""
-            setupScroll.reviewAccessRequestDialog.close()
             return true
         }
         return false

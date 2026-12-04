@@ -20,6 +20,7 @@ use crate::{
         read_local_metadata_file_with_limit, sync_directory_tree, sync_secret_parent_directory,
         write_secret_file,
     },
+    pending_commit::WorkspaceCommitLock,
 };
 
 pub const STORAGE_FORMAT_ENVELOPE_VERSION: u32 = 1;
@@ -314,6 +315,9 @@ pub(crate) fn prepare_and_guard_data_dir(
             || prior_db_schema < EVENT_STORE_SCHEMA_VERSION);
 
     if needs_upgrade_snapshot {
+        // Desktop startup can open the same profile on concurrent workers. Keep the
+        // lookup and creation together, and keep key+event writes out of the snapshot.
+        let _snapshot_lock = WorkspaceCommitLock::acquire(&paths.data_dir)?;
         if let Some(existing_snapshot) = find_active_pre_upgrade_snapshot(
             paths,
             CURRENT_STORAGE_FORMAT_VERSION,
@@ -540,7 +544,11 @@ fn create_pre_upgrade_snapshot(
             record_snapshot_entry(&mut entries, rel, &dest)?;
         }
     }
-    for optional_name in ["desktop.json", "workspace-invite-artifacts.json"] {
+    for optional_name in [
+        "desktop.json",
+        "workspace-invite-artifacts.json",
+        crate::desktop_drafts::DRAFT_FILE,
+    ] {
         let src = paths.data_dir.join(optional_name);
         if is_regular_file_no_follow(&src) {
             let dest = staging_dir.join(optional_name);

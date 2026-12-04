@@ -6,7 +6,9 @@ Rectangle {
     id: root
     property string label: ""
     property string tooltip: label
+    property string accessibleLabel: label
     property bool destructive: false
+    property bool quiet: false
     property int minimumWidth: 44
     readonly property bool actionable: root.enabled && root.visible
     readonly property bool hovered: actionMouse.containsMouse && root.actionable
@@ -15,13 +17,14 @@ Rectangle {
     width: Math.max(minimumWidth, actionLabel.implicitWidth + 16)
     height: 24
     radius: Tokens.radiusSm
-    color: hovered ? (destructive ? Tokens.warningSurface : Tokens.secureSurface) : Tokens.surfaceRaised
-    border.width: activeFocus ? 2 : 1
+    color: hovered ? (destructive ? Tokens.warningSurface : Tokens.secureSurface)
+        : (root.quiet && !root.activeFocus ? "transparent" : Tokens.surfaceRaised)
+    border.width: activeFocus ? 2 : (root.quiet && !root.hovered ? 0 : 1)
     border.color: activeFocus ? Tokens.accent : Tokens.borderSubtle
     activeFocusOnTab: actionable
 
     Accessible.role: Accessible.Button
-    Accessible.name: label
+    Accessible.name: accessibleLabel
     Accessible.description: tooltip
     Accessible.onPressAction: root.activate()
 

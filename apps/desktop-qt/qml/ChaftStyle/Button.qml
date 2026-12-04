@@ -6,6 +6,8 @@ T.Button {
     id: control
 
     property string variant: "secondary"
+    property bool selected: false
+    readonly property bool selectionVisible: control.checked || control.selected
     readonly property bool primaryVariant: variant === "primary" || control.highlighted
     readonly property bool quietVariant: variant === "quiet" || control.flat
     readonly property bool destructiveVariant: variant === "destructive"
@@ -23,6 +25,7 @@ T.Button {
     hoverEnabled: true
     Accessible.role: Accessible.Button
     Accessible.name: control.text
+    Accessible.selected: control.selected
 
     contentItem: Item {
         id: contentHost
@@ -58,9 +61,7 @@ T.Button {
                 text: control.text
                 font: control.font
                 color: !control.enabled
-                    ? (control.primaryVariant
-                        ? Qt.rgba(Tokens.textOnAccent.r, Tokens.textOnAccent.g, Tokens.textOnAccent.b, 0.72)
-                        : Tokens.textMuted)
+                    ? Tokens.textMuted
                     : (control.primaryVariant
                         ? Tokens.textOnAccent
                         : (control.destructiveVariant
@@ -79,7 +80,7 @@ T.Button {
         radius: Tokens.radiusSm
         color: control.primaryVariant
             ? (!control.enabled
-                ? Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.28)
+                ? Tokens.controlFill
                 : control.down
                     ? Tokens.accentPressed
                     : (control.hovered
@@ -96,26 +97,34 @@ T.Button {
                         ? "transparent"
                         : control.down
                             ? Tokens.controlFillPressed
-                            : (control.checked
+                            : (control.selectionVisible
                                 ? Tokens.accentSoft
                                 : (control.hovered ? Tokens.hoverWash : "transparent")))
                     : (!control.enabled
                         ? Tokens.controlFill
                         : control.down
                             ? Tokens.controlFillPressed
-                            : control.checked
+                            : control.selectionVisible
                                 ? Tokens.accentSoft
                                 : (control.hovered ? Tokens.controlFillHover : Tokens.controlFill))
-        border.width: control.visualFocus ? 2 : 1
-        border.color: control.visualFocus
-            ? Tokens.accent
-            : control.primaryVariant
-                ? (control.enabled ? Tokens.accent : Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.3))
-                : control.destructiveVariant
-                    ? (control.enabled ? Tokens.danger : Tokens.hairlineBorder)
-                    : control.quietVariant
-                        ? (control.checked ? Tokens.accentBorder : "transparent")
-                        : (!control.enabled ? Tokens.hairlineBorder : (control.checked ? Tokens.accentBorder : Tokens.cardBorder))
+        border.width: 1
+        border.color: control.primaryVariant
+            ? (control.enabled ? Tokens.accent : Tokens.hairlineBorder)
+            : control.destructiveVariant
+                ? (control.enabled ? Tokens.danger : Tokens.hairlineBorder)
+                : control.quietVariant
+                    ? (control.selectionVisible ? Tokens.accentBorder : "transparent")
+                    : (!control.enabled ? Tokens.hairlineBorder : (control.selectionVisible ? Tokens.accentBorder : Tokens.cardBorder))
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 2
+            radius: Math.max(0, parent.radius - 2)
+            color: "transparent"
+            border.width: 2
+            border.color: control.primaryVariant ? Tokens.textOnAccent : Tokens.textStrong
+            visible: control.enabled && control.visualFocus
+        }
 
         Behavior on color {
             enabled: Tokens.motionEnabled

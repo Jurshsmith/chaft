@@ -13,7 +13,7 @@ Rectangle {
     signal openRequested
 
     width: Math.min(340, Math.max(76, threadReplyText.implicitWidth + 22))
-    height: 26
+    height: Tokens.controlHeightSm
     radius: Tokens.radiusPill
     color: threadReplyMouse.containsMouse ? Tokens.accentSoft : Tokens.surfaceRaised
     border.width: root.activeFocus ? 2 : 1
@@ -48,9 +48,8 @@ Rectangle {
         horizontalAlignment: Text.AlignHCenter
         elide: Text.ElideRight
         text: root.displayText
-        color: threadReplyMouse.containsMouse || root.activeFocus ? Tokens.accent : Tokens.textStrong
+        color: threadReplyMouse.containsMouse || root.activeFocus ? Tokens.accent : Tokens.textMuted
         font.pixelSize: Tokens.fontSizeSm
-        font.weight: Font.DemiBold
     }
 
     MouseArea {

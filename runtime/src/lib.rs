@@ -26,6 +26,7 @@ pub use chaft_types::{
 };
 use zeroize::Zeroizing;
 
+mod attachment_catalog;
 mod attachment_runtime;
 mod blob_transfer;
 mod blob_transfer_planning;
@@ -33,6 +34,7 @@ mod blob_transfer_runtime;
 mod compromise;
 mod compromise_runtime;
 mod content_keys;
+mod desktop_drafts;
 mod error;
 #[cfg(feature = "formal-trace")]
 pub mod formal_trace;
@@ -41,6 +43,7 @@ mod local_file_io;
 mod local_secret;
 mod local_secret_store;
 mod materialization_health;
+mod message_reactions;
 mod openmls_actions;
 mod openmls_helpers;
 mod openmls_provisioning;
@@ -62,7 +65,9 @@ mod trust_snapshot;
 mod workspace_actions;
 mod workspace_invites;
 mod workspace_listing;
+mod workspace_ownership;
 
+pub use attachment_catalog::{RoomFileCursor, RoomFileEntry, RoomFilePage};
 pub(crate) use attachment_runtime::PendingAttachment;
 #[cfg(test)]
 pub(crate) use attachment_runtime::{
@@ -101,6 +106,7 @@ pub use content_keys::{
     ChannelKeyExport, ExportedContentKeyMaterial, ImportedChannelKey, ImportedWorkspaceKey,
     RotatedChannelKey, RotatedWorkspaceKey, RotatedWorkspaceManualKeys, WorkspaceKeyExport,
 };
+pub use desktop_drafts::DESKTOP_DRAFTS_MAX_BYTES;
 pub use error::RuntimeError;
 pub use full_backup::{
     EncryptedBackupExportSummary, EncryptedBackupRestoreSummary, FULL_BACKUP_KIND,
@@ -118,6 +124,7 @@ pub(crate) use local_secret::{
     LOCAL_SECRET_KIND_OPENMLS_WORKSPACE_GROUP, LOCAL_SECRET_KIND_WORKSPACE_KEY,
     encrypt_local_secret, open_serialized_local_secret, openmls_group_secret_kind,
 };
+pub use message_reactions::{MessageReactionGroup, MessageReactionPage};
 pub(crate) use openmls_actions::validate_openmls_key_package_for_publisher;
 pub use openmls_actions::{
     AddedOpenMlsChannelGroupMember, AddedOpenMlsWorkspaceGroupMember,
@@ -141,6 +148,7 @@ pub(crate) use paths::{
 };
 pub use portable_export::{
     PORTABLE_EXPORT_KIND, PORTABLE_EXPORT_SCHEMA_VERSION, PortableWorkspaceExport,
+    PortableWorkspaceExportOptions,
 };
 pub(crate) use publish_queue::{
     MAX_PUBLISH_QUEUE_BLOB_HASH_SAMPLE_ROWS, MAX_PUBLISH_QUEUE_EVENT_ID_SAMPLE_ROWS,
@@ -174,6 +182,7 @@ pub(crate) use runtime_validation::{
 pub(crate) use search_results::LOCAL_SEARCH_VISIBLE_HIT_LIMIT;
 pub use search_results::{IndexedWorkspaceSearch, SearchedWorkspace, WorkspaceSearchHit};
 pub(crate) use search_results::{LOCAL_SEARCH_RAW_HIT_LIMIT, SEARCH_QUERY_MAX_BYTES};
+pub use snapshot_runtime::{WorkspaceThreadPage, WorkspaceThreadReply};
 pub use storage_diagnostics::{WorkspaceStorageHealth, WorkspaceStorageRepair};
 pub use storage_format::{
     CURRENT_MIN_READER_STORAGE_FORMAT_VERSION, CURRENT_OPENMLS_STORAGE_VERSION,
@@ -208,6 +217,10 @@ pub use workspace_invites::{
 pub(crate) use workspace_listing::MAX_WORKSPACE_SUMMARY_PAGE_ROWS;
 pub use workspace_listing::{
     LocalWorkspaceSummary, LocalWorkspaceSummaryPage, LocalWorkspaceUnreadChannelSummary,
+};
+pub use workspace_ownership::{
+    WorkspaceOwnerGrant, WorkspaceOwnershipCommand, WorkspaceOwnershipResult,
+    WorkspaceRootTransfer, WorkspaceRootTransferStatus,
 };
 
 #[cfg(test)]
@@ -467,6 +480,33 @@ impl LocalRuntime {
             start_index,
             limit,
         )?)
+    }
+
+    pub fn search_workspace_members(
+        &self,
+        workspace_id: WorkspaceId,
+        query: &str,
+        limit: usize,
+    ) -> Result<WorkspaceMemberPage, RuntimeError> {
+        validate_workspace_id_reference(&workspace_id)?;
+        let events = self.materialized_workspace_events(&workspace_id)?;
+        let mut state = WorkspaceState::new(workspace_id);
+        state.apply_batch(&events)?;
+        if state
+            .access_index()
+            .role_for(self.identity.device_id())
+            .is_none()
+        {
+            return Err(AuthorizationError::NotAMember {
+                device_id: self.identity.device_id().clone(),
+            }
+            .into());
+        }
+        Ok(WorkspaceMemberPage::search(
+            &state,
+            query,
+            limit.min(MAX_WORKSPACE_MEMBER_PAGE_ROWS),
+        ))
     }
 
     pub fn list_workspace_channel_page(

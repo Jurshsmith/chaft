@@ -9,12 +9,18 @@ Item {
     id: root
     property var timelineModel: []
     property string emptyText: "No messages yet"
+    property string conversationLabel: "Messages"
     property string workspaceId: ""
+    property var recentMessageSharing: ({})
     property bool actionsEnabled: false
+    property var attachmentFetchStatus: null
+    property var supportsAttachmentPreview: null
     property bool historyRepairEnabled: false
     property bool historyRepairHasAddress: false
     property bool historyRepairBusy: false
     property bool autoFollowLatest: true
+    property bool hasNewerHistory: false
+    property bool latestRequestAvailable: true
     property bool showChannelLabels: false
     property string selectedItemKey: ""
     property bool followLatest: true
@@ -31,9 +37,35 @@ Item {
     function positionViewAtIndex(index, mode) { return timelineList.positionViewAtIndex(index, mode) }
     function positionViewAtBeginning() { return timelineList.positionViewAtBeginning() }
     function positionViewAtEnd() { return timelineList.positionViewAtEnd() }
+    function focusAdjacentMessage(index, step) {
+        for (var next = index + step; next >= 0 && next < timelineList.count; next += step) {
+            timelineList.positionViewAtIndex(next, ListView.Contain)
+            timelineList.forceLayout()
+            var item = timelineList.itemAtIndex(next)
+            if (item && item.visible && !item.pendingDelete) {
+                item.forceActiveFocus(Qt.OtherFocusReason)
+                return true
+            }
+        }
+        return false
+    }
     property var quickReactions: ["👍", "🚀", "👀", "✅"]
     property var expandedMessageIds: ({})
-    readonly property real readingWidth: Math.min(920, Math.max(0, root.width - 36))
+    readonly property real readingWidth: Math.min(800, Math.max(0, root.width - 36))
+    readonly property real authorGutterWidth: Math.max(36, Math.ceil(
+        Math.max(morningStamp.advanceWidth, eveningStamp.advanceWidth)) + 4)
+
+    TextMetrics {
+        id: morningStamp
+        text: root.shortTimeLabel(new Date(2000, 0, 1, 10, 58).getTime())
+        font.pixelSize: Tokens.fontSizeXs
+    }
+
+    TextMetrics {
+        id: eveningStamp
+        text: root.shortTimeLabel(new Date(2000, 0, 1, 22, 58).getTime())
+        font: morningStamp.font
+    }
     property var reactionChoices: [
         { emoji: "👍", label: "Thumbs up", keywords: "yes agree approve like" },
         { emoji: "👎", label: "Thumbs down", keywords: "no disagree dislike" },
@@ -74,16 +106,18 @@ Item {
     ]
     property bool openReactionPickerOnLoad: false
     property var pendingDeleteMessageIds: []
+    property var deleteErrors: ({})
     readonly property bool showJumpToLatest: root.autoFollowLatest
         && root.count > 0
-        && root.contentHeight > root.height + 48
-        && !root.followLatest
+        && (root.hasNewerHistory || (root.contentHeight > root.height + 48 && !root.followLatest))
         && !root.pendingInitialScroll
         && !root.pendingUnreadScroll
         && !root.preservingPrepend
     signal itemSelected(var item)
+    signal latestRequested()
     signal reactionRequested(string messageId, string reaction)
     signal reactionRemoveRequested(string messageId, string reaction)
+    signal reactionDetailsRequested(var item, string reaction, Item source)
     signal replyRequested(var item)
     signal replyParentRequested(string messageId)
     signal threadRequested(var item)
@@ -91,10 +125,29 @@ Item {
     signal deleteRequested(string messageId)
     signal externalLinkRequested(string link)
     signal attachmentSaveRequested(string messageId, string attachmentSelector, string displayName)
+    signal attachmentFetchRequested(string messageId, var attachment)
+    signal attachmentPreviewRequested(string messageId, var attachment)
     signal proofPublishRequested(string eventId)
+    signal messageReferenceCopyRequested(string eventId)
     signal historyRepairRequested(string eventId)
     signal cryptoBadgeRequested(string title, string message)
     signal movementEnded()
+
+    function messageSharingLabel(item) {
+        if (!item || !item.messageId || item.deleted) {
+            return ""
+        }
+        var state = (root.recentMessageSharing || ({}))[String(item.eventId || "")]
+        if (!state || state.workspaceId !== root.workspaceId) {
+            return ""
+        }
+        if (state.sharedWithPeer) {
+            return Number(item.attachmentCount || (item.attachments || []).length) > 0
+                ? "Message shared with a peer"
+                : "Shared with a peer"
+        }
+        return Qt.platform.os === "osx" ? "Saved on this Mac" : "Saved on this device"
+    }
 
     function authorLabel(authorDisplayName, authorDeviceId) {
         var displayName = String(authorDisplayName || "").trim()
@@ -132,7 +185,7 @@ Item {
         return ""
     }
 
-    function dayLabel(physicalMs) {
+    function dayLabel(physicalMs, relativeTo) {
         var value = Number(physicalMs || 0)
         if (!isFinite(value) || value <= 0) {
             return ""
@@ -141,16 +194,17 @@ Item {
         if (isNaN(date.getTime())) {
             return ""
         }
-        var now = new Date()
+        var now = relativeTo === undefined ? new Date() : new Date(relativeTo)
         var todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+        var yesterdayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).getTime()
         var targetStart = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
         if (targetStart === todayStart) {
             return "Today"
         }
-        if (targetStart === todayStart - 86400000) {
+        if (targetStart === yesterdayStart) {
             return "Yesterday"
         }
-        return Qt.formatDateTime(date, "ddd, MMM d yyyy")
+        return Qt.formatDate(date, Qt.locale().dateFormat(Locale.ShortFormat))
     }
 
     function timeLabel(physicalMs) {
@@ -171,9 +225,10 @@ Item {
         if (date.getFullYear() === now.getFullYear()
                 && date.getMonth() === now.getMonth()
                 && date.getDate() === now.getDate()) {
-            return Qt.formatDateTime(date, "HH:mm")
+            return root.shortTimeLabel(physicalMs)
         }
-        return Qt.formatDateTime(date, "MMM d HH:mm")
+        return Qt.formatDate(date, Qt.locale().dateFormat(Locale.ShortFormat))
+            + " · " + root.shortTimeLabel(physicalMs)
     }
 
     function shortTimeLabel(physicalMs) {
@@ -188,7 +243,14 @@ Item {
         if (isNaN(date.getTime())) {
             return ""
         }
-        return Qt.formatDateTime(date, "HH:mm")
+        return Qt.formatTime(date, Qt.locale().timeFormat(Locale.ShortFormat))
+    }
+
+    function fullTimeLabel(physicalMs) {
+        const milliseconds = Number(physicalMs || 0)
+        const date = new Date(milliseconds)
+        return milliseconds > 0 && !isNaN(date.getTime())
+            ? Qt.formatDateTime(date, Qt.locale().dateTimeFormat(Locale.LongFormat)) : ""
     }
 
     function channelLabel(channelName, channelId) {
@@ -288,9 +350,10 @@ Item {
             }
         }
         entries.sort(function(left, right) {
-            return left.reaction.localeCompare(right.reaction)
+            return Number(right.mine) - Number(left.mine) || right.count - left.count
+                || left.reaction.localeCompare(right.reaction)
         })
-        return entries
+        return entries.slice(0, 4)
     }
 
     function reactionKeyCount(reactions) {
@@ -318,11 +381,8 @@ Item {
 
     function reactionOverflowLabel(item) {
         var reactions = (item && item.reactions) || {}
-        var hidden = root.reactionTotalCount(item) - root.reactionKeyCount(reactions)
-        if (hidden <= 0) {
-            return ""
-        }
-        return String(hidden) + (hidden === 1 ? " more reaction" : " more reactions")
+        var visible = root.reactionEntries(reactions, (item && item.myReactions) || []).length
+        return root.reactionTotalCount(item) > visible ? "See all reactions" : ""
     }
 
     function quickReactionEntries(myReactions) {
@@ -363,12 +423,25 @@ Item {
     }
 
     function scrollToLatest() {
+        if (root.hasNewerHistory) {
+            return
+        }
         if (root.count > 0) {
             root.positionViewAtEnd()
         }
         root.followLatest = true
         root.pendingInitialScroll = false
         root.pendingUnreadScroll = false
+    }
+
+    function jumpToLatest() {
+        if (root.hasNewerHistory) {
+            if (root.latestRequestAvailable) {
+                root.latestRequested()
+            }
+        } else {
+            root.scrollToLatest()
+        }
     }
 
     function scrollToOldest() {
@@ -387,6 +460,7 @@ Item {
 
     function updateFollowLatestFromPosition() {
         if (root.autoFollowLatest
+                && !root.hasNewerHistory
                 && !root.pendingInitialScroll
                 && !root.pendingUnreadScroll
                 && !root.preservingPrepend) {
@@ -468,6 +542,16 @@ Item {
         }
     }
 
+    onHasNewerHistoryChanged: {
+        if (root.hasNewerHistory) {
+            root.followLatest = false
+            root.pendingInitialScroll = false
+            root.pendingUnreadScroll = false
+        } else if (root.pendingInitialScroll) {
+            Qt.callLater(root.scrollToLatest)
+        }
+    }
+
     Column {
         anchors.centerIn: parent
         z: 10
@@ -509,6 +593,7 @@ Item {
         width: Math.max(132, latestJumpLabel.implicitWidth + 32)
         height: 34
         text: "Jump to latest"
+        enabled: !root.hasNewerHistory || root.latestRequestAvailable
         activeFocusOnTab: visible
 
         Accessible.name: text
@@ -538,7 +623,7 @@ Item {
             verticalAlignment: Text.AlignVCenter
         }
 
-        onClicked: root.scrollToLatest()
+        onClicked: root.jumpToLatest()
         ToolTip.visible: hovered
         ToolTip.text: "Scroll to newest messages"
     }
@@ -550,6 +635,8 @@ Item {
         boundsBehavior: Flickable.StopAtBounds
         spacing: 0
         model: root.timelineModel
+        Accessible.role: Accessible.List
+        Accessible.name: root.conversationLabel
         ScrollBar.vertical: ScrollBar {
             policy: ScrollBar.AsNeeded
         }
@@ -624,19 +711,23 @@ Item {
             && !row.warningRow && !row.unreadDividerBefore && !row.dayBoundary
         readonly property bool pendingDelete: row.rowMessageId.length > 0
             && root.pendingDeleteMessageIds.indexOf(row.rowMessageId) !== -1
+        readonly property bool hasMessageActions: !row.pendingLocal && !row.pendingDelete
+            && (row.rowMessageId.length > 0 || row.rowEventId.length > 0)
+        readonly property bool canReply: root.actionsEnabled && row.rowMessageId.length > 0
+            && !row.messageDeleted && !row.warningRow && !row.pendingDelete
         readonly property bool rowHovered: rowHover.hovered
         readonly property int dayOffset: row.dayBoundary ? 34 : 0
         readonly property int unreadOffset: (row.unreadDividerBefore ? 34 : 0) + row.dayOffset
         readonly property int bodyLineLimit: row.warningRow ? 4 : 8
         readonly property real bodyCollapsedMaxHeight: Math.ceil(
-            Tokens.fontSizeMd * 1.35 * row.bodyLineLimit
+            bodyText.font.pixelSize * 1.35 * row.bodyLineLimit
         )
         readonly property bool bodyExpanded: root.expandedMessageIds[row.rowItemKey] === true
         readonly property bool bodyOverflowing:
             bodyText.contentHeight > row.bodyCollapsedMaxHeight + 1
         readonly property real contentAreaHeight: Math.max(
-            row.warningRow ? 52 : (row.grouped ? 28 : 62),
-            contentColumn.implicitHeight + (row.grouped ? 8 : 20)
+            row.warningRow ? 52 : (row.grouped ? 28 : 64),
+            contentColumn.implicitHeight + (row.grouped ? Tokens.space2 : Tokens.space6)
         )
         activeFocusOnTab: !row.pendingDelete
         visible: !row.pendingDelete
@@ -676,7 +767,40 @@ Item {
             ? "Timeline warning"
             : row.pendingLocal
                 ? String(row.modelData.deliveryState || "Saving on this device")
-                : "Press Enter to open message actions. Message text is selectable."
+                : (root.messageSharingLabel(row.modelData).length > 0
+                    ? root.messageSharingLabel(row.modelData) + ". " : "")
+                    + (row.grouped && root.fullTimeLabel(row.modelData.physicalMs).length > 0
+                        ? root.fullTimeLabel(row.modelData.physicalMs) + ". " : "")
+                    + (row.hasMessageActions
+                        ? "Enter for message details. Tab to select text. Shift+F10 for message actions."
+                        : "Enter opens message details.")
+        Accessible.onPressAction: root.itemSelected(row.modelData)
+
+        function openMessageActions() {
+            if (!row.hasMessageActions) {
+                return false
+            }
+            const focusedItem = messageActionsButton.activeFocus ? messageActionsButton
+                : bodyText.activeFocus ? bodyText : row.activeFocus ? row : null
+            rowMenu.openFromControl(messageActionsButton, focusedItem)
+            return true
+        }
+
+        function copy() {
+            if (bodyText.length === 0 || row.pendingDelete) {
+                return false
+            }
+            if (bodyText.selectedText.length > 0) {
+                bodyText.copy()
+            } else {
+                const cursor = bodyText.cursorPosition
+                bodyText.selectAll()
+                bodyText.copy()
+                bodyText.cursorPosition = cursor
+                bodyText.deselect()
+            }
+            return true
+        }
 
         HoverHandler {
             id: rowHover
@@ -704,19 +828,22 @@ Item {
         }
 
         Keys.onPressed: function (event) {
-            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+            if (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10
+                    && (event.modifiers & Qt.ShiftModifier))) {
+                event.accepted = row.openMessageActions()
+            } else if (!row.activeFocus) {
+                return
+            } else if (event.matches(StandardKey.Copy)) {
+                event.accepted = row.copy()
+            } else if (event.key === Qt.Key_Up || event.key === Qt.Key_Down) {
+                event.accepted = root.focusAdjacentMessage(row.index, event.key === Qt.Key_Up ? -1 : 1)
+            } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
                     || event.key === Qt.Key_Space) {
                 root.itemSelected(row.modelData)
                 event.accepted = true
             } else if (event.key === Qt.Key_R && event.modifiers === Qt.NoModifier
-                    && root.actionsEnabled && row.rowMessageId.length > 0
-                    && !row.messageDeleted && !row.warningRow) {
+                    && row.canReply) {
                 root.replyRequested(row.modelData)
-                event.accepted = true
-            } else if (event.key === Qt.Key_Menu
-                    || (event.key === Qt.Key_F10
-                        && (event.modifiers & Qt.ShiftModifier))) {
-                rowMenu.popup()
                 event.accepted = true
             }
         }
@@ -838,15 +965,18 @@ Item {
             anchors.topMargin: row.unreadOffset + (row.grouped ? 4 : 10)
             width: root.readingWidth
             height: Math.max(row.grouped ? 20 : 36, contentColumn.implicitHeight)
-            spacing: 12
+            spacing: Tokens.space3
 
             Item {
-                Layout.preferredWidth: 36
+                Layout.preferredWidth: root.authorGutterWidth
                 Layout.preferredHeight: row.grouped ? 18 : 36
                 Layout.alignment: Qt.AlignTop
 
                 TimelineAuthorMark {
-                    anchors.fill: parent
+                    anchors.left: parent.left
+                    anchors.top: parent.top
+                    width: 36
+                    height: 36
                     visible: !row.grouped
                     Accessible.ignored: true
                     warning: row.warningRow
@@ -860,24 +990,26 @@ Item {
                 }
 
                 Text {
+                    id: groupedStamp
+                    objectName: "timelineGroupedTimestamp"
                     width: parent.width
                     anchors.verticalCenter: parent.verticalCenter
-                    visible: row.grouped && row.rowHovered
+                    visible: row.grouped && (row.rowHovered || row.activeFocus || bodyText.activeFocus)
                     text: root.shortTimeLabel(row.modelData.physicalMs)
                     color: Tokens.textMuted
-                    font.family: Tokens.fontMono
                     font.pixelSize: Tokens.fontSizeXs
-                    horizontalAlignment: Text.AlignHCenter
+                    horizontalAlignment: Text.AlignRight
                     elide: Text.ElideRight
-                    ToolTip.visible: row.grouped && row.rowHovered
-                    ToolTip.text: root.timeLabel(row.modelData.physicalMs)
+                    ToolTip.visible: stampHover.hovered && groupedStamp.text.length > 0
+                    ToolTip.text: root.fullTimeLabel(row.modelData.physicalMs)
+                    HoverHandler { id: stampHover }
                 }
             }
 
             ColumnLayout {
                 id: contentColumn
                 Layout.fillWidth: true
-                spacing: 3
+                spacing: Tokens.space1
 
                 TimelineHeaderRow {
                     Layout.fillWidth: true
@@ -888,14 +1020,16 @@ Item {
                             ? root.exceptionLabel(row.modelData.kind)
                             : root.authorLabel(row.modelData.authorDisplayName, row.modelData.authorDeviceId)
                     channelLabel: root.channelLabel(row.modelData.channelName, row.modelData.channelId)
-                    timeLabel: root.timeLabel(row.modelData.physicalMs)
+                    timeLabel: root.showChannelLabels ? root.timeLabel(row.modelData.physicalMs)
+                        : root.shortTimeLabel(row.modelData.physicalMs)
+                    timeDescription: root.fullTimeLabel(row.modelData.physicalMs)
                 }
 
                 Item {
                     id: parentReplyPreview
                     objectName: "replyParentPreview"
                     Layout.fillWidth: true
-                    Layout.preferredHeight: visible ? 28 : 0
+                    Layout.preferredHeight: visible ? replyPreviewSurface.implicitHeight : 0
                     readonly property var preview: row.modelData.replyPreview || null
                     readonly property string parentMessageId: parentReplyPreview.preview
                         ? String(parentReplyPreview.preview.messageId || "")
@@ -918,9 +1052,11 @@ Item {
                     }
 
                     TimelineReplyPreview {
+                        id: replyPreviewSurface
                         anchors.fill: parent
                         Accessible.ignored: true
                         label: parentReplyPreview.previewLabel
+                        highlighted: parentReplyPreview.activeFocus || replyPreviewMouse.containsMouse
                         avatarId: parentReplyPreview.preview
                             ? String(parentReplyPreview.preview.authorAvatarId || "")
                             : ""
@@ -942,6 +1078,7 @@ Item {
                     }
 
                     MouseArea {
+                        id: replyPreviewMouse
                         anchors.fill: parent
                         scrollGestureEnabled: false
                         enabled: parentReplyPreview.parentMessageId.length > 0
@@ -978,21 +1115,38 @@ Item {
                         color: row.warningRow
                             ? Tokens.warningText
                             : (row.messageDeleted ? Tokens.textMuted : Tokens.textStrong)
-                        font.pixelSize: Tokens.fontSizeMd
+                        font.pixelSize: row.warningRow ? Tokens.fontSizeMd : Tokens.fontSizeLg
                         font.italic: row.messageDeleted
                         wrapMode: TextEdit.Wrap
                         readOnly: true
                         selectByMouse: true
                         selectByKeyboard: true
                         persistentSelection: true
-                        activeFocusOnTab: false
-                        cursorVisible: false
+                        activeFocusOnTab: text.length > 0 && !row.pendingDelete
+                        cursorVisible: activeFocus
                         clip: !row.bodyExpanded
 
                         Accessible.role: Accessible.EditableText
                         Accessible.name: "Message text"
                         Accessible.description: "Read-only text. Select and copy as needed."
                         Accessible.readOnly: true
+
+                        Rectangle {
+                            anchors.fill: parent
+                            visible: bodyText.activeFocus
+                            radius: Tokens.radiusSm
+                            border.color: Tokens.accentBorder
+                            color: "transparent"
+                        }
+
+                        Keys.onEscapePressed: function(event) {
+                            if (bodyText.selectedText.length > 0) {
+                                bodyText.deselect()
+                            } else {
+                                row.forceActiveFocus()
+                            }
+                            event.accepted = true
+                        }
 
                         onLinkActivated: function(link) {
                             root.externalLinkRequested(link)
@@ -1021,16 +1175,28 @@ Item {
                         busy: root.historyRepairBusy
                         onRepairRequested: root.historyRepairRequested(row.rowEventId)
                     }
+
+                    TimelineActionChip {
+                        id: messageActionsButton
+                        objectName: "timelineMessageActionsButton"
+                        visible: row.hasMessageActions
+                        label: "⋯"
+                        accessibleLabel: "Message actions"
+                        tooltip: "Open actions for this message"
+                        minimumWidth: 30
+                        quiet: true
+                        onActivated: row.openMessageActions()
+                    }
                 }
 
                 Text {
                     objectName: "pendingDeliveryStatus"
                     Layout.fillWidth: true
-                    visible: row.pendingLocal
-                    text: String(row.modelData.deliveryState
-                                 || "Saving on this device...")
+                    visible: text.length > 0
+                    text: row.pendingLocal
+                        ? String(row.modelData.deliveryState || "Saving on this device...")
+                        : root.messageSharingLabel(row.modelData)
                     color: Tokens.textMuted
-                    font.family: Tokens.fontMono
                     font.pixelSize: Tokens.fontSizeXs
                     Accessible.role: Accessible.StaticText
                     Accessible.name: text
@@ -1053,6 +1219,17 @@ Item {
                     }
                 }
 
+                Text {
+                    Layout.fillWidth: true
+                    visible: text.length > 0 && !row.messageDeleted
+                    text: String(root.deleteErrors[row.rowMessageId] || "")
+                    textFormat: Text.PlainText
+                    color: Tokens.dangerText
+                    font.pixelSize: Tokens.fontSizeSm
+                    wrapMode: Text.WordWrap
+                    Accessible.role: Accessible.AlertMessage
+                }
+
                 Flow {
                     id: actionFlow
                     Layout.fillWidth: true
@@ -1065,6 +1242,7 @@ Item {
 
                         delegate: TimelineAttachmentChip {
                             id: attachmentChip
+                            objectName: "timelineAttachmentChip"
                             required property var modelData
                             readonly property string attachmentBlobHash: String(attachmentChip.modelData.blobHash || "")
 
@@ -1076,9 +1254,20 @@ Item {
                             mediaType: String(attachmentChip.modelData.mediaType || "application/octet-stream")
                             byteLen: Number(attachmentChip.modelData.byteLen || 0)
                             available: attachmentChip.modelData.localBlobAvailable !== false
+                            previewAvailable: root.supportsAttachmentPreview
+                                ? root.supportsAttachmentPreview(attachmentChip.modelData) : false
                             actionsEnabled: root.actionsEnabled
+                            fetchState: root.attachmentFetchStatus
+                                ? root.attachmentFetchStatus(attachmentChip.messageId, attachmentChip.selector)
+                                : ""
                             onSaveRequested: function (messageId, selector, displayName) {
                                 root.attachmentSaveRequested(messageId, selector, displayName)
+                            }
+                            onFetchRequested: function (messageId) {
+                                root.attachmentFetchRequested(messageId, attachmentChip.modelData)
+                            }
+                            onPreviewRequested: function (messageId) {
+                                root.attachmentPreviewRequested(messageId, attachmentChip.modelData)
                             }
                         }
                     }
@@ -1094,6 +1283,7 @@ Item {
 
                         delegate: TimelineReactionChip {
                             id: reactionChip
+                            objectName: "timelineReactionCount"
                             required property var modelData
 
                             messageId: row.rowMessageId
@@ -1103,22 +1293,20 @@ Item {
                             actionsEnabled: root.actionsEnabled
                             messageDeleted: row.messageDeleted
                             warningRow: row.warningRow
-                            onAddRequested: function (messageId, reaction) {
-                                root.reactionRequested(messageId, reaction)
-                            }
-                            onRemoveRequested: function (messageId, reaction) {
-                                root.reactionRemoveRequested(messageId, reaction)
-                            }
+                            onDetailsRequested: root.reactionDetailsRequested(
+                                row.modelData, reactionChip.reaction, reactionChip)
                         }
                     }
 
                     TimelineOverflowChip {
+                        id: reactionOverflowChip
+                        objectName: "timelineAllReactions"
                         label: root.reactionOverflowLabel(row.modelData)
                         clickable: root.actionsEnabled && row.rowMessageId.length > 0
                             && !row.messageDeleted && !row.warningRow
                         minimumWidth: 92
                         maximumWidth: 170
-                        onActivated: reactionPicker.open()
+                        onActivated: root.reactionDetailsRequested(row.modelData, "", reactionOverflowChip)
                     }
 
                     TimelineThreadChip {
@@ -1138,13 +1326,14 @@ Item {
         FocusScope {
             id: hoverActions
             anchors.right: contentRow.right
+            anchors.rightMargin: messageActionsButton.visible ? messageActionsButton.width + 6 : 0
             y: Math.max(2, row.unreadOffset - 10)
             width: hoverActionsRow.implicitWidth + 12
             height: 32
             readonly property bool shown: !row.warningRow && !row.pendingLocal
                 && root.actionsEnabled && !row.pendingDelete
                 && (row.rowHovered || row.activeFocus || hoverActions.activeFocus
-                    || reactionPicker.visible || rowMenu.visible)
+                    || reactionPicker.visible) && !rowMenu.visible
             opacity: shown ? 1 : 0
             visible: opacity > 0.01
 
@@ -1191,7 +1380,9 @@ Item {
 
                 TimelineActionChip {
                     anchors.verticalCenter: hoverActionsRow.verticalCenter
+                    objectName: "timelineAddReaction"
                     label: "+"
+                    accessibleLabel: "Add reaction"
                     tooltip: "Add reaction"
                     minimumWidth: 30
                     visible: Boolean(row.modelData.messageId) && !row.modelData.deleted
@@ -1207,14 +1398,6 @@ Item {
                     onActivated: root.replyRequested(row.modelData)
                 }
 
-                TimelineActionChip {
-                    anchors.verticalCenter: parent.verticalCenter
-                    label: "⋯"
-                    tooltip: "More actions"
-                    minimumWidth: 30
-                    visible: row.rowMessageId.length > 0 || row.rowEventId.length > 0
-                    onActivated: rowMenu.popup()
-                }
             }
         }
 
@@ -1223,6 +1406,7 @@ Item {
 
             anchorItem: hoverActions
             choices: root.reactionChoices
+            existingReactions: row.modelData.reactions || ({})
             myReactions: row.modelData.myReactions || []
             messageId: row.rowMessageId
             actionsEnabled: root.actionsEnabled
@@ -1236,52 +1420,12 @@ Item {
             }
         }
 
-        Menu {
+        TimelineMessageActionsMenu {
             id: rowMenu
-
-            MenuItem {
-                text: "Reply in thread"
-                visible: Boolean(row.modelData.messageId) && !row.modelData.deleted && !row.warningRow
-                onTriggered: root.threadRequested(row.modelData)
-            }
-
-            MenuItem {
-                text: "Copy message"
-                visible: String(row.modelData.body || "").length > 0
-                onTriggered: {
-                    bodyText.selectAll()
-                    bodyText.copy()
-                    bodyText.deselect()
-                }
-            }
-
-            MenuItem {
-                text: "Edit message"
-                enabled: root.actionsEnabled && Boolean(row.modelData.canEdit)
-                    && Boolean(row.modelData.messageId)
-                    && !row.modelData.deleted && !Boolean(row.modelData.bodyTruncated)
-                onTriggered: root.editRequested(row.modelData.messageId || "", row.modelData.body || "")
-            }
-
-            MenuItem {
-                objectName: "destructive"
-                text: "Delete message"
-                enabled: root.actionsEnabled && Boolean(row.modelData.canDelete)
-                    && Boolean(row.modelData.messageId)
-                    && !row.modelData.deleted
-                onTriggered: root.deleteRequested(row.modelData.messageId || "")
-            }
-
-            MenuSeparator {
-                visible: root.actionsEnabled && row.rowEventId.length > 0
-            }
-
-            MenuItem {
-                text: "Share message diagnostics"
-                visible: root.actionsEnabled && row.rowEventId.length > 0
-                enabled: root.actionsEnabled && row.rowEventId.length > 0
-                onTriggered: root.proofPublishRequested(row.rowEventId)
-            }
+            timeline: root
+            messageRow: row
+            messageBody: bodyText
+            picker: reactionPicker
         }
     }
     }

@@ -10,21 +10,31 @@ Rectangle {
     property string messageId: String((attachment && attachment.messageId) || "")
     property string selector: ""
     property bool runtimeReady: false
+    property bool previewAvailable: false
+    property bool fetchAvailable: true
+    property string fetchState: ""
     readonly property string displayName: String((attachment && attachment.displayName) || "attachment")
     readonly property string attachmentId: String((attachment && attachment.attachmentId) || "")
     readonly property string copyActionLabel: "Copy file support ID"
     readonly property bool missingLocalBlob: Boolean(attachment && attachment.localBlobAvailable === false)
-    readonly property string availabilityLabel: missingLocalBlob ? "File is missing on this device" : "File is available on this device"
-    readonly property string saveBlockedReason: {
+    readonly property string actionVerb: !missingLocalBlob ? "Save"
+        : (!fetchAvailable ? "View message" : (fetchState === "fetching" ? "Fetching…"
+            : (fetchState === "retry" ? "Retry" : "Fetch")))
+    readonly property string availabilityLabel: missingLocalBlob
+        ? (fetchState === "fetching" ? "Checking for this file" : "Waiting for this file")
+        : "File is available on this device"
+    readonly property string actionBlockedReason: {
         if (!runtimeReady)
-            return "Open a workspace before saving files";
-        if (missingLocalBlob)
-            return "File is missing on this device";
+            return "Open a workspace to use this file"
+        if (fetchState === "fetching")
+            return "Checking with a teammate for this file"
         if (selector.length <= 0 || messageId.length <= 0)
-            return "File cannot be saved yet";
-        return "";
+            return "File details are unavailable"
+        return ""
     }
     signal saveRequested(string messageId, var attachment)
+    signal previewRequested(string messageId, var attachment)
+    signal fetchRequested(string messageId, var attachment)
     signal copyRequested(var attachment)
     signal jumpToMessageRequested(string messageId)
 
@@ -51,6 +61,7 @@ Rectangle {
 
             Text {
                 Layout.fillWidth: true
+                textFormat: Text.PlainText
                 text: root.displayName
                 color: root.missingLocalBlob ? Tokens.warningText : Tokens.textStrong
                 font.pixelSize: Tokens.fontSizeSm
@@ -68,19 +79,41 @@ Rectangle {
         }
 
         Button {
-            text: "Save"
-            Layout.preferredWidth: 56
-            enabled: root.runtimeReady && !root.missingLocalBlob && root.selector.length > 0 && root.messageId.length > 0
-            Accessible.name: "Save " + root.displayName
-            Accessible.description: enabled ? "Save attachment to disk" : root.saveBlockedReason
-            onClicked: root.saveRequested(root.messageId, root.attachment)
+            visible: root.previewAvailable
+            enabled: root.actionBlockedReason.length === 0
+            text: "Preview"
+            Accessible.name: "Preview " + root.displayName
+            onClicked: root.previewRequested(root.messageId, root.attachment)
+        }
+
+        Button {
+            text: root.actionVerb
+            Layout.preferredWidth: Math.max(56, implicitWidth)
+            enabled: root.actionBlockedReason.length === 0
+            Accessible.name: root.actionVerb + " " + root.displayName
+            Accessible.description: enabled
+                ? (root.missingLocalBlob
+                    ? (root.fetchAvailable ? "Check a teammate for this file" : "Open the source message")
+                    : "Save this file to disk")
+                : root.actionBlockedReason
+            onClicked: {
+                if (root.missingLocalBlob) {
+                    if (root.fetchAvailable) {
+                        root.fetchRequested(root.messageId, root.attachment)
+                    } else {
+                        root.jumpToMessageRequested(root.messageId)
+                    }
+                } else {
+                    root.saveRequested(root.messageId, root.attachment)
+                }
+            }
 
             HoverHandler {
                 id: saveButtonHover
             }
 
             ToolTip.visible: saveButtonHover.hovered
-            ToolTip.text: enabled ? "Save attachment" : root.saveBlockedReason
+            ToolTip.text: enabled ? Accessible.description : root.actionBlockedReason
         }
 
         Button {

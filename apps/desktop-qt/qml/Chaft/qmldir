@@ -6,11 +6,13 @@ singleton Tokens 1.0 tokens/Tokens.qml
 AvatarMark 1.0 components/AvatarMark.qml
 AvatarPicker 1.0 components/AvatarPicker.qml
 AttachmentRow 1.0 components/AttachmentRow.qml
+AttachmentPreviewDialog 1.0 components/AttachmentPreviewDialog.qml
 BrandMark 1.0 components/BrandMark.qml
 MemberRow 1.0 components/MemberRow.qml
 OnboardingActionCard 1.0 components/OnboardingActionCard.qml
 PeerMeshBackdrop 1.0 components/PeerMeshBackdrop.qml
 PeerRouteChip 1.0 components/PeerRouteChip.qml
+ReactionDetailsDialog 1.0 components/ReactionDetailsDialog.qml
 ReactionPicker 1.0 components/ReactionPicker.qml
 SavedBackupPeerRow 1.0 components/SavedBackupPeerRow.qml
 SetupSection 1.0 components/SetupSection.qml
@@ -33,7 +35,9 @@ TimelineRepairChip 1.0 components/TimelineRepairChip.qml
 TimelineReplyPreview 1.0 components/TimelineReplyPreview.qml
 TimelineThreadChip 1.0 components/TimelineThreadChip.qml
 WorkspaceRailItem 1.0 components/WorkspaceRailItem.qml
+TimelineMessageActionsMenu 1.0 features/timeline/TimelineMessageActionsMenu.qml
 TimelineView 1.0 features/timeline/TimelineView.qml
+WorkspaceSearchPane 1.0 features/shell/WorkspaceSearchPane.qml
 SetupAccessLogic 1.0 features/setup/SetupAccessLogic.qml
 SetupBackupSafetyPage 1.0 features/setup/SetupBackupSafetyPage.qml
 SetupDevicesKeysPage 1.0 features/setup/SetupDevicesKeysPage.qml
@@ -42,6 +46,8 @@ SetupPanelLogic 1.0 features/setup/SetupPanelLogic.qml
 SetupPeopleAccessPage 1.0 features/setup/SetupPeopleAccessPage.qml
 SetupPeopleHistoryPart 1.0 features/setup/SetupPeopleHistoryPart.qml
 SetupProfilePreferencesPage 1.0 features/setup/SetupProfilePreferencesPage.qml
+StartupSettingsSection 1.0 features/setup/StartupSettingsSection.qml
+SetupWorkspaceManagement 1.0 features/setup/SetupWorkspaceManagement.qml
 AppActionsLogic 1.0 features/shell/AppActionsLogic.qml
 AppControllerConnections 1.0 features/shell/AppControllerConnections.qml
 AppCredentialLogic 1.0 features/shell/AppCredentialLogic.qml
@@ -72,11 +78,17 @@ EntryPrimaryButton 1.0 features/onboarding/EntryPrimaryButton.qml
 WorkspaceEntryDialog 1.0 features/onboarding/WorkspaceEntryDialog.qml
 WorkspaceEntryJoinRequestStep 1.0 features/onboarding/WorkspaceEntryJoinRequestStep.qml
 WorkspaceEntryLogic 1.0 features/onboarding/WorkspaceEntryLogic.qml
+WorkspaceRequestList 1.0 features/onboarding/WorkspaceRequestList.qml
 CommandPalette 1.0 features/palette/CommandPalette.qml
 ShortcutOverlay 1.0 features/palette/ShortcutOverlay.qml
 ComposerBar 1.0 features/composer/ComposerBar.qml
+ComposerMentions 1.0 features/composer/ComposerMentions.qml
+DraftsSharingDialog 1.0 features/composer/DraftsSharingDialog.qml
 ChannelMediaPanel 1.0 features/inspector/ChannelMediaPanel.qml
 InspectorThreadPanel 1.0 features/inspector/InspectorThreadPanel.qml
 MessageDetailsPanel 1.0 features/inspector/MessageDetailsPanel.qml
+RoomFileCatalogDialog 1.0 features/inspector/RoomFileCatalogDialog.qml
+PrivateRoomRecovery 1.0 features/shell/PrivateRoomRecovery.qml
+PrivateRoomHistoryCard 1.0 features/shell/PrivateRoomHistoryCard.qml
 RoomInfoPanel 1.0 features/inspector/RoomInfoPanel.qml
 depends QtQuick

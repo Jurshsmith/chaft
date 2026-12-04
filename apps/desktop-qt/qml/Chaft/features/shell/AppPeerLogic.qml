@@ -2,6 +2,7 @@ import QtQuick
 import Chaft
 
 QtObject {
+    id: peerLogicRoot
     required property var root
 
     function countOrLength(value, rows) {
@@ -67,10 +68,21 @@ QtObject {
                 && root.composerContextChangeBlocked()) {
             return false
         }
+        if (root.conversationDestination) {
+            root.mainDestinationEntryFocus = root.activeFocusItem
+        }
+        var enteringSettings = !root.settingsDestination
         root.saveCurrentDraft()
         root.settingsCategory = root.normalizedSettingsCategory(
             requestedCategory.length > 0 ? requestedCategory : root.settingsCategory)
         root.mainDestination = "settings"
+        if (enteringSettings) {
+            Qt.callLater(function() {
+                if (root.settingsDestination) {
+                    root.setupPanel.focusHeading()
+                }
+            })
+        }
         return true
     }
 
@@ -81,6 +93,9 @@ QtObject {
         if (root.conversationDestination
                 && root.composerContextChangeBlocked()) {
             return false
+        }
+        if (root.conversationDestination) {
+            root.mainDestinationEntryFocus = root.activeFocusItem
         }
         root.saveCurrentDraft()
         root.mainDestination = "peopleAccess"
@@ -98,12 +113,19 @@ QtObject {
         if (root.conversationDestination) {
             return false
         }
+        var previousFocus = root.mainDestinationEntryFocus
+        root.mainDestinationEntryFocus = null
         root.mainDestination = "conversation"
-        if (focusComposerAfterClose && root.hasWorkspaceContent) {
-            Qt.callLater(function() {
+        Qt.callLater(function() {
+            if (!root.conversationDestination) {
+                return
+            }
+            if (previousFocus && previousFocus.visible && previousFocus.enabled) {
+                previousFocus.forceActiveFocus()
+            } else if (focusComposerAfterClose && root.hasWorkspaceContent) {
                 root.composer.focusDraft()
-            })
-        }
+            }
+        })
         return true
     }
 
@@ -234,7 +256,7 @@ QtObject {
             var notice = String((row && row.error) || "").trim()
             return notice.length > 0
                 ? notice
-                : "An unsigned response was received. Confirm it with a workspace admin before hiding or resending this request."
+                : "An unsigned response was received. Confirm it with a workspace admin before resending this request."
         }
         if (status === "sent_unpersisted") {
             return "The request was sent, but Chaft could not save that status. Restore disk access; response checks will keep running."
@@ -304,75 +326,84 @@ QtObject {
         return Boolean((status || {}).lastSuspectPeer) ? 1 : 0
     }
 
-    function backupPeerSuspectSuffix(status) {
-        var score = root.backupPeerSuspectScore(status)
-        return score > 0 ? " | needs review" : ""
+    function backupPeerWorkspaceEvidence(peerEndpoint) {
+        var statuses = chaftController.backupPeerStatuses || {}
+        var status = statuses[peerEndpoint] || {}
+        return (status.workspaceEvidence || {})[root.currentWorkspaceId()] || {}
+    }
+
+    function backupPeerIsChecking(peerEndpoint) {
+        var operation = chaftController.backupOperation || {}
+        return operation.workspaceId === root.currentWorkspaceId()
+            && operation.peerEndpoint === peerEndpoint
+    }
+
+    function backupEvidenceTimeLabel(timestamp) {
+        var date = new Date(String(timestamp || ""))
+        return isNaN(date.getTime()) ? "" : Qt.formatDateTime(date, "MMM d, yyyy HH:mm")
     }
 
     function backupPeerStatusText(peerEndpoint) {
+        var evidence = backupPeerWorkspaceEvidence(peerEndpoint)
+        var confirmed = backupEvidenceTimeLabel(evidence.lastSuccessAt)
+        var checked = backupEvidenceTimeLabel(evidence.lastCheckedAt)
+        var details = []
+        var state = backupPeerStateLabel(peerEndpoint)
+        if (state === "Incomplete copy") {
+            var files = Number(evidence.lastMissingBlobCount || 0)
+            var gaps = Number(evidence.lastSkippedGapCount || 0)
+            if (files > 0) {
+                details.push(files + (files === 1 ? " file still needed." : " files still needed."))
+            }
+            if (gaps > 0) {
+                details.push(gaps + (gaps === 1 ? " history item still needed." : " history items still needed."))
+            }
+        }
+        if ((state === "Incomplete copy" || state === "Check failed") && checked.length > 0) {
+            details.push("Checked " + checked + ".")
+        }
+        if (confirmed.length > 0) {
+            details.push("Last confirmed " + confirmed + ".")
+        }
+        if (state === "Check failed") {
+            details.push("Check that the teammate is online, then try again.")
+        } else if (state === "No confirmed copy" || state === "Check interrupted") {
+            details.push("Run a backup to confirm this workspace’s copy.")
+        }
         var statuses = chaftController.backupPeerStatuses || {}
-        var status = statuses[peerEndpoint] || {}
-        var suspectSuffix = root.backupPeerSuspectSuffix(status)
-        var failureCount = Number(status.failureCount || 0)
-        if (failureCount > 0) {
-            var message = String(status.lastMessage || "backup failed")
-            var retryAt = root.backupPeerTimeLabel(status.nextAttemptAfter || "")
-            var failureSuffix = failureCount > 1 ? " (" + failureCount + " failures)" : ""
-            return retryAt.length > 0
-                ? message + failureSuffix + suspectSuffix + " | retry " + retryAt
-                : message + failureSuffix + suspectSuffix
+        if (root.backupPeerSuspectScore(statuses[peerEndpoint]) > 0) {
+            details.push("Review this address in Safety tools.")
         }
-
-        var partial = Boolean(status.lastPartial || false)
-        var successAt = root.backupPeerTimeLabel(status.lastSuccessAt || "")
-        if (partial) {
-            var partialMessage = String(status.lastMessage || "backup partial")
-            return successAt.length > 0
-                ? partialMessage + " | last backup " + successAt + suspectSuffix
-                : partialMessage + suspectSuffix
-        }
-
-        if (successAt.length > 0) {
-            return "last backup " + successAt + suspectSuffix
-        }
-
-        var attemptAt = root.backupPeerTimeLabel(status.lastAttemptAt || "")
-        return attemptAt.length > 0
-            ? "last attempted " + attemptAt + suspectSuffix
-            : "ready" + suspectSuffix
+        return details.join(" ")
     }
 
     function backupPeerStateLabel(peerEndpoint) {
-        var statuses = chaftController.backupPeerStatuses || {}
-        var status = statuses[peerEndpoint] || {}
-        if (Number(status.failureCount || 0) > 0) {
-            return "Failed"
+        if (backupPeerIsChecking(peerEndpoint)) {
+            return "Backing up…"
         }
-        if (root.backupPeerSuspectScore(status) > 0) {
-            return "Needs review"
+        var evidence = backupPeerWorkspaceEvidence(peerEndpoint)
+        var attemptAt = new Date(String(evidence.lastAttemptAt || "")).getTime()
+        var checkedAt = new Date(String(evidence.lastCheckedAt || "")).getTime()
+        if (!isNaN(attemptAt) && (isNaN(checkedAt) || attemptAt > checkedAt)) {
+            return "Check interrupted"
         }
-        if (Boolean(status.lastPartial || false)) {
-            return "Partial"
+        if (Number(evidence.failureCount || 0) > 0) {
+            return "Check failed"
         }
-        if (String(status.lastSuccessAt || "").length > 0) {
-            return "Backed up"
+        if (evidence.lastPartial === true) {
+            return "Incomplete copy"
         }
-        if (String(status.lastAttemptAt || "").length > 0) {
-            return "Attempted"
-        }
-        return "Ready"
+        return backupEvidenceTimeLabel(evidence.lastSuccessAt).length > 0
+            ? "Copy confirmed" : "No confirmed copy"
     }
 
     function backupPeerStateColor(peerEndpoint) {
-        var statuses = chaftController.backupPeerStatuses || {}
-        var status = statuses[peerEndpoint] || {}
-        return (Number(status.failureCount || 0) > 0
-                || Boolean(status.lastPartial || false)
-                || root.backupPeerSuspectScore(status) > 0)
-            ? Tokens.warningText
-            : (String(status.lastSuccessAt || "").length > 0
-                ? Tokens.success
-                : Tokens.textMuted)
+        var state = backupPeerStateLabel(peerEndpoint)
+        if (state === "Copy confirmed") {
+            return Tokens.success
+        }
+        return state === "Incomplete copy" || state === "Check failed"
+            || state === "Check interrupted" ? Tokens.warningText : Tokens.textMuted
     }
 
     function normalizedPeerEndpointHints() {
@@ -617,18 +648,10 @@ QtObject {
         if (root.smokePrivateRoomRepairSavedAddressActive) {
             return "direct+tcp://127.0.0.1:44944"
         }
-        var manualEndpoint = String(root.peerEndpointField.text || "").trim()
-        if (manualEndpoint.length > 0
-                && root.supportedPeerEndpointRouteKind(manualEndpoint)
-                    !== "unsupported") {
-            return manualEndpoint
-        }
-
         var savedEndpoint = String(
             chaftController.defaultPeerEndpoint || "").trim()
         if (savedEndpoint.length > 0
-                && root.supportedPeerEndpointRouteKind(savedEndpoint)
-                    !== "unsupported") {
+                && chaftController.peerAddressAvailableForSync(savedEndpoint, false)) {
             return savedEndpoint
         }
 
@@ -637,7 +660,8 @@ QtObject {
         for (var i = 0; i < root.peerEndpointHints.length; i++) {
             var peer = root.peerEndpointHints[i] || {}
             var endpoint = String(peer.endpoint || "").trim()
-            if (endpoint.length === 0 || root.isPeerEndpointExpired(peer)) {
+            if (!chaftController.peerAddressAvailableForSync(endpoint, true)
+                    || root.isPeerEndpointExpired(peer)) {
                 continue
             }
             if (String(peer.deviceId || "") === localDeviceId) {
@@ -653,16 +677,84 @@ QtObject {
         return fallback
     }
 
+    function syncTeammateOptions() {
+        if (String(root.workspaceSnapshot.workspaceId || "") !== root.currentWorkspaceId()) {
+            return []
+        }
+        var preferred = root.preferredSyncPeerEndpoint()
+        var hints = root.peerEndpointHints.filter(function(hint) {
+            return hint.deviceId.length > 0 && hint.deviceId !== chaftController.deviceId
+                && !root.isPeerEndpointExpired(hint)
+                && chaftController.peerAddressAvailableForSync(hint.endpoint, true)
+        })
+        var routes = []
+        var seenDevices = new Set()
+        if (preferred.length > 0 && !hints.some(function(hint) { return hint.endpoint === preferred })) {
+            routes.push({ key: "saved", endpoint: preferred, label: "Saved address", detail: "Set on this device" })
+        }
+        hints.sort(function(a, b) {
+            return Number(b.endpoint === preferred) - Number(a.endpoint === preferred)
+                || Number(a.isBackupPeer) - Number(b.isBackupPeer)
+                || Number(b.physicalMs || 0) - Number(a.physicalMs || 0)
+        })
+        for (var hint of hints) {
+            if (seenDevices.has(hint.deviceId)) {
+                continue
+            }
+            seenDevices.add(hint.deviceId)
+            var member = root.memberByDeviceId(hint.deviceId)
+            var name = String((member && member.displayName) || hint.displayName || "").trim()
+            routes.push({ key: hint.deviceId, endpoint: hint.endpoint,
+                label: name || "Unnamed teammate",
+                detail: hint.isBackupPeer ? "Backup address" : "Shared with this workspace" })
+        }
+        var members = root.members.filter(function(member) {
+            return String(member.deviceId || "").length > 0
+                && member.deviceId !== chaftController.deviceId
+                && !seenDevices.has(member.deviceId)
+        })
+        members.sort(function(a, b) {
+            return Number(Boolean(b.displayName)) - Number(Boolean(a.displayName))
+                || Number(b.role === "owner" || b.role === "admin")
+                    - Number(a.role === "owner" || a.role === "admin")
+                || String(a.displayName || "").localeCompare(String(b.displayName || ""))
+        })
+        for (var member of members) {
+            var name = String(member.displayName || "").trim()
+            routes.push({ key: member.deviceId, endpoint: "", name: name,
+                label: name || "Unnamed teammate", detail: "No sharing address yet" })
+        }
+        return peerLogicRoot.disambiguatedSyncTeammates(routes)
+    }
+
+    function disambiguatedSyncTeammates(rows) {
+        var counts = new Map()
+        for (var row of rows) {
+            counts.set(row.label, (counts.get(row.label) || 0) + 1)
+        }
+        for (var option of rows) {
+            option.choiceLabel = option.label + (counts.get(option.label) > 1
+                ? " · " + root.shortDeviceId(option.key) : "")
+        }
+        return rows
+    }
+
+    function lastPeerContactLabel() {
+        var contact = chaftController.lastPeerContact || ({})
+        var time = root.physicalMsTimeLabel(contact.contactedAtMs)
+        if (time.length === 0) {
+            return "No contact recorded this session"
+        }
+        var member = root.memberByDeviceId(contact.deviceId)
+        var name = String((member && member.displayName) || "").trim()
+        return "Last contact " + time + (name.length > 0 ? " via " + name + "’s address" : "")
+    }
+
     function preferredInvitePeerEndpoint() {
-        return String(chaftController.hostedPeerEndpoint || "").trim()
+        return String(chaftController.shareableHostedPeerEndpoint || "").trim()
     }
 
     function preferredManualBackupPeerEndpoint() {
-        var manualEndpoint = String(root.peerEndpointField.text || "").trim()
-        if (manualEndpoint.length > 0) {
-            return manualEndpoint
-        }
-
         var savedPeers = chaftController.backupPeerEndpoints || []
         for (var i = 0; i < savedPeers.length; i++) {
             var savedEndpoint = String(savedPeers[i] || "").trim()
@@ -680,13 +772,13 @@ QtObject {
     }
 
     function preferredRetryPeerEndpoint() {
-        var manualEndpoint = String(root.peerEndpointField.text || "").trim()
-        if (manualEndpoint.length > 0) {
-            return manualEndpoint
-        }
-
         var discoveredBackup = root.preferredBackupPeerEndpoint()
-        return discoveredBackup.length > 0 ? discoveredBackup : ""
+        if (discoveredBackup.length > 0) {
+            return discoveredBackup
+        }
+        // The controller retries configured backup destinations in order.
+        return (chaftController.backupPeerEndpoints || []).length > 0
+            ? "" : root.preferredSyncPeerEndpoint()
     }
 
     function preferredBackupPeerEndpoint() {
@@ -869,16 +961,6 @@ QtObject {
         return false
     }
 
-    function usePeerEndpoint(peerEndpoint) {
-        var endpoint = String(peerEndpoint || "").trim()
-        if (endpoint.length === 0) {
-            return false
-        }
-        root.peerEndpointField.text = endpoint
-        chaftController.defaultPeerEndpoint = endpoint
-        return true
-    }
-
     function peerEndpointFormValue() {
         return String(root.peerEndpointField.text || "").trim()
     }
@@ -894,7 +976,11 @@ QtObject {
             root.peerEndpointFormError = "Enter a valid teammate address."
             return false
         }
-        chaftController.defaultPeerEndpoint = endpoint
+        if (!chaftController.saveDefaultPeerEndpoint(endpoint)) {
+            root.peerEndpointFormError = String(chaftController.syncStatus || "")
+                || "Could not save the teammate address."
+            return false
+        }
         root.peerEndpointFormError = ""
         root.toastHost.show("success", "Teammate address saved.", "", "", 2500)
         return true
@@ -902,6 +988,9 @@ QtObject {
 
     function connectPeerEndpointFromField() {
         var endpoint = root.peerEndpointFormValue()
+        if (endpoint.length === 0) {
+            return root.syncWorkspaceFromPreferredPeer()
+        }
         if (!root.peerEndpointFormIsValid()) {
             root.peerEndpointFormError = "Enter a valid teammate address."
             return false
@@ -910,7 +999,10 @@ QtObject {
         if (!root.runtimeWorkReady || root.workspaceOperationInFlight) {
             return false
         }
-        chaftController.syncWorkspace(endpoint)
+        if (!chaftController.syncWorkspace(endpoint)) {
+            root.peerEndpointFormError = String(chaftController.syncStatus || "")
+            return false
+        }
         return true
     }
 
@@ -978,10 +1070,10 @@ QtObject {
 
     function channelDirectMessageParticipantDeviceIds(channel) {
         var row = channel || {}
-        var ids = row.directMessageParticipantDeviceIds || []
-        if (ids.length === 0) {
-            ids = row.memberDeviceIds || []
+        if (row.personalNotes === true) {
+            return root.channelMemberDeviceIds(row)
         }
+        var ids = row.directMessageParticipantDeviceIds || []
         var normalized = []
         for (var i = 0; i < ids.length; i += 1) {
             var id = String(ids[i] || "").trim()

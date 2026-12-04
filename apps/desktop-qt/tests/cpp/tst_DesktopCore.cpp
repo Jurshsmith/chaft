@@ -3,14 +3,22 @@
 #include "ffi/FfiJsonHelpers.h"
 #include "ffi/FfiStringPtr.h"
 #include "models/TimelineListModel.h"
+#include "platform/PlatformIntegration.h"
 #include "updates/UpdateController.h"
 #include "validation/PeerEndpointValidation.h"
 
+#if defined(Q_OS_MACOS)
+#include "platform/MacRuntimeMonitor.h"
+#endif
+
 #include <QByteArray>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
+#include <QFileOpenEvent>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QScopeGuard>
 #include <QSet>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -22,6 +30,10 @@
 #include <cstring>
 
 using namespace chaft::desktop;
+
+#if defined(Q_OS_MACOS)
+void postMacWakeNotificationForTest();
+#endif
 
 namespace {
 
@@ -37,6 +49,139 @@ class DesktopCoreTests : public QObject {
   Q_OBJECT
 
 private slots:
+  void macRuntimeMonitorCoalescesWakeAndDistinguishesLocalAddresses() {
+#if defined(Q_OS_MACOS)
+    MacRuntimeMonitor monitor;
+    QSignalSpy recovery(&monitor, &MacRuntimeMonitor::recoveryRequested);
+    QCOMPARE(monitor.networkRevision(), 0);
+    QVERIFY(!monitor.directListenerAddressUnavailable(QStringLiteral("direct+tcp://127.0.0.1:42000")));
+    QVERIFY(!monitor.directListenerAddressUnavailable(QStringLiteral("localhost:42000")));
+    QVERIFY(!monitor.directListenerAddressUnavailable(QStringLiteral("iroh://not-a-local-bind")));
+    // The documentation-only TEST-NET-1 address is not bound in the fixture.
+    QVERIFY(monitor.directListenerAddressUnavailable(QStringLiteral("tcp://192.0.2.11:42000")));
+
+    postMacWakeNotificationForTest();
+    QTest::qWait(100);
+    postMacWakeNotificationForTest();
+    QCOMPARE(recovery.count(), 0);
+    QTRY_COMPARE(recovery.count(), 1);
+    QCOMPARE(monitor.networkRevision(), 1);
+    QTest::qWait(300);
+    QCOMPARE(recovery.count(), 1);
+#else
+    QSKIP("The native wake signal is available on macOS");
+#endif
+  }
+
+  void nativeWorkspaceOpenQueuesOnlySupportedCredentialHandoffs() {
+    WorkspaceOpenRequestQueue queue;
+    auto *app = QCoreApplication::instance();
+    app->installEventFilter(&queue);
+
+    QFileOpenEvent endpoint(QUrl(QStringLiteral("direct+tcp://127.0.0.1:4100")));
+    QCoreApplication::sendEvent(app, &endpoint);
+    QFileOpenEvent arbitraryJson(QStringLiteral("/tmp/ordinary.json"));
+    QCoreApplication::sendEvent(app, &arbitraryJson);
+    QVERIFY(!queue.hasPending());
+
+    const auto link = QStringLiteral("chaft-invite:?payload=%7B%22note%22%3A%22a%26b%22%7D");
+    QFileOpenEvent invite{QUrl(link)};
+    QCoreApplication::sendEvent(app, &invite);
+    QFileOpenEvent duplicate{QUrl(link)};
+    QCoreApplication::sendEvent(app, &duplicate);
+    QFileOpenEvent recovery(QStringLiteral("/tmp/Message keys.CHAFTRECOVERY"));
+    QCoreApplication::sendEvent(app, &recovery);
+    const auto linkRequest = queue.takeNext();
+    QCOMPARE(linkRequest.value(QStringLiteral("format")).toString(),
+             QStringLiteral("invite"));
+    QCOMPARE(linkRequest.value(QStringLiteral("source")).toString(), link);
+    QVERIFY(!linkRequest.value(QStringLiteral("file")).toBool());
+    const auto recoveryRequest = queue.takeNext();
+    QCOMPARE(recoveryRequest.value(QStringLiteral("format")).toString(),
+             QStringLiteral("recovery"));
+    QCOMPARE(recoveryRequest.value(QStringLiteral("source")).toString(),
+             QStringLiteral("/tmp/Message keys.CHAFTRECOVERY"));
+    QVERIFY(recoveryRequest.value(QStringLiteral("file")).toBool());
+    QVERIFY(!queue.hasPending());
+
+    const auto claimLink = QStringLiteral("chaft-request:?payload=%7B%22claim%22%3Atrue%7D");
+    QFileOpenEvent claim{QUrl(claimLink)};
+    QFileOpenEvent claimFile(QStringLiteral("/tmp/Teammate.CHAFTREQUEST"));
+    QCoreApplication::sendEvent(app, &claim);
+    QCoreApplication::sendEvent(app, &claimFile);
+    const auto claimRequest = queue.peekNext();
+    QCOMPARE(claimRequest.value(QStringLiteral("format")).toString(),
+             QStringLiteral("request"));
+    QCOMPARE(claimRequest.value(QStringLiteral("source")).toString(), claimLink);
+    QCOMPARE(queue.takeNext(), claimRequest);
+    const auto claimFileRequest = queue.takeNext();
+    QCOMPARE(claimFileRequest.value(QStringLiteral("format")).toString(),
+             QStringLiteral("request"));
+    QVERIFY(claimFileRequest.value(QStringLiteral("file")).toBool());
+    QVERIFY(!queue.hasPending());
+
+    QFileOpenEvent ambiguous(QUrl(QStringLiteral("chaft-workspace://host/?payload=%7B%7D")));
+    QCoreApplication::sendEvent(app, &ambiguous);
+    const auto rejected = queue.takeNext();
+    QCOMPARE(rejected.value(QStringLiteral("format")).toString(),
+             QStringLiteral("invalid"));
+    QVERIFY(rejected.value(QStringLiteral("source")).toString().isEmpty());
+  }
+
+#if !defined(CHAFT_RELEASE_HARDENED)
+  void startupUsesTheIdentityForTheSelectedProfileOnly() {
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    const QDir profileFiles(tempDir.path());
+    QVERIFY(profileFiles.mkdir(QStringLiteral("current")));
+    QVERIFY(profileFiles.mkdir(QStringLiteral("previous")));
+    const auto current = profileFiles.filePath(QStringLiteral("current"));
+    const auto previous = profileFiles.filePath(QStringLiteral("previous"));
+    const auto currentIdentity = profileFiles.filePath(QStringLiteral("current-device.json"));
+    const auto previousIdentity = profileFiles.filePath(QStringLiteral("previous-device.json"));
+    const auto pointerPath = profileFiles.filePath(QStringLiteral("profile-selection.json"));
+    const auto settingsBefore = qgetenv("CHAFT_DESKTOP_PROFILE_STATE_FILE");
+    const auto workspaceBefore = qgetenv("CHAFT_RUNTIME_DIR");
+    const auto identityBefore = qgetenv("CHAFT_IDENTITY_FILE");
+    const auto restoreEnvironment = qScopeGuard([&] {
+      for (const auto &entry : {
+               qMakePair("CHAFT_DESKTOP_PROFILE_STATE_FILE", settingsBefore),
+               qMakePair("CHAFT_RUNTIME_DIR", workspaceBefore),
+               qMakePair("CHAFT_IDENTITY_FILE", identityBefore)}) {
+        if (entry.second.isNull()) {
+          qunsetenv(entry.first);
+        } else {
+          qputenv(entry.first, entry.second);
+        }
+      }
+    });
+    qputenv("CHAFT_DESKTOP_PROFILE_STATE_FILE", pointerPath.toUtf8());
+    qunsetenv("CHAFT_RUNTIME_DIR");
+    qunsetenv("CHAFT_IDENTITY_FILE");
+
+    {
+      QFile pointer(pointerPath);
+      QVERIFY(pointer.open(QIODevice::WriteOnly));
+      const auto bytes = QJsonDocument(QJsonObject{
+          {QStringLiteral("runtimeDir"), current},
+          {QStringLiteral("identityFile"), currentIdentity},
+          {QStringLiteral("previousRuntimeDir"), previous},
+          {QStringLiteral("previousIdentityFile"), previousIdentity},
+      }).toJson(QJsonDocument::Compact);
+      QCOMPARE(pointer.write(bytes), bytes.size());
+    }
+    QCOMPARE(defaultRuntimeDir(), current);
+    QCOMPARE(defaultRuntimeIdentityFile(current), currentIdentity);
+    QVERIFY(defaultRuntimeIdentityFile(previous).isEmpty());
+
+    qputenv("CHAFT_RUNTIME_DIR", previous.toUtf8());
+    QCOMPARE(defaultRuntimeDir(), previous);
+    QVERIFY(defaultRuntimeIdentityFile(defaultRuntimeDir()).isEmpty());
+    qputenv("CHAFT_IDENTITY_FILE", previousIdentity.toUtf8());
+    QCOMPARE(defaultRuntimeIdentityFile(defaultRuntimeDir()), previousIdentity);
+  }
+#endif
+
   void configStorePreservesUnknownKeysAndSchemaVersion() {
     QTemporaryDir tempDir;
     QVERIFY(tempDir.isValid());
@@ -54,12 +199,20 @@ private slots:
     const auto loaded = loadDesktopConfigSnapshot(tempDir.path());
     QCOMPARE(loaded.workspaceId, QStringLiteral("wrk_seed"));
 
+    const auto joinedWorkspace = QStringLiteral("wrk_updated");
+    const auto recoveredWorkspace = QStringLiteral("wrk_other");
+    const QVariantMap pendingHistory{
+        {joinedWorkspace, QVariantMap{{QStringLiteral("source"),
+                                       QStringLiteral("access")}}},
+        {recoveredWorkspace, QVariantMap{{QStringLiteral("source"),
+                                          QStringLiteral("recovery")},
+                                         {QStringLiteral("privateRoomCount"), 2}}}};
     QVERIFY(saveDesktopConfig(
-        tempDir.path(), QStringLiteral("wrk_updated"),
+        tempDir.path(), joinedWorkspace,
         QStringLiteral("direct+tcp://127.0.0.1:4100"), {}, {}, {}, true,
         QStringLiteral("midnight"), QStringLiteral("manual"),
         QStringLiteral("midnight"), QStringLiteral("paper"), false, false, true,
-        true, false, true, {}, {}, {}, {}, {}));
+        true, false, true, {}, {}, {}, {}, {}, pendingHistory));
 
     const auto reloadedObj = loadDesktopConfig(tempDir.path());
     QCOMPARE(reloadedObj.value(QStringLiteral("schemaVersion")).toInt(),
@@ -72,6 +225,71 @@ private slots:
                  .value(QStringLiteral("tier"))
                  .toString(),
              QStringLiteral("beta"));
+    QCOMPARE(loadDesktopConfigSnapshot(tempDir.path()).pendingFirstHistory,
+             pendingHistory);
+  }
+
+  void firstHistoryRequiresAnInboundWorkspaceInventoryAndNoMissingEvents() {
+    const auto workspace = QStringLiteral("wrk_history");
+    const QJsonObject snapshot{{QStringLiteral("workspaceId"), workspace}};
+    const QJsonObject outboundOnly{{QStringLiteral("workspaceId"), workspace},
+                                   {QStringLiteral("publishedEventCount"), 3}};
+    QCOMPARE(workspaceHistoryCheckFromJson(outboundOnly, snapshot, workspace).outcome,
+             QStringLiteral("unavailable"));
+
+    QJsonObject pull{{QStringLiteral("workspaceId"), workspace},
+                     {QStringLiteral("peerHasWorkspaceHistory"), true},
+                     {QStringLiteral("requestedEventCount"), 0},
+                     {QStringLiteral("fetchedEventCount"), 0}};
+    QCOMPARE(workspaceHistoryCheckFromJson(pull, snapshot, workspace).outcome,
+             QStringLiteral("checked"));
+
+    pull.insert(QStringLiteral("requestedEventCount"), 3);
+    pull.insert(QStringLiteral("fetchedEventCount"), 1);
+    const auto partial = workspaceHistoryCheckFromJson(pull, snapshot, workspace);
+    QCOMPARE(partial.outcome, QStringLiteral("catching_up"));
+    QCOMPARE(partial.pendingEventCount, 2);
+    QCOMPARE(partial.receivedEventCount, 1);
+
+    pull.insert(QStringLiteral("fetchedEventCount"), 3);
+    auto gappedSnapshot = snapshot;
+    gappedSnapshot.insert(QStringLiteral("gapCount"), 1);
+    QCOMPARE(workspaceHistoryCheckFromJson(pull, gappedSnapshot, workspace).outcome,
+             QStringLiteral("catching_up"));
+    QCOMPARE(workspaceHistoryCheckFromJson(pull, snapshot, workspace).outcome,
+             QStringLiteral("checked"));
+    QCOMPARE(workspaceHistoryCheckFromJson(pull, snapshot, QStringLiteral("wrk_other")).outcome,
+             QStringLiteral("failed"));
+  }
+
+  void networkingPreferencesPersistIndependently() {
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    const auto saveNetworking = [&](bool automatic, bool incoming) {
+      return saveDesktopConfig(
+          tempDir.path(), QStringLiteral("wrk_network"), {}, {}, {}, {}, false,
+          {}, {}, {}, {}, false, false, true, true, false, true, {}, {}, {}, {},
+          {}, {}, automatic, incoming);
+    };
+
+    auto config = loadDesktopConfigSnapshot(tempDir.path());
+    QVERIFY(config.automaticSyncEnabled);
+    QVERIFY(config.incomingPeerConnectionsAllowed);
+
+    QVERIFY(saveNetworking(false, true));
+    config = loadDesktopConfigSnapshot(tempDir.path());
+    QVERIFY(!config.automaticSyncEnabled);
+    QVERIFY(config.incomingPeerConnectionsAllowed);
+
+    QVERIFY(saveNetworking(true, false));
+    config = loadDesktopConfigSnapshot(tempDir.path());
+    QVERIFY(config.automaticSyncEnabled);
+    QVERIFY(!config.incomingPeerConnectionsAllowed);
+
+    QVERIFY(saveNetworking(true, true));
+    config = loadDesktopConfigSnapshot(tempDir.path());
+    QVERIFY(config.automaticSyncEnabled);
+    QVERIFY(config.incomingPeerConnectionsAllowed);
   }
 
   void runtimeExecutorRunsJobsAndDrainsOnShutdown() {
@@ -233,6 +451,14 @@ private slots:
     QString secret = QStringLiteral("top-secret-passphrase");
     secureWipeString(secret);
     QVERIFY(secret.isEmpty());
+  }
+
+  void localDirectAddressesCannotReachOtherDevices() {
+    QVERIFY(directPeerEndpointUsesLoopback(QStringLiteral("127.0.0.1:4100")));
+    QVERIFY(directPeerEndpointUsesLoopback(QStringLiteral("tcp://localhost:4100")));
+    QVERIFY(directPeerEndpointUsesLoopback(QStringLiteral("direct+tcp://[::1]:4100")));
+    QVERIFY(!directPeerEndpointUsesLoopback(QStringLiteral("192.0.2.1:4100")));
+    QVERIFY(!directPeerEndpointUsesLoopback(QStringLiteral("tcp://localhost")));
   }
 
   void peerEndpointValidationRejectsInvalidRoutes() {
@@ -438,6 +664,86 @@ private slots:
     QVERIFY(updater.latestDownloadUrl().isEmpty());
     QVERIFY(updater.latestReleasePageUrl().isEmpty());
     QVERIFY(updater.latestSha256().isEmpty());
+  }
+
+  void macUpdateVerificationRejectsStaleTamperedAndUnsignedImages() {
+#if defined(Q_OS_MACOS)
+    UpdateController updater;
+    const auto feed = [&updater](const QString &version, const QString &signing,
+                                const QByteArray &checksum, qint64 size) {
+      const QJsonObject entry{
+          {QStringLiteral("version"), version},
+          {QStringLiteral("signingStatus"), signing},
+          {QStringLiteral("downloadUrl"), QStringLiteral("https://chaft.ai/Chaft.dmg")},
+          {QStringLiteral("sha256"), QString::fromLatin1(checksum)},
+          {QStringLiteral("sizeBytes"), size},
+      };
+      return QJsonDocument(QJsonObject{
+                               {QStringLiteral("schemaVersion"), 1},
+                               {QStringLiteral("channel"), updater.releaseChannel()},
+                               {QStringLiteral("targets"), QJsonObject{{updater.releaseTarget(), entry}}},
+                           }).toJson(QJsonDocument::Compact);
+    };
+    const auto newer = QStringLiteral("999.99.99");
+    const auto notarized = QStringLiteral("notarized");
+    const QByteArray bytes("disposable fixture, not a signed disk image");
+    const auto digest = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex();
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const auto path = fixture.filePath(QStringLiteral("Test Chaft.dmg"));
+    QFile image(path);
+    QVERIFY(image.open(QIODevice::WriteOnly));
+    QCOMPARE(image.write(bytes), bytes.size());
+    image.close();
+    const auto url = QUrl::fromLocalFile(path);
+
+    QVERIFY(updater.applyUpdateFeedPayload(feed(updater.currentVersion(), notarized, digest, bytes.size())));
+    QVERIFY(!updater.openUpdateDownload());
+    QVERIFY(!updater.updateImageVerificationAvailable());
+    QVERIFY(!updater.openVerifiedUpdateImage());
+    QVERIFY(updater.applyUpdateFeedPayload(feed(QStringLiteral("0.0.0"), notarized, digest, bytes.size())));
+    QVERIFY(!updater.openUpdateDownload());
+    QVERIFY(updater.statusMessage().contains(QStringLiteral("newer than")));
+    QVERIFY(updater.applyUpdateFeedPayload(feed(newer, QStringLiteral("unsigned"), digest, bytes.size())));
+    QVERIFY(!updater.updateImageVerificationAvailable());
+    QVERIFY(updater.applyUpdateFeedPayload(feed(newer, notarized, QByteArray("short"), bytes.size())));
+    QVERIFY(!updater.updateImageVerificationAvailable());
+
+    QVERIFY(updater.applyUpdateFeedPayload(feed(newer, notarized, digest, bytes.size() + 1)));
+    QVERIFY(updater.updateImageVerificationAvailable());
+    updater.verifyUpdateImage(url);
+    QTRY_VERIFY(!updater.verifyingUpdateImage());
+    QVERIFY(updater.updateImageError());
+    QVERIFY(updater.updateImageStatus().contains(QStringLiteral("different size")));
+    QVERIFY(!updater.openVerifiedUpdateImage());
+
+    QVERIFY(updater.applyUpdateFeedPayload(feed(newer, notarized, QByteArray(64, '0'), bytes.size())));
+    updater.verifyUpdateImage(url);
+    QTRY_VERIFY(!updater.verifyingUpdateImage());
+    QVERIFY(updater.updateImageError());
+    QVERIFY(updater.updateImageStatus().contains(QStringLiteral("checksum")));
+    QVERIFY(!updater.openVerifiedUpdateImage());
+
+    QVERIFY(updater.applyUpdateFeedPayload(feed(newer, notarized, digest, bytes.size())));
+    updater.verifyUpdateImage(url);
+    QVERIFY(updater.verifyingUpdateImage());
+    QTRY_VERIFY(!updater.verifyingUpdateImage());
+    QVERIFY(updater.updateImageError());
+    QVERIFY(updater.updateImageStatus().contains(QStringLiteral("signature")));
+    QVERIFY(!updater.openVerifiedUpdateImage());
+
+    updater.verifyUpdateImage(url);
+    QVERIFY(updater.verifyingUpdateImage());
+    updater.clearLatestReleaseMetadata();
+    QTRY_VERIFY(!updater.verifyingUpdateImage());
+    QVERIFY(updater.updateImageStatus().isEmpty());
+    QVERIFY(!updater.updateImageVerified());
+    QVERIFY(!updater.openVerifiedUpdateImage());
+    QVERIFY(image.open(QIODevice::ReadOnly));
+    QCOMPARE(image.readAll(), bytes);
+#else
+    QSKIP("macOS disk image verification is not available on this platform");
+#endif
   }
 
   void windowGeometrySanitizerClampsBoundsAndPerWorkspaceEndpointsPersist() {

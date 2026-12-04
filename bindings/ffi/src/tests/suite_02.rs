@@ -713,6 +713,7 @@ fn direct_result_ffi_samples_arrays_without_changing_counts() {
     let signal_count = MAX_RESULT_COMPROMISE_SIGNAL_SAMPLE_ROWS + 3;
     let pulled = PulledWorkspace {
         workspace_id: "wrk_sample".to_owned(),
+        peer_has_workspace_history: true,
         requested_event_count,
         requested_event_ids: sample_strings("evt_requested", requested_event_count),
         fetched_event_count: requested_event_count,

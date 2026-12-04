@@ -3,11 +3,14 @@
 #include "ffi/FfiJsonHelpers.h"
 #include "ffi/FfiStringPtr.h"
 
+#include <QDateTime>
 #include <QDir>
+#include <QFileInfo>
 #include <QJsonObject>
 #include <QMetaObject>
 #include <QPointer>
 #include <QUrl>
+#include <QUuid>
 
 #include <memory>
 
@@ -231,11 +234,37 @@ bool ChaftController::restoreEncryptedBackup(const QString &backupPath,
   if (maybeTargetUrl.isLocalFile()) {
     normalizedTarget = maybeTargetUrl.toLocalFile();
   }
+  if (targetDataDir.trimmed().isEmpty() && desktopPathWithinLimit(m_runtimeDir)) {
+    // The runtime verifies the archive before creating this separate profile.
+    // Keep it alongside the active data directory so restore never writes into it.
+    const auto folderName =
+        QStringLiteral("Chaft Restored %1 %2")
+            .arg(QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyy-MM-dd")),
+                 QUuid::createUuid().toString(QUuid::WithoutBraces));
+    normalizedTarget = QFileInfo(m_runtimeDir).absoluteDir().filePath(folderName);
+  }
   if (!desktopPathWithinLimit(normalizedBackup) ||
       !desktopPathWithinLimit(normalizedTarget)) {
     emit encryptedBackupRestored(
         false, QStringLiteral("Choose valid backup and target paths."), {});
     return false;
+  }
+  const auto activeProfile = QFileInfo(m_runtimeDir).canonicalFilePath();
+  const QFileInfo targetInfo(normalizedTarget);
+  auto resolvedTarget = targetInfo.canonicalFilePath();
+  if (resolvedTarget.isEmpty()) {
+    const auto parent = targetInfo.dir().canonicalPath();
+    resolvedTarget = parent.isEmpty() ? targetInfo.absoluteFilePath()
+                                     : QDir(parent).absoluteFilePath(targetInfo.fileName());
+  }
+  if (!activeProfile.isEmpty()) {
+    const auto relative = QDir(activeProfile).relativeFilePath(resolvedTarget);
+    if (!QFileInfo(relative).isAbsolute() && relative != QStringLiteral("..") &&
+        !relative.startsWith(QStringLiteral("../"))) {
+      emit encryptedBackupRestored(
+          false, QStringLiteral("Choose a restore folder outside the current profile."), {});
+      return false;
+    }
   }
   if (passphrase.trimmed().isEmpty()) {
     emit encryptedBackupRestored(

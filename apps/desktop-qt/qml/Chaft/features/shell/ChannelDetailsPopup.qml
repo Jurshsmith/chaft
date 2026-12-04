@@ -7,11 +7,20 @@ Popup {
     id: popup
     required property var root
     property Item anchorTarget: null
+    property bool alignToAnchorRight: true
     property string viewMode: "details"
+    property string savingWorkspaceId: ""
+    property string savingChannelId: ""
+    property string saveError: ""
+    readonly property bool saving: savingChannelId.length > 0
+    readonly property bool formDirty:
+        channelDetailsNameField.text !== root.selectedChannelDisplayName
+        || channelDetailsTopicField.text !== root.selectedChannelTopic
 
     parent: popup.anchorTarget ? popup.anchorTarget : Overlay.overlay
     y: popup.anchorTarget ? popup.anchorTarget.height + 4 : Math.max(16, Math.round((parent.height - height) / 2))
-    x: popup.anchorTarget ? popup.anchorTarget.width - width : Math.round((parent.width - width) / 2)
+    x: !popup.anchorTarget ? Math.round((parent.width - width) / 2)
+        : popup.alignToAnchorRight ? popup.anchorTarget.width - width : 0
     width: Math.min(380, popup.root.width - 48)
     height: Math.min(
         channelDetailsContent.implicitHeight + topPadding + bottomPadding,
@@ -19,7 +28,8 @@ Popup {
     padding: Tokens.space3
     modal: true
     focus: true
-    closePolicy: Popup.CloseOnEscape
+    closePolicy: saving ? Popup.NoAutoClose
+        : formDirty ? Popup.CloseOnEscape : Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
     onOpened: {
         popup.viewMode = popup.root.selectedChannelPrivate
@@ -36,6 +46,9 @@ Popup {
     }
 
     onClosed: {
+        savingWorkspaceId = ""
+        savingChannelId = ""
+        saveError = ""
         channelDetailsNameField.text = ""
         channelDetailsTopicField.text = ""
         popup.root.channelAccessToolsOpen = false
@@ -43,6 +56,9 @@ Popup {
     }
 
     function saveFromForm() {
+        if (popup.saving || !popup.root.runtimeWorkReady) {
+            return
+        }
         var nextName = channelDetailsNameField.text.trim()
         var nextTopic = channelDetailsTopicField.text.trim()
         if (nextName.length === 0) {
@@ -53,10 +69,30 @@ Popup {
             popup.close()
             return
         }
-        if (popup.root.runtimeWorkReady
-                && chaftController.updateChannelDetails(
-                    popup.root.selectedChannelKey, nextName, nextTopic)) {
-            popup.close()
+        var channelId = popup.root.selectedChannelKey
+        popup.saveError = ""
+        if (chaftController.updateChannelDetails(channelId, nextName, nextTopic)) {
+            popup.savingWorkspaceId = popup.root.currentWorkspaceId()
+            popup.savingChannelId = channelId
+        } else {
+            popup.saveError = String(chaftController.syncStatus || "Could not save room details. Try again.")
+        }
+    }
+
+    Connections {
+        target: chaftController
+        function onChannelWriteFinished(operation, workspaceId, channelId, success, message) {
+            if (operation !== "details" || workspaceId !== popup.savingWorkspaceId
+                    || channelId !== popup.savingChannelId) {
+                return
+            }
+            popup.savingWorkspaceId = ""
+            popup.savingChannelId = ""
+            if (success) {
+                popup.close()
+            } else {
+                popup.saveError = String(message || "Could not save room details. Try again.")
+            }
         }
     }
 
@@ -96,8 +132,8 @@ Popup {
                 Button {
                     Layout.fillWidth: true
                     text: "Details"
-                    checkable: true
-                    checked: popup.viewMode === "details"
+                    selected: popup.viewMode === "details"
+                    Accessible.role: Accessible.PageTab
                     onClicked: popup.viewMode = "details"
                 }
 
@@ -105,8 +141,8 @@ Popup {
                     id: channelAccessModeButton
                     Layout.fillWidth: true
                     text: "Access & security"
-                    checkable: true
-                    checked: popup.viewMode === "access"
+                    selected: popup.viewMode === "access"
+                    Accessible.role: Accessible.PageTab
                     onClicked: popup.viewMode = "access"
                 }
             }
@@ -127,7 +163,9 @@ Popup {
 
                 TextField {
                     id: channelDetailsNameField
+                    objectName: "roomDetailsNameField"
                     Layout.fillWidth: true
+                    enabled: !popup.saving
                     placeholderText: "Room name"
                     placeholderTextColor: Tokens.textMuted
                     color: Tokens.textStrong
@@ -153,7 +191,9 @@ Popup {
 
                 TextArea {
                     id: channelDetailsTopicField
+                    objectName: "roomDetailsTopicField"
                     Layout.fillWidth: true
+                    enabled: !popup.saving
                     Layout.preferredHeight: 82
                     placeholderText: "Add a topic"
                     placeholderTextColor: Tokens.textMuted
@@ -275,14 +315,22 @@ Popup {
                     }
 
                     Button {
-                        text: "Add"
-                        Layout.preferredWidth: 58
+                        text: "Add to room"
                         enabled: popup.root.runtimeWorkReady
                             && channelAccessGrantCombo.currentIndex >= 0
                         onClicked: popup.root.grantSelectedPrivateRoomAccess(channelAccessGrantCombo)
                         ToolTip.visible: hovered && !enabled
                         ToolTip.text: "Choose a person first"
                     }
+                }
+
+                Button {
+                    visible: channelAccessGrantCombo.visible
+                        && String(channelAccessGrantCombo.selectedCandidate.supportLabel || "").length > 0
+                    flat: true
+                    text: "Copy full device code"
+                    onClicked: popup.root.copyTextToClipboard(
+                        channelAccessGrantCombo.selectedCandidate.deviceId, "device code")
                 }
 
                 Text {
@@ -325,7 +373,7 @@ Popup {
                     Layout.alignment: Qt.AlignLeft
                     flat: true
                     text: (popup.root.channelAccessToolsOpen ? "▾ " : "▸ ")
-                        + "History & key refresh"
+                        + "Access tools"
                     onClicked: popup.root.channelAccessToolsOpen = !popup.root.channelAccessToolsOpen
                 }
 
@@ -333,99 +381,6 @@ Popup {
                     visible: popup.root.channelAccessToolsOpen
                     Layout.fillWidth: true
                     spacing: Tokens.space2
-
-                    Rectangle {
-                        Layout.fillWidth: true
-                        implicitHeight: privateRoomReadabilityLayout.implicitHeight + Tokens.space3 * 2
-                        radius: Tokens.radiusSm
-                        color: popup.root.selectedChannelLockedMessageCount > 0
-                            ? Tokens.warningSurface
-                            : (popup.root.selectedChannelLoadedMessageCount > 0
-                                ? Tokens.secureSurface
-                                : Tokens.surfaceBase)
-                        border.width: 1
-                        border.color: popup.root.selectedChannelLockedMessageCount > 0
-                            ? Tokens.warning
-                            : (popup.root.selectedChannelLoadedMessageCount > 0
-                                ? Tokens.secure
-                                : Tokens.borderSubtle)
-
-                        ColumnLayout {
-                            id: privateRoomReadabilityLayout
-                            anchors.fill: parent
-                            anchors.margins: Tokens.space3
-                            spacing: Tokens.space1
-
-                            Text {
-                                Layout.fillWidth: true
-                                text: popup.root.privateRoomReadabilityTitle()
-                                color: popup.root.selectedChannelLockedMessageCount > 0
-                                    ? Tokens.warningText
-                                    : (popup.root.selectedChannelLoadedMessageCount > 0
-                                        ? Tokens.secure
-                                        : Tokens.textStrong)
-                                font.pixelSize: Tokens.fontSizeXs
-                                font.weight: Font.DemiBold
-                                wrapMode: Text.WordWrap
-                            }
-
-                            Text {
-                                Layout.fillWidth: true
-                                text: popup.root.privateRoomReadabilityText()
-                                color: popup.root.selectedChannelLockedMessageCount > 0
-                                    ? Tokens.warningText
-                                    : Tokens.textMuted
-                                font.pixelSize: Tokens.fontSizeXs
-                                wrapMode: Text.WordWrap
-                            }
-
-                            RowLayout {
-                                visible: popup.root.privateRoomHistoryRepairActionVisible()
-                                Layout.alignment: Qt.AlignRight
-                                Layout.topMargin: Tokens.space1
-                                spacing: Tokens.space2
-
-                                Button {
-                                    visible: popup.root.privateRoomHistoryRepairChangeAddressVisible()
-                                    text: "Change address"
-                                    Accessible.name: "Change teammate address for private room history"
-                                    onClicked: popup.root.focusPeerAddressField()
-                                }
-
-                                Button {
-                                    text: popup.root.privateRoomHistoryRepairActionLabel()
-                                    enabled: popup.root.privateRoomHistoryRepairActionEnabled()
-                                    Accessible.name: text + " for private room history"
-                                    onClicked: popup.root.handlePrivateRoomHistoryRepairAction()
-                                }
-                            }
-
-                            Text {
-                                visible: popup.root.privateRoomHistoryRepairFailedVisible()
-                                Layout.fillWidth: true
-                                text: popup.root.privateRoomHistoryRepairFailedText()
-                                color: Tokens.warningText
-                                font.pixelSize: Tokens.fontSizeXs
-                                wrapMode: Text.WordWrap
-                            }
-
-                            RowLayout {
-                                visible: popup.root.privateRoomHistoryRepairFailedVisible()
-                                Layout.alignment: Qt.AlignRight
-                                spacing: Tokens.space2
-
-                                Button {
-                                    text: "Message someone"
-                                    onClicked: popup.root.openPeopleAccessForPrivateRoomHelp()
-                                }
-
-                                Button {
-                                    text: "Copy help"
-                                    onClicked: popup.root.copyPrivateRoomHelpNote()
-                                }
-                            }
-                        }
-                    }
 
                     RowLayout {
                         Layout.fillWidth: true
@@ -521,6 +476,7 @@ Popup {
                 Button {
                     text: popup.root.selectedChannelArchived ? "Restore room" : "Archive room"
                     flat: true
+                    enabled: popup.root.selectedChannelCanArchive
                     onClicked: {
                         if (popup.root.toggleSelectedChannelArchived()) {
                             popup.close()
@@ -543,6 +499,17 @@ Popup {
                 }
             }
 
+            Text {
+                Layout.fillWidth: true
+                visible: popup.saveError.length > 0
+                text: popup.saveError
+                textFormat: Text.PlainText
+                color: Tokens.dangerText
+                font.pixelSize: Tokens.fontSizeSm
+                wrapMode: Text.WordWrap
+                Accessible.role: Accessible.AlertMessage
+            }
+
             RowLayout {
                 Layout.fillWidth: true
                 spacing: Tokens.space2
@@ -554,15 +521,16 @@ Popup {
                 Button {
                     text: popup.viewMode === "details" ? "Cancel" : "Close"
                     Layout.preferredWidth: 72
+                    enabled: !popup.saving
                     onClicked: popup.close()
                 }
 
                 Button {
                     visible: popup.viewMode === "details"
                     highlighted: true
-                    text: "Save"
+                    text: popup.saving ? "Saving…" : "Save"
                     Layout.preferredWidth: 72
-                    enabled: channelDetailsNameField.text.trim().length > 0
+                    enabled: !popup.saving && channelDetailsNameField.text.trim().length > 0
                     onClicked: popup.saveFromForm()
                 }
             }

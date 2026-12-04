@@ -6,6 +6,10 @@
 #include "ffi/FfiStringPtr.h"
 #include "validation/PeerEndpointValidation.h"
 
+#ifdef Q_OS_MACOS
+#include "platform/MacNotifications.h"
+#endif
+
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDateTime>
@@ -247,11 +251,17 @@ void ChaftController::runRecoveryBundleExport(const QString &passphrase,
       }
       QMetaObject::invokeMethod(
           guard.data(),
-          [guard, exportedJson, error, successStatus]() {
+          [guard, exportedJson, error, successStatus, workspaceId, runtimeDir]() {
             if (guard.isNull()) {
               return;
             }
             guard->setKeyTransferInFlight(false);
+            if (guard->m_workspaceId != workspaceId || guard->m_runtimeDir != runtimeDir
+                || guard->runtimeLocked()) {
+              guard->setSyncStatus(QStringLiteral(
+                  "Workspace access changed. Create a fresh message key backup."));
+              return;
+            }
             if (exportedJson.isEmpty()) {
               guard->setSyncStatus(error);
               return;
@@ -1083,10 +1093,11 @@ void ChaftController::runChannelReadMark(const QString &channelId, quint64 readG
     const auto identityFile = m_identityFile;
     const auto workspaceId = m_workspaceId;
     const auto timelineLimit = configuredTimelineLimit();
+    const auto readStartedAtMs = QDateTime::currentMSecsSinceEpoch();
     m_executor.submit([guard, markFn, snapshotFn, snapshotLatestFn,
                                     freeString, runtimeDir, identityFile,
                                     workspaceId, channelId, readGeneration,
-                                    writeGeneration, timelineLimit]() {
+                                    writeGeneration, timelineLimit, readStartedAtMs]() {
       const auto runtimeDirBytes = runtimeDir.toUtf8();
       const auto identityFileBytes = identityFile.toUtf8();
       const auto workspaceIdBytes = workspaceId.toUtf8();
@@ -1115,10 +1126,19 @@ void ChaftController::runChannelReadMark(const QString &channelId, quint64 readG
       QMetaObject::invokeMethod(
           guard.data(),
           [guard, value, snapshotValue, error, snapshotError, workspaceId,
-           readGeneration, writeGeneration]() {
+           readGeneration, writeGeneration, channelId, runtimeDir, readStartedAtMs]() {
             if (guard.isNull()) {
               return;
             }
+#ifdef Q_OS_MACOS
+            if (!value.isEmpty() && guard->m_runtimeDir == runtimeDir) {
+              guard->m_macNotifications->clearReadRoom(workspaceId, channelId, readStartedAtMs);
+            }
+#else
+            Q_UNUSED(channelId);
+            Q_UNUSED(runtimeDir);
+            Q_UNUSED(readStartedAtMs);
+#endif
             if (guard->m_workspaceId != workspaceId) {
               return;
             }
@@ -1197,7 +1217,7 @@ void ChaftController::runDirectEventPublishWithTrustSnapshot(const QString &even
       QMetaObject::invokeMethod(
           guard.data(),
           [guard, value, publishedCount, publishedBlobCount, missingBlobCount,
-           error, operationId]() {
+           workspaceId, error, operationId]() {
             if (guard.isNull()) {
               return;
             }
@@ -1207,13 +1227,17 @@ void ChaftController::runDirectEventPublishWithTrustSnapshot(const QString &even
                     guard->finishSyncOperation(operationId);
                   }
                 });
+            guard->rememberSharedMessageEvents(workspaceId, value);
+            if (guard->m_workspaceId != workspaceId) {
+              return;
+            }
             if (value.isEmpty()) {
               guard->setSyncStatus(error);
               return;
             }
 
             guard->setSyncStatus(
-                QStringLiteral("shared message support info: %1 update(s), "
+                QStringLiteral("shared message with a peer: %1 update(s), "
                                "%2 file(s), %3 file(s) to retry")
                     .arg(publishedCount)
                     .arg(publishedBlobCount)

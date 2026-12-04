@@ -138,11 +138,21 @@ auto_sync = re.search(
     r"id:\s*autoSyncTimer(?P<body>.*?)(?:\n\s*}\n)", APP, re.DOTALL
 )
 require(auto_sync is not None, "auto-sync recovery timer is required")
-interval = re.search(r"interval:\s*(\d+)", auto_sync.group("body"))
-require(interval is not None, "auto-sync interval is required")
+interval = re.search(
+    r'interval:\s*Qt\.platform\.os !== "osx"\s*\|\|\s*'
+    r'\(root\.visible && Qt\.application\.state === Qt\.ApplicationActive\)\s*'
+    r'\?\s*(\d+)\s*:\s*(\d+)',
+    auto_sync.group("body"),
+)
+require(interval is not None, "macOS must space out fallback checks while inactive or hidden")
 require(
-    int(interval.group(1)) <= 5000,
-    "the missed-wakeup fallback must remain responsive (at most five seconds)",
+    0 < int(interval.group(1)) <= 5000
+    and int(interval.group(1)) < int(interval.group(2)) <= 10000,
+    "the active-window fallback must stay responsive, and background checks must still run",
+)
+require(
+    "function onRecoveryRequested() { recoverRuntimeAfterNetworkChange() }" in APP,
+    "native network or wake notifications must trigger recovery outside the fallback timer",
 )
 require("function scheduleImmediatePeerSync()" in APP, "local writes must sync immediately")
 require(
@@ -199,7 +209,22 @@ for field in ("provisioningState", "provisioningError"):
 
 require("property string blockedReason" in COMPOSER, "composer needs an explicit block reason")
 require("signal blockedActionRequested()" in COMPOSER, "blocked composer needs recovery action")
-require("root.blocked || root.operationPending" in COMPOSER, "blocked sends must be rejected")
+require(
+    "!root.blocked && !root.operationPending" in COMPOSER
+    and "!root.canSubmit" in balanced_block(COMPOSER, "function submitDraft("),
+    "blocked or duplicate sends must be rejected",
+)
+picker = balanced_block(APP, "id: attachmentDialog")
+drop = balanced_block(COMPOSER, "onDropped: function (drop)")
+require(
+    "stageAttachments(pendingDraftContext, selectedFiles)" in picker
+    and "stageAttachments(root.attachmentDraftContext, drop.urls)" in drop,
+    "file selection and drop must stage the full selection in the active draft",
+)
+require(
+    "sendAttachments" not in picker and "sendRequested" not in drop,
+    "choosing files must never dispatch a message",
+)
 require("pendingLocal" in TIMELINE, "pending local messages must be rendered")
 require("pendingDeliveryStatus" in TIMELINE, "pending messages need visible delivery state")
 require(
@@ -213,7 +238,7 @@ for fragment in (
     "closeEvent.accepted = false",
     "if (!root.closeAfterWorkspaceExport)",
     "root.closeAfterWorkspaceExport = true",
-    "Finishing the workspace export. Chaft will close when it’s done.",
+    "Finishing the workspace export. The window will close when it’s done.",
     '"Keep open"',
     '"keep-open-during-workspace-export"',
 ):

@@ -11,6 +11,8 @@
 #include <QJsonDocument>
 #include <QSaveFile>
 
+#include <algorithm>
+
 namespace chaft::desktop {
 
 QString desktopConfigPath(const QString &runtimeDir) {
@@ -64,6 +66,21 @@ QString normalizedSelectedWorkspaceId(QString workspaceId) {
     return {};
   }
   return normalized;
+}
+
+QStringList sanitizedHiddenWorkspaceIds(const QStringList &workspaceIds) {
+  constexpr qsizetype maxHiddenWorkspaces = 256;
+  QStringList sanitized;
+  for (const auto &rawId : workspaceIds) {
+    const auto workspaceId = normalizedSelectedWorkspaceId(rawId);
+    if (!workspaceId.isEmpty() && !sanitized.contains(workspaceId)) {
+      sanitized.append(workspaceId);
+      if (sanitized.size() == maxHiddenWorkspaces) {
+        break;
+      }
+    }
+  }
+  return sanitized;
 }
 
 QString loadSelectedWorkspaceId(const QString &runtimeDir) {
@@ -212,31 +229,24 @@ QVariantMap loadMutedChannels(const QString &runtimeDir) {
                                     .toVariantMap());
 }
 
-QVariantMap sanitizedComposerDrafts(const QVariantMap &drafts) {
+QVariantMap loadLegacyComposerDrafts(const QString &runtimeDir) {
+  const auto drafts = loadDesktopConfig(runtimeDir)
+                          .value(QStringLiteral("composerDrafts"))
+                          .toObject()
+                          .toVariantMap();
   QVariantMap sanitized;
   for (auto it = drafts.constBegin(); it != drafts.constEnd(); ++it) {
-    if (sanitized.size() >= kMaxComposerDrafts) {
-      break;
-    }
     const auto key = it.key().trimmed();
-    if (key.isEmpty() || key.toUtf8().size() > kMaxComposerDraftKeyBytes) {
+    if (key.indexOf(QStringLiteral("::")) <= 0) {
       continue;
     }
     const auto draft = it.value().toString();
-    if (draft.trimmed().isEmpty() ||
-        draft.toUtf8().size() > kMaxComposerDraftBytes) {
+    if (draft.trimmed().isEmpty()) {
       continue;
     }
     sanitized.insert(key, draft);
   }
   return sanitized;
-}
-
-QVariantMap loadComposerDrafts(const QString &runtimeDir) {
-  return sanitizedComposerDrafts(loadDesktopConfig(runtimeDir)
-                                     .value(QStringLiteral("composerDrafts"))
-                                     .toObject()
-                                     .toVariantMap());
 }
 
 QVariantMap sanitizedKeyKitReminders(const QVariantMap &reminders) {
@@ -382,6 +392,9 @@ QVariantMap sanitizedPendingJoinRequests(const QVariantMap &requests) {
             ? QStringLiteral("unverified_response")
             : (status.isEmpty() ? QStringLiteral("waiting_for_admin") : status);
     row.insert(QStringLiteral("status"), normalizedStatus);
+    if (request.value(QStringLiteral("reminderHidden")).toBool()) {
+      row.insert(QStringLiteral("reminderHidden"), true);
+    }
     if (!createdAt.isEmpty()) {
       row.insert(QStringLiteral("createdAt"), createdAt);
     }
@@ -399,8 +412,8 @@ QVariantMap sanitizedPendingJoinRequests(const QVariantMap &requests) {
     } else if (normalizedStatus == QStringLiteral("unverified_response")) {
       row.insert(QStringLiteral("error"),
                  QStringLiteral("An unsigned response was received. Confirm "
-                                "it with a workspace admin before hiding or "
-                                "resending this request."));
+                                "it with a workspace admin before resending "
+                                "this request."));
     }
     row.insert(QStringLiteral("artifact"), artifact.trimmed());
     sanitized.insert(key, row);
@@ -657,6 +670,120 @@ QVariantMap sanitizedDefaultPeerEndpointsByWorkspace(const QVariantMap &endpoint
   return sanitized;
 }
 
+QVariantMap sanitizedPendingFirstHistory(const QVariantMap &reminders) {
+  QVariantMap sanitized;
+  for (auto it = reminders.constBegin(); it != reminders.constEnd(); ++it) {
+    const auto workspaceId = normalizedSelectedWorkspaceId(it.key());
+    const auto row = it.value().toMap();
+    const auto source = row.value(QStringLiteral("source")).toString();
+    if (workspaceId.isEmpty() ||
+        (source != QStringLiteral("access") &&
+         source != QStringLiteral("recovery"))) {
+      continue;
+    }
+    QVariantMap entry{{QStringLiteral("source"), source}};
+    if (source == QStringLiteral("recovery")) {
+      bool valid = false;
+      const auto count =
+          row.value(QStringLiteral("privateRoomCount")).toInt(&valid);
+      if (valid && count >= 0) {
+        entry.insert(QStringLiteral("privateRoomCount"), count);
+      }
+    }
+    sanitized.insert(workspaceId, entry);
+  }
+  return sanitized;
+}
+
+QVariantMap sanitizedPrivateRoomHistoryRecovery(const QVariantMap &recoveries) {
+  constexpr qsizetype maxRecoveries = 128;
+  QVariantMap sanitized;
+  for (auto it = recoveries.cbegin(); it != recoveries.cend() && sanitized.size() < maxRecoveries;
+       ++it) {
+    const auto ids = it.key().split(QStringLiteral("::"));
+    const auto phase = it.value().toString();
+    if (ids.size() == 2 && !normalizedSelectedWorkspaceId(ids[0]).isEmpty() &&
+        !ids[1].isEmpty() && ids[1].toUtf8().size() <= kMaxChannelIdBytes &&
+        (phase == QStringLiteral("address_requested") || phase == QStringLiteral("retry"))) {
+      sanitized.insert(it.key(), phase);
+    }
+  }
+  return sanitized;
+}
+
+QVariantMap sanitizedRecentMessageSharing(const QVariantMap &messages) {
+  constexpr qsizetype maxRecentMessages = 96;
+  QList<QPair<QString, QVariantMap>> rows;
+  for (auto it = messages.constBegin(); it != messages.constEnd(); ++it) {
+    if (!isCanonicalEventId(it.key())) {
+      continue;
+    }
+    const auto row = it.value().toMap();
+    const auto workspaceId = normalizedSelectedWorkspaceId(
+        row.value(QStringLiteral("workspaceId")).toString());
+    const auto savedAt = row.value(QStringLiteral("savedAtMs")).toLongLong();
+    if (workspaceId.isEmpty() || savedAt <= 0) {
+      continue;
+    }
+    QVariantMap receipt{{QStringLiteral("workspaceId"), workspaceId},
+                        {QStringLiteral("savedAtMs"), savedAt},
+                        {QStringLiteral("sharedWithPeer"),
+                         row.value(QStringLiteral("sharedWithPeer")).toBool()}};
+    const auto channelId = row.value(QStringLiteral("channelId")).toString();
+    const auto messageId = row.value(QStringLiteral("messageId")).toString();
+    const auto authorDeviceId = row.value(QStringLiteral("authorDeviceId")).toString();
+    if (!authorDeviceId.isEmpty() && authorDeviceId.toUtf8().size() <= kMaxDeviceIdReferenceBytes
+        && !authorDeviceId.contains(QChar::Null)) {
+      receipt.insert(QStringLiteral("authorDeviceId"), authorDeviceId);
+    }
+    if (!channelId.isEmpty() && !messageId.isEmpty()
+        && channelId.toUtf8().size() <= kMaxChannelIdBytes && !channelId.contains(QChar::Null)
+        && messageId.toUtf8().size() <= kMaxMessageIdBytes && !messageId.contains(QChar::Null)) {
+      receipt.insert(QStringLiteral("channelId"), channelId);
+      receipt.insert(QStringLiteral("messageId"), messageId);
+    }
+    rows.append({it.key(), receipt});
+  }
+  std::stable_sort(rows.begin(), rows.end(), [](const auto &left, const auto &right) {
+    return left.second.value(QStringLiteral("savedAtMs")).toLongLong()
+         > right.second.value(QStringLiteral("savedAtMs")).toLongLong();
+  });
+  QVariantMap sanitized;
+  for (qsizetype index = 0; index < std::min(rows.size(), maxRecentMessages); ++index) {
+    const auto &row = rows.at(index);
+    sanitized.insert(row.first, row.second);
+  }
+  return sanitized;
+}
+
+QVariantMap sanitizedRoomActivityPreferences(const QVariantMap &preferences) {
+  QVariantMap sanitized;
+  constexpr qsizetype maxSavedRooms = 128;
+  for (auto it = preferences.cbegin();
+       it != preferences.cend() && sanitized.size() < maxSavedRooms; ++it) {
+    const auto ids = it.key().split(QStringLiteral("::"));
+    if (ids.size() != 2 || normalizedSelectedWorkspaceId(ids[0]).isEmpty()
+        || ids[1].isEmpty() || ids[1].toUtf8().size() > kMaxChannelIdBytes) {
+      continue;
+    }
+    const auto flags = it.value().toMap();
+    QVariantMap room;
+    for (const auto &key : {QStringLiteral("favorite"), QStringLiteral("markedUnread")}) {
+      if (flags.value(key).toBool()) {
+        room.insert(key, true);
+      }
+    }
+    if (!room.isEmpty()) {
+      sanitized.insert(it.key(), room);
+    }
+  }
+  return sanitized;
+}
+
+int normalizedDesktopTextSizePercent(int value) {
+  return value == 112 || value == 125 ? value : 100;
+}
+
 bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId,
                        const QString &defaultPeerEndpoint,
                        const QVariantMap &defaultPeerEndpointsByWorkspace,
@@ -671,10 +798,17 @@ bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId,
                        bool notificationPreviewEnabled,
                        bool externalLinkConfirmationEnabled,
                        const QVariantMap &mutedChannels,
-                       const QVariantMap &composerDrafts,
+                       bool removeLegacyComposerDrafts,
                        const QVariantMap &keyKitReminders,
                        const QVariantMap &pendingJoinRequests,
-                       const QVariantMap &windowGeometry) {
+                       const QVariantMap &windowGeometry,
+                       const QVariantMap &pendingFirstHistory,
+                       bool automaticSyncEnabled,
+                       bool incomingPeerConnectionsAllowed,
+                       const QVariantMap &recentMessageSharing, int textSizePercent,
+                       const QVariantMap &privateRoomHistoryRecovery,
+                       const QVariantMap &roomActivityPreferences,
+                       const QStringList &hiddenWorkspaceIds) {
   const auto configPath = desktopConfigPath(runtimeDir);
   if (configPath.isEmpty()) {
     return false;
@@ -694,20 +828,27 @@ bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId,
       QStringLiteral("backupPeerEndpoints"),
       QStringLiteral("backupPeerStatuses"),
       QStringLiteral("autoBackupEnabled"),
+      QStringLiteral("automaticSyncEnabled"),
+      QStringLiteral("incomingPeerConnectionsAllowed"),
       QStringLiteral("themeId"),
       QStringLiteral("themeMode"),
       QStringLiteral("darkThemeId"),
       QStringLiteral("lightThemeId"),
       QStringLiteral("inspectorPinned"),
       QStringLiteral("reducedMotionEnabled"),
+      QStringLiteral("textSizePercent"),
       QStringLiteral("notificationsEnabled"),
       QStringLiteral("notificationSoundEnabled"),
       QStringLiteral("notificationPreviewEnabled"),
       QStringLiteral("externalLinkConfirmationEnabled"),
       QStringLiteral("mutedChannels"),
-      QStringLiteral("composerDrafts"),
       QStringLiteral("keyKitReminders"),
       QStringLiteral("pendingJoinRequests"),
+      QStringLiteral("pendingFirstHistory"),
+      QStringLiteral("privateRoomHistoryRecovery"),
+      QStringLiteral("roomActivityPreferences"),
+      QStringLiteral("hiddenWorkspaceIds"),
+      QStringLiteral("recentMessageSharing"),
       QStringLiteral("workspaceInviteArtifacts"),
       QStringLiteral("windowGeometry"),
   };
@@ -720,6 +861,12 @@ bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId,
   }
   if (!defaultPeerEndpoint.isEmpty()) {
     config.insert(QStringLiteral("defaultPeerEndpoint"), defaultPeerEndpoint);
+  }
+  if (!automaticSyncEnabled) {
+    config.insert(QStringLiteral("automaticSyncEnabled"), false);
+  }
+  if (!incomingPeerConnectionsAllowed) {
+    config.insert(QStringLiteral("incomingPeerConnectionsAllowed"), false);
   }
   const auto sanitizedWorkspaceEndpoints =
       sanitizedDefaultPeerEndpointsByWorkspace(defaultPeerEndpointsByWorkspace);
@@ -786,10 +933,8 @@ bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId,
     config.insert(QStringLiteral("mutedChannels"),
                   QJsonObject::fromVariantMap(sanitizedMuted));
   }
-  const auto sanitizedDrafts = sanitizedComposerDrafts(composerDrafts);
-  if (!sanitizedDrafts.isEmpty()) {
-    config.insert(QStringLiteral("composerDrafts"),
-                  QJsonObject::fromVariantMap(sanitizedDrafts));
+  if (removeLegacyComposerDrafts) {
+    config.remove(QStringLiteral("composerDrafts"));
   }
   const auto sanitizedReminders =
       sanitizedKeyKitReminders(keyKitReminders);
@@ -802,6 +947,34 @@ bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId,
   if (!sanitizedRequests.isEmpty()) {
     config.insert(QStringLiteral("pendingJoinRequests"),
                   QJsonObject::fromVariantMap(sanitizedRequests));
+  }
+  const auto sanitizedHistory = sanitizedPendingFirstHistory(pendingFirstHistory);
+  if (!sanitizedHistory.isEmpty()) {
+    config.insert(QStringLiteral("pendingFirstHistory"),
+                  QJsonObject::fromVariantMap(sanitizedHistory));
+  }
+  if (const auto size = normalizedDesktopTextSizePercent(textSizePercent); size != 100) {
+    config.insert(QStringLiteral("textSizePercent"), size);
+  }
+  const auto sanitizedRoomRecovery = sanitizedPrivateRoomHistoryRecovery(privateRoomHistoryRecovery);
+  if (!sanitizedRoomRecovery.isEmpty()) {
+    config.insert(QStringLiteral("privateRoomHistoryRecovery"),
+                  QJsonObject::fromVariantMap(sanitizedRoomRecovery));
+  }
+  const auto sanitizedActivity = sanitizedRoomActivityPreferences(roomActivityPreferences);
+  if (!sanitizedActivity.isEmpty()) {
+    config.insert(QStringLiteral("roomActivityPreferences"),
+                  QJsonObject::fromVariantMap(sanitizedActivity));
+  }
+  const auto sanitizedHidden = sanitizedHiddenWorkspaceIds(hiddenWorkspaceIds);
+  if (!sanitizedHidden.isEmpty()) {
+    config.insert(QStringLiteral("hiddenWorkspaceIds"),
+                  QJsonArray::fromStringList(sanitizedHidden));
+  }
+  const auto sanitizedSharing = sanitizedRecentMessageSharing(recentMessageSharing);
+  if (!sanitizedSharing.isEmpty()) {
+    config.insert(QStringLiteral("recentMessageSharing"),
+                  QJsonObject::fromVariantMap(sanitizedSharing));
   }
   const auto sanitizedGeometry = sanitizedWindowGeometry(windowGeometry);
   if (!sanitizedGeometry.isEmpty()) {
@@ -869,6 +1042,10 @@ DesktopConfigSnapshot loadDesktopConfigSnapshot(const QString &runtimeDir) {
 
   snapshot.autoBackupEnabled =
       config.value(QStringLiteral("autoBackupEnabled")).toBool(false);
+  snapshot.automaticSyncEnabled =
+      config.value(QStringLiteral("automaticSyncEnabled")).toBool(true);
+  snapshot.incomingPeerConnectionsAllowed =
+      config.value(QStringLiteral("incomingPeerConnectionsAllowed")).toBool(true);
   snapshot.themeId =
       normalizedThemeId(config.value(QStringLiteral("themeId")).toString());
   snapshot.themeMode =
@@ -892,14 +1069,29 @@ DesktopConfigSnapshot loadDesktopConfigSnapshot(const QString &runtimeDir) {
           .toBool(true);
   snapshot.mutedChannels = sanitizedMutedChannels(
       config.value(QStringLiteral("mutedChannels")).toObject().toVariantMap());
-  snapshot.composerDrafts = sanitizedComposerDrafts(
-      config.value(QStringLiteral("composerDrafts")).toObject().toVariantMap());
   snapshot.keyKitReminders = sanitizedKeyKitReminders(
       config.value(QStringLiteral("keyKitReminders")).toObject().toVariantMap());
   snapshot.pendingJoinRequests = sanitizedPendingJoinRequests(
       config.value(QStringLiteral("pendingJoinRequests"))
           .toObject()
           .toVariantMap());
+  snapshot.pendingFirstHistory = sanitizedPendingFirstHistory(
+      config.value(QStringLiteral("pendingFirstHistory")).toObject().toVariantMap());
+  snapshot.privateRoomHistoryRecovery = sanitizedPrivateRoomHistoryRecovery(
+      config.value(QStringLiteral("privateRoomHistoryRecovery")).toObject().toVariantMap());
+  snapshot.roomActivityPreferences = sanitizedRoomActivityPreferences(
+      config.value(QStringLiteral("roomActivityPreferences")).toObject().toVariantMap());
+  QStringList hiddenWorkspaceIds;
+  for (const auto &workspaceId : config.value(QStringLiteral("hiddenWorkspaceIds")).toArray()) {
+    if (workspaceId.isString()) {
+      hiddenWorkspaceIds.append(workspaceId.toString());
+    }
+  }
+  snapshot.hiddenWorkspaceIds = sanitizedHiddenWorkspaceIds(hiddenWorkspaceIds);
+  snapshot.recentMessageSharing = sanitizedRecentMessageSharing(
+      config.value(QStringLiteral("recentMessageSharing")).toObject().toVariantMap());
+  snapshot.textSizePercent = normalizedDesktopTextSizePercent(
+      config.value(QStringLiteral("textSizePercent")).toInt(100));
   snapshot.windowGeometry = sanitizedWindowGeometry(
       config.value(QStringLiteral("windowGeometry")).toObject().toVariantMap());
   return snapshot;

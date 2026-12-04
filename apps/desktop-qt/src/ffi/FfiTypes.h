@@ -18,6 +18,10 @@ using RuntimeSetIdentityPassphraseFn =
     decltype(&::chaft_runtime_set_identity_passphrase);
 using RuntimeClearIdentityPassphraseFn =
     decltype(&::chaft_runtime_clear_identity_passphrase);
+using RuntimeLoadDesktopDraftsResultJsonFn =
+    decltype(&::chaft_runtime_load_desktop_drafts_result_json);
+using RuntimeSaveDesktopDraftsResultJsonFn =
+    decltype(&::chaft_runtime_save_desktop_drafts_result_json);
 using FreeStringFn = decltype(&::chaft_string_free);
 
 using StoreSnapshotResultJsonFn =
@@ -36,6 +40,12 @@ using RuntimeChannelSnapshotLatestResultJsonFn = decltype(
     &::chaft_decrypted_workspace_channel_snapshot_from_runtime_latest_result_json);
 using RuntimeChannelSnapshotWindowResultJsonFn = decltype(
     &::chaft_decrypted_workspace_channel_snapshot_from_runtime_window_result_json);
+using RuntimeWorkspaceThreadPageResultJsonFn =
+    decltype(&::chaft_runtime_workspace_thread_page_result_json);
+using RuntimeWorkspaceMessageContextResultJsonFn =
+    decltype(&::chaft_runtime_workspace_message_context_result_json);
+using RuntimeWorkspaceMemberSearchResultJsonFn =
+    decltype(&::chaft_runtime_search_workspace_members_result_json);
 using RuntimeDeviceIdResultJsonFn =
     decltype(&::chaft_runtime_device_id_result_json);
 using RuntimeListWorkspacesResultJsonFn =
@@ -94,10 +104,14 @@ using RuntimeSendAttachmentReplyResultJsonFn =
     decltype(&::chaft_runtime_send_attachment_reply_result_json);
 using RuntimeSaveAttachmentResultJsonFn =
     decltype(&::chaft_runtime_save_attachment_result_json);
-using ExportPortableWorkspaceArchiveResultJsonFn =
-    decltype(&::chaft_export_portable_workspace_archive);
+using RuntimeAttachmentPreviewResultJsonFn =
+    decltype(&::chaft_runtime_attachment_preview_result_json);
+using ExportScopedWorkspaceArchiveResultJsonFn =
+    decltype(&::chaft_export_portable_workspace_archive_with_options);
 using RuntimePruneBlobsResultJsonFn =
     decltype(&::chaft_runtime_prune_blobs_result_json);
+using RuntimeRoomFilesResultJsonFn =
+    decltype(&::chaft_runtime_room_files_result_json);
 using RuntimeEditMessageResultJsonFn =
     decltype(&::chaft_runtime_edit_message_result_json);
 using RuntimeDeleteMessageResultJsonFn =
@@ -106,6 +120,8 @@ using RuntimeAddReactionResultJsonFn =
     decltype(&::chaft_runtime_add_reaction_result_json);
 using RuntimeRemoveReactionResultJsonFn =
     decltype(&::chaft_runtime_remove_reaction_result_json);
+using RuntimeWorkspaceMessageReactionsResultJsonFn =
+    decltype(&::chaft_runtime_workspace_message_reactions_result_json);
 using RuntimeMarkChannelReadResultJsonFn =
     decltype(&::chaft_runtime_mark_channel_read_result_json);
 using RuntimeInviteMemberResultJsonFn =
@@ -130,6 +146,8 @@ using RuntimeResolveWorkspaceJoinRequestResultJsonFn =
     decltype(&::chaft_runtime_resolve_workspace_join_request_result_json);
 using RuntimeUpdateMemberRoleResultJsonFn =
     decltype(&::chaft_runtime_update_member_role_result_json);
+using RuntimeWorkspaceOwnershipResultJsonFn =
+    decltype(&::chaft_runtime_workspace_ownership_result_json);
 using RuntimeUpdateWorkspaceAccessPolicyResultJsonFn =
     decltype(&::chaft_runtime_update_workspace_access_policy_result_json);
 using RuntimeRemoveMemberResultJsonFn =
@@ -240,9 +258,6 @@ constexpr int kDesktopConfigSchemaVersion = 1;
 constexpr qint64 kMaxDesktopConfigBytes = 256LL * 1024;
 constexpr qsizetype kMaxWorkspaceIdBytes = 128;
 constexpr qsizetype kMaxThemeIdBytes = 64;
-constexpr qsizetype kMaxComposerDrafts = 12;
-constexpr qsizetype kMaxComposerDraftKeyBytes = 320;
-constexpr qsizetype kMaxComposerDraftBytes = 4096;
 constexpr qsizetype kMaxKeyKitReminders = 128;
 constexpr qsizetype kMinDecryptionKeyKitPassphraseCharacters = 12;
 constexpr qsizetype kMaxPendingJoinRequests = 5;
