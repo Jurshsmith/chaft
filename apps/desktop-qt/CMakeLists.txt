@@ -175,12 +175,18 @@ if(APPLE)
     enable_language(OBJCXX)
     set_target_properties(ChaftDesktopCore PROPERTIES OBJCXX_STANDARD 20)
     target_sources(ChaftDesktopCore PRIVATE
+        src/platform/MacLoginItems.h
+        src/platform/MacLoginItems.mm
         src/platform/MacNotifications.h
         src/platform/MacNotifications.mm
     )
-    set_source_files_properties(src/platform/MacNotifications.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    set_source_files_properties(
+        src/platform/MacLoginItems.mm src/platform/MacNotifications.mm
+        PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     find_library(CHAFT_USER_NOTIFICATIONS_FRAMEWORK UserNotifications REQUIRED)
-    target_link_libraries(ChaftDesktopCore PUBLIC ${CHAFT_USER_NOTIFICATIONS_FRAMEWORK})
+    find_library(CHAFT_SERVICE_MANAGEMENT_FRAMEWORK ServiceManagement REQUIRED)
+    target_link_libraries(ChaftDesktopCore PUBLIC
+        ${CHAFT_USER_NOTIFICATIONS_FRAMEWORK} ${CHAFT_SERVICE_MANAGEMENT_FRAMEWORK})
 endif()
 target_include_directories(ChaftDesktopCore PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
@@ -383,6 +389,7 @@ qt_add_qml_module(ChaftDesktop
         qml/Chaft/features/setup/SetupPeopleAccessPage.qml
         qml/Chaft/features/setup/SetupPeopleHistoryPart.qml
         qml/Chaft/features/setup/SetupProfilePreferencesPage.qml
+        qml/Chaft/features/setup/StartupSettingsSection.qml
         qml/Chaft/features/shell/AppActionsLogic.qml
         qml/Chaft/features/shell/AppControllerConnections.qml
         qml/Chaft/features/shell/AppCredentialLogic.qml

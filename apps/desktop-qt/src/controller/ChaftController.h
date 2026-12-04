@@ -92,6 +92,8 @@ class ChaftController : public QObject {
                  setNotificationPreviewEnabled NOTIFY notificationSettingsChanged)
   Q_PROPERTY(QString notificationAuthorization READ notificationAuthorization NOTIFY
                  notificationSettingsChanged)
+  Q_PROPERTY(QString openAtLoginStatus READ openAtLoginStatus NOTIFY
+                 openAtLoginStatusChanged)
   Q_PROPERTY(bool externalLinkConfirmationEnabled READ
                  externalLinkConfirmationEnabled WRITE
                      setExternalLinkConfirmationEnabled NOTIFY
@@ -369,6 +371,9 @@ public:
   void setNotificationSoundEnabled(bool notificationSoundEnabled);
   void setNotificationPreviewEnabled(bool notificationPreviewEnabled);
   Q_INVOKABLE bool openStartupSettings();
+  QString openAtLoginStatus() const { return m_openAtLoginStatus; }
+  Q_INVOKABLE void refreshOpenAtLoginStatus();
+  Q_INVOKABLE bool setOpenAtLoginEnabled(bool enabled);
   void setExternalLinkConfirmationEnabled(
       bool externalLinkConfirmationEnabled);
   Q_INVOKABLE bool setChannelMuted(const QString &workspaceId,
@@ -582,6 +587,7 @@ signals:
   void reducedMotionEnabledChanged();
   void textSizePercentChanged();
   void notificationSettingsChanged();
+  void openAtLoginStatusChanged();
   void desktopNotificationActivated(const QString &workspaceId, const QString &channelId,
                                     const QString &messageId);
   void externalLinkSettingsChanged();
@@ -1286,6 +1292,7 @@ private:
   bool m_reducedMotionEnabled = false;
   int m_textSizePercent = 100;
   bool m_notificationsEnabled = true;
+  QString m_openAtLoginStatus = QStringLiteral("system_settings");
   bool m_notificationSoundEnabled = true;
   bool m_notificationPreviewEnabled = false;
   bool m_externalLinkConfirmationEnabled = true;

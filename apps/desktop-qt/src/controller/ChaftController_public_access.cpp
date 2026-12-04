@@ -6,6 +6,10 @@
 #include "ffi/FfiStringPtr.h"
 #include "validation/PeerEndpointValidation.h"
 
+#ifdef Q_OS_MACOS
+#include "platform/MacLoginItems.h"
+#endif
+
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDateTime>
@@ -22,6 +26,7 @@
 #include <QPointer>
 #include <QSaveFile>
 #include <QScopeGuard>
+#include <QTimer>
 #include <QUrl>
 #include <QUuid>
 
@@ -876,23 +881,42 @@ void ChaftController::setNotificationPreviewEnabled(bool notificationPreviewEnab
     emit notificationSettingsChanged();
   }
 
-bool ChaftController::openStartupSettings() {
-    QUrl settingsUrl;
+void ChaftController::refreshOpenAtLoginStatus() {
 #if defined(Q_OS_MACOS)
-    settingsUrl = QUrl(QStringLiteral(
-        "x-apple.systempreferences:com.apple.LoginItems-Settings.extension"));
-#elif defined(Q_OS_WIN)
-    settingsUrl = QUrl(QStringLiteral("ms-settings:startupapps"));
+    const auto status = macOpenAtLoginStatus();
+    if (status != m_openAtLoginStatus) {
+      m_openAtLoginStatus = status;
+      emit openAtLoginStatusChanged();
+    }
+#endif
+  }
+
+bool ChaftController::setOpenAtLoginEnabled(bool enabled) {
+#if defined(Q_OS_MACOS)
+    const bool accepted = macSetOpenAtLoginEnabled(enabled);
+    refreshOpenAtLoginStatus();
+    if (accepted) {
+      QTimer::singleShot(300, this, &ChaftController::refreshOpenAtLoginStatus);
+    }
+    const bool reached = enabled
+        ? m_openAtLoginStatus == QStringLiteral("on") ||
+              m_openAtLoginStatus == QStringLiteral("approval_required")
+        : m_openAtLoginStatus == QStringLiteral("off");
+    return accepted || reached;
 #else
-    setSyncStatus(QStringLiteral("add Chaft to your system startup apps"));
+    Q_UNUSED(enabled)
     return false;
 #endif
-    if (!QDesktopServices::openUrl(settingsUrl)) {
-      setSyncStatus(QStringLiteral("open your system startup apps"));
-      return false;
-    }
-    setSyncStatus(QStringLiteral("startup settings opened"));
-    return true;
+  }
+
+bool ChaftController::openStartupSettings() {
+#if defined(Q_OS_MACOS)
+    return macOpenLoginItemsSettings();
+#elif defined(Q_OS_WIN)
+    return QDesktopServices::openUrl(QUrl(QStringLiteral("ms-settings:startupapps")));
+#else
+    return false;
+#endif
   }
 
 void ChaftController::setExternalLinkConfirmationEnabled(

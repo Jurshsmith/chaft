@@ -10,7 +10,6 @@ ColumnLayout {
     property alias identityProfileSection: identityProfileSection
     property alias displayNameField: displayNameField
     property alias profileAvatarPicker: profileAvatarPicker
-    property string startupSettingsStatus: ""
     readonly property string profileNameValidationError: displayNameField.text.trim().length > 0
         ? chaftController.deviceDisplayNameValidationError(displayNameField.text) : ""
     Layout.fillWidth: true
@@ -433,36 +432,10 @@ ColumnLayout {
         }
     }
 
-    SetupSection {
+    StartupSettingsSection {
         Layout.fillWidth: true
         visible: setupScroll.category === "preferences"
-        title: "Startup"
-        collapsible: false
-        defaultExpanded: true
-
-        Button {
-            Layout.fillWidth: true
-            text: Qt.platform.os === "osx" ? "Open Login Items" : "Open startup settings"
-            Accessible.name: text
-            ToolTip.visible: hovered
-            ToolTip.text: "Choose whether Chaft launches when you sign in"
-            onClicked: {
-                var opened = chaftController.openStartupSettings()
-                profilePrefsRoot.startupSettingsStatus = Qt.platform.os !== "osx"
-                    ? (opened ? "Choose your preference in system settings." : "Could not open startup settings.")
-                    : (opened ? "Choose Chaft under Open at Login in System Settings."
-                        : "Open System Settings → General → Login Items & Extensions to manage Open at Login.")
-            }
-        }
-
-        Text {
-            Layout.fillWidth: true
-            visible: profilePrefsRoot.startupSettingsStatus.length > 0
-            text: profilePrefsRoot.startupSettingsStatus
-            color: Tokens.textMuted
-            font.pixelSize: Tokens.fontSizeSm
-            wrapMode: Text.WordWrap
-        }
+        controller: chaftController
     }
 
     SetupSection {

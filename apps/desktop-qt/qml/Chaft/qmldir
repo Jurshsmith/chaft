@@ -45,6 +45,7 @@ SetupPanelLogic 1.0 features/setup/SetupPanelLogic.qml
 SetupPeopleAccessPage 1.0 features/setup/SetupPeopleAccessPage.qml
 SetupPeopleHistoryPart 1.0 features/setup/SetupPeopleHistoryPart.qml
 SetupProfilePreferencesPage 1.0 features/setup/SetupProfilePreferencesPage.qml
+StartupSettingsSection 1.0 features/setup/StartupSettingsSection.qml
 AppActionsLogic 1.0 features/shell/AppActionsLogic.qml
 AppControllerConnections 1.0 features/shell/AppControllerConnections.qml
 AppCredentialLogic 1.0 features/shell/AppCredentialLogic.qml

@@ -67,6 +67,7 @@ ChaftController::ChaftController(QVariantMap fallbackSnapshot,
             &ChaftController::lastPeerContactChanged);
 #ifdef Q_OS_MACOS
     m_macNotifications = std::make_unique<MacNotifications>(this);
+    refreshOpenAtLoginStatus();
     connect(m_macNotifications.get(), &MacNotifications::authorizationChanged,
             this, &ChaftController::notificationSettingsChanged);
     connect(m_macNotifications.get(), &MacNotifications::activated,
@@ -76,6 +77,7 @@ ChaftController::ChaftController(QVariantMap fallbackSnapshot,
               [this](Qt::ApplicationState state) {
                 if (state == Qt::ApplicationActive) {
                   m_macNotifications->refreshAuthorization();
+                  refreshOpenAtLoginStatus();
                 }
               });
     }
