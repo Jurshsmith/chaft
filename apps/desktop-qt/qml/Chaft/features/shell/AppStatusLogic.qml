@@ -1085,17 +1085,18 @@ QtObject {
 
     function syncDrawerSummaryText() {
         if (chaftController.syncInFlight) {
-            return "Checking for newer messages..."
+            return "Exchanging workspace updates…"
         }
         if (root.preferredSyncPeerEndpoint().length === 0) {
-            return "Add a teammate address to sync with their device."
+            return "Messages stay on this device until a teammate can connect."
+        }
+        if (chaftController.peerUpdateState === "failed") {
+            return "The last check didn’t finish. Messages are still saved on this device."
         }
         if (root.autoSyncEnabled) {
-            return chaftController.defaultPeerEndpoint.length > 0
-                ? "Chaft syncs automatically using the saved address."
-                : "Chaft syncs automatically when a known teammate is reachable."
+            return "Messages sync automatically when a teammate’s device is reachable."
         }
-        return "Automatic sync is paused. Choose Sync now to check for messages."
+        return "Automatic exchange is paused. You can check for new messages here."
     }
 
     readonly property bool macosShortcuts: Qt.platform.os === "osx"

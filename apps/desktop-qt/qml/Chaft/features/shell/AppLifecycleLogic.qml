@@ -878,6 +878,7 @@ QtObject {
             root.channelDetailsPopup.close()
         }
         root.syncDrawerOpen = true
+        root.syncAdvancedToolsOpen = true
         Qt.callLater(function() {
             root.peerEndpointField.forceActiveFocus()
             root.peerEndpointField.selectAll()

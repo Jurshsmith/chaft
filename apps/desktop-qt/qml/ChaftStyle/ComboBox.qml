@@ -38,6 +38,7 @@ T.ComboBox {
                 width: Math.max(0, delegateItem.width - delegateItem.leftPadding - delegateItem.rightPadding - 18)
                 anchors.verticalCenter: parent.verticalCenter
                 text: model[control.textRole.length > 0 ? control.textRole : "modelData"]
+                textFormat: Text.PlainText
                 font.pixelSize: Tokens.fontSizeSm
                 font.weight: delegateItem.index === control.currentIndex ? Font.DemiBold : Font.Normal
                 color: Tokens.textStrong
@@ -74,6 +75,7 @@ T.ComboBox {
 
     contentItem: Text {
         text: control.displayText
+        textFormat: Text.PlainText
         font: control.font
         color: control.enabled ? Tokens.textStrong : Tokens.textMuted
         verticalAlignment: Text.AlignVCenter

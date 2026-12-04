@@ -910,6 +910,14 @@ bool ChaftController::publishEventWithTrustSnapshot(const QString &eventId,
     return true;
   }
 
+bool ChaftController::peerAddressAvailableForSync(const QString &peerEndpoint,
+                                                 bool discovered) const {
+    QString error;
+    return validatePeerEndpointForUse(peerEndpoint, &error) &&
+           (!discovered || !directPeerEndpointUsesLoopback(peerEndpoint) ||
+            developmentLoopbackFallbackEnabled());
+  }
+
 bool ChaftController::pullWorkspace(const QString &peerEndpoint) {
     if (!ensureRuntimeWorkspace()) {
       return false;
@@ -930,8 +938,7 @@ bool ChaftController::pullWorkspace(const QString &peerEndpoint) {
     }
 
     setSyncStatus(QStringLiteral("fetching updates..."));
-    runDirectSync(m_pullWorkspaceJson, endpoint, DirectSyncMode::Pull);
-    return true;
+    return runDirectSync(m_pullWorkspaceJson, endpoint, DirectSyncMode::Pull);
   }
 
 bool ChaftController::syncWorkspace(const QString &peerEndpoint) {

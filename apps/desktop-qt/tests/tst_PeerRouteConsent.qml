@@ -20,10 +20,17 @@ TestCase {
         property var backupPeerEndpoints: []
         property bool peerHosting: false
         property string syncStatus: ""
+        property string unavailableAddress: ""
+        property var lastPeerContact: ({})
         property string lastSyncEndpoint: ""
         property string sharedEventId: ""
         property string sharedEventEndpoint: ""
         property bool saveAllowed: true
+
+        function peerAddressAvailableForSync(endpoint, _discovered) {
+            return endpoint.length > 0 && endpoint !== unavailableAddress
+                && testCase.supportedPeerEndpointRouteKind(endpoint) !== "unsupported"
+        }
 
         function syncWorkspace(endpoint) {
             lastSyncEndpoint = endpoint
@@ -65,6 +72,8 @@ TestCase {
     property bool autoSyncEnabled: true
     property var peerEndpointHints: []
     property var backupPeerEndpointHints: []
+    property var workspaceSnapshot: ({workspaceId: "workspace-one"})
+    property var members: []
     property string peerEndpointFormError: ""
     property string selectedWorkspace: "workspace-one"
     property string lastInfo: ""
@@ -116,6 +125,12 @@ TestCase {
         return peerLogic.peerEndpointFormIsValid()
     }
 
+    function memberByDeviceId(deviceId) {
+        return members.find(function(member) { return member.deviceId === deviceId }) || null
+    }
+
+    function shortDeviceId(deviceId) { return peerLogic.shortDeviceId(deviceId) }
+    function physicalMsTimeLabel(value) { return value > 0 ? "Today" : "" }
     function pendingJoinPeerEndpointTargetsCurrentWorkspace() { return false }
     function currentWorkspaceId() { return selectedWorkspace }
     function messageShareTarget(eventId) { return lifecycleLogic.messageShareTarget(eventId) }
@@ -130,12 +145,16 @@ TestCase {
         chaftController.sharedEventEndpoint = ""
         chaftController.saveAllowed = true
         chaftController.syncStatus = ""
+        chaftController.unavailableAddress = ""
+        chaftController.lastPeerContact = ({})
         toastHost.lastMessage = ""
         peerEndpointField.text = draftAddress
         peerEndpointFormError = ""
         peerEndpointHints = []
         backupPeerEndpointHints = []
         selectedWorkspace = "workspace-one"
+        workspaceSnapshot = {workspaceId: selectedWorkspace}
+        members = []
         lastInfo = ""
     }
 
@@ -163,6 +182,35 @@ TestCase {
         peerEndpointHints = [{endpoint: knownAddress, deviceId: "known-teammate"}]
         lifecycleLogic.syncSelectedPeerIfReady()
         compare(chaftController.lastSyncEndpoint, knownAddress)
+    }
+
+    function test_teammate_choices_use_current_workspace_sources() {
+        chaftController.defaultPeerEndpoint = ""
+        members = [
+            {deviceId: "local-device", displayName: "You", role: "owner"},
+            {deviceId: "teammate-device", displayName: "Mira Chen", role: "admin"}
+        ]
+        peerEndpointHints = [
+            {deviceId: "local-device", endpoint: backupAddress},
+            {deviceId: "teammate-device", endpoint: draftAddress, expiresAtMs: 1},
+            {deviceId: "teammate-device", endpoint: knownAddress}
+        ]
+        var choices = peerLogic.syncTeammateOptions()
+        compare(choices.length, 1)
+        compare(choices[0].label, "Mira Chen")
+        compare(choices[0].endpoint, knownAddress)
+
+        chaftController.unavailableAddress = knownAddress
+        compare(peerLogic.preferredSyncPeerEndpoint(), "")
+        choices = peerLogic.syncTeammateOptions()
+        compare(choices.length, 1)
+        compare(choices[0].label, "Mira Chen")
+        compare(choices[0].endpoint, "")
+        compare(chaftController.defaultPeerEndpoint, "")
+        chaftController.lastPeerContact = {deviceId: "teammate-device", contactedAtMs: 42}
+        compare(peerLogic.lastPeerContactLabel(), "Last contact Today via Mira Chen’s address")
+        selectedWorkspace = "workspace-two"
+        compare(peerLogic.syncTeammateOptions().length, 0)
     }
 
     function test_sync_once_and_save_have_distinct_effects() {

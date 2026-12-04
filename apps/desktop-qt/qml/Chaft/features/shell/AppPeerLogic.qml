@@ -2,6 +2,7 @@ import QtQuick
 import Chaft
 
 QtObject {
+    id: peerLogicRoot
     required property var root
 
     function countOrLength(value, rows) {
@@ -650,8 +651,7 @@ QtObject {
         var savedEndpoint = String(
             chaftController.defaultPeerEndpoint || "").trim()
         if (savedEndpoint.length > 0
-                && root.supportedPeerEndpointRouteKind(savedEndpoint)
-                    !== "unsupported") {
+                && chaftController.peerAddressAvailableForSync(savedEndpoint, false)) {
             return savedEndpoint
         }
 
@@ -660,7 +660,7 @@ QtObject {
         for (var i = 0; i < root.peerEndpointHints.length; i++) {
             var peer = root.peerEndpointHints[i] || {}
             var endpoint = String(peer.endpoint || "").trim()
-            if (root.supportedPeerEndpointRouteKind(endpoint) === "unsupported"
+            if (!chaftController.peerAddressAvailableForSync(endpoint, true)
                     || root.isPeerEndpointExpired(peer)) {
                 continue
             }
@@ -675,6 +675,79 @@ QtObject {
             }
         }
         return fallback
+    }
+
+    function syncTeammateOptions() {
+        if (String(root.workspaceSnapshot.workspaceId || "") !== root.currentWorkspaceId()) {
+            return []
+        }
+        var preferred = root.preferredSyncPeerEndpoint()
+        var hints = root.peerEndpointHints.filter(function(hint) {
+            return hint.deviceId.length > 0 && hint.deviceId !== chaftController.deviceId
+                && !root.isPeerEndpointExpired(hint)
+                && chaftController.peerAddressAvailableForSync(hint.endpoint, true)
+        })
+        var routes = []
+        var seenDevices = new Set()
+        if (preferred.length > 0 && !hints.some(function(hint) { return hint.endpoint === preferred })) {
+            routes.push({ key: "saved", endpoint: preferred, label: "Saved address", detail: "Set on this device" })
+        }
+        hints.sort(function(a, b) {
+            return Number(b.endpoint === preferred) - Number(a.endpoint === preferred)
+                || Number(a.isBackupPeer) - Number(b.isBackupPeer)
+                || Number(b.physicalMs || 0) - Number(a.physicalMs || 0)
+        })
+        for (var hint of hints) {
+            if (seenDevices.has(hint.deviceId)) {
+                continue
+            }
+            seenDevices.add(hint.deviceId)
+            var member = root.memberByDeviceId(hint.deviceId)
+            var name = String((member && member.displayName) || hint.displayName || "").trim()
+            routes.push({ key: hint.deviceId, endpoint: hint.endpoint,
+                label: name || "Unnamed teammate",
+                detail: hint.isBackupPeer ? "Backup address" : "Shared with this workspace" })
+        }
+        if (routes.length > 0) {
+            return peerLogicRoot.disambiguatedSyncTeammates(routes)
+        }
+        var members = root.members.filter(function(member) {
+            return String(member.deviceId || "").length > 0 && member.deviceId !== chaftController.deviceId
+        })
+        members.sort(function(a, b) {
+            return Number(Boolean(b.displayName)) - Number(Boolean(a.displayName))
+                || Number(b.role === "owner" || b.role === "admin")
+                    - Number(a.role === "owner" || a.role === "admin")
+                || String(a.displayName || "").localeCompare(String(b.displayName || ""))
+        })
+        return peerLogicRoot.disambiguatedSyncTeammates(members.map(function(member) {
+            var name = String(member.displayName || "").trim()
+            return { key: member.deviceId, endpoint: "", name: name,
+                label: name || "Unnamed teammate", detail: "No sharing address yet" }
+        }))
+    }
+
+    function disambiguatedSyncTeammates(rows) {
+        var counts = new Map()
+        for (var row of rows) {
+            counts.set(row.label, (counts.get(row.label) || 0) + 1)
+        }
+        for (var option of rows) {
+            option.choiceLabel = option.label + (counts.get(option.label) > 1
+                ? " · " + root.shortDeviceId(option.key) : "")
+        }
+        return rows
+    }
+
+    function lastPeerContactLabel() {
+        var contact = chaftController.lastPeerContact || ({})
+        var time = root.physicalMsTimeLabel(contact.contactedAtMs)
+        if (time.length === 0) {
+            return "No contact recorded this session"
+        }
+        var member = root.memberByDeviceId(contact.deviceId)
+        var name = String((member && member.displayName) || "").trim()
+        return "Last contact " + time + (name.length > 0 ? " via " + name + "’s address" : "")
     }
 
     function preferredInvitePeerEndpoint() {

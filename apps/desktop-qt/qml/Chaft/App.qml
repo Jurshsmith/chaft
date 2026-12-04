@@ -462,7 +462,7 @@ ApplicationWindow {
             if (state === "queued") {
                 return "Saved locally"
             }
-            return chaftController.peerHosting ? "Address shared" : "Local only"
+            return chaftController.peerHosting ? "Ready for incoming sync" : "Waiting for a teammate"
         }
         if (!root.autoSyncEnabled) {
             return "Updates paused"
@@ -940,6 +940,8 @@ ApplicationWindow {
     function nativeIrohRelayUrlIsValid(relayUrl) { return peerLogic.nativeIrohRelayUrlIsValid(relayUrl) }
     function supportedPeerEndpointRouteKind(endpoint) { return peerLogic.supportedPeerEndpointRouteKind(endpoint) }
     function preferredSyncPeerEndpoint() { return peerLogic.preferredSyncPeerEndpoint() }
+    function syncTeammateOptions() { return peerLogic.syncTeammateOptions() }
+    function lastPeerContactLabel() { return peerLogic.lastPeerContactLabel() }
     function preferredInvitePeerEndpoint() { return peerLogic.preferredInvitePeerEndpoint() }
     function preferredManualBackupPeerEndpoint() { return peerLogic.preferredManualBackupPeerEndpoint() }
     function preferredRetryPeerEndpoint() { return peerLogic.preferredRetryPeerEndpoint() }

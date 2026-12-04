@@ -44,6 +44,8 @@ class ChaftController : public QObject {
                  peerUpdateStateChanged)
   Q_PROPERTY(qint64 peerUpdateFinishedAtMs READ peerUpdateFinishedAtMs NOTIFY
                  peerUpdateStateChanged)
+  Q_PROPERTY(QVariantMap lastPeerContact READ lastPeerContact NOTIFY
+                 lastPeerContactChanged)
   Q_PROPERTY(bool hostedStoreRefreshPending READ hostedStoreRefreshPending NOTIFY
                  hostedStoreRefreshPendingChanged)
   Q_PROPERTY(int lastRecoveryImportedChannelCount READ
@@ -187,6 +189,7 @@ public:
   QString peerUpdateState() const;
   QString peerUpdateDetail() const;
   qint64 peerUpdateFinishedAtMs() const;
+  QVariantMap lastPeerContact() const;
   bool hostedStoreRefreshPending() const;
   int lastRecoveryImportedChannelCount() const;
   QString defaultPeerEndpoint() const;
@@ -491,6 +494,8 @@ public:
   Q_INVOKABLE bool backupConfiguredPeersIfIdle();
   Q_INVOKABLE bool publishEventWithTrustSnapshot(const QString &eventId,
                                                  const QString &peerEndpoint);
+  Q_INVOKABLE bool peerAddressAvailableForSync(const QString &peerEndpoint,
+                                             bool discovered) const;
   Q_INVOKABLE bool pullWorkspace(const QString &peerEndpoint);
   Q_INVOKABLE bool syncWorkspace(const QString &peerEndpoint);
   Q_INVOKABLE bool syncWorkspaceIfIdle(const QString &peerEndpoint);
@@ -526,6 +531,7 @@ signals:
   void selectedWorkspaceChanged();
   void syncStatusChanged();
   void peerUpdateStateChanged();
+  void lastPeerContactChanged();
   void hostedStoreRefreshPendingChanged();
   void localWorkspaceMutationCommitted();
   void lastRecoveryImportedChannelCountChanged();
@@ -1316,6 +1322,7 @@ private:
   QString m_peerUpdateDetail;
   qint64 m_peerUpdateFinishedAtMs = 0;
   qint64 m_peerUpdateLastNotifiedFinishedAtMs = 0;
+  QVariantMap m_lastPeerContactsByWorkspace;
   QString m_keyTransferJson;
   QString m_keyTransferJoinResponseInboxEntryId;
   qsizetype m_nextBackupPeerIndex = 0;

@@ -59,6 +59,8 @@ ChaftController::ChaftController(QVariantMap fallbackSnapshot,
             &ChaftController::workspaceExportAvailableChanged);
     connect(this, &ChaftController::selectedWorkspaceChanged, this,
             &ChaftController::peerUpdateStateChanged);
+    connect(this, &ChaftController::selectedWorkspaceChanged, this,
+            &ChaftController::lastPeerContactChanged);
     m_runtimeStoreWatcher = new QFileSystemWatcher(this);
     m_hostedStoreRefreshTimer = new QTimer(this);
     m_hostedStoreRefreshTimer->setSingleShot(true);
@@ -252,6 +254,10 @@ QString ChaftController::peerUpdateDetail() const {
 
 qint64 ChaftController::peerUpdateFinishedAtMs() const {
   return m_peerUpdateWorkspaceId == m_workspaceId ? m_peerUpdateFinishedAtMs : 0;
+}
+
+QVariantMap ChaftController::lastPeerContact() const {
+  return m_lastPeerContactsByWorkspace.value(m_workspaceId).toMap();
 }
 
 bool ChaftController::hostedStoreRefreshPending() const {

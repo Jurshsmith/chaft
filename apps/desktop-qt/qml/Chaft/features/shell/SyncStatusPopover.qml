@@ -11,6 +11,58 @@ Rectangle {
     readonly property string enteredAddress: panel.root.peerEndpointFormValue()
     readonly property bool addressDraft: enteredAddress !== savedAddress
 
+    property string selectedTeammateKey: ""
+    property string copiedTeammateKey: ""
+    property string actionError: ""
+    readonly property var teammateOptions: visible ? panel.root.syncTeammateOptions() : []
+    readonly property var selectedTeammate: panel.teammateOptions.find(function(option) {
+        return option.key === panel.selectedTeammateKey
+    }) || panel.teammateOptions[0] || null
+
+    Connections {
+        target: chaftController
+        function onSelectedWorkspaceChanged() {
+            panel.selectedTeammateKey = ""
+            panel.copiedTeammateKey = ""
+            panel.actionError = ""
+        }
+    }
+
+    onVisibleChanged: {
+        if (!visible) {
+            panel.copiedTeammateKey = ""
+            panel.actionError = ""
+        }
+    }
+
+    function checkWithTeammate() {
+        var selected = panel.selectedTeammate
+        var current = selected && panel.root.syncTeammateOptions().find(function(option) {
+            return option.key === selected.key && option.endpoint === selected.endpoint
+        })
+        panel.actionError = ""
+        if (!current || current.endpoint.length === 0) {
+            panel.actionError = "That address changed. Choose a teammate and try again."
+            return
+        }
+        if (!chaftController.pullWorkspace(current.endpoint)) {
+            panel.actionError = String(chaftController.syncStatus || "Could not start checking for messages.")
+        }
+    }
+
+    function copyRequestForTeammate() {
+        var teammate = panel.selectedTeammate
+        if (!teammate || teammate.endpoint.length > 0) {
+            return
+        }
+        var greeting = teammate.name ? "Hi " + teammate.name + ", " : "Hi, "
+        var workspace = panel.root.workspaceDisplayName(panel.root.workspaceSnapshot)
+        if (panel.root.copyTextToClipboard(greeting + "could you open Chaft and share your address for "
+                + workspace + "? I’d like to check for new messages.", "address request")) {
+            panel.copiedTeammateKey = teammate.key
+        }
+    }
+
     Layout.fillWidth: true
     Layout.preferredHeight: visible
         ? syncControlsFlow.implicitHeight + Tokens.space3 * 2
@@ -51,24 +103,160 @@ Rectangle {
 
             Button {
                 flat: true
-                text: "Sync & backup settings"
-                Accessible.name: "Open Backup and Safety settings"
-                onClicked: {
-                    panel.root.syncDrawerOpen = false
-                    panel.root.openSettings("backup")
-                }
-            }
-
-            Button {
-                flat: true
                 text: "Close"
                 Accessible.name: "Close sync panel"
                 onClicked: panel.root.syncDrawerOpen = false
             }
         }
 
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Tokens.space2
+            visible: panel.selectedTeammate !== null
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: Tokens.space1
+
+                ComboBox {
+                    objectName: "syncTeammateSelector"
+                    Layout.fillWidth: true
+                    visible: panel.teammateOptions.length > 1
+                    model: panel.teammateOptions
+                    textRole: "choiceLabel"
+                    valueRole: "key"
+                    currentIndex: panel.selectedTeammate
+                        ? panel.teammateOptions.indexOf(panel.selectedTeammate) : -1
+                    Accessible.name: "Teammate for this check"
+                    onActivated: function(index) {
+                        panel.selectedTeammateKey = panel.teammateOptions[index].key
+                        panel.actionError = ""
+                    }
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    visible: panel.teammateOptions.length === 1
+                    text: panel.selectedTeammate ? panel.selectedTeammate.label : ""
+                    textFormat: Text.PlainText
+                    color: Tokens.textStrong
+                    font.pixelSize: Tokens.fontSizeSm
+                    font.weight: Font.DemiBold
+                    wrapMode: Text.Wrap
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: panel.selectedTeammate ? panel.selectedTeammate.detail : ""
+                    color: Tokens.textMuted
+                    font.pixelSize: Tokens.fontSizeXs
+                    wrapMode: Text.WordWrap
+                }
+            }
+
+            Button {
+                objectName: "checkForPeerMessages"
+                visible: panel.selectedTeammate !== null && panel.selectedTeammate.endpoint.length > 0
+                highlighted: true
+                text: chaftController.syncInFlight ? "Checking…" : "Check for new messages"
+                enabled: panel.root.runtimeWorkReady && !panel.root.workspaceOperationInFlight
+                onClicked: panel.checkWithTeammate()
+            }
+
+            Button {
+                objectName: "copyTeammateAddressRequest"
+                visible: panel.selectedTeammate !== null && panel.selectedTeammate.endpoint.length === 0
+                highlighted: true
+                text: panel.selectedTeammate && panel.copiedTeammateKey === panel.selectedTeammate.key
+                    ? "Request copied" : "Copy address request"
+                Accessible.name: panel.selectedTeammate ? text + " for " + panel.selectedTeammate.label : text
+                enabled: panel.root.runtimeWorkReady
+                onClicked: panel.copyRequestForTeammate()
+            }
+        }
+
+        Text {
+            Layout.fillWidth: true
+            visible: panel.selectedTeammate !== null && panel.selectedTeammate.endpoint.length === 0
+            text: panel.selectedTeammate
+                ? "Send the request to " + (panel.selectedTeammate.name || "this teammate")
+                    + ", then paste the address they share in Addresses & options."
+                : ""
+            textFormat: Text.PlainText
+            color: Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeXs
+            wrapMode: Text.Wrap
+        }
+
+        Button {
+            visible: panel.teammateOptions.length === 0 && panel.root.canManageWorkspaceAccess()
+            text: "Invite someone"
+            enabled: panel.root.runtimeWorkReady
+            onClicked: {
+                panel.root.syncDrawerOpen = false
+                panel.root.openPeopleAccess(true)
+            }
+        }
+
+        Text {
+            objectName: "lastPeerContact"
+            Layout.fillWidth: true
+            text: panel.visible ? panel.root.lastPeerContactLabel() : ""
+            textFormat: Text.PlainText
+            color: Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeXs
+            wrapMode: Text.Wrap
+        }
+
+        Text {
+            Layout.fillWidth: true
+            visible: panel.actionError.length > 0
+            text: panel.actionError
+            textFormat: Text.PlainText
+            color: Tokens.warningText
+            font.pixelSize: Tokens.fontSizeXs
+            wrapMode: Text.Wrap
+            Accessible.role: Accessible.AlertMessage
+            Accessible.name: text
+        }
+
         Flow {
             Layout.fillWidth: true
+            spacing: Tokens.space2
+
+            CheckBox {
+                id: liveUpdatesCheckBox
+                objectName: "automaticSyncCheckBox"
+                enabled: panel.root.runtimeWorkReady
+                text: "Automatically exchange messages"
+                checked: panel.root.autoSyncEnabled
+                onToggled: {
+                    if (!chaftController.setAutomaticSyncEnabled(checked)) {
+                        checked = Qt.binding(function() { return panel.root.autoSyncEnabled })
+                        panel.root.toastHost.show("warning", chaftController.syncStatus, "", "", 5000)
+                    }
+                }
+                ToolTip.visible: hovered
+                ToolTip.text: "This device starts outgoing connections when a teammate address is available. You can still check manually."
+            }
+
+            Button {
+                objectName: "syncAddressOptionsButton"
+                text: panel.root.syncAdvancedToolsOpen ? "Hide addresses & options" : "Addresses & options"
+                checkable: true
+                checked: panel.root.syncAdvancedToolsOpen
+                onToggled: {
+                    panel.root.syncAdvancedToolsOpen = checked
+                    if (!checked) {
+                        panel.root.customReachableAddressOpen = false
+                    }
+                }
+            }
+        }
+
+        Flow {
+            Layout.fillWidth: true
+            visible: panel.root.syncAdvancedToolsOpen
             spacing: Tokens.space2
 
             TextField {
@@ -121,22 +309,6 @@ Rectangle {
                     : "Enter a valid teammate address"
             }
 
-            CheckBox {
-                id: liveUpdatesCheckBox
-                objectName: "automaticSyncCheckBox"
-                enabled: panel.root.runtimeWorkReady
-                text: "Automatic sync"
-                checked: panel.root.autoSyncEnabled
-                onToggled: {
-                    if (!chaftController.setAutomaticSyncEnabled(checked)) {
-                        checked = Qt.binding(function() { return panel.root.autoSyncEnabled })
-                        panel.root.toastHost.show("warning", chaftController.syncStatus, "", "", 5000)
-                    }
-                }
-                ToolTip.visible: hovered
-                ToolTip.text: "Applies to workspaces on this device. You can still sync manually when paused."
-            }
-
             Button {
                 objectName: "syncPeerOnceButton"
                 highlighted: true
@@ -145,10 +317,7 @@ Rectangle {
                     && (panel.enteredAddress.length > 0
                         ? panel.root.peerEndpointFormIsValid()
                         : panel.root.preferredSyncPeerEndpoint().length > 0)
-                text: chaftController.syncInFlight
-                    ? "Syncing..."
-                    : panel.addressDraft && panel.enteredAddress.length > 0
-                        ? "Sync once" : "Sync now"
+                text: chaftController.syncInFlight ? "Syncing…" : "Sync once"
                 onClicked: panel.root.connectPeerEndpointFromField()
             }
 
@@ -161,23 +330,17 @@ Rectangle {
             }
 
             Button {
-                text: panel.root.syncAdvancedToolsOpen
-                    ? "Hide options"
-                    : "More options"
-                checkable: true
-                checked: panel.root.syncAdvancedToolsOpen
-                onToggled: {
-                    panel.root.syncAdvancedToolsOpen = checked
-                    if (!checked) {
-                        panel.root.customReachableAddressOpen = false
-                    }
+                text: "Sync & backup settings"
+                Accessible.name: "Open Backup settings"
+                onClicked: {
+                    panel.root.syncDrawerOpen = false
+                    panel.root.openSettings("backup")
                 }
-                Accessible.name: text
             }
         }
 
         Text {
-            visible: panel.root.peerEndpointFormError.length > 0
+            visible: panel.root.syncAdvancedToolsOpen && panel.root.peerEndpointFormError.length > 0
             Layout.fillWidth: true
             text: panel.root.peerEndpointFormError
             color: Tokens.warningText
@@ -186,7 +349,7 @@ Rectangle {
         }
 
         Text {
-            visible: panel.addressDraft && panel.enteredAddress.length > 0
+            visible: panel.root.syncAdvancedToolsOpen && panel.addressDraft && panel.enteredAddress.length > 0
                 && panel.root.peerEndpointFormError.length === 0
             Layout.fillWidth: true
             text: "Save the address for future syncs, or use it for one exchange."
@@ -221,14 +384,14 @@ Rectangle {
                         }
                         return chaftController.peerHosting
                             ? "Still sharing. Try Stop sharing again in More options."
-                            : "Outgoing and manual sync are still available."
+                            : "This device can still start a connection."
                     }
                     if (chaftController.hostedPeerLoopbackOnly) {
                         return "The current address works on this device only."
                     }
                     return chaftController.peerHosting
-                        ? "Teammates can connect while Chaft is open."
-                        : "No incoming address is ready yet."
+                        ? "Teammates can try connecting while Chaft is open."
+                        : "No incoming address is ready yet. Choose how to share in Addresses & options."
                 }
                 color: Tokens.textMuted
                 font.pixelSize: Tokens.fontSizeXs

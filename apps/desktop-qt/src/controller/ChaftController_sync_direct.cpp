@@ -373,6 +373,26 @@ bool ChaftController::runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
           {QStringLiteral("peerEndpoint"), peerEndpoint}};
       emit backupOperationChanged();
     }
+    QString peerDeviceId;
+    if (mode != DirectSyncMode::Backup &&
+        m_workspaceSnapshot.value(QStringLiteral("workspaceId")).toString() == workspaceId) {
+      const auto now = QDateTime::currentMSecsSinceEpoch();
+      const auto peers = m_workspaceSnapshot.value(QStringLiteral("peerEndpoints")).toList();
+      for (const auto &peerValue : peers) {
+        const auto peer = peerValue.toMap();
+        const auto expires = peer.value(QStringLiteral("expiresAtMs"));
+        const auto deviceId = peer.value(QStringLiteral("deviceId")).toString();
+        if (peer.value(QStringLiteral("endpoint")).toString().trimmed() == peerEndpoint &&
+            (!expires.isValid() || expires.isNull() || expires.toLongLong() > now) &&
+            !deviceId.isEmpty() && deviceId != m_deviceId) {
+          if (!peerDeviceId.isEmpty() && peerDeviceId != deviceId) {
+            peerDeviceId.clear();
+            break;
+          }
+          peerDeviceId = deviceId;
+        }
+      }
+    }
     const auto savedEndpoint = m_defaultPeerEndpoint;
     const auto timelineChannelId =
         m_workspaceSnapshot.value(QStringLiteral("timelineChannelId"))
@@ -382,7 +402,7 @@ bool ChaftController::runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
     const bool submitted = m_executor.submit([guard, syncFn, freeString, snapshotFn,
                                     snapshotLatestFn, channelSnapshotLatestFn,
                                     runtimeDir, identityFile, workspaceId,
-                                    timelineChannelId, peerEndpoint, savedEndpoint, mode,
+                                    timelineChannelId, peerEndpoint, peerDeviceId, savedEndpoint, mode,
                                     generation, timelineLimit, updatesRuntime,
                                     operationId]() {
       const auto runtimeDirBytes = runtimeDir.toUtf8();
@@ -458,7 +478,7 @@ bool ChaftController::runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
            publishedMissingBlobCount, publishedSkippedGapCount, fetchedCount,
            fetchedBlobCount, pulledMissingBlobCount, pendingHistoryCount,
            pendingItemCount, historyOutcome, compromiseSummary, error, errorCode, snapshotError,
-           mode, peerEndpoint, savedEndpoint, workspaceId, generation, updatesRuntime,
+           mode, peerEndpoint, peerDeviceId, savedEndpoint, workspaceId, generation, updatesRuntime,
            operationId]() {
             if (guard.isNull()) {
               return;
@@ -514,6 +534,14 @@ bool ChaftController::runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
             }
             if (mode == DirectSyncMode::Publish || mode == DirectSyncMode::Sync) {
               guard->rememberSharedMessageEvents(workspaceId, publishedValue);
+            }
+            if (!value.isEmpty()) {
+              guard->m_lastPeerContactsByWorkspace.insert(workspaceId, QVariantMap{
+                  {QStringLiteral("deviceId"), peerDeviceId},
+                  {QStringLiteral("contactedAtMs"), QDateTime::currentMSecsSinceEpoch()}});
+              if (guard->m_workspaceId == workspaceId) {
+                emit guard->lastPeerContactChanged();
+              }
             }
             if (guard->m_workspaceId != workspaceId) {
               return;
