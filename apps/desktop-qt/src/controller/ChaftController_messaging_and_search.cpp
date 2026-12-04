@@ -20,6 +20,7 @@
 #include <QJsonValue>
 #include <QMetaObject>
 #include <QPointer>
+#include <QProcess>
 #include <QSaveFile>
 #include <QScopeGuard>
 #include <QUrl>
@@ -647,7 +648,7 @@ void ChaftController::runAttachmentSave(const QString &messageId,
     const auto runtimeDir = m_runtimeDir;
     const auto identityFile = m_identityFile;
     const auto workspaceId = m_workspaceId;
-    m_executor.submit([guard, saveFn, freeString, runtimeDir,
+    const bool submitted = m_executor.submit([guard, saveFn, freeString, runtimeDir,
                                     identityFile, workspaceId, messageId,
                                     attachmentSelector, outputPath]() {
       const auto runtimeDirBytes = runtimeDir.toUtf8();
@@ -671,7 +672,7 @@ void ChaftController::runAttachmentSave(const QString &messageId,
       }
       QMetaObject::invokeMethod(
           guard.data(),
-          [guard, value, error]() {
+          [guard, value, error, outputPath]() {
             if (guard.isNull()) {
               return;
             }
@@ -683,14 +684,45 @@ void ChaftController::runAttachmentSave(const QString &messageId,
                   }
                 });
             if (value.isEmpty()) {
-              guard->setSyncStatus(error);
+              const auto message = error.isEmpty()
+                  ? QStringLiteral("Could not save the file. Try again.")
+                  : friendlyRuntimeStatusText(error);
+              guard->setSyncStatus(message);
+              emit guard->attachmentSaveFinished(outputPath, false, message);
               return;
             }
 
             guard->setSyncStatus(QStringLiteral("attachment saved"));
+            emit guard->attachmentSaveFinished(
+                value.value(QStringLiteral("outputPath")).toString(outputPath),
+                true, QString());
           },
           Qt::QueuedConnection);
     });
+    if (!submitted) {
+      --m_attachmentSaveInFlightCount;
+      const auto message = QStringLiteral("Could not start saving the file.");
+      setSyncStatus(message);
+      emit attachmentSaveFinished(outputPath, false, message);
+    }
+  }
+
+bool ChaftController::revealSavedAttachment(const QString &filePath) {
+    const QFileInfo item(filePath);
+    if (!desktopPathWithinLimit(filePath) || !item.isAbsolute() || !item.isFile()) {
+      setSyncStatus(QStringLiteral("The saved file is no longer at that location."));
+      return false;
+    }
+#if defined(Q_OS_MACOS)
+    if (!QProcess::startDetached(QStringLiteral("/usr/bin/open"),
+                                 {QStringLiteral("-R"), item.absoluteFilePath()})) {
+      setSyncStatus(QStringLiteral("Could not show the saved file in Finder."));
+      return false;
+    }
+    return true;
+#else
+    return openContainingFolder(item.absoluteFilePath());
+#endif
   }
 
 void ChaftController::runWorkspaceArchiveExport(const QString &outputPath,

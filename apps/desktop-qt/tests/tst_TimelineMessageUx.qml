@@ -70,6 +70,16 @@ TestCase {
         signalName: "itemSelected"
     }
 
+    SignalSpy {
+        id: fileFetchSpy
+        signalName: "attachmentFetchRequested"
+    }
+
+    SignalSpy {
+        id: fileSaveSpy
+        signalName: "attachmentSaveRequested"
+    }
+
     function init() {
         timelineView = timelineComponent.createObject(testCase)
         verify(timelineView !== null)
@@ -77,6 +87,8 @@ TestCase {
         reactionAddSpy.target = timelineView
         reactionRemoveSpy.target = timelineView
         messageDetailsSpy.target = timelineView
+        fileFetchSpy.target = timelineView
+        fileSaveSpy.target = timelineView
         inspectorPanel = inspectorComponent.createObject(testCase)
         verify(inspectorPanel !== null)
         threadReplySpy.target = inspectorPanel
@@ -92,6 +104,10 @@ TestCase {
         reactionRemoveSpy.target = null
         messageDetailsSpy.clear()
         messageDetailsSpy.target = null
+        fileFetchSpy.clear()
+        fileFetchSpy.target = null
+        fileSaveSpy.clear()
+        fileSaveSpy.target = null
         threadReplySpy.clear()
         threadReplySpy.target = null
         threadReplySendSpy.clear()
@@ -182,6 +198,44 @@ TestCase {
         tryCompare(actions, "opened", true)
         compare(messageDetailsSpy.count, 1)
         actions.close()
+    }
+
+    function test_file_action_changes_from_fetch_to_save_after_arrival() {
+        var withFile = message("A shared file", null)
+        withFile.attachments = [{
+            attachmentId: "file-1",
+            displayName: "Notes #1.txt",
+            localBlobAvailable: false
+        }]
+        timelineView.timelineModel = [withFile]
+        timelineView.forceLayout()
+        wait(0)
+
+        var chip = findChild(timelineView.itemAtIndex(0), "timelineAttachmentChip")
+        verify(chip !== null)
+        compare(chip.Accessible.name, "Fetch Notes #1.txt")
+        chip.activate()
+        compare(fileFetchSpy.count, 1)
+        compare(fileFetchSpy.signalArguments[0][0], "message-1")
+        compare(fileFetchSpy.signalArguments[0][1].attachmentId, "file-1")
+        compare(fileSaveSpy.count, 0)
+
+        timelineView.attachmentFetchStatus = function() { return "fetching" }
+        compare(chip.actionable, false)
+        chip.activate()
+        compare(fileFetchSpy.count, 1)
+        timelineView.attachmentFetchStatus = function() { return "retry" }
+        compare(chip.Accessible.name, "Retry Notes #1.txt")
+
+        withFile.attachments[0].localBlobAvailable = true
+        timelineView.timelineModel = [withFile]
+        timelineView.forceLayout()
+        wait(0)
+        chip = findChild(timelineView.itemAtIndex(0), "timelineAttachmentChip")
+        compare(chip.Accessible.name, "Save Notes #1.txt")
+        chip.activate()
+        compare(fileSaveSpy.count, 1)
+        compare(fileSaveSpy.signalArguments[0][1], "file-1")
     }
 
     function test_long_message_can_expand_and_collapse() {

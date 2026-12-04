@@ -250,6 +250,7 @@ public:
                                 const QString &label = QString());
   Q_INVOKABLE bool exportWorkspaceArchive(const QString &outputPath);
   Q_INVOKABLE bool openContainingFolder(const QString &filePath);
+  Q_INVOKABLE bool revealSavedAttachment(const QString &filePath);
   Q_INVOKABLE bool switchRuntimeDirAndRestart(const QString &targetDir);
   Q_INVOKABLE bool updateWorkspaceInvitePeerEndpoint(
       const QString &peerEndpoint);
@@ -565,6 +566,8 @@ signals:
                               const QString &channelId,
                               const QString &replyToMessageId,
                               const QStringList &sentPaths,
+                              const QString &message);
+  void attachmentSaveFinished(const QString &outputPath, bool success,
                               const QString &message);
   void channelWriteFinished(const QString &operation, const QString &workspaceId,
                             const QString &channelId, bool success,

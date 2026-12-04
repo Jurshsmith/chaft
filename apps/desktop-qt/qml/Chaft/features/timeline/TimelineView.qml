@@ -11,6 +11,7 @@ Item {
     property string emptyText: "No messages yet"
     property string workspaceId: ""
     property bool actionsEnabled: false
+    property var attachmentFetchStatus: null
     property bool historyRepairEnabled: false
     property bool historyRepairHasAddress: false
     property bool historyRepairBusy: false
@@ -92,6 +93,7 @@ Item {
     signal deleteRequested(string messageId)
     signal externalLinkRequested(string link)
     signal attachmentSaveRequested(string messageId, string attachmentSelector, string displayName)
+    signal attachmentFetchRequested(string messageId, var attachment)
     signal proofPublishRequested(string eventId)
     signal messageReferenceCopyRequested(string eventId)
     signal historyRepairRequested(string eventId)
@@ -1081,6 +1083,7 @@ Item {
 
                         delegate: TimelineAttachmentChip {
                             id: attachmentChip
+                            objectName: "timelineAttachmentChip"
                             required property var modelData
                             readonly property string attachmentBlobHash: String(attachmentChip.modelData.blobHash || "")
 
@@ -1093,8 +1096,14 @@ Item {
                             byteLen: Number(attachmentChip.modelData.byteLen || 0)
                             available: attachmentChip.modelData.localBlobAvailable !== false
                             actionsEnabled: root.actionsEnabled
+                            fetchState: root.attachmentFetchStatus
+                                ? root.attachmentFetchStatus(attachmentChip.messageId, attachmentChip.selector)
+                                : ""
                             onSaveRequested: function (messageId, selector, displayName) {
                                 root.attachmentSaveRequested(messageId, selector, displayName)
+                            }
+                            onFetchRequested: function (messageId) {
+                                root.attachmentFetchRequested(messageId, attachmentChip.modelData)
                             }
                         }
                     }

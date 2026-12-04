@@ -252,7 +252,6 @@ ApplicationWindow {
         channelTimeline,
         recentChannelAttachmentLimit
     )
-    readonly property var channelAttachments: recentChannelAttachments || []
     property string editingMessageId: ""
     property var replyTarget: ({})
     readonly property string replyTargetMessageId: String(replyTarget.messageId || "")
@@ -562,6 +561,11 @@ ApplicationWindow {
                 root.checkSelectedPrivateRoomKey()
             } else if (id === "keep-open-during-workspace-export") {
                 root.closeAfterWorkspaceExport = false
+            } else if (id.indexOf("reveal-saved-attachment:") === 0) {
+                var filePath = decodeURIComponent(id.slice("reveal-saved-attachment:".length))
+                if (!chaftController.revealSavedAttachment(filePath)) {
+                    root.showAttachmentSaveResult(filePath, false, chaftController.syncStatus)
+                }
             } else if (id.indexOf("open-workspace-export-folder:") === 0) {
                 var outputPath = decodeURIComponent(
                     id.slice("open-workspace-export-folder:".length))
@@ -1276,6 +1280,10 @@ ApplicationWindow {
     function attachmentTotalCountForItem(item) { return lifecycleLogic.attachmentTotalCountForItem(item) }
     function attachmentOverflowLabelForItem(item) { return lifecycleLogic.attachmentOverflowLabelForItem(item) }
     function openSaveAttachmentDialog(messageId, attachment) { return lifecycleLogic.openSaveAttachmentDialog(messageId, attachment) }
+    function attachmentFetchState(messageId, selector) { return lifecycleLogic.attachmentFetchState(messageId, selector) }
+    function fetchAttachment(messageId, attachment) { return lifecycleLogic.fetchAttachment(messageId, attachment) }
+    function finishAttachmentFetch(workspaceId, outcome) { return lifecycleLogic.finishAttachmentFetch(workspaceId, outcome) }
+    function showAttachmentSaveResult(outputPath, success, message) { return lifecycleLogic.showAttachmentSaveResult(outputPath, success, message) }
     function syncSelectedPeerIfReady() { return lifecycleLogic.syncSelectedPeerIfReady() }
     function scheduleImmediatePeerSync() { return lifecycleLogic.scheduleImmediatePeerSync() }
     function flushImmediatePeerSync() { return lifecycleLogic.flushImmediatePeerSync() }

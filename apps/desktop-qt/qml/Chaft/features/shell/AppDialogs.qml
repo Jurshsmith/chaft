@@ -674,6 +674,7 @@ Item {
 
     FileDialog {
         id: saveAttachmentDialog
+        property string workspaceId: ""
         property string messageId: ""
         property string attachmentSelector: ""
         property string displayName: ""
@@ -681,12 +682,19 @@ Item {
         fileMode: FileDialog.SaveFile
         onAccepted: {
             var outputPath = root.localPathFromUrl(selectedFile)
-            chaftController.saveAttachment(messageId, attachmentSelector, outputPath)
+            if (!root.runtimeWorkReady || workspaceId !== root.currentWorkspaceId()) {
+                root.showAttachmentSaveResult(outputPath, false,
+                    "Workspace access changed. Open the file from its conversation and try again.")
+            } else if (!chaftController.saveAttachment(messageId, attachmentSelector, outputPath)) {
+                root.showAttachmentSaveResult(outputPath, false, chaftController.syncStatus)
+            }
+            workspaceId = ""
             messageId = ""
             attachmentSelector = ""
             displayName = ""
         }
         onRejected: {
+            workspaceId = ""
             messageId = ""
             attachmentSelector = ""
             displayName = ""

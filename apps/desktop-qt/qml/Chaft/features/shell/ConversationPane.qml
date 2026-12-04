@@ -178,6 +178,9 @@ Rectangle {
             emptyText: root.selectedTimelineEmptyText()
             actionsEnabled: root.runtimeWorkReady
                 && !root.composerOperationPending
+            attachmentFetchStatus: function(messageId, selector) {
+                return root.attachmentFetchState(messageId, selector)
+            }
             historyRepairEnabled: root.runtimeWorkReady
                 && !root.workspaceOperationInFlight
                 && root.preferredSyncPeerEndpoint().length > 0
@@ -215,10 +218,12 @@ Rectangle {
                 root.requestExternalLink(link)
             }
             onAttachmentSaveRequested: function(messageId, attachmentSelector, displayName) {
-                root.saveAttachmentDialog.messageId = messageId
-                root.saveAttachmentDialog.attachmentSelector = attachmentSelector
-                root.saveAttachmentDialog.displayName = displayName
-                root.saveAttachmentDialog.open()
+                root.openSaveAttachmentDialog(messageId, {
+                    attachmentId: attachmentSelector, displayName: displayName
+                })
+            }
+            onAttachmentFetchRequested: function(messageId, attachment) {
+                root.fetchAttachment(messageId, attachment)
             }
             onProofPublishRequested: function(eventId) {
                 var target = root.messageShareTarget(eventId)

@@ -201,8 +201,12 @@ ColumnLayout {
                         messageId: String(panel.root.inspectorItem.messageId || "")
                         selector: panel.root.attachmentSelectorFor(modelData)
                         runtimeReady: panel.root.runtimeWorkReady
+                        fetchState: panel.root.attachmentFetchState(messageId, selector)
                         onSaveRequested: function(messageId, attachment) {
                             panel.root.openSaveAttachmentDialog(messageId, attachment)
+                        }
+                        onFetchRequested: function(messageId, attachment) {
+                            panel.root.fetchAttachment(messageId, attachment)
                         }
                         onCopyRequested: function(attachment) {
                             panel.root.copyAttachmentSelector(attachment)

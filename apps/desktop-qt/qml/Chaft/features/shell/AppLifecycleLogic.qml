@@ -1,8 +1,10 @@
 import QtQuick
+import QtCore
 import Chaft
 
 QtObject {
     required property var root
+    property var attachmentFetchJob: ({})
 
     function recordPendingAccessRequestFromArtifact(status, artifactText,
                                                     selectedAvatarId) {
@@ -550,16 +552,124 @@ QtObject {
         return String(hidden) + (hidden === 1 ? " more file on message" : " more files on message")
     }
 
+    function attachmentFileName(displayName) {
+        var name = String(displayName || "").split(/[\\/]/).pop()
+            .replace(/[<>:"|?*\u0000-\u001f\u007f]/g, "_")
+            .replace(/^[. ]+/, "")
+            .replace(/[. ]+$/, "")
+        if (name.length === 0) {
+            name = "Attachment"
+        }
+        if (Qt.platform.os === "windows"
+                && /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)/i.test(name)) {
+            name = "_" + name
+        }
+        return name
+    }
+
     function openSaveAttachmentDialog(messageId, attachment) {
         var selector = root.attachmentSelectorFor(attachment)
-        if (selector.length === 0) {
+        if (!root.runtimeWorkReady || selector.length === 0 || !messageId
+                || !attachment || attachment.localBlobAvailable === false
+                || root.saveAttachmentDialog.visible) {
             return false
         }
+        var name = attachmentFileName(attachment.displayName)
+        var downloads = root.localPathFromUrl(
+            StandardPaths.writableLocation(StandardPaths.DownloadLocation))
+        var suggested = downloads.length > 0
+            ? root.fileUrlFromLocalPath(downloads.replace(/\/$/, "") + "/" + name)
+            : root.suggestedFileUrl(name)
+        root.saveAttachmentDialog.selectedFile = suggested.replace(/#/g, "%23")
+        root.saveAttachmentDialog.workspaceId = root.currentWorkspaceId()
         root.saveAttachmentDialog.messageId = String(messageId || "")
         root.saveAttachmentDialog.attachmentSelector = selector
-        root.saveAttachmentDialog.displayName = String((attachment && attachment.displayName) || "attachment")
+        root.saveAttachmentDialog.displayName = name
         root.saveAttachmentDialog.open()
         return true
+    }
+
+    function showAttachmentSaveResult(outputPath, success, message) {
+        if (!success) {
+            root.toastHost.show("error", String(message || "Could not save the file. Try again."))
+            return
+        }
+        var fileName = attachmentFileName(outputPath)
+        root.toastHost.show(
+            "success", "Saved " + fileName + ".",
+            Qt.platform.os === "osx" ? "Show in Finder" : "Open folder",
+            "reveal-saved-attachment:" + encodeURIComponent(outputPath), 10000)
+    }
+
+    function attachmentFetchState(messageId, selector) {
+        var job = attachmentFetchJob
+        return job.workspaceId === root.currentWorkspaceId()
+            && job.messageId === messageId && job.selector === selector
+            ? job.state : ""
+    }
+
+    function fetchAttachment(messageId, attachment) {
+        var workspaceId = root.currentWorkspaceId()
+        var selector = root.attachmentSelectorFor(attachment)
+        if (!root.runtimeWorkReady || workspaceId.length === 0 || !messageId
+                || selector.length === 0 || attachment.localBlobAvailable !== false) {
+            return false
+        }
+        if (root.workspaceOperationInFlight || attachmentFetchJob.state === "fetching") {
+            root.toastHost.show("info", "Wait for the current workspace check to finish before fetching this file.")
+            return false
+        }
+        var endpoint = root.preferredSyncPeerEndpoint()
+        if (endpoint.length === 0) {
+            endpoint = root.preferredManualBackupPeerEndpoint()
+        }
+        if (endpoint.length === 0) {
+            if (root.compactInspectorVisible) {
+                root.closeInspectorDetails()
+            }
+            focusPeerAddressField("Add the address of a teammate who has this file, then try Fetch again.")
+            return false
+        }
+        attachmentFetchJob = {
+            workspaceId: workspaceId,
+            messageId: messageId,
+            selector: selector,
+            displayName: attachmentFileName(attachment.displayName),
+            state: "fetching"
+        }
+        if (!chaftController.pullWorkspace(endpoint)) {
+            finishAttachmentFetch(workspaceId, "not_started")
+            return false
+        }
+        return true
+    }
+
+    function finishAttachmentFetch(workspaceId, outcome) {
+        var job = attachmentFetchJob
+        if (job.state !== "fetching" || job.workspaceId !== workspaceId) {
+            return
+        }
+        if (workspaceId !== root.currentWorkspaceId()) {
+            attachmentFetchJob = ({})
+            return
+        }
+        var item = root.timelineMessageItemById(job.messageId)
+        var file = item && (item.attachments || []).find(function(attachment) {
+            return root.attachmentSelectorFor(attachment) === job.selector
+        })
+        if (file && file.localBlobAvailable === true) {
+            attachmentFetchJob = ({})
+            root.toastHost.show("success", job.displayName + " is ready to save.")
+        } else {
+            attachmentFetchJob = Object.assign({}, job, { state: "retry" })
+            var message = outcome === "not_started"
+                ? "Could not start the file check. Try again."
+                : (outcome === "failed"
+                    ? "Could not reach the teammate. Try again when they have Chaft open."
+                    : (file ? "The file is still unavailable. Ask a teammate who has it to open Chaft."
+                        : "Check this conversation again to see if the file arrived."))
+            root.toastHost.show("info", message)
+        }
     }
 
     function syncSelectedPeerIfReady() {
@@ -762,7 +872,7 @@ QtObject {
         return true
     }
 
-    function focusPeerAddressField() {
+    function focusPeerAddressField(helpText) {
         if (root.channelDetailsPopup.opened) {
             root.channelDetailsPopup.close()
         }
@@ -773,7 +883,7 @@ QtObject {
         })
         root.toastHost.show(
             "info",
-            "Ask someone with this history to open Chaft, then paste the address they share.",
+            helpText || "Ask someone with this history to open Chaft, then paste the address they share.",
             "",
             "",
             4500)

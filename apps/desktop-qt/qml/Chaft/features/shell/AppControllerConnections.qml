@@ -64,6 +64,9 @@ Item {
             root.completePendingAttachmentSend(
                 workspaceId, channelId, replyToMessageId, sentPaths, message)
         }
+        function onAttachmentSaveFinished(outputPath, success, message) {
+            root.showAttachmentSaveResult(outputPath, success, message)
+        }
         function onSelectedWorkspaceChanged() {
             root.hostedRuntimeReconcileDue = true
             root.inspectorItemKey = ""
@@ -149,6 +152,7 @@ Item {
         }
         function onWorkspaceHistoryCheckFinished(workspaceId, outcome) {
             root.handleFirstHistoryCheckFinished(workspaceId, outcome)
+            root.finishAttachmentFetch(workspaceId, outcome)
         }
         function onWorkspaceCredentialImportFinished(source, workspaceId,
                                                      success, message) {
