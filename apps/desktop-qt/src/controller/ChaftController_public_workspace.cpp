@@ -211,6 +211,10 @@ bool ChaftController::updateChannelArchive(const QString &channelId,
     if (!ensureRuntimeWorkspace()) {
       return false;
     }
+    if (workspaceOperationInFlight()) {
+      setSyncStatus(QStringLiteral("Wait for the current workspace update and try again."));
+      return false;
+    }
 
     const auto normalizedChannelId = channelId.trimmed();
     if (normalizedChannelId.isEmpty()) {
@@ -232,6 +236,7 @@ bool ChaftController::updateChannelArchive(const QString &channelId,
     const auto generation = ++m_runtimeWriteGeneration;
     setSyncStatus(archived ? QStringLiteral("archiving room...")
                            : QStringLiteral("restoring room..."));
+    beginLocalMutation();
     runChannelArchiveUpdate(normalizedChannelId, archived, generation);
     return true;
   }

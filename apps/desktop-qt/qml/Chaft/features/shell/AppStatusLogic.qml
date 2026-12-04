@@ -422,17 +422,19 @@ QtObject {
     }
 
     function confirmRefreshSelectedPrivateRoomKey() {
-        if (!root.selectedChannelPrivate || root.selectedChannelDirectMessage
-                || root.selectedChannelKey.length === 0) {
+        if (!root.selectedChannelCanRefreshKey) {
             return false
         }
+        var workspace = String(root.workspaceSnapshot.name || "this workspace")
+        var roomLabel = "#" + root.selectedChannelDisplayName
         root.confirmDialog.ask(
-            "Protect new messages",
-            "Protect future messages in #" + root.selectedChannelDisplayName
-                + "? People who still have room access keep access.",
-            "Protect",
-            "rotate-channel-key:" + root.selectedChannelKey,
-            false)
+            "Protect new messages in " + roomLabel + "?",
+            "Refresh access for " + roomLabel + " in " + workspace
+                + ". People with room access may need to sync this change before reading new messages.",
+            "Refresh access",
+            "rotate-channel-key:" + encodeURIComponent(root.currentWorkspaceId())
+                + "::" + encodeURIComponent(root.selectedChannelKey),
+            true)
         return true
     }
 
@@ -480,13 +482,20 @@ QtObject {
     }
 
     function toggleSelectedChannelArchived() {
-        if (!root.runtimeWorkReady || root.selectedChannelKey.length === 0
-                || root.selectedChannelDirectMessage) {
+        if (!root.selectedChannelCanArchive) {
             return false
         }
-        return chaftController.updateChannelArchive(
-            root.selectedChannelKey,
-            !root.selectedChannelArchived)
+        var archive = !root.selectedChannelArchived
+        var room = "#" + root.selectedChannelDisplayName
+        root.confirmDialog.ask(
+            (archive ? "Archive " : "Restore ") + room + "?",
+            archive ? "This moves " + room + " to Archived for workspace members. You can read its history and restore it from there."
+                : "This returns " + room + " to Rooms for workspace members.",
+            archive ? "Archive room" : "Restore room",
+            "archive-room:" + encodeURIComponent(root.currentWorkspaceId()) + "::"
+                + encodeURIComponent(root.selectedChannelKey) + "::" + String(archive),
+            archive)
+        return true
     }
 
     function confirmLeaveSelectedPrivateRoom() {

@@ -257,6 +257,7 @@ ColumnLayout {
                 && panel.root.selectedChannelKey.length > 0
                 && !panel.root.selectedChannelDirectMessage
             text: panel.root.selectedChannelArchived ? "Restore room" : "Archive room"
+            enabled: panel.root.selectedChannelCanArchive
             onClicked: panel.root.toggleSelectedChannelArchived()
         }
 

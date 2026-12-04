@@ -555,6 +555,7 @@ Popup {
                 Button {
                     text: popup.root.selectedChannelArchived ? "Restore room" : "Archive room"
                     flat: true
+                    enabled: popup.root.selectedChannelCanArchive
                     onClicked: {
                         if (popup.root.toggleSelectedChannelArchived()) {
                             popup.close()

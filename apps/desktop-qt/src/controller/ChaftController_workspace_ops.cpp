@@ -282,13 +282,28 @@ void ChaftController::runChannelArchiveUpdate(const QString &channelId, bool arc
           QMetaObject::invokeMethod(
               guard.data(),
               [guard, value, snapshotValue, error, snapshotError, workspaceId,
-               archived, generation]() {
+               channelId, archived, generation]() {
                 if (guard.isNull()) {
                   return;
                 }
 
+                const bool saved = !value.isEmpty();
+                [[maybe_unused]] const auto operationCompletion = qScopeGuard(
+                    [guard, workspaceId, channelId, archived, saved, error]() {
+                      if (!guard.isNull()) {
+                        guard->finishLocalMutation();
+                        emit guard->channelWriteFinished(
+                            archived ? QStringLiteral("archive") : QStringLiteral("restore"),
+                            workspaceId, channelId, saved,
+                            saved ? QString() : friendlyRuntimeStatusText(error));
+                      }
+                    });
+                if (saved) {
+                  guard->noteLocalWorkspaceMutationCommitted();
+                }
                 if (workspaceId != guard->m_workspaceId ||
                     generation < guard->m_lastAppliedRuntimeWriteGeneration) {
+                  guard->queueRuntimeSnapshotRefreshIfCurrent(saved, workspaceId);
                   return;
                 }
                 if (value.isEmpty()) {
@@ -296,6 +311,7 @@ void ChaftController::runChannelArchiveUpdate(const QString &channelId, bool arc
                   return;
                 }
                 if (snapshotValue.isEmpty()) {
+                  guard->queueRuntimeSnapshotRefreshIfCurrent(true, workspaceId);
                   guard->setSyncStatus(snapshotError);
                   return;
                 }

@@ -128,6 +128,27 @@ Rectangle {
             root: pane.root
         }
 
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.leftMargin: Tokens.space4
+            Layout.rightMargin: Tokens.space4
+            visible: root.selectedChannelArchived
+
+            Text {
+                Layout.fillWidth: true
+                text: "Archived room"
+                color: Tokens.textMuted
+                font.pixelSize: Tokens.fontSizeSm
+            }
+
+            Button {
+                text: "Restore room"
+                flat: true
+                enabled: root.selectedChannelCanArchive
+                onClicked: root.toggleSelectedChannelArchived()
+            }
+        }
+
         Button {
             Layout.alignment: Qt.AlignHCenter
             visible: root.hasWorkspaceContent

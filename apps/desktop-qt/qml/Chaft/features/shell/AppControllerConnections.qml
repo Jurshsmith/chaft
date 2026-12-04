@@ -49,6 +49,16 @@ Item {
         function onMessageDeleteFinished(workspaceId, messageId, success, message) {
             root.completeMessageDelete(workspaceId, messageId, success, message)
         }
+        function onChannelWriteFinished(operation, workspaceId, _channelId, success, message) {
+            if ((operation !== "archive" && operation !== "restore") || workspaceId !== root.currentWorkspaceId()) {
+                return
+            }
+            if (success) {
+                root.toastHost.show("success", operation === "archive" ? "Room moved to Archived" : "Room restored")
+            } else {
+                root.toastHost.show("error", String(message || "Could not update the room. Try again."))
+            }
+        }
         function onAttachmentSendFinished(workspaceId, channelId,
                                           replyToMessageId, sentPaths, message) {
             root.completePendingAttachmentSend(

@@ -209,17 +209,10 @@ ColumnLayout {
 
         Button {
             Layout.fillWidth: true
-            visible: app.selectedChannelPrivate
-            text: "Protect this room"
-            enabled: app.runtimeWorkReady
-                && app.selectedChannelKey.length > 0
-                && !chaftController.keyTransferInFlight
-            onClicked: app.confirmSetupAction(
-                "Protect this room",
-                "Refresh access for this private room? People without the "
-                    + "update cannot read new room messages.",
-                "Refresh access",
-                "rotate-channel-key:" + app.selectedChannelKey)
+            visible: app.selectedChannelPrivate && !app.selectedChannelDirectMessage
+            text: "Protect #" + app.selectedChannelDisplayName
+            enabled: app.selectedChannelCanRefreshKey
+            onClicked: app.confirmRefreshSelectedPrivateRoomKey()
             ToolTip.visible: hovered
             ToolTip.text: "Protect future messages in this private room"
         }

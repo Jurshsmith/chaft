@@ -208,6 +208,12 @@ ApplicationWindow {
     readonly property string selectedChannelTopic: String(root.selectedChannel.topic || "").trim()
     readonly property bool selectedChannelMuted: root.channelMuted(root.selectedChannel)
     readonly property bool selectedChannelArchived: root.channelArchived(root.selectedChannel)
+    readonly property bool selectedChannelCanArchive: root.runtimeWorkReady
+        && root.selectedChannelKey.length > 0 && !root.selectedChannelDirectMessage
+        && ["owner", "admin", "member"].indexOf(root.localRole()) !== -1
+        && (!root.selectedChannelPrivate
+            || root.selectedChannelMemberDeviceIds.indexOf(String(chaftController.deviceId || "")) !== -1)
+        && !root.workspaceOperationInFlight
     readonly property int selectedChannelMemberCount: root.channelMemberCount(root.selectedChannel)
     readonly property var selectedChannelMemberDeviceIds: root.channelMemberDeviceIds(root.selectedChannel)
     readonly property var selectedChannelAccessMembers: root.membersWithDeviceIds(root.selectedChannelMemberDeviceIds)
@@ -723,7 +729,19 @@ ApplicationWindow {
             } else if (id === "rotate-keys") {
                 chaftController.rotateWorkspaceManualKeys()
             } else if (id.indexOf("rotate-channel-key:") === 0) {
-                chaftController.rotateChannelKey(id.slice("rotate-channel-key:".length))
+                var roomTarget = id.slice("rotate-channel-key:".length).split("::")
+                if (roomTarget.length === 2 && decodeURIComponent(roomTarget[0]) === root.currentWorkspaceId()) {
+                    chaftController.rotateChannelKey(decodeURIComponent(roomTarget[1]))
+                }
+            } else if (id.indexOf("archive-room:") === 0) {
+                var archiveTarget = id.slice("archive-room:".length).split("::")
+                if (archiveTarget.length === 3 && decodeURIComponent(archiveTarget[0]) === root.currentWorkspaceId()
+                        && decodeURIComponent(archiveTarget[1]) === root.selectedChannelKey
+                        && root.selectedChannelCanArchive) {
+                    if (!chaftController.updateChannelArchive(root.selectedChannelKey, archiveTarget[2] === "true")) {
+                        root.showInfo("Room update unavailable", String(chaftController.syncStatus || "Try again shortly."))
+                    }
+                }
             }
         }
     }
