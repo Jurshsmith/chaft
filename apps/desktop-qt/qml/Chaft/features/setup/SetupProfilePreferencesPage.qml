@@ -352,11 +352,11 @@ ColumnLayout {
         }
 
         CheckBox {
-            text: "Preview text"
+            text: "Show conversation names in alerts"
             enabled: chaftController.notificationsEnabled
             checked: chaftController.notificationPreviewEnabled
             onToggled: chaftController.notificationPreviewEnabled = checked
-            Accessible.name: "Notification preview text"
+            Accessible.name: text
         }
 
         Text {

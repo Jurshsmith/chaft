@@ -338,7 +338,8 @@ ApplicationWindow {
     property string pendingAccessRequestSentUnpersistedKey: ""
     property string pendingAccessResponseAutoCheckLastKey: ""
     property string peerEndpointFormError: ""
-    property int lastNotificationUnreadCount: 0
+    readonly property var notificationUnreadSnapshot: statusLogic.unreadNotificationSnapshot()
+    property var lastNotificationUnreadSnapshot: ({ workspaceId: "", sources: {}, total: 0 })
     property bool unreadNotificationsReady: false
     property string accessRequestNotificationWorkspaceId: ""
     property int accessRequestNotificationBaseline: 0
@@ -620,7 +621,7 @@ ApplicationWindow {
             root.scheduleMarkSelectedChannelRead()
         }
     }
-    onTotalUnreadCountChanged: root.handleUnreadNotificationCountChanged()
+    onNotificationUnreadSnapshotChanged: root.handleUnreadNotificationCountChanged()
     onClosing: function(closeEvent) {
         var exportJob = chaftController.workspaceExportJob || ({})
         if (String(exportJob.state || "idle") === "running") {
@@ -970,8 +971,6 @@ ApplicationWindow {
     function notificationWorkspaceScopeLabel() { return statusLogic.notificationWorkspaceScopeLabel() }
     function notificationScopeText() { return statusLogic.notificationScopeText() }
     function notificationQuietRoomsText() { return statusLogic.notificationQuietRoomsText() }
-    function unreadNotificationMessage(count) { return statusLogic.unreadNotificationMessage(count) }
-    function unreadNotificationPreviewMessage(count) { return statusLogic.unreadNotificationPreviewMessage(count) }
     function updateUnreadNotificationBaseline() { return statusLogic.updateUnreadNotificationBaseline() }
     function handleUnreadNotificationCountChanged() { return statusLogic.handleUnreadNotificationCountChanged() }
     function screenAvailableWidthLimit() { return statusLogic.screenAvailableWidthLimit() }

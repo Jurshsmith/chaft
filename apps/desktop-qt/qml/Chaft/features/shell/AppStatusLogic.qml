@@ -760,81 +760,79 @@ QtObject {
         return "Muted and archived rooms stay quiet. Add Chaft to startup for live alerts after sign-in."
     }
 
-    function unreadNotificationMessage(count) {
-        var value = root.positiveUnreadCount(count)
-        if (value === 1) {
-            return "1 unread message"
+    function unreadNotificationSnapshot() {
+        var selectedId = String(chaftController.selectedWorkspaceId
+            || root.workspaceSnapshot.workspaceId || "")
+        var sources = ({})
+        var total = 0
+        var channels = root.channels || []
+        for (var i = 0; i < channels.length; ++i) {
+            var channel = channels[i]
+            var id = String(channel.channelId || "")
+            if (id.length === 0 || root.channelMuted(channel) || root.channelArchived(channel)) {
+                continue
+            }
+            var count = root.positiveUnreadCount(channel.unreadCount)
+            sources[JSON.stringify([selectedId, id])] = {
+                count: count, label: root.channelDisplayName(channel)
+            }
+            total += count
         }
-        return String(value) + " unread messages"
+        var summaries = chaftController.workspaceSummaries || []
+        for (var j = 0; j < summaries.length; ++j) {
+            var summary = summaries[j]
+            var workspaceId = String(summary.workspaceId || "")
+            if (workspaceId.length === 0 || workspaceId === selectedId) {
+                continue
+            }
+            var unread = root.workspaceSummaryUnreadCount(summary)
+            sources[JSON.stringify([workspaceId])] = {
+                count: unread, label: root.workspaceDisplayName(summary)
+            }
+            total += unread
+        }
+        return { workspaceId: selectedId, sources: sources, total: total }
     }
 
-    function unreadNotificationPreviewMessage(count) {
+    function unreadNotificationMessageForChange(previous, current) {
+        var delta = current.total - previous.total
+        var message = delta === 1 ? "1 new message" : String(delta) + " new messages"
         if (!chaftController.notificationPreviewEnabled) {
-            return root.unreadNotificationMessage(count)
-                + (root.positiveUnreadCount(count) === 1
-                    ? ". Open Chaft to read it."
-                    : ". Open Chaft to read them.")
+            return message + (delta === 1 ? ". Open Chaft to read it." : ". Open Chaft to read them.")
         }
-        var channels = root.channels || []
-        for (var i = 0; i < channels.length; i += 1) {
-            var channel = channels[i] || {}
-            if (root.channelMuted(channel)
-                    || root.channelArchived(channel)
-                    || root.positiveUnreadCount(channel.unreadCount) <= 0) {
-                continue
-            }
-            var label = root.channelDisplayName(channel)
-            var activity = root.channelActivityLabel(channel)
-            if (activity.length > 0) {
-                return label + " - " + activity
-            }
-            if (label.length > 0) {
-                return root.unreadNotificationMessage(count) + " in " + label
+        var increased = Object.keys(current.sources).filter(function(key) {
+            var before = previous.sources[key]
+            return current.sources[key].count > (before ? before.count : 0)
+        })
+        if (increased.length === 1) {
+            var source = current.sources[increased[0]]
+            var previousSource = previous.sources[increased[0]]
+            if (previousSource && source.count - previousSource.count === delta
+                    && source.label.length > 0) {
+                return message + " in " + source.label
             }
         }
-        var selectedWorkspaceId = String(chaftController.selectedWorkspaceId
-            || root.workspaceSnapshot.workspaceId
-            || "")
-        var summaries = chaftController.workspaceSummaries || []
-        for (var j = 0; j < summaries.length; j += 1) {
-            var summary = summaries[j] || {}
-            var summaryId = String(summary.workspaceId || "")
-            if (summaryId.length > 0 && summaryId === selectedWorkspaceId) {
-                continue
-            }
-            var summaryUnread = root.workspaceSummaryUnreadCount(summary)
-            if (summaryUnread <= 0) {
-                continue
-            }
-            var workspaceName = root.workspaceDisplayName(summary)
-            if (workspaceName.length > 0) {
-                return root.unreadNotificationMessage(summaryUnread)
-                    + " in " + workspaceName
-            }
-        }
-        return root.unreadNotificationMessage(count)
+        return message
     }
 
     function updateUnreadNotificationBaseline() {
-        root.lastNotificationUnreadCount = root.totalUnreadCount
+        root.lastNotificationUnreadSnapshot = root.notificationUnreadSnapshot
     }
 
     function handleUnreadNotificationCountChanged() {
-        var count = root.totalUnreadCount
-        if (!root.unreadNotificationsReady) {
-            root.lastNotificationUnreadCount = count
-            return
-        }
-        if (count > root.lastNotificationUnreadCount
+        var current = root.notificationUnreadSnapshot
+        var previous = root.lastNotificationUnreadSnapshot
+        root.lastNotificationUnreadSnapshot = current
+        if (root.unreadNotificationsReady
+                && current.workspaceId === previous.workspaceId
+                && current.total > previous.total
                 && !root.active
                 && root.runtimeWorkReady
                 && chaftController.notificationsEnabled) {
             chaftController.showDesktopNotification(
-                "Chaft",
-                root.unreadNotificationPreviewMessage(count),
+                "Chaft", unreadNotificationMessageForChange(previous, current),
                 chaftController.notificationSoundEnabled)
         }
-        root.lastNotificationUnreadCount = count
     }
 
     function screenAvailableWidthLimit() {
