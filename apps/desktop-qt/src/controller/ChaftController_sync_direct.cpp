@@ -91,7 +91,7 @@ bool ChaftController::persistDesktopConfig() {
         m_externalLinkConfirmationEnabled, m_mutedChannels, m_composerDrafts,
         m_keyKitReminders, m_pendingJoinRequests, m_windowGeometry,
         m_pendingFirstHistory, m_automaticSyncEnabled,
-        m_incomingPeerConnectionsAllowed);
+        m_incomingPeerConnectionsAllowed, m_recentMessageSharing);
   }
 
 bool ChaftController::rememberFirstHistory(const QString &workspaceId,
@@ -119,6 +119,47 @@ bool ChaftController::dismissFirstHistory(const QString &workspaceId) {
     const auto persisted = persistDesktopConfig();
     emit pendingFirstHistoryChanged();
     return persisted;
+  }
+
+void ChaftController::rememberSavedMessageEvents(const QString &workspaceId,
+                                                const QStringList &eventIds) {
+    const auto savedAt = QDateTime::currentMSecsSinceEpoch();
+    auto messages = m_recentMessageSharing;
+    for (const auto &eventId : eventIds) {
+      if (!isCanonicalEventId(eventId) || messages.contains(eventId)) {
+        continue;
+      }
+      messages.insert(eventId,
+                      QVariantMap{{QStringLiteral("workspaceId"), workspaceId},
+                                  {QStringLiteral("savedAtMs"), savedAt}});
+    }
+    messages = sanitizedRecentMessageSharing(messages);
+    if (messages != m_recentMessageSharing) {
+      m_recentMessageSharing = messages;
+      persistDesktopConfig();
+      emit recentMessageSharingChanged();
+    }
+  }
+
+void ChaftController::rememberSharedMessageEvents(const QString &workspaceId,
+                                                 const QJsonObject &published) {
+    if (published.value(QStringLiteral("workspaceId")).toString() != workspaceId) {
+      return;
+    }
+    auto messages = m_recentMessageSharing;
+    for (const auto &eventId : published.value(QStringLiteral("publishedEventIds")).toArray()) {
+      const auto key = eventId.toString();
+      auto row = messages.value(key).toMap();
+      if (row.value(QStringLiteral("workspaceId")).toString() == workspaceId) {
+        row.insert(QStringLiteral("sharedWithPeer"), true);
+        messages.insert(key, row);
+      }
+    }
+    if (messages != m_recentMessageSharing) {
+      m_recentMessageSharing = messages;
+      persistDesktopConfig();
+      emit recentMessageSharingChanged();
+    }
   }
 
 bool ChaftController::backupPeerInCooldown(const QString &peerEndpoint,
@@ -464,7 +505,7 @@ void ChaftController::runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
       }
       QMetaObject::invokeMethod(
           guard.data(),
-          [guard, value, snapshotValue, publishedCount, publishedBlobCount,
+          [guard, value, publishedValue, snapshotValue, publishedCount, publishedBlobCount,
            publishedMissingBlobCount, publishedSkippedGapCount, fetchedCount,
            fetchedBlobCount, pulledMissingBlobCount, pendingHistoryCount,
            pendingItemCount, historyOutcome, compromiseSummary, error, errorCode, snapshotError,
@@ -492,6 +533,9 @@ void ChaftController::runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
                   emit guard->workspaceHistoryCheckFinished(workspaceId,
                                                             historyOutcome);
                 });
+            if (mode == DirectSyncMode::Publish || mode == DirectSyncMode::Sync) {
+              guard->rememberSharedMessageEvents(workspaceId, publishedValue);
+            }
             if (guard->m_workspaceId != workspaceId) {
               return;
             }

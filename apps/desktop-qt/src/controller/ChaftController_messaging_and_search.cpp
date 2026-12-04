@@ -99,8 +99,19 @@ void ChaftController::runMessageSend(const QString &channelId, const QString &re
                         guard->finishLocalMutation();
                       }
                     });
-                if (error.isEmpty() && !channelId.isEmpty()) {
-                  guard->noteLocalWorkspaceMutationCommitted();
+                if (!value.isEmpty()) {
+                  guard->rememberSavedMessageEvents(
+                      workspaceId,
+                      {value.value(QStringLiteral("eventId")).toString()});
+                  if (guard->m_workspaceId == workspaceId) {
+                    guard->noteLocalWorkspaceMutationCommitted();
+                  }
+                }
+                if (guard->m_workspaceId != workspaceId) {
+                  emit guard->messageSendFinished(
+                      workspaceId, channelId, replyToMessageId,
+                      !value.isEmpty(), friendlyRuntimeStatusText(error));
+                  return;
                 }
                 if (generation < guard->m_lastAppliedRuntimeWriteGeneration) {
                   guard->queueRuntimeSnapshotRefreshIfCurrent(!value.isEmpty(),
@@ -108,7 +119,7 @@ void ChaftController::runMessageSend(const QString &channelId, const QString &re
                   const auto message =
                       value.isEmpty()
                           ? (error.trimmed().isEmpty()
-                                 ? QStringLiteral("message was not sent")
+                                 ? QStringLiteral("message was not saved")
                                  : friendlyRuntimeStatusText(error))
                           : QStringLiteral(
                                 "message saved; refreshing the conversation");
@@ -120,7 +131,7 @@ void ChaftController::runMessageSend(const QString &channelId, const QString &re
                 if (value.isEmpty()) {
                   const auto message =
                       error.trimmed().isEmpty()
-                          ? QStringLiteral("message was not sent")
+                          ? QStringLiteral("message was not saved")
                           : friendlyRuntimeStatusText(error);
                   guard->setSyncStatus(message);
                   emit guard->messageSendFinished(
@@ -139,19 +150,9 @@ void ChaftController::runMessageSend(const QString &channelId, const QString &re
                       workspaceId, channelId, replyToMessageId, true, message);
                   return;
                 }
-                if (guard->m_workspaceId != workspaceId) {
-                  const auto message =
-                      QStringLiteral("message sent after switching workspaces");
-                  guard->setSyncStatus(message);
-                  guard->m_lastAppliedRuntimeWriteGeneration = generation;
-                  emit guard->messageSendFinished(
-                      workspaceId, channelId, replyToMessageId, true, message);
-                  return;
-                }
-
                 guard->applyRuntimeSnapshot(snapshotValue, false);
                 guard->m_lastAppliedRuntimeWriteGeneration = generation;
-                guard->setSyncStatus(QStringLiteral("message sent"));
+                guard->setSyncStatus(QStringLiteral("Message saved on this device."));
                 emit guard->messageSendFinished(
                     workspaceId, channelId, replyToMessageId, true, QString());
               },
@@ -557,6 +558,7 @@ void ChaftController::runAttachmentSend(const QString &channelId,
               identityFileBytes.isEmpty() ? nullptr : identityFileBytes.constData();
 
           QStringList sentPaths;
+          QStringList savedEventIds;
           QString failure;
           // Each file is its own message under the existing file-send API.
           // The caption is committed with the first file, and the reply
@@ -584,6 +586,7 @@ void ChaftController::runAttachmentSend(const QString &channelId,
               break;
             }
             sentPaths.append(filePath);
+            savedEventIds.append(value.value(QStringLiteral("eventId")).toString());
           }
 
           QJsonObject snapshotValue;
@@ -600,7 +603,7 @@ void ChaftController::runAttachmentSend(const QString &channelId,
           QMetaObject::invokeMethod(
               guard.data(),
               [guard, snapshotValue, snapshotError, workspaceId, channelId,
-               replyToMessageId, sentPaths, failure, generation, operationId]() {
+               replyToMessageId, sentPaths, savedEventIds, failure, generation, operationId]() {
                 if (guard.isNull()) {
                   return;
                 }
@@ -611,7 +614,10 @@ void ChaftController::runAttachmentSend(const QString &channelId,
                       }
                     });
                 if (!sentPaths.isEmpty()) {
-                  guard->noteLocalWorkspaceMutationCommitted();
+                  guard->rememberSavedMessageEvents(workspaceId, savedEventIds);
+                  if (guard->m_workspaceId == workspaceId) {
+                    guard->noteLocalWorkspaceMutationCommitted();
+                  }
                 }
                 if (generation < guard->m_lastAppliedRuntimeWriteGeneration) {
                   guard->queueRuntimeSnapshotRefreshIfCurrent(!sentPaths.isEmpty(),

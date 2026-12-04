@@ -95,6 +95,8 @@ class ChaftController : public QObject {
                  setPendingJoinRequests NOTIFY pendingJoinRequestsChanged)
   Q_PROPERTY(QVariantMap pendingFirstHistory READ pendingFirstHistory NOTIFY
                  pendingFirstHistoryChanged)
+  Q_PROPERTY(QVariantMap recentMessageSharing READ recentMessageSharing NOTIFY
+                 recentMessageSharingChanged)
   Q_PROPERTY(bool automaticSyncEnabled READ automaticSyncEnabled NOTIFY
                  automaticSyncEnabledChanged)
   Q_PROPERTY(bool incomingPeerConnectionsAllowed READ incomingPeerConnectionsAllowed NOTIFY
@@ -196,6 +198,7 @@ public:
   QVariantMap keyKitReminders() const;
   QVariantMap pendingJoinRequests() const;
   QVariantMap pendingFirstHistory() const { return m_pendingFirstHistory; }
+  QVariantMap recentMessageSharing() const { return m_recentMessageSharing; }
   bool automaticSyncEnabled() const { return m_automaticSyncEnabled; }
   bool incomingPeerConnectionsAllowed() const { return m_incomingPeerConnectionsAllowed; }
   QVariantMap windowGeometry() const;
@@ -517,6 +520,7 @@ signals:
   void keyKitRemindersChanged();
   void pendingJoinRequestsChanged();
   void pendingFirstHistoryChanged();
+  void recentMessageSharingChanged();
   void automaticSyncEnabledChanged();
   void incomingPeerConnectionsAllowedChanged();
   void workspaceHistoryCheckFinished(const QString &workspaceId,
@@ -692,6 +696,10 @@ private:
   void scheduleJoinResponseOutboxPoll();
   void queueStoreSnapshotHydration();
   bool persistDesktopConfig();
+  void rememberSavedMessageEvents(const QString &workspaceId,
+                                  const QStringList &eventIds);
+  void rememberSharedMessageEvents(const QString &workspaceId,
+                                   const QJsonObject &published);
   bool storeIncomingPeerConnectionsAllowed(bool allowed);
   bool backupPeerInCooldown(const QString &peerEndpoint,
                             const QDateTime &now) const;
@@ -1180,6 +1188,7 @@ private:
   QVariantMap m_keyKitReminders;
   QVariantMap m_pendingJoinRequests;
   QVariantMap m_pendingFirstHistory;
+  QVariantMap m_recentMessageSharing;
   QVariantMap m_workspaceInviteArtifacts;
   bool m_workspaceInviteArtifactStoreCanBeRewritten = true;
   bool m_workspaceInviteArtifactStoreDirty = false;

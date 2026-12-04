@@ -464,7 +464,10 @@ QtObject {
         if (root.editingMessageId.length > 0) {
             return
         }
-        root.composer.restoreDraft(root.draftTextForChannel(root.selectedChannel.channelId))
+        var wasSuppressingDraftSave = root.suppressComposerDraftSave
+        root.suppressComposerDraftSave = true
+        root.composer.restoreDraft(root.draftTextForChannel(root.selectedChannelId))
+        root.suppressComposerDraftSave = wasSuppressingDraftSave
         if (focusDraft) {
             root.focusComposer()
         }
@@ -683,7 +686,7 @@ QtObject {
                 workspaceId, channelId, message)
             root.toastHost.show(
                 "error",
-                root.friendlyComposerFailure(message, "Message was not sent.")
+                root.friendlyComposerFailure(message, "Message could not be saved.")
                     + " Your draft is still here.",
                 keyPending ? "Check for key" : "",
                 keyPending ? "check-private-room-key" : "",

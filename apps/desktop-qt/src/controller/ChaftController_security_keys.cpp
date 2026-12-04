@@ -1203,7 +1203,7 @@ void ChaftController::runDirectEventPublishWithTrustSnapshot(const QString &even
       QMetaObject::invokeMethod(
           guard.data(),
           [guard, value, publishedCount, publishedBlobCount, missingBlobCount,
-           error, operationId]() {
+           workspaceId, error, operationId]() {
             if (guard.isNull()) {
               return;
             }
@@ -1213,13 +1213,17 @@ void ChaftController::runDirectEventPublishWithTrustSnapshot(const QString &even
                     guard->finishSyncOperation(operationId);
                   }
                 });
+            guard->rememberSharedMessageEvents(workspaceId, value);
+            if (guard->m_workspaceId != workspaceId) {
+              return;
+            }
             if (value.isEmpty()) {
               guard->setSyncStatus(error);
               return;
             }
 
             guard->setSyncStatus(
-                QStringLiteral("shared message support info: %1 update(s), "
+                QStringLiteral("shared message with a peer: %1 update(s), "
                                "%2 file(s), %3 file(s) to retry")
                     .arg(publishedCount)
                     .arg(publishedBlobCount)

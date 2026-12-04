@@ -11,6 +11,8 @@
 #include <QJsonDocument>
 #include <QSaveFile>
 
+#include <algorithm>
+
 namespace chaft::desktop {
 
 QString desktopConfigPath(const QString &runtimeDir) {
@@ -685,6 +687,38 @@ QVariantMap sanitizedPendingFirstHistory(const QVariantMap &reminders) {
   return sanitized;
 }
 
+QVariantMap sanitizedRecentMessageSharing(const QVariantMap &messages) {
+  constexpr qsizetype maxRecentMessages = 96;
+  QList<QPair<QString, QVariantMap>> rows;
+  for (auto it = messages.constBegin(); it != messages.constEnd(); ++it) {
+    if (!isCanonicalEventId(it.key())) {
+      continue;
+    }
+    const auto row = it.value().toMap();
+    const auto workspaceId = normalizedSelectedWorkspaceId(
+        row.value(QStringLiteral("workspaceId")).toString());
+    const auto savedAt = row.value(QStringLiteral("savedAtMs")).toLongLong();
+    if (workspaceId.isEmpty() || savedAt <= 0) {
+      continue;
+    }
+    rows.append({it.key(),
+                 {{QStringLiteral("workspaceId"), workspaceId},
+                  {QStringLiteral("savedAtMs"), savedAt},
+                  {QStringLiteral("sharedWithPeer"),
+                   row.value(QStringLiteral("sharedWithPeer")).toBool()}}});
+  }
+  std::stable_sort(rows.begin(), rows.end(), [](const auto &left, const auto &right) {
+    return left.second.value(QStringLiteral("savedAtMs")).toLongLong()
+         > right.second.value(QStringLiteral("savedAtMs")).toLongLong();
+  });
+  QVariantMap sanitized;
+  for (qsizetype index = 0; index < std::min(rows.size(), maxRecentMessages); ++index) {
+    const auto &row = rows.at(index);
+    sanitized.insert(row.first, row.second);
+  }
+  return sanitized;
+}
+
 bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId,
                        const QString &defaultPeerEndpoint,
                        const QVariantMap &defaultPeerEndpointsByWorkspace,
@@ -705,7 +739,8 @@ bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId,
                        const QVariantMap &windowGeometry,
                        const QVariantMap &pendingFirstHistory,
                        bool automaticSyncEnabled,
-                       bool incomingPeerConnectionsAllowed) {
+                       bool incomingPeerConnectionsAllowed,
+                       const QVariantMap &recentMessageSharing) {
   const auto configPath = desktopConfigPath(runtimeDir);
   if (configPath.isEmpty()) {
     return false;
@@ -742,6 +777,7 @@ bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId,
       QStringLiteral("keyKitReminders"),
       QStringLiteral("pendingJoinRequests"),
       QStringLiteral("pendingFirstHistory"),
+      QStringLiteral("recentMessageSharing"),
       QStringLiteral("workspaceInviteArtifacts"),
       QStringLiteral("windowGeometry"),
   };
@@ -848,6 +884,11 @@ bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId,
     config.insert(QStringLiteral("pendingFirstHistory"),
                   QJsonObject::fromVariantMap(sanitizedHistory));
   }
+  const auto sanitizedSharing = sanitizedRecentMessageSharing(recentMessageSharing);
+  if (!sanitizedSharing.isEmpty()) {
+    config.insert(QStringLiteral("recentMessageSharing"),
+                  QJsonObject::fromVariantMap(sanitizedSharing));
+  }
   const auto sanitizedGeometry = sanitizedWindowGeometry(windowGeometry);
   if (!sanitizedGeometry.isEmpty()) {
     config.insert(QStringLiteral("windowGeometry"),
@@ -951,6 +992,8 @@ DesktopConfigSnapshot loadDesktopConfigSnapshot(const QString &runtimeDir) {
           .toVariantMap());
   snapshot.pendingFirstHistory = sanitizedPendingFirstHistory(
       config.value(QStringLiteral("pendingFirstHistory")).toObject().toVariantMap());
+  snapshot.recentMessageSharing = sanitizedRecentMessageSharing(
+      config.value(QStringLiteral("recentMessageSharing")).toObject().toVariantMap());
   snapshot.windowGeometry = sanitizedWindowGeometry(
       config.value(QStringLiteral("windowGeometry")).toObject().toVariantMap());
   return snapshot;

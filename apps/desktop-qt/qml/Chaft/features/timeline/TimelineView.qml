@@ -10,6 +10,7 @@ Item {
     property var timelineModel: []
     property string emptyText: "No messages yet"
     property string workspaceId: ""
+    property var recentMessageSharing: ({})
     property bool actionsEnabled: false
     property var attachmentFetchStatus: null
     property bool historyRepairEnabled: false
@@ -99,6 +100,22 @@ Item {
     signal historyRepairRequested(string eventId)
     signal cryptoBadgeRequested(string title, string message)
     signal movementEnded()
+
+    function messageSharingLabel(item) {
+        if (!item || !item.messageId || item.deleted) {
+            return ""
+        }
+        var state = (root.recentMessageSharing || ({}))[String(item.eventId || "")]
+        if (!state || state.workspaceId !== root.workspaceId) {
+            return ""
+        }
+        if (state.sharedWithPeer) {
+            return Number(item.attachmentCount || (item.attachments || []).length) > 0
+                ? "Message shared with a peer"
+                : "Shared with a peer"
+        }
+        return Qt.platform.os === "osx" ? "Saved on this Mac" : "Saved on this device"
+    }
 
     function authorLabel(authorDisplayName, authorDeviceId) {
         var displayName = String(authorDisplayName || "").trim()
@@ -682,7 +699,9 @@ Item {
             ? "Timeline warning"
             : row.pendingLocal
                 ? String(row.modelData.deliveryState || "Saving on this device")
-                : "Press Enter for message details or Shift+F10 for message actions."
+                : (root.messageSharingLabel(row.modelData).length > 0
+                    ? root.messageSharingLabel(row.modelData) + ". " : "")
+                    + "Press Enter for message details or Shift+F10 for message actions."
         Accessible.onPressAction: root.itemSelected(row.modelData)
 
         HoverHandler {
@@ -1033,9 +1052,10 @@ Item {
                 Text {
                     objectName: "pendingDeliveryStatus"
                     Layout.fillWidth: true
-                    visible: row.pendingLocal
-                    text: String(row.modelData.deliveryState
-                                 || "Saving on this device...")
+                    visible: text.length > 0
+                    text: row.pendingLocal
+                        ? String(row.modelData.deliveryState || "Saving on this device...")
+                        : root.messageSharingLabel(row.modelData)
                     color: Tokens.textMuted
                     font.family: Tokens.fontMono
                     font.pixelSize: Tokens.fontSizeXs

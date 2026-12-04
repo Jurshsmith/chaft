@@ -221,12 +221,11 @@ QtObject {
         return root.channels.length > 0 ? 0 : -1
     }
 
-    function composerContextChangeBlocked() {
-        if (root.composerOperationPending) {
+    function composerContextChangeBlocked(requireIdle) {
+        if (requireIdle && root.composerOperationPending) {
             root.toastHost.show(
                 "info",
-                "Wait for the current message operation to finish before "
-                    + "leaving this conversation.",
+                "Wait for the current message to save before locking Chaft.",
                 "",
                 "",
                 4000)
@@ -245,7 +244,7 @@ QtObject {
     }
 
     function lockWorkspace() {
-        if (root.composerContextChangeBlocked()) {
+        if (root.composerContextChangeBlocked(true)) {
             return false
         }
         chaftController.clearRuntimeUnlock()

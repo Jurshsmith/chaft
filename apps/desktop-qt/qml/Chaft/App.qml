@@ -1249,7 +1249,7 @@ ApplicationWindow {
     function openMessageKeyBackup(workspaceId) { return actionsLogic.openMessageKeyBackup(workspaceId) }
     function submitWorkspaceJoin() { return actionsLogic.submitWorkspaceJoin() }
     function selectedChannelIndex() { return actionsLogic.selectedChannelIndex() }
-    function composerContextChangeBlocked() { return actionsLogic.composerContextChangeBlocked() }
+    function composerContextChangeBlocked(requireIdle) { return actionsLogic.composerContextChangeBlocked(requireIdle) }
     function lockWorkspace() { return actionsLogic.lockWorkspace() }
     function selectChannelAtIndex(channelIndex, focusDraft) { return actionsLogic.selectChannelAtIndex(channelIndex, focusDraft) }
     function selectChannelId(channelId, focusDraft) { return actionsLogic.selectChannelId(channelId, focusDraft) }

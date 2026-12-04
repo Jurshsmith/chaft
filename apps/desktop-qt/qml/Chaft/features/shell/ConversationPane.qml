@@ -175,6 +175,7 @@ Rectangle {
             Layout.fillHeight: true
             timelineModel: root.visibleSelectedTimeline
             workspaceId: root.currentWorkspaceId()
+            recentMessageSharing: chaftController.recentMessageSharing || ({})
             emptyText: root.selectedTimelineEmptyText()
             actionsEnabled: root.runtimeWorkReady
                 && !root.composerOperationPending
