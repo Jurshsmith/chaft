@@ -738,6 +738,18 @@ ApplicationWindow {
                 })
             } else if (id.indexOf("hide-first-sync-waiting:") === 0) {
                 root.clearJoinWaitingForPeer(id.slice("hide-first-sync-waiting:".length))
+            } else if (id.indexOf("grant-unnamed-channel-device:") === 0) {
+                var grantTarget = id.slice("grant-unnamed-channel-device:".length).split("::")
+                if (grantTarget.length === 3
+                        && decodeURIComponent(grantTarget[0]) === root.currentWorkspaceId()
+                        && decodeURIComponent(grantTarget[1]) === root.selectedChannelKey
+                        && root.runtimeWorkReady && root.canManageWorkspaceAccess()) {
+                    var grantDeviceId = decodeURIComponent(grantTarget[2])
+                    var stillEligible = root.selectedChannelGrantCandidates.some(function(candidate) {
+                        return candidate.deviceId === grantDeviceId
+                    })
+                    if (stillEligible) chaftController.addChannelMember(root.selectedChannelKey, grantDeviceId)
+                }
             } else if (id.indexOf("revoke-channel-member:") === 0) {
                 var revokeTarget = id.slice("revoke-channel-member:".length)
                 var revokeChannelId = root.selectedChannelKey

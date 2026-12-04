@@ -319,6 +319,15 @@ Popup {
                     }
                 }
 
+                Button {
+                    visible: channelAccessGrantCombo.visible
+                        && String(channelAccessGrantCombo.selectedCandidate.supportLabel || "").length > 0
+                    flat: true
+                    text: "Copy full device code"
+                    onClicked: popup.root.copyTextToClipboard(
+                        channelAccessGrantCombo.selectedCandidate.deviceId, "device code")
+                }
+
                 Text {
                     visible: popup.root.canManageWorkspaceAccess()
                         && popup.root.selectedChannelGrantCandidates.length === 0

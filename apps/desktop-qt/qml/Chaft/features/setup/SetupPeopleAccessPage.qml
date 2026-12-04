@@ -21,6 +21,76 @@ SetupSection {
         && setupScroll.app.waitingAccessRequestCount > 0
 
     readonly property bool adminAccess: app ? app.canManageWorkspaceAccess() : false
+    readonly property string rosterWorkspaceId: app ? app.currentWorkspaceId() : ""
+    readonly property var memberDirectory: buildMemberDirectory()
+
+    onRosterWorkspaceIdChanged: {
+        if (memberSearchField) {
+            memberSearchField.clear()
+        }
+    }
+
+    function buildMemberDirectory() {
+        if (!app) return []
+        var links = Object.create(null)
+        var groupNames = Object.create(null)
+        var groups = Object.create(null)
+        var groupOrder = []
+        var displayNames = Object.create(null)
+        var terms = String(memberSearchField.text || "").toLocaleLowerCase().trim()
+            .split(/\s+/).filter(function(term) { return term.length > 0 })
+
+        for (var link of app.personDeviceLinks || []) {
+            if (link.deviceId && link.personId) {
+                links[link.deviceId] = link
+                if (link.personDisplayName) groupNames[link.personId] = link.personDisplayName
+            }
+        }
+        for (var person of app.personProfiles || []) {
+            if (person.personId && person.displayName) {
+                groupNames[person.personId] = person.displayName
+            }
+        }
+        for (var member of app.members) {
+            var deviceId = String(member.deviceId || "")
+            var deviceName = String(member.displayName || "").trim()
+            var displayKey = deviceName.toLocaleLowerCase()
+            displayNames[displayKey] = (displayNames[displayKey] || 0) + 1
+            var personLink = links[deviceId]
+            var personId = personLink ? personLink.personId : ""
+            var groupKey = personId ? "person:" + personId : "device:" + deviceId
+            if (!groups[groupKey]) {
+                groupOrder.push(groupKey)
+                groups[groupKey] = []
+            }
+            groups[groupKey].push({
+                member: member, deviceName: deviceName,
+                personName: String(groupNames[personId] || "").trim()
+            })
+        }
+
+        var rows = []
+        for (var key of groupOrder) {
+            var devices = groups[key]
+            var matches = devices.filter(function(row) {
+                var searchText = [app.memberLabel(row.member), row.member.deviceId, row.personName]
+                    .join(" ").toLocaleLowerCase()
+                return terms.every(function(term) { return searchText.includes(term) })
+            })
+            for (var i = 0; i < matches.length; i++) {
+                var row = matches[i]
+                var groupLabel = devices.length > 1
+                    ? row.personName || "Linked devices" : ""
+                rows.push({
+                    member: row.member,
+                    groupHeading: i === 0 ? groupLabel : "",
+                    showDeviceCode: Boolean(groupLabel) || row.deviceName.length === 0
+                        || displayNames[row.deviceName.toLocaleLowerCase()] > 1
+                })
+            }
+        }
+        return rows
+    }
 
     RowLayout {
         Layout.fillWidth: true
@@ -118,51 +188,85 @@ SetupSection {
         visible: !peopleAccessSection.adminAccess || setupScroll.peopleAccessTab === "members"
         spacing: Tokens.space2
 
+        TextField {
+            id: memberSearchField
+            objectName: "memberDirectorySearch"
+            Layout.fillWidth: true
+            placeholderText: "Search names or device codes"
+            Accessible.name: "Search workspace members"
+        }
+
+        Text {
+            Layout.fillWidth: true
+            visible: memberSearchField.text.trim().length > 0
+            text: peopleAccessSection.memberDirectory.length === 0
+                ? (app.memberCount > app.members.length
+                   ? "No matches in loaded members. Load more to keep looking."
+                   : "No members match this search.")
+                : peopleAccessSection.memberDirectory.length === 1
+                    ? "1 matching device"
+                    : String(peopleAccessSection.memberDirectory.length) + " matching devices"
+            color: Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeXs
+            wrapMode: Text.WordWrap
+        }
+
         Repeater {
-            model: app ? app.members : []
+            model: peopleAccessSection.memberDirectory
 
-            delegate: MemberRow {
-                id: peopleMemberRow
+            delegate: ColumnLayout {
+                id: directoryRow
                 required property var modelData
-
                 Layout.fillWidth: true
-                deviceId: String(peopleMemberRow.modelData.deviceId || "")
-                avatarId: app.memberAvatarId(peopleMemberRow.modelData)
-                workspaceId: app.currentWorkspaceId()
-                displayLabel: app.memberLabel(peopleMemberRow.modelData)
-                initial: app.memberInitial(peopleMemberRow.modelData)
-                roleLabel: app.roleLabel(peopleMemberRow.modelData.role)
-                roleValue: app.normalizedRole(peopleMemberRow.modelData.role)
-                roleOptions: app.memberRoleOptions(peopleMemberRow.modelData)
-                owner: peopleMemberRow.modelData.role === "owner"
-                localDevice: deviceId === chaftController.deviceId
-                distinguishDevice: {
-                    var displayName = String(modelData.displayName || "").trim().toLowerCase()
-                    return displayName.length === 0 || app.members.some(function(member) {
-                        return String(member.deviceId || "") !== peopleMemberRow.deviceId
-                            && String(member.displayName || "").trim().toLowerCase() === displayName
-                    })
+
+                Text {
+                    Layout.fillWidth: true
+                    visible: text.length > 0
+                    text: directoryRow.modelData.groupHeading
+                    color: Tokens.textStrong
+                    font.pixelSize: Tokens.fontSizeSm
+                    font.weight: Font.DemiBold
+                    Accessible.role: Accessible.Heading
                 }
-                canMessage: app.runtimeWorkReady
-                showRoleEditor: app.canManageWorkspaceAccess() && !localDevice
-                canChangeRole: app.canChangeMemberRole(peopleMemberRow.modelData)
-                roleUnavailableReason: app.memberRoleUnavailableReason(peopleMemberRow.modelData)
-                showRemoveAction: !localDevice
-                canRemove: app.canRemoveMember(peopleMemberRow.modelData)
-                removeUnavailableReason: app.memberRemovalUnavailableReason(
-                    peopleMemberRow.modelData)
-                onCopyDeviceRequested: function(deviceId) {
-                    app.copyTextToClipboard(deviceId, "support code")
-                }
-                onMessageRequested: function(deviceId, displayLabel) {
-                    app.startDirectMessage(deviceId, displayLabel)
-                }
-                onRoleChangeRequested: function(deviceId, role) {
-                    app.confirmMemberRoleChange(
-                        deviceId, peopleMemberRow.displayLabel, role)
-                }
-                onRemoveRequested: function(deviceId, displayLabel) {
-                    app.confirmMemberRemoval(deviceId, displayLabel)
+
+                MemberRow {
+                    id: peopleMemberRow
+                    objectName: "directoryMemberRow"
+                    readonly property var member: directoryRow.modelData.member
+
+                    Layout.fillWidth: true
+                    deviceId: String(peopleMemberRow.member.deviceId || "")
+                    avatarId: app.memberAvatarId(peopleMemberRow.member)
+                    workspaceId: app.currentWorkspaceId()
+                    displayLabel: app.memberLabel(peopleMemberRow.member)
+                    initial: app.memberInitial(peopleMemberRow.member)
+                    roleLabel: app.roleLabel(peopleMemberRow.member.role)
+                    roleValue: app.normalizedRole(peopleMemberRow.member.role)
+                    roleOptions: app.memberRoleOptions(peopleMemberRow.member)
+                    owner: peopleMemberRow.member.role === "owner"
+                    localDevice: deviceId === chaftController.deviceId
+                    distinguishDevice: directoryRow.modelData.showDeviceCode
+                    canMessage: app.runtimeWorkReady
+                    showRoleEditor: app.canManageWorkspaceAccess() && !localDevice
+                    canChangeRole: app.canChangeMemberRole(peopleMemberRow.member)
+                    roleUnavailableReason: app.memberRoleUnavailableReason(peopleMemberRow.member)
+                    showRemoveAction: !localDevice
+                    canRemove: app.canRemoveMember(peopleMemberRow.member)
+                    removeUnavailableReason: app.memberRemovalUnavailableReason(
+                        peopleMemberRow.member)
+                    onCopyDeviceRequested: function(deviceId) {
+                        app.copyTextToClipboard(deviceId, "support code")
+                    }
+                    onMessageRequested: function(deviceId, displayLabel) {
+                        app.startDirectMessage(deviceId, displayLabel)
+                    }
+                    onRoleChangeRequested: function(deviceId, role) {
+                        app.confirmMemberRoleChange(
+                            deviceId, peopleMemberRow.displayLabel, role)
+                    }
+                    onRemoveRequested: function(deviceId, displayLabel) {
+                        app.confirmMemberRemoval(deviceId, displayLabel)
+                    }
                 }
             }
         }

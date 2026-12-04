@@ -36,19 +36,9 @@ QtObject {
                 rows.push(root.memberAccessRow(member, deviceId))
             }
         }
-        var unnamedCount = 0
         for (var j = 0; j < rows.length; j += 1) {
             if (String(rows[j].supportLabel || "").length > 0) {
-                unnamedCount += 1
-            }
-        }
-        if (unnamedCount > 1) {
-            var unnamedIndex = 0
-            for (var k = 0; k < rows.length; k += 1) {
-                if (String(rows[k].supportLabel || "").length > 0) {
-                    unnamedIndex += 1
-                    rows[k].grantDisplayLabel = "Unnamed teammate " + String(unnamedIndex)
-                }
+                rows[j].grantDisplayLabel = "Unnamed teammate · " + rows[j].deviceId.slice(-8)
             }
         }
         return rows
@@ -439,7 +429,22 @@ QtObject {
         if (index < 0 || index >= candidates.length) {
             return false
         }
-        var deviceId = String(candidates[index].deviceId || "").trim()
+        var candidate = candidates[index]
+        var deviceId = String(candidate.deviceId || "").trim()
+        if (deviceId.length > 0 && String(candidate.supportLabel || "").length > 0) {
+            root.confirmDialog.ask(
+                "Add an unnamed device?",
+                "Device " + root.shortDeviceId(deviceId) + " will receive access to #"
+                    + root.selectedChannelDisplayName + " in "
+                    + String(root.workspaceSnapshot.name || "this workspace")
+                    + ". Verify the full device code with your teammate before continuing.",
+                "Add device",
+                "grant-unnamed-channel-device:" + encodeURIComponent(root.currentWorkspaceId())
+                    + "::" + encodeURIComponent(root.selectedChannelKey)
+                    + "::" + encodeURIComponent(deviceId),
+                false)
+            return true
+        }
         return deviceId.length > 0
             && chaftController.addChannelMember(root.selectedChannelKey, deviceId)
     }
