@@ -228,7 +228,7 @@ for fragment in (
     "closeEvent.accepted = false",
     "if (!root.closeAfterWorkspaceExport)",
     "root.closeAfterWorkspaceExport = true",
-    "Finishing the workspace export. Chaft will close when it’s done.",
+    "Finishing the workspace export. The window will close when it’s done.",
     '"Keep open"',
     '"keep-open-during-workspace-export"',
 ):

@@ -28,6 +28,7 @@
 #include <QScreen>
 #include <QStandardPaths>
 #include <QStringList>
+#include <QTimer>
 #include <QWindow>
 
 #include <cstdio>
@@ -60,6 +61,52 @@ bool desktopSmokeRequested() {
       qEnvironmentVariable("CHAFT_DESKTOP_SMOKE").trimmed().toLower();
   return value == QStringLiteral("1") || value == QStringLiteral("true") ||
          value == QStringLiteral("yes") || value == QStringLiteral("on");
+}
+
+void fitDesktopWindowToDisplay(QWindow *window, bool keepPosition) {
+  if (window->windowState() &
+      (Qt::WindowMinimized | Qt::WindowMaximized | Qt::WindowFullScreen)) {
+    return;
+  }
+  QScreen *target = nullptr;
+  if (keepPosition) {
+    int bestOverlap = 0;
+    for (auto *screen : QGuiApplication::screens()) {
+      const auto overlap =
+          screen->availableGeometry().intersected(window->geometry());
+      const int area = overlap.width() * overlap.height();
+      if (area > bestOverlap) {
+        target = screen;
+        bestOverlap = area;
+      }
+    }
+  }
+  if (target == nullptr) {
+    target = window->screen() != nullptr ? window->screen()
+                                         : QGuiApplication::primaryScreen();
+  }
+  if (target == nullptr || target->availableGeometry().isEmpty()) {
+    return;
+  }
+
+  const auto contentArea = target->availableGeometry().marginsRemoved(window->frameMargins());
+  if (contentArea.isEmpty()) {
+    return;
+  }
+  const auto available = contentArea;
+  const auto width = qMin(window->width(), available.width());
+  const auto height = qMin(window->height(), available.height());
+  window->setMinimumWidth(qMin(window->minimumWidth(), available.width()));
+  window->setMinimumHeight(qMin(window->minimumHeight(), available.height()));
+  const QRect fitted(
+      keepPosition ? qBound(available.x(), window->x(), available.right() - width + 1)
+                   : available.x() + (available.width() - width) / 2,
+      keepPosition ? qBound(available.y(), window->y(), available.bottom() - height + 1)
+                   : available.y() + (available.height() - height) / 2,
+      width, height);
+  if (window->geometry() != fitted) {
+    window->setGeometry(fitted);
+  }
 }
 
 bool retryProfileStartup(chaft::desktop::SingleInstanceGuard::AcquireResult result,
@@ -187,6 +234,9 @@ int main(int argc, char *argv[]) {
   }
 
   QApplication app(argc, argv);
+#ifdef Q_OS_MACOS
+  app.setQuitOnLastWindowClosed(false);
+#endif
   app.setWindowIcon(QIcon(QStringLiteral(":/branding/chaft-mark.png")));
   WorkspaceOpenRequestQueue workspaceOpenRequests;
   app.installEventFilter(&workspaceOpenRequests);
@@ -225,12 +275,17 @@ int main(int argc, char *argv[]) {
   engine.rootContext()->setContextProperty("workspaceOpenRequests",
                                            &workspaceOpenRequests);
 
-  const auto activateDesktopWindow = [&engine]() {
+  bool reopenOnActivation = false;
+  const auto activateDesktopWindow = [&engine, &reopenOnActivation]() {
     for (auto *rootObject : engine.rootObjects()) {
       if (auto *window = qobject_cast<QWindow *>(rootObject)) {
         if (window->windowState() & Qt::WindowMinimized) {
           window->showNormal();
+        } else if (!window->isVisible()) {
+          fitDesktopWindowToDisplay(window, true);
+          window->show();
         }
+        reopenOnActivation = false;
         window->raise();
         window->requestActivate();
         break;
@@ -238,6 +293,17 @@ int main(int argc, char *argv[]) {
     }
   };
   instanceGuard.setActivateCallback(activateDesktopWindow);
+#ifdef Q_OS_MACOS
+  QObject::connect(&app, &QGuiApplication::lastWindowClosed, &engine,
+                   [&reopenOnActivation] { reopenOnActivation = true; });
+  // Qt Cocoa also propagates ApplicationActive on the Dock's reopen event.
+  QObject::connect(&app, &QGuiApplication::applicationStateChanged, &engine,
+                   [&reopenOnActivation, activateDesktopWindow](Qt::ApplicationState state) {
+                     if (reopenOnActivation && state == Qt::ApplicationActive) {
+                       activateDesktopWindow();
+                     }
+                   });
+#endif
   QObject::connect(&workspaceOpenRequests, &WorkspaceOpenRequestQueue::pendingChanged,
                    &engine, [&workspaceOpenRequests, activateDesktopWindow]() {
                      if (workspaceOpenRequests.hasPending()) {
@@ -258,61 +324,24 @@ int main(int argc, char *argv[]) {
   loadDesktopQml(&engine);
   for (auto *rootObject : engine.rootObjects()) {
     if (auto *window = qobject_cast<QQuickWindow *>(rootObject)) {
-      const bool hasSavedPos =
-          window->property("hasSavedWindowPosition").toBool();
-      const auto screens = QGuiApplication::screens();
-      QScreen *targetScreen = nullptr;
-      if (hasSavedPos && !screens.isEmpty()) {
-        const QRect windowRect(window->x(), window->y(),
-                               qMax(1, window->width()),
-                               qMax(1, window->height()));
-        int bestOverlapArea = -1;
-        for (auto *candidate : screens) {
-          if (candidate == nullptr) {
-            continue;
-          }
-          const QRect overlap =
-              candidate->availableGeometry().intersected(windowRect);
-          const int area =
-              overlap.isValid() ? overlap.width() * overlap.height() : 0;
-          if (area > bestOverlapArea) {
-            bestOverlapArea = area;
-            targetScreen = candidate;
-          }
-        }
-        if (bestOverlapArea <= 0) {
-          targetScreen = QGuiApplication::screenAt(windowRect.center());
-        }
+      fitDesktopWindowToDisplay(window, window->property("hasSavedWindowPosition").toBool());
+      const auto fitOnDisplayChange = [window]() {
+        QTimer::singleShot(0, window, [window] { fitDesktopWindowToDisplay(window, true); });
+      };
+      const auto watchAvailableGeometry = [window, fitOnDisplayChange](QScreen *screen) {
+        QObject::connect(screen, &QScreen::availableGeometryChanged, window,
+                         fitOnDisplayChange);
+      };
+      for (auto *screen : QGuiApplication::screens()) {
+        watchAvailableGeometry(screen);
       }
-      if (targetScreen == nullptr) {
-        targetScreen = window->screen() ? window->screen()
-                                        : QGuiApplication::primaryScreen();
-      }
-      if (targetScreen != nullptr) {
-        const auto avail = targetScreen->availableGeometry();
-        if (avail.width() > 0 && avail.height() > 0) {
-          const int clampedW = qMin(window->width(), avail.width());
-          const int clampedH = qMin(window->height(), avail.height());
-          window->setMinimumWidth(qMin(window->minimumWidth(), avail.width()));
-          window->setMinimumHeight(qMin(window->minimumHeight(), avail.height()));
-          if (clampedW != window->width() || clampedH != window->height()) {
-            window->resize(clampedW, clampedH);
-          }
-          if (hasSavedPos) {
-            const int maxX =
-                avail.x() + qMax(0, avail.width() - window->width());
-            const int maxY =
-                avail.y() + qMax(0, avail.height() - window->height());
-            window->setX(qBound(avail.x(), window->x(), maxX));
-            window->setY(qBound(avail.y(), window->y(), maxY));
-          } else {
-            window->setX(avail.x() +
-                         qMax(0, avail.width() - window->width()) / 2);
-            window->setY(avail.y() +
-                         qMax(0, avail.height() - window->height()) / 2);
-          }
-        }
-      }
+      QObject::connect(&app, &QGuiApplication::screenAdded, window,
+                       [watchAvailableGeometry, fitOnDisplayChange](QScreen *screen) {
+                         watchAvailableGeometry(screen);
+                         fitOnDisplayChange();
+                       });
+      QObject::connect(&app, &QGuiApplication::screenRemoved, window,
+                       fitOnDisplayChange);
       break;
     }
   }

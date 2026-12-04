@@ -390,7 +390,9 @@ Rectangle {
                         return "The current address works on this device only."
                     }
                     return chaftController.peerHosting
-                        ? "Teammates can try connecting while Chaft is open."
+                        ? (Qt.platform.os === "osx"
+                            ? "Teammates can try connecting while Chaft is running, even with this window closed."
+                            : "Teammates can try connecting while Chaft is open.")
                         : "No incoming address is ready yet. Choose how to share in Addresses & options."
                 }
                 color: Tokens.textMuted

@@ -660,7 +660,7 @@ ApplicationWindow {
                 root.closeAfterWorkspaceExport = true
                 toastHost.show(
                     "info",
-                    "Finishing the workspace export. Chaft will close when it’s done.",
+                    "Finishing the workspace export. The window will close when it’s done.",
                     "Keep open",
                     "keep-open-during-workspace-export",
                     2147483647)
