@@ -93,7 +93,7 @@ ApplicationWindow {
         : root.windowBaseTitle
     color: Tokens.surfaceBase
     readonly property var workspaceSnapshot: root.demoTourActive
-        ? initialWorkspaceSnapshot
+        ? statusLogic.demoWorkspaceSnapshot
         : (chaftController.workspaceSnapshot || initialWorkspaceSnapshot)
     readonly property var channels: workspaceSnapshot.channels || []
     readonly property var resolvedChannels: workspaceSnapshot.resolvedChannels || ({})
@@ -129,7 +129,7 @@ ApplicationWindow {
         || root.demoTourActive
     readonly property var timeline: workspaceSnapshot.timeline || []
     readonly property var timelineWindow: workspaceSnapshot.timelineWindow || ({ startIndex: 0, itemCount: timeline.length, totalCount: timeline.length, hasMoreBefore: false, hasMoreAfter: false })
-    readonly property string timelineChannelId: String(workspaceSnapshot.timelineChannelId || "")
+    readonly property string timelineChannelId: root.demoTourActive ? root.selectedChannelId : String(workspaceSnapshot.timelineChannelId || "")
     readonly property var workspaceRailItems: root.workspaceRailItemsForSummaries(
         chaftController.workspaceSummaries || [])
     readonly property int totalUnreadCount: root.windowUnreadCount()

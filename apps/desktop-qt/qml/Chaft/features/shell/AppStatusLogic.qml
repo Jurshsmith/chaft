@@ -14,6 +14,22 @@ QtObject {
         }
     }
     property var pendingNotificationTarget: null
+    readonly property double demoTime: Date.now()
+    readonly property var demoWorkspaceSnapshot: ({
+        workspaceId: "demo-workspace",
+        name: "Studio Workspace",
+        accessPolicy: "invite_only",
+        channels: [
+            { channelId: "demo-launch", name: "launch", topic: "A shared space for the next release", unreadCount: 0, isPrivate: false },
+            { channelId: "demo-design", name: "design", topic: "Notes from the design team", unreadCount: 0, isPrivate: false }
+        ],
+        timeline: [
+            demoMessage("1", "demo-launch", "mira", "Mira Chen", 360, "The first build is ready for a quiet walkthrough. Leave any questions here."),
+            demoMessage("2", "demo-launch", "joy", "Joy Okafor", 344, "I’ll check the welcome flow on my Mac and share what I find."),
+            demoMessage("3", "demo-launch", "mira", "Mira Chen", 337, "Thank you. We can review it together before we send the invite."),
+            demoMessage("4", "demo-design", "sam", "Sam Rivera", 290, "The updated room layout is ready for review. Take a look when you have a moment.")
+        ]
+    })
     property Timer notificationOpenTimer: Timer {
         interval: 300
         repeat: true
@@ -882,10 +898,20 @@ QtObject {
             return
         }
         root.demoTourActive = true
+        root.ensureSelectedChannelInSnapshot()
     }
 
     function exitDemoTour() {
+        root.searchField.clear()
+        root.searchQuery = ""
         root.demoTourActive = false
+    }
+
+    function demoMessage(id, channel, author, name, minutesAgo, body) {
+        return { kind: "message", messageId: "demo-message-" + id, eventId: "demo-event-" + id,
+            channelId: channel, authorDeviceId: "demo-" + author, authorDisplayName: name,
+            physicalMs: demoTime - minutesAgo * 60 * 1000, body: body,
+            encrypted: true, attachmentCount: 0, canEdit: false, canDelete: false }
     }
 
     function applyThemeChoice(themeId) {
