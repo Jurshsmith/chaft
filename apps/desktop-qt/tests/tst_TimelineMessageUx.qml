@@ -304,6 +304,44 @@ TestCase {
         compare(fileSaveSpy.signalArguments[0][1], "file-1")
     }
 
+    function test_copy_focused_row_or_the_context_menu_selection() {
+        const messageText = "Text before the selected phrase and after"
+        timelineView.timelineModel = [message(messageText, null)]
+        timelineView.forceLayout()
+        wait(0)
+        const row = timelineView.itemAtIndex(0)
+        const body = findChild(row, "timelineMessageBody")
+        const copyAction = findChild(row, "timelineCopyMessageAction")
+        verify(row && body && copyAction)
+
+        row.forceActiveFocus(Qt.TabFocusReason)
+        body.cursorPosition = 5
+        verify(row.copy()) // Mac Edit > Copy dispatches to the focused item's copy().
+        clipboardReader.clear()
+        clipboardReader.paste()
+        compare(clipboardReader.text.trim(), messageText)
+        compare(body.selectedText, "")
+        compare(body.cursorPosition, 5)
+
+        body.forceActiveFocus(Qt.TabFocusReason)
+        const start = messageText.indexOf("selected phrase")
+        body.select(start, start + "selected phrase".length)
+        compare(copyAction.text, "Copy selection")
+        copyAction.triggered()
+        clipboardReader.clear()
+        clipboardReader.paste()
+        compare(clipboardReader.text, "selected phrase")
+        compare(body.selectedText, "selected phrase")
+        compare(body.selectionStart, start)
+
+        body.deselect()
+        row.forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_C, Qt.ControlModifier)
+        clipboardReader.clear()
+        clipboardReader.paste()
+        compare(clipboardReader.text.trim(), messageText)
+    }
+
     function test_long_message_can_expand_and_collapse() {
         var lines = []
         for (var i = 0; i < 40; i += 1) {

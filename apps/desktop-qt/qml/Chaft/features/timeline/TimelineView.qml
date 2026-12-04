@@ -763,6 +763,22 @@ Item {
             return true
         }
 
+        function copy() {
+            if (bodyText.length === 0 || row.pendingDelete) {
+                return false
+            }
+            if (bodyText.selectedText.length > 0) {
+                bodyText.copy()
+            } else {
+                const cursor = bodyText.cursorPosition
+                bodyText.selectAll()
+                bodyText.copy()
+                bodyText.cursorPosition = cursor
+                bodyText.deselect()
+            }
+            return true
+        }
+
         HoverHandler {
             id: rowHover
             enabled: !row.pendingDelete
@@ -794,6 +810,8 @@ Item {
                 event.accepted = row.openMessageActions()
             } else if (!row.activeFocus) {
                 return
+            } else if (event.matches(StandardKey.Copy)) {
+                event.accepted = row.copy()
             } else if (event.key === Qt.Key_Up || event.key === Qt.Key_Down) {
                 event.accepted = root.focusAdjacentMessage(row.index, event.key === Qt.Key_Up ? -1 : 1)
             } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
@@ -1402,15 +1420,9 @@ Item {
 
             MenuItem {
                 objectName: "timelineCopyMessageAction"
-                text: "Copy message"
+                text: bodyText.selectedText.length > 0 ? "Copy selection" : "Copy message"
                 visible: String(row.modelData.body || "").length > 0
-                onTriggered: {
-                    var start = bodyText.selectionStart
-                    var end = bodyText.selectionEnd
-                    bodyText.selectAll()
-                    bodyText.copy()
-                    bodyText.select(start, end)
-                }
+                onTriggered: row.copy()
             }
 
             MenuItem {
