@@ -182,6 +182,7 @@ Rectangle {
                     onPreviewRequested: function(messageId, attachment) {
                         inspectorRoot.root.showAttachmentPreview(messageId, attachment)
                     }
+                    onBrowseRequested: inspectorRoot.root.showRoomFiles()
                     onSaveRequested: function(messageId, attachment) {
                         inspectorRoot.root.openSaveAttachmentDialog(messageId, attachment)
                     }

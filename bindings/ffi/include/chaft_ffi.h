@@ -391,6 +391,14 @@ char *chaft_export_portable_workspace_archive(
     const char *workspace_id,
     const char *output_path
 );
+char *chaft_runtime_room_files_result_json(
+    const char *data_dir,
+    const char *identity_file,
+    const char *workspace_id,
+    const char *channel_id,
+    const char *query,
+    const char *cursor
+);
 char *chaft_export_portable_workspace_archive_with_options(
     const char *data_dir,
     const char *identity_file,

@@ -806,6 +806,43 @@ bool ChaftController::previewAttachment(const QString &messageId,
     });
   }
 
+bool ChaftController::loadRoomFiles(const QString &channelId, const QString &query,
+                                   const QVariantMap &cursor, int requestId) {
+    if (!ensureRuntimeWorkspace() || runtimeLocked() || channelId.isEmpty() ||
+        m_roomFilesJson == nullptr || m_freeString == nullptr) {
+      return false;
+    }
+    const auto listFiles = m_roomFilesJson;
+    const auto freeString = m_freeString;
+    const auto runtime = m_runtimeDir;
+    const auto identity = m_identityFile;
+    const auto workspaceId = m_workspaceId;
+    const auto cursorBytes = cursor.isEmpty()
+        ? QByteArray()
+        : QJsonDocument(QJsonObject::fromVariantMap(cursor)).toJson(QJsonDocument::Compact);
+    const QPointer<ChaftController> guard(this);
+    return m_executor.submit([guard, listFiles, freeString, runtime, identity,
+                              workspaceId, channelId, query, cursorBytes, requestId]() {
+      const auto identityBytes = identity.toUtf8();
+      QString error;
+      const auto json = takeFfiString(
+          listFiles(runtime.toUtf8().constData(), nullableUtf8(identityBytes),
+                    workspaceId.toUtf8().constData(), channelId.toUtf8().constData(),
+                    query.toUtf8().constData(), nullableUtf8(cursorBytes)),
+          freeString, &error);
+      const auto page = error.isEmpty() ? resultValueFromJson(json, &error).toVariantMap()
+                                        : QVariantMap();
+      if (guard.isNull()) {
+        return;
+      }
+      QMetaObject::invokeMethod(guard.data(), [guard, workspaceId, requestId, page, error]() {
+        if (!guard.isNull() && !guard->runtimeLocked() && guard->m_workspaceId == workspaceId) {
+          emit guard->roomFilesFinished(requestId, page, error);
+        }
+      }, Qt::QueuedConnection);
+    });
+  }
+
 bool ChaftController::revealSavedAttachment(const QString &filePath) {
     const QFileInfo item(filePath);
     if (!desktopPathWithinLimit(filePath) || !item.isAbsolute() || !item.isFile()) {

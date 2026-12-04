@@ -566,6 +566,49 @@ pub(crate) fn runtime_attachment_preview_result(
     })
 }
 
+pub(crate) fn runtime_room_files_result(
+    data_dir: *const c_char,
+    identity_file: *const c_char,
+    workspace_id: *const c_char,
+    channel_id: *const c_char,
+    query: *const c_char,
+    cursor: *const c_char,
+) -> FfiResult<chaft_runtime::RoomFilePage> {
+    result_envelope(|| {
+        let workspace_id = WorkspaceId(ffi_workspace_id_arg(read_c_string(
+            workspace_id,
+            "workspace_id",
+        )?)?);
+        let channel_id = ChannelId(ffi_channel_id_arg(read_c_string(
+            channel_id,
+            "channel_id",
+        )?)?);
+        let query = read_c_string(query, "query")?;
+        let cursor = optional_c_string(cursor, "cursor")?
+            .filter(|value| !value.is_empty())
+            .map(|value| {
+                if value.len() > 2048 {
+                    return Err(ffi_error(
+                        "room_file_cursor",
+                        "The file list cursor is invalid.",
+                    ));
+                }
+                serde_json::from_str::<chaft_runtime::RoomFileCursor>(&value)
+                    .map_err(|_| ffi_error("room_file_cursor", "The file list cursor is invalid."))
+            })
+            .transpose()?;
+        let runtime = open_runtime_from_ffi(data_dir, identity_file)?;
+        runtime
+            .room_file_page(&workspace_id, &channel_id, &query, cursor.as_ref())
+            .map_err(|_| {
+                ffi_error(
+                    "room_files_unavailable",
+                    "Could not load files for this room.",
+                )
+            })
+    })
+}
+
 pub(crate) fn runtime_prune_blobs_result(
     data_dir: *const c_char,
     identity_file: *const c_char,

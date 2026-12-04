@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls
 import QtQuick.Layouts
 import Chaft
 
@@ -17,6 +18,7 @@ ColumnLayout {
     signal fetchRequested(string messageId, var attachment)
     signal copyRequested(var attachment)
     signal jumpToMessageRequested(string messageId)
+    signal browseRequested()
 
     Layout.fillWidth: true
     spacing: 8
@@ -74,6 +76,13 @@ ColumnLayout {
         color: Tokens.textMuted
         font.pixelSize: Tokens.fontSizeSm
         wrapMode: Text.WordWrap
+    }
+
+    Button {
+        objectName: "browseRoomFilesButton"
+        text: "Browse room files"
+        enabled: root.runtimeReady
+        onClicked: root.browseRequested()
     }
 
     ColumnLayout {

@@ -1616,6 +1616,16 @@ ApplicationWindow {
     AttachmentPreviewDialog {
         id: attachmentPreviewDialog
         app: root
+        z: 2
+    }
+
+    RoomFileCatalogDialog {
+        id: roomFileCatalogDialog
+        app: root
+    }
+
+    function showRoomFiles() {
+        return roomFileCatalogDialog.openRoom()
     }
 
     function supportsAttachmentPreview(attachment) {

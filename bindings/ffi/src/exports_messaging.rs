@@ -195,6 +195,31 @@ pub unsafe extern "C" fn chaft_export_portable_workspace_archive(
     into_c_string(&result)
 }
 
+/// Reads a bounded page of files in a locally readable room.
+///
+/// # Safety
+/// All non-null arguments must be valid pointers to NUL-terminated UTF-8 strings.
+/// `identity_file` and `cursor` may be null. Release the result with
+/// `chaft_string_free`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn chaft_runtime_room_files_result_json(
+    data_dir: *const c_char,
+    identity_file: *const c_char,
+    workspace_id: *const c_char,
+    channel_id: *const c_char,
+    query: *const c_char,
+    cursor: *const c_char,
+) -> *mut c_char {
+    into_c_string(&runtime_room_files_result(
+        data_dir,
+        identity_file,
+        workspace_id,
+        channel_id,
+        query,
+        cursor,
+    ))
+}
+
 /// Writes a readable workspace archive with explicit scope.
 ///
 /// # Safety

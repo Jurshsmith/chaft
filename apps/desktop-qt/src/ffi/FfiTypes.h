@@ -108,6 +108,8 @@ using ExportScopedWorkspaceArchiveResultJsonFn =
     decltype(&::chaft_export_portable_workspace_archive_with_options);
 using RuntimePruneBlobsResultJsonFn =
     decltype(&::chaft_runtime_prune_blobs_result_json);
+using RuntimeRoomFilesResultJsonFn =
+    decltype(&::chaft_runtime_room_files_result_json);
 using RuntimeEditMessageResultJsonFn =
     decltype(&::chaft_runtime_edit_message_result_json);
 using RuntimeDeleteMessageResultJsonFn =

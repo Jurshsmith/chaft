@@ -511,6 +511,8 @@ public:
                                          const QString &parentMessageId,
                                          const QString &beforeMessageId,
                                          int requestId);
+  Q_INVOKABLE bool loadRoomFiles(const QString &channelId, const QString &query,
+                                 const QVariantMap &cursor, int requestId);
   Q_INVOKABLE bool loadTimelineMessageContext(const QString &channelId,
                                               const QString &messageId,
                                               int requestId);
@@ -598,6 +600,8 @@ signals:
                                const QString &parentMessageId, int requestId,
                                const QVariantMap &page);
   void timelineMessageContextFinished(int requestId, bool found);
+  void roomFilesFinished(int requestId, const QVariantMap &page,
+                         const QString &error);
   void messageSendFinished(const QString &workspaceId,
                            const QString &channelId,
                            const QString &replyToMessageId, bool success,
@@ -1088,6 +1092,7 @@ private:
   ExportScopedWorkspaceArchiveResultJsonFn
       m_exportScopedWorkspaceArchiveJson = nullptr;
   RuntimePruneBlobsResultJsonFn m_pruneBlobsJson = nullptr;
+  RuntimeRoomFilesResultJsonFn m_roomFilesJson = nullptr;
   RuntimeEditMessageResultJsonFn m_editMessageJson = nullptr;
   RuntimeDeleteMessageResultJsonFn m_deleteMessageJson = nullptr;
   RuntimeAddReactionResultJsonFn m_addReactionJson = nullptr;

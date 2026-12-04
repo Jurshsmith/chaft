@@ -627,6 +627,8 @@ void ChaftController::loadFfi() {
                   "chaft_export_portable_workspace_archive_with_options"));
       m_pruneBlobsJson = reinterpret_cast<RuntimePruneBlobsResultJsonFn>(
           m_library.resolve("chaft_runtime_prune_blobs_result_json"));
+      m_roomFilesJson = reinterpret_cast<RuntimeRoomFilesResultJsonFn>(
+          m_library.resolve("chaft_runtime_room_files_result_json"));
       m_editMessageJson = reinterpret_cast<RuntimeEditMessageResultJsonFn>(
           m_library.resolve("chaft_runtime_edit_message_result_json"));
       m_deleteMessageJson = reinterpret_cast<RuntimeDeleteMessageResultJsonFn>(

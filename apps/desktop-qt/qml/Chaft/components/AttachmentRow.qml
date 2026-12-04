@@ -11,13 +11,15 @@ Rectangle {
     property string selector: ""
     property bool runtimeReady: false
     property bool previewAvailable: false
+    property bool fetchAvailable: true
     property string fetchState: ""
     readonly property string displayName: String((attachment && attachment.displayName) || "attachment")
     readonly property string attachmentId: String((attachment && attachment.attachmentId) || "")
     readonly property string copyActionLabel: "Copy file support ID"
     readonly property bool missingLocalBlob: Boolean(attachment && attachment.localBlobAvailable === false)
     readonly property string actionVerb: !missingLocalBlob ? "Save"
-        : (fetchState === "fetching" ? "Fetching…" : (fetchState === "retry" ? "Retry" : "Fetch"))
+        : (!fetchAvailable ? "View message" : (fetchState === "fetching" ? "Fetching…"
+            : (fetchState === "retry" ? "Retry" : "Fetch")))
     readonly property string availabilityLabel: missingLocalBlob
         ? (fetchState === "fetching" ? "Checking for this file" : "Waiting for this file")
         : "File is available on this device"
@@ -90,11 +92,17 @@ Rectangle {
             enabled: root.actionBlockedReason.length === 0
             Accessible.name: root.actionVerb + " " + root.displayName
             Accessible.description: enabled
-                ? (root.missingLocalBlob ? "Check a teammate for this file" : "Save this file to disk")
+                ? (root.missingLocalBlob
+                    ? (root.fetchAvailable ? "Check a teammate for this file" : "Open the source message")
+                    : "Save this file to disk")
                 : root.actionBlockedReason
             onClicked: {
                 if (root.missingLocalBlob) {
-                    root.fetchRequested(root.messageId, root.attachment)
+                    if (root.fetchAvailable) {
+                        root.fetchRequested(root.messageId, root.attachment)
+                    } else {
+                        root.jumpToMessageRequested(root.messageId)
+                    }
                 } else {
                     root.saveRequested(root.messageId, root.attachment)
                 }

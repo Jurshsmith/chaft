@@ -26,6 +26,7 @@ pub use chaft_types::{
 };
 use zeroize::Zeroizing;
 
+mod attachment_catalog;
 mod attachment_runtime;
 mod blob_transfer;
 mod blob_transfer_planning;
@@ -64,6 +65,7 @@ mod workspace_actions;
 mod workspace_invites;
 mod workspace_listing;
 
+pub use attachment_catalog::{RoomFileCursor, RoomFileEntry, RoomFilePage};
 pub(crate) use attachment_runtime::PendingAttachment;
 #[cfg(test)]
 pub(crate) use attachment_runtime::{

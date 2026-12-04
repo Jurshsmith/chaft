@@ -402,6 +402,7 @@ qt_add_qml_module(ChaftDesktop
         qml/Chaft/features/inspector/ChannelMediaPanel.qml
         qml/Chaft/features/inspector/InspectorThreadPanel.qml
         qml/Chaft/features/inspector/MessageDetailsPanel.qml
+        qml/Chaft/features/inspector/RoomFileCatalogDialog.qml
         qml/Chaft/features/inspector/RoomInfoPanel.qml
 )
 
