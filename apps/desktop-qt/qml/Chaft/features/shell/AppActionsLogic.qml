@@ -231,15 +231,6 @@ QtObject {
                 4000)
             return true
         }
-        if (root.editingMessageId.length > 0) {
-            root.toastHost.show(
-                "info",
-                "Save or cancel the message edit before leaving this conversation.",
-                "",
-                "",
-                4000)
-            return true
-        }
         return false
     }
 
@@ -345,9 +336,7 @@ QtObject {
             return false
         }
         root.mainDestination = "conversation"
-        if (root.editingMessageId.length > 0) {
-            root.editingMessageId = ""
-        }
+        root.leaveMessageEditor(false)
         return true
     }
 
@@ -437,17 +426,16 @@ QtObject {
         if (!root.conversationDestination) {
             return root.closeMainDestination(true)
         }
-        if (root.composer.cancelEdit()) {
-            root.focusComposer()
-            return true
-        }
-        if (root.cancelReplyMessage()) {
-            root.focusComposer()
-            return true
-        }
         if (root.searchQuery.length > 0) {
             root.searchField.text = ""
             root.searchQuery = ""
+            root.focusComposer()
+            return true
+        }
+        if (root.composer.inputHasFocus && root.composer.cancelEdit()) {
+            return true
+        }
+        if (root.cancelReplyMessage()) {
             root.focusComposer()
             return true
         }
@@ -492,7 +480,9 @@ QtObject {
 
     function beginEditMessage(messageId, body) {
         var normalizedMessageId = String(messageId || "")
-        if (normalizedMessageId.length === 0) {
+        var workspaceId = root.currentWorkspaceId()
+        var channelId = root.selectedChannelKey
+        if (normalizedMessageId.length === 0 || workspaceId.length === 0 || channelId.length === 0) {
             return false
         }
         if (root.composerOperationPending) {
@@ -504,26 +494,42 @@ QtObject {
                 4000)
             return false
         }
-        if (root.editingMessageId.length > 0
-                && root.editingMessageId !== normalizedMessageId) {
-            root.toastHost.show(
-                "info",
-                "Save or cancel the current edit before editing another message.",
-                "",
-                "",
-                4000)
-            return false
-        }
         root.saveCurrentDraft()
-        root.editingMessageId = normalizedMessageId
+        var key = root.messageEditDraftKey(workspaceId, channelId, normalizedMessageId)
+        var savedDraft = root.composerEditDrafts[key]
+        root.editingTarget = {
+            workspaceId: workspaceId,
+            channelId: channelId,
+            messageId: normalizedMessageId,
+            originalText: String(body || "")
+        }
+        var previouslySuppressingSave = root.suppressComposerDraftSave
+        root.suppressComposerDraftSave = true
         root.replyTarget = ({})
-        root.composer.setDraft(String(body || ""))
+        root.composer.setDraft(savedDraft ? savedDraft.text : root.editingTarget.originalText)
+        root.suppressComposerDraftSave = previouslySuppressingSave
+        root.focusComposer()
         return true
     }
 
     function cancelEditMessage() {
-        root.editingMessageId = ""
-        root.restoreSelectedDraft(false)
+        if (root.editingMessageId.length > 0) {
+            root.discardMessageEditDraft(root.editingTarget)
+            root.leaveMessageEditor(true)
+        }
+    }
+
+    function leaveMessageEditor(focusDraft) {
+        if (root.editingMessageId.length === 0) {
+            return
+        }
+        root.editingTarget = ({})
+        root.restoreSelectedDraft(focusDraft)
+    }
+
+    function resumeMessageEdit() {
+        var draft = root.pausedMessageEdit
+        return draft && root.beginEditMessage(draft.messageId, draft.originalText)
     }
 
     function beginReplyMessage(item) {
@@ -532,7 +538,7 @@ QtObject {
         if (messageId.length === 0 || channelId !== String(root.selectedChannel.channelId || "")) {
             return false
         }
-        if (root.composerOperationPending) {
+        if (root.composerOperationPending && root.pendingComposerOperationKind !== "edit") {
             root.toastHost.show(
                 "info",
                 "Wait for the current message operation to finish.",
@@ -542,13 +548,8 @@ QtObject {
             return false
         }
         if (root.editingMessageId.length > 0) {
-            root.toastHost.show(
-                "info",
-                "Save or cancel the current edit before replying.",
-                "",
-                "",
-                4000)
-            return false
+            root.saveCurrentDraft()
+            root.leaveMessageEditor(false)
         }
         root.saveComposerReplyDraft(root.currentWorkspaceId(), channelId, item)
         root.replyTarget = root.composerReplyDrafts[root.selectedComposerDraftKey()] || ({})

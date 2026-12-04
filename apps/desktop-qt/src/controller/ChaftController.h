@@ -938,7 +938,7 @@ private:
                               quint64 generation);
   void runMessageSend(const QString &channelId, const QString &replyToMessageId,
                       const QString &text, quint64 generation);
-  void runMessageEdit(const QString &messageId, const QString &text,
+  bool runMessageEdit(const QString &messageId, const QString &text,
                       quint64 generation);
   void runMessageDelete(const QString &workspaceId, const QString &messageId,
                         quint64 generation);

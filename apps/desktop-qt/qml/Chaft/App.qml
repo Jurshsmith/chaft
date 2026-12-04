@@ -255,12 +255,15 @@ ApplicationWindow {
         channelTimeline,
         recentChannelAttachmentLimit
     )
-    property string editingMessageId: ""
+    property var editingTarget: ({})
+    readonly property string editingMessageId: String(editingTarget.messageId || "")
     property var replyTarget: ({})
     readonly property string replyTargetMessageId: String(replyTarget.messageId || "")
     property var composerDrafts: ({})
     property var composerReplyDrafts: ({})
     property var composerThreadDrafts: ({})
+    property var composerEditDrafts: ({})
+    readonly property var pausedMessageEdit: projectionLogic.latestMessageEditDraft()
     property bool composerDraftsDirty: false
     property bool composerDraftSaveFailed: false
     property bool closeWithUnsavedDrafts: false
@@ -277,8 +280,7 @@ ApplicationWindow {
     property bool suppressComposerDraftSave: false
     readonly property bool composerOperationPending:
         pendingComposerOperationKind.length > 0
-    readonly property bool composerContextBusy:
-        composerOperationPending || editingMessageId.length > 0
+    readonly property bool composerContextBusy: composerOperationPending
     property string pendingDraftRestoreWorkspaceId: ""
     property string mainDestination: "conversation"
     property Item mainDestinationEntryFocus: null
@@ -1101,6 +1103,9 @@ ApplicationWindow {
     function saveDraftForKey(key, text) { return projectionLogic.saveDraftForKey(key, text) }
     function saveSelectedDraftText(text) { return projectionLogic.saveSelectedDraftText(text) }
     function saveCurrentDraft() { return projectionLogic.saveCurrentDraft() }
+    function messageEditDraftKey(workspaceId, channelId, messageId) { return projectionLogic.messageEditDraftKey(workspaceId, channelId, messageId) }
+    function saveMessageEditDraft(target, text) { return projectionLogic.saveMessageEditDraft(target, text) }
+    function discardMessageEditDraft(target) { return projectionLogic.discardMessageEditDraft(target) }
     function restoreSelectedDraft(focusDraft) { return projectionLogic.restoreSelectedDraft(focusDraft) }
     function clearDraftForChannel(channelId) { return projectionLogic.clearDraftForChannel(channelId) }
     function clearDraftForWorkspaceChannel(workspaceId, channelId) { return projectionLogic.clearDraftForWorkspaceChannel(workspaceId, channelId) }
@@ -1296,6 +1301,8 @@ ApplicationWindow {
     function markSelectedChannelRead() { return actionsLogic.markSelectedChannelRead() }
     function beginEditMessage(messageId, body) { return actionsLogic.beginEditMessage(messageId, body) }
     function cancelEditMessage() { return actionsLogic.cancelEditMessage() }
+    function resumeMessageEdit() { return actionsLogic.resumeMessageEdit() }
+    function leaveMessageEditor(focusDraft) { return actionsLogic.leaveMessageEditor(focusDraft) }
     function beginReplyMessage(item) { return actionsLogic.beginReplyMessage(item) }
     function cancelReplyMessage() { return actionsLogic.cancelReplyMessage() }
     function localPathFromUrl(fileUrl) { return actionsLogic.localPathFromUrl(fileUrl) }
@@ -1403,9 +1410,7 @@ ApplicationWindow {
 
 
     onSelectedChannelIdChanged: {
-        if (root.editingMessageId.length > 0) {
-            root.editingMessageId = ""
-        }
+        root.editingTarget = ({})
         root.inspectorItemKey = ""
         root.channelAccessHistoryExpanded = false
         root.inspectorAccessHistoryExpanded = false

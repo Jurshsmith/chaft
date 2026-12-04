@@ -160,7 +160,7 @@ void ChaftController::runMessageSend(const QString &channelId, const QString &re
         });
   }
 
-void ChaftController::runMessageEdit(const QString &messageId, const QString &text,
+bool ChaftController::runMessageEdit(const QString &messageId, const QString &text,
                       quint64 generation) {
     const QPointer<ChaftController> guard(this);
     const auto editFn = m_editMessageJson;
@@ -171,7 +171,7 @@ void ChaftController::runMessageEdit(const QString &messageId, const QString &te
     const auto identityFile = m_identityFile;
     const auto workspaceId = m_workspaceId;
     const auto timelineLimit = configuredTimelineLimit();
-    m_executor.submit([guard, editFn, snapshotFn, snapshotLatestFn,
+    return m_executor.submit([guard, editFn, snapshotFn, snapshotLatestFn,
                                     freeString, runtimeDir, identityFile,
                                     workspaceId, messageId, text, generation,
                                     timelineLimit]() {
@@ -214,6 +214,11 @@ void ChaftController::runMessageEdit(const QString &messageId, const QString &te
                     guard->finishLocalMutation();
                   }
                 });
+            if (guard->m_workspaceId != workspaceId) {
+              emit guard->messageEditFinished(workspaceId, messageId,
+                  !value.isEmpty(), friendlyRuntimeStatusText(error));
+              return;
+            }
             if (!value.isEmpty()) {
               guard->noteLocalWorkspaceMutationCommitted();
             }
@@ -253,16 +258,6 @@ void ChaftController::runMessageEdit(const QString &messageId, const QString &te
                                               message);
               return;
             }
-            if (guard->m_workspaceId != workspaceId) {
-              const auto message =
-                  QStringLiteral("message edited after switching workspaces");
-              guard->setSyncStatus(message);
-              guard->m_lastAppliedRuntimeWriteGeneration = generation;
-              emit guard->messageEditFinished(workspaceId, messageId, true,
-                                              message);
-              return;
-            }
-
             guard->applyRuntimeSnapshot(snapshotValue, false);
             guard->m_lastAppliedRuntimeWriteGeneration = generation;
             guard->setSyncStatus(QStringLiteral("message edited"));

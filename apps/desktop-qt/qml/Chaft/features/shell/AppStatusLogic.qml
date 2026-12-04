@@ -920,13 +920,14 @@ QtObject {
             root.clearComposerDraftView()
             return
         }
-        if (root.composerDraftsDirty) {
+        if (!chaftController.composerDraftStoreChecked || root.composerDraftsDirty) {
             return
         }
         var drafts = chaftController.composerDrafts || ({})
         root.composerDrafts = drafts.text || ({})
         root.composerReplyDrafts = drafts.replies || ({})
         root.composerThreadDrafts = drafts.threads || ({})
+        root.composerEditDrafts = drafts.edits || ({})
         root.suppressComposerDraftSave = true
         root.composer.restoreAttachmentDrafts(drafts.files || ({}))
         root.suppressComposerDraftSave = false
@@ -941,6 +942,7 @@ QtObject {
             text: root.composerDrafts,
             replies: root.composerReplyDrafts,
             threads: root.composerThreadDrafts,
+            edits: root.composerEditDrafts,
             files: root.composer.attachmentDraftUrls()
         })
         root.composerDraftSaveFailed = !saved
@@ -949,7 +951,8 @@ QtObject {
     }
 
     function scheduleComposerDraftPersist() {
-        if (root.suppressComposerDraftSave || !root.runtimeAccessReady) {
+        if (root.suppressComposerDraftSave || !root.runtimeAccessReady
+                || !chaftController.composerDraftStoreChecked) {
             return
         }
         root.composerDraftsDirty = true
@@ -962,6 +965,7 @@ QtObject {
         root.composerDrafts = ({})
         root.composerReplyDrafts = ({})
         root.composerThreadDrafts = ({})
+        root.composerEditDrafts = ({})
         root.composer.restoreAttachmentDrafts({})
         root.composerDraftsDirty = false
         root.composerDraftSaveFailed = false

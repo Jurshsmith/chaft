@@ -300,6 +300,14 @@ Rectangle {
             channelName: root.selectedChannelDisplayName
             directMessage: root.selectedChannelDirectMessage
             editMode: root.editingMessageId.length > 0
+            editOriginalText: String(root.editingTarget.originalText || "")
+            editTargetLabel: root.editingMessageId.length > 0
+                ? root.compactInlineText(root.editingTarget.originalText, "Message")
+                : ""
+            pausedEditLabel: root.pausedMessageEdit
+                ? root.compactInlineText(root.pausedMessageEdit.originalText, "Message")
+                : ""
+            editSavePending: root.pendingComposerOperationKind === "edit"
             replyMode: root.replyTargetMessageId.length > 0
             replyLabel: root.replyTargetMessageId.length > 0
                 ? root.replyTargetLabel(root.replyTarget)
@@ -325,6 +333,7 @@ Rectangle {
             onBlockedActionRequested: root.checkSelectedPrivateRoomKey()
             onAttachmentDraftsChanged: root.scheduleComposerDraftPersist()
             onRetryDraftSaveRequested: root.persistComposerDrafts()
+            onResumeEditRequested: root.resumeMessageEdit()
             onDraftChanged: function(text) {
                 if (!root.suppressComposerDraftSave) {
                     root.saveSelectedDraftText(text)
@@ -382,22 +391,27 @@ Rectangle {
                 if (root.composerOperationPending) {
                     return
                 }
-                var workspaceId = root.currentWorkspaceId()
-                var messageId = root.editingMessageId
-                if (chaftController.editMessage(messageId, text)) {
-                    root.beginComposerOperation(
-                        "edit",
-                        workspaceId,
-                        root.selectedChannelKey,
-                        "",
-                        messageId,
-                        text,
-                        "")
+                var target = root.editingTarget
+                if (target.workspaceId !== root.currentWorkspaceId()
+                        || target.channelId !== root.selectedChannelKey) {
+                    return
                 }
+                root.saveMessageEditDraft(target, text)
+                if (!root.beginComposerOperation("edit", target.workspaceId,
+                        target.channelId, "", target.messageId, text, [])) {
+                    return
+                }
+                if (!chaftController.editMessage(target.messageId, text)) {
+                    root.clearPendingComposerOperation()
+                    root.toastHost.show("error", root.friendlyComposerFailure(
+                        chaftController.syncStatus, "Couldn’t save the edit. Try again."))
+                    return
+                }
+                root.leaveMessageEditor(true)
             }
             onCancelEditRequested: root.cancelEditMessage()
             onCancelReplyRequested: {
-                if (!root.composerOperationPending) {
+                if (!root.composerOperationPending || root.pendingComposerOperationKind === "edit") {
                     root.cancelReplyMessage()
                 }
             }

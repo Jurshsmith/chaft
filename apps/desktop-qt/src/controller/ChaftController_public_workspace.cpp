@@ -933,7 +933,11 @@ bool ChaftController::editMessage(const QString &messageId, const QString &text)
     const auto generation = ++m_runtimeWriteGeneration;
     setSyncStatus(QStringLiteral("editing message..."));
     beginLocalMutation();
-    runMessageEdit(normalizedMessageId, trimmedText, generation);
+    if (!runMessageEdit(normalizedMessageId, trimmedText, generation)) {
+      finishLocalMutation();
+      setSyncStatus(QStringLiteral("Could not start saving the edit."));
+      return false;
+    }
     return true;
   }
 

@@ -448,16 +448,62 @@ QtObject {
 
     function saveSelectedDraftText(text) {
         if (root.editingMessageId.length > 0) {
+            root.saveMessageEditDraft(root.editingTarget, text)
             return
         }
         root.saveDraftForKey(root.selectedComposerDraftKey(), text)
     }
 
     function saveCurrentDraft() {
-        if (root.editingMessageId.length > 0) {
+        root.saveSelectedDraftText(root.composer.draftText())
+    }
+
+    function messageEditDraftKey(workspaceId, channelId, messageId) {
+        return JSON.stringify([workspaceId, channelId, messageId])
+    }
+
+    function saveMessageEditDraft(target, text) {
+        if (target.messageId.length === 0) {
             return
         }
-        root.saveSelectedDraftText(root.composer.draftText())
+        var key = root.messageEditDraftKey(target.workspaceId, target.channelId, target.messageId)
+        if (text === target.originalText) {
+            root.discardMessageEditDraft(target)
+            return
+        }
+        var existing = root.composerEditDrafts[key]
+        if (existing && existing.text === text) {
+            return
+        }
+        var drafts = Object.assign({}, root.composerEditDrafts)
+        drafts[key] = Object.assign({}, target, { text: text, updatedAt: Date.now() })
+        root.composerEditDrafts = drafts
+        root.scheduleComposerDraftPersist()
+    }
+
+    function discardMessageEditDraft(target) {
+        var key = root.messageEditDraftKey(target.workspaceId, target.channelId, target.messageId)
+        if (!root.composerEditDrafts[key]) {
+            return
+        }
+        var drafts = Object.assign({}, root.composerEditDrafts)
+        delete drafts[key]
+        root.composerEditDrafts = drafts
+        root.scheduleComposerDraftPersist()
+    }
+
+    function latestMessageEditDraft() {
+        var workspaceId = root.currentWorkspaceId()
+        var channelId = root.selectedChannelKey
+        var latest = null
+        for (var key in root.composerEditDrafts) {
+            var draft = root.composerEditDrafts[key]
+            if (draft.workspaceId === workspaceId && draft.channelId === channelId
+                    && (!latest || draft.updatedAt > latest.updatedAt)) {
+                latest = draft
+            }
+        }
+        return latest
     }
 
     function restoreSelectedDraft(focusDraft) {
@@ -736,22 +782,20 @@ QtObject {
         }
         var editedText = root.pendingComposerOperationText
         var channelId = root.pendingComposerOperationChannelId
-        var visibleEditUnchanged =
-            root.currentWorkspaceId() === String(workspaceId || "")
-            && root.editingMessageId === String(messageId || "")
-            && root.composer.draftText() === editedText
+        var draftKey = root.messageEditDraftKey(workspaceId, channelId, messageId)
+        var draft = root.composerEditDrafts[draftKey]
         root.clearPendingComposerOperation()
         if (success) {
-            if (visibleEditUnchanged) {
-                root.cancelEditMessage()
+            if (draft && draft.text === editedText) {
+                root.discardMessageEditDraft(draft)
             }
         } else {
             var keyPending = root.rememberPrivateRoomKeyPending(
                 workspaceId, channelId, message)
             root.toastHost.show(
                 "error",
-                root.friendlyComposerFailure(message, "Message was not updated.")
-                    + " Your edit is still here.",
+                root.friendlyComposerFailure(message, "Couldn’t save the edit.")
+                    + " Resume the edit from its conversation.",
                 keyPending ? "Check for key" : "",
                 keyPending ? "check-private-room-key" : "",
                 8000)

@@ -129,6 +129,22 @@ TestCase {
         compare(cancelEditSpy.count, 1)
     }
 
+    function test_opening_an_edit_keeps_the_text_and_places_the_caret_at_the_end() {
+        var original = "A message to correct"
+        composer.editMode = true
+        composer.editOriginalText = original
+        composer.setDraft(original)
+        var field = findChild(composer, "composerMessageField")
+        tryCompare(field, "activeFocus", true)
+        compare(field.selectedText, "")
+        compare(field.cursorPosition, original.length)
+        verify(!composer.canSubmit)
+
+        keyClick(Qt.Key_Period)
+        compare(composer.draftText(), original + ".")
+        verify(composer.canSubmit)
+    }
+
     function test_add_files_waits_for_explicit_send_and_keeps_caption() {
         composer.restoreDraft("A caption")
         composer.replyMode = true

@@ -8,6 +8,10 @@ Rectangle {
     property string channelName: "general"
     property bool directMessage: false
     property bool editMode: false
+    property string editOriginalText: ""
+    property string editTargetLabel: ""
+    property string pausedEditLabel: ""
+    property bool editSavePending: false
     property bool replyMode: false
     property string replyLabel: ""
     property string replyAvatarId: ""
@@ -28,6 +32,7 @@ Rectangle {
         .filter(function(path) { return path.length > 0 })
     readonly property bool attachmentSelectionInvalid:
         stagedAttachmentPaths.length !== stagedAttachments.length
+    readonly property bool inputHasFocus: messageField.activeFocus
     readonly property bool blocked: blockedReason.trim().length > 0
     readonly property bool attachmentActionsEnabled:
         root.enabled && !root.blocked && !root.editMode
@@ -36,6 +41,7 @@ Rectangle {
         root.enabled && !root.blocked && !root.operationPending
             && (root.editMode
                 ? messageField.text.trim().length > 0
+                    && messageField.text.trim() !== root.editOriginalText.trim()
                 : !root.attachmentSelectionInvalid
                     && (messageField.text.trim().length > 0
                         || root.stagedAttachmentPaths.length > 0))
@@ -43,6 +49,7 @@ Rectangle {
     signal attachRequested()
     signal saveEditRequested(string text)
     signal cancelEditRequested()
+    signal resumeEditRequested()
     signal cancelReplyRequested()
     signal draftChanged(string text)
     signal retryDraftSaveRequested()
@@ -140,9 +147,8 @@ Rectangle {
     }
 
     function setDraft(text) {
-        messageField.text = text
-        messageField.forceActiveFocus()
-        messageField.selectAll()
+        root.restoreDraft(text)
+        root.focusDraft()
     }
 
     function restoreDraft(text) {
@@ -289,13 +295,24 @@ Rectangle {
                 }
             }
 
-            Text {
-                visible: root.editMode
+            RowLayout {
+                visible: root.editMode || (root.pausedEditLabel.length > 0 && !root.operationPending)
                 Layout.fillWidth: true
-                text: "Editing message"
-                color: Tokens.textMuted
-                font.pixelSize: Tokens.fontSizeSm
-                elide: Text.ElideRight
+
+                Text {
+                    Layout.fillWidth: true
+                    text: root.editMode ? "Editing: " + root.editTargetLabel
+                        : "Unsaved edit: " + root.pausedEditLabel
+                    color: Tokens.textMuted
+                    font.pixelSize: Tokens.fontSizeSm
+                    elide: Text.ElideRight
+                }
+
+                Button {
+                    visible: !root.editMode
+                    text: "Resume edit"
+                    onClicked: root.resumeEditRequested()
+                }
             }
 
             RowLayout {
@@ -323,7 +340,7 @@ Rectangle {
                 Button {
                     text: "Cancel"
                     implicitWidth: 72
-                    enabled: !root.operationPending
+                    enabled: !root.operationPending || root.editSavePending
                     onClicked: root.cancelReplyRequested()
                 }
             }
@@ -444,13 +461,14 @@ Rectangle {
                             activeFocusOnTab: true
                             Accessible.role: Accessible.EditableText
                             Accessible.name: composerPlaceholderText.text
+                            Accessible.description: root.editMode ? root.editTargetLabel : ""
                             Accessible.editable: root.enabled
                             onTextChanged: root.draftChanged(text)
                             Keys.onEscapePressed: function(event) {
                                 if (root.editMode) {
                                     root.cancelEdit()
                                     event.accepted = true
-                                } else if (root.replyMode && !root.operationPending) {
+                                } else if (root.replyMode && (!root.operationPending || root.editSavePending)) {
                                     root.cancelReplyRequested()
                                     event.accepted = true
                                 }
@@ -478,6 +496,7 @@ Rectangle {
                 Button {
                     visible: root.editMode
                     text: "Cancel"
+                    Accessible.description: "Discard changes to this message"
                     Layout.minimumWidth: implicitWidth
                     enabled: !root.operationPending
                     Layout.alignment: Qt.AlignBottom
@@ -511,9 +530,8 @@ Rectangle {
                 Button {
                     id: submitButton
                     highlighted: true
-                    text: root.operationPending
-                        ? (root.editMode ? "Saving..." : "Sending...")
-                        : (root.editMode ? "Save" : "Send")
+                    text: root.editMode ? "Save changes"
+                        : (root.operationPending && !root.editSavePending ? "Sending…" : "Send")
                     Layout.minimumWidth: implicitWidth
                     enabled: root.canSubmit
                     Layout.alignment: Qt.AlignBottom
@@ -533,7 +551,7 @@ Rectangle {
                         ? root.blockedReason
                         : (root.attachmentSelectionInvalid && !root.editMode
                             ? "Remove files that could not be added"
-                            : (root.editMode ? "Save message (Enter)" : "Send message (Enter)"))
+                            : (root.editMode ? "Save changes (Enter)" : "Send message (Enter)"))
                 }
             }
 
@@ -544,9 +562,10 @@ Rectangle {
                     || composerDropArea.containsDrag || root.stagedAttachmentPaths.length > 1
                 text: composerDropArea.containsDrag
                     ? "Drop files to add them to the draft"
-                    : (root.stagedAttachmentPaths.length > 1 && !root.editMode
+                    : (root.editMode ? "Enter to save · Shift+Enter for new line"
+                        : (root.stagedAttachmentPaths.length > 1
                         ? "Files send separately. Your text goes with the first file."
-                        : "Enter to send · Shift+Enter for new line")
+                        : "Enter to send · Shift+Enter for new line"))
                 color: composerDropArea.containsDrag ? Tokens.accent : Tokens.textMuted
                 font.pixelSize: Tokens.fontSizeXs
                 elide: Text.ElideRight

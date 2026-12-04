@@ -286,7 +286,7 @@ Item {
                 root.clearComposerDraftView()
                 root.inspectorItemKey = ""
                 root.replyTarget = ({})
-                root.editingMessageId = ""
+                root.editingTarget = ({})
                 root.searchQuery = ""
                 root.suppressComposerDraftSave = true
                 root.composer.clearDraft()
