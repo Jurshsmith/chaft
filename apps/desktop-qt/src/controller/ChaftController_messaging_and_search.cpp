@@ -769,7 +769,8 @@ bool ChaftController::runWorkspaceArchiveExport(const QString &outputPath,
                            ? nullptr
                            : identityFileBytes.constData(),
                        workspaceIdBytes.constData(),
-                       exportPathBytes.constData()),
+                       exportPathBytes.constData(), includeDirectMessages,
+                       includeAttachments),
               freeString, &error);
           auto value =
               error.isEmpty() ? resultValueFromJson(json, &error)
@@ -786,7 +787,8 @@ bool ChaftController::runWorkspaceArchiveExport(const QString &outputPath,
           }
           QMetaObject::invokeMethod(
               guard.data(),
-              [guard, value, error, workspaceId, workspaceName, outputPath]() {
+              [guard, value, error, workspaceId, workspaceName, outputPath,
+               includeDirectMessages, includeAttachments]() {
                 if (guard.isNull()) {
                   return;
                 }
@@ -802,6 +804,10 @@ bool ChaftController::runWorkspaceArchiveExport(const QString &outputPath,
                       {QStringLiteral("workspaceId"), workspaceId},
                       {QStringLiteral("workspaceName"), workspaceName},
                       {QStringLiteral("outputPath"), outputPath},
+                      {QStringLiteral("includesDirectMessages"),
+                       includeDirectMessages},
+                      {QStringLiteral("includesAttachments"),
+                       includeAttachments},
                       {QStringLiteral("error"), message},
                       {QStringLiteral("finishedAtMs"), finishedAtMs}});
                   guard->setSyncStatus(message);
@@ -816,6 +822,10 @@ bool ChaftController::runWorkspaceArchiveExport(const QString &outputPath,
                 job.insert(QStringLiteral("workspaceId"), workspaceId);
                 job.insert(QStringLiteral("workspaceName"), workspaceName);
                 job.insert(QStringLiteral("outputPath"), outputPath);
+                job.insert(QStringLiteral("includesDirectMessages"),
+                           includeDirectMessages);
+                job.insert(QStringLiteral("includesAttachments"),
+                           includeAttachments);
                 job.insert(QStringLiteral("finishedAtMs"), finishedAtMs);
                 guard->setWorkspaceExportJob(std::move(job));
 
