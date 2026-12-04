@@ -13,6 +13,7 @@
 #include <QFileOpenEvent>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QScopeGuard>
 #include <QSet>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -80,6 +81,60 @@ private slots:
              QStringLiteral("invalid"));
     QVERIFY(rejected.value(QStringLiteral("source")).toString().isEmpty());
   }
+
+#if !defined(CHAFT_RELEASE_HARDENED)
+  void startupUsesTheIdentityForTheSelectedProfileOnly() {
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    const QDir profileFiles(tempDir.path());
+    QVERIFY(profileFiles.mkdir(QStringLiteral("current")));
+    QVERIFY(profileFiles.mkdir(QStringLiteral("previous")));
+    const auto current = profileFiles.filePath(QStringLiteral("current"));
+    const auto previous = profileFiles.filePath(QStringLiteral("previous"));
+    const auto currentIdentity = profileFiles.filePath(QStringLiteral("current-device.json"));
+    const auto previousIdentity = profileFiles.filePath(QStringLiteral("previous-device.json"));
+    const auto pointerPath = profileFiles.filePath(QStringLiteral("profile-selection.json"));
+    const auto settingsBefore = qgetenv("CHAFT_DESKTOP_PROFILE_STATE_FILE");
+    const auto workspaceBefore = qgetenv("CHAFT_RUNTIME_DIR");
+    const auto identityBefore = qgetenv("CHAFT_IDENTITY_FILE");
+    const auto restoreEnvironment = qScopeGuard([&] {
+      for (const auto &entry : {
+               qMakePair("CHAFT_DESKTOP_PROFILE_STATE_FILE", settingsBefore),
+               qMakePair("CHAFT_RUNTIME_DIR", workspaceBefore),
+               qMakePair("CHAFT_IDENTITY_FILE", identityBefore)}) {
+        if (entry.second.isNull()) {
+          qunsetenv(entry.first);
+        } else {
+          qputenv(entry.first, entry.second);
+        }
+      }
+    });
+    qputenv("CHAFT_DESKTOP_PROFILE_STATE_FILE", pointerPath.toUtf8());
+    qunsetenv("CHAFT_RUNTIME_DIR");
+    qunsetenv("CHAFT_IDENTITY_FILE");
+
+    {
+      QFile pointer(pointerPath);
+      QVERIFY(pointer.open(QIODevice::WriteOnly));
+      const auto bytes = QJsonDocument(QJsonObject{
+          {QStringLiteral("runtimeDir"), current},
+          {QStringLiteral("identityFile"), currentIdentity},
+          {QStringLiteral("previousRuntimeDir"), previous},
+          {QStringLiteral("previousIdentityFile"), previousIdentity},
+      }).toJson(QJsonDocument::Compact);
+      QCOMPARE(pointer.write(bytes), bytes.size());
+    }
+    QCOMPARE(defaultRuntimeDir(), current);
+    QCOMPARE(defaultRuntimeIdentityFile(current), currentIdentity);
+    QVERIFY(defaultRuntimeIdentityFile(previous).isEmpty());
+
+    qputenv("CHAFT_RUNTIME_DIR", previous.toUtf8());
+    QCOMPARE(defaultRuntimeDir(), previous);
+    QVERIFY(defaultRuntimeIdentityFile(defaultRuntimeDir()).isEmpty());
+    qputenv("CHAFT_IDENTITY_FILE", previousIdentity.toUtf8());
+    QCOMPARE(defaultRuntimeIdentityFile(defaultRuntimeDir()), previousIdentity);
+  }
+#endif
 
   void configStorePreservesUnknownKeysAndSchemaVersion() {
     QTemporaryDir tempDir;

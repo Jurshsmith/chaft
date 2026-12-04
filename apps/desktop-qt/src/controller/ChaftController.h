@@ -172,6 +172,8 @@ class ChaftController : public QObject {
                  storageFormatStatusChanged)
   Q_PROPERTY(bool encryptedBackupInFlight READ encryptedBackupInFlight NOTIFY
                  encryptedBackupInFlightChanged)
+  Q_PROPERTY(QString currentRuntimeProfileDir READ currentRuntimeProfileDir CONSTANT)
+  Q_PROPERTY(QString previousRuntimeProfileDir READ previousRuntimeProfileDir CONSTANT)
 
 public:
   explicit ChaftController(QVariantMap fallbackSnapshot,
@@ -265,7 +267,10 @@ public:
                                           bool includeAttachments = true);
   Q_INVOKABLE bool openContainingFolder(const QString &filePath);
   Q_INVOKABLE bool revealSavedAttachment(const QString &filePath);
+  QString currentRuntimeProfileDir() const;
+  QString previousRuntimeProfileDir() const;
   Q_INVOKABLE bool switchRuntimeDirAndRestart(const QString &targetDir);
+  Q_INVOKABLE bool restartWithPreviousRuntimeProfile();
   Q_INVOKABLE bool updateWorkspaceInvitePeerEndpoint(
       const QString &peerEndpoint);
   Q_INVOKABLE void clearKeyTransferJson();
@@ -717,6 +722,8 @@ private:
   void scheduleJoinResponseOutboxPoll();
   void queueStoreSnapshotHydration();
   bool persistDesktopConfig();
+  bool restartWithRuntimeProfile(const QString &targetDir,
+                                 const QString &identityFile);
   void rememberSavedMessageEvents(const QString &workspaceId,
                                   const QStringList &eventIds);
   void rememberSharedMessageEvents(const QString &workspaceId,
@@ -1314,6 +1321,7 @@ private:
       nullptr;
   QVariantMap m_storageFormatStatus;
   bool m_encryptedBackupInFlight = false;
+  bool m_profileRestartPending = false;
   bool m_shutDown = false;
 };
 

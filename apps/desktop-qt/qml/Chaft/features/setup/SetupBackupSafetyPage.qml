@@ -14,6 +14,67 @@ ColumnLayout {
     Layout.fillWidth: true
     spacing: Tokens.space4
 
+    function restartProfile(targetDir, previous) {
+        if (app.editingMessageId.length > 0) {
+            return "Save or cancel your message edit before restarting."
+        }
+        if (app.persistComposerDrafts() === false) {
+            return "Chaft couldn’t save your drafts. Try saving them again before restarting."
+        }
+        var accepted = previous ? chaftController.restartWithPreviousRuntimeProfile()
+                                : chaftController.switchRuntimeDirAndRestart(targetDir)
+        return accepted ? "" : String(chaftController.syncStatus)
+    }
+
+    SetupSection {
+        id: localProfilesSection
+        objectName: "localProfilesSection"
+        Layout.fillWidth: true
+        visible: setupScroll.category === "backup"
+            && chaftController.previousRuntimeProfileDir.length > 0
+        title: "Local profiles"
+        collapsible: false
+        property string restartError: ""
+        property bool restarting: false
+
+        LabeledField {
+            Layout.fillWidth: true
+            label: "Current profile"
+            text: chaftController.currentRuntimeProfileDir
+            readOnly: true
+        }
+
+        LabeledField {
+            Layout.fillWidth: true
+            label: "Previous profile"
+            text: chaftController.previousRuntimeProfileDir
+            readOnly: true
+        }
+
+        Button {
+            objectName: "restartWithPreviousProfileButton"
+            text: localProfilesSection.restarting ? "Restarting Chaft…" : "Restart with previous profile"
+            enabled: !localProfilesSection.restarting && !app.workspaceOperationInFlight
+                && !chaftController.encryptedBackupInFlight
+            onClicked: {
+                localProfilesSection.restartError = backupSafetyRoot.restartProfile("", true)
+                localProfilesSection.restarting = localProfilesSection.restartError.length === 0
+            }
+        }
+
+        Text {
+            objectName: "localProfileRestartError"
+            Layout.fillWidth: true
+            visible: localProfilesSection.restartError.length > 0
+            text: localProfilesSection.restartError
+            textFormat: Text.PlainText
+            color: Tokens.warningText
+            font.pixelSize: Tokens.fontSizeSm
+            wrapMode: Text.WordWrap
+            Accessible.role: Accessible.AlertMessage
+        }
+    }
+
     SetupSection {
         id: hostingBackupSection
         Layout.fillWidth: true
@@ -455,6 +516,7 @@ ColumnLayout {
         property string restoredTargetDir: ""
         property string restoreReceipt: ""
         property bool restorePassphraseVisible: false
+        property bool restarting: false
         readonly property bool restoring: backupSafetyRoot.encryptedBackupOperation === "restore"
 
         function resetRestoreResult() {
@@ -482,7 +544,7 @@ ColumnLayout {
 
         Text {
             Layout.fillWidth: true
-            text: "Verify an encrypted Chaft backup and restore it into a separate local profile. You can keep using your current data until you choose to restart with the restored data."
+            text: "Restore an encrypted Chaft backup into a separate local profile. Restart to open it when you’re ready."
             color: Tokens.textMuted
             font.pixelSize: Tokens.fontSizeXs
             wrapMode: Text.WordWrap
@@ -642,7 +704,7 @@ ColumnLayout {
                 Text {
                     Layout.fillWidth: true
                     text: restoreEncryptedBackupSection.restoreReceipt
-                        + " Restarting will switch to the restored data. Your previous data stays in its original folder."
+                        + " Return to your previous profile from Settings → Backup → Local profiles."
                     color: Tokens.textMuted
                     font.pixelSize: Tokens.fontSizeXs
                     wrapMode: Text.WordWrap
@@ -662,15 +724,18 @@ ColumnLayout {
                     spacing: Tokens.space2
 
                     Button {
+                        objectName: "restartWithRestoredProfileButton"
                         highlighted: true
-                        text: "Restart with restored data"
+                        text: restoreEncryptedBackupSection.restarting
+                            ? "Restarting Chaft…" : "Restart with restored profile"
+                        enabled: !restoreEncryptedBackupSection.restarting
+                            && !app.workspaceOperationInFlight && !chaftController.encryptedBackupInFlight
                         onClicked: {
-                            if (!chaftController.switchRuntimeDirAndRestart(
-                                    restoreEncryptedBackupSection.restoredTargetDir)) {
-                                restoreEncryptedBackupSection.restoreStatusError = true
-                                restoreEncryptedBackupSection.restoreStatusMessage =
-                                    String(chaftController.syncStatus)
-                            }
+                            var error = backupSafetyRoot.restartProfile(
+                                restoreEncryptedBackupSection.restoredTargetDir, false)
+                            restoreEncryptedBackupSection.restoreStatusError = error.length > 0
+                            restoreEncryptedBackupSection.restoreStatusMessage = error
+                            restoreEncryptedBackupSection.restarting = error.length === 0
                         }
                     }
 

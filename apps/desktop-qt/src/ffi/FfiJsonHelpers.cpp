@@ -850,6 +850,13 @@ void loadDesktopQml(QQmlApplicationEngine *engine) {
 }
 
 QString activeRuntimeDirPointerPath() {
+#if !defined(CHAFT_RELEASE_HARDENED)
+  const auto overridePath = normalizedEnvironmentPath(
+      qEnvironmentVariable("CHAFT_DESKTOP_PROFILE_STATE_FILE"));
+  if (QFileInfo(overridePath).isAbsolute()) {
+    return overridePath;
+  }
+#endif
   const auto appDataDir =
       QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
   if (!desktopPathWithinLimit(appDataDir)) {
@@ -860,6 +867,19 @@ QString activeRuntimeDirPointerPath() {
   return desktopPathWithinLimit(pointerPath) ? pointerPath : QString();
 }
 
+QJsonObject readRuntimeProfileSelection() {
+  const auto path = activeRuntimeDirPointerPath();
+  if (path.isEmpty()) {
+    return {};
+  }
+  QFile file(path);
+  constexpr qint64 maxSelectionBytes = 8 * kMaxDesktopPathBytes;
+  if (!file.open(QIODevice::ReadOnly) || file.size() > maxSelectionBytes) {
+    return {};
+  }
+  return QJsonDocument::fromJson(file.read(maxSelectionBytes + 1)).object();
+}
+
 QString defaultRuntimeDir() {
   const auto configuredRuntimeDir =
       normalizedEnvironmentPath(qEnvironmentVariable("CHAFT_RUNTIME_DIR"));
@@ -867,19 +887,10 @@ QString defaultRuntimeDir() {
     return configuredRuntimeDir;
   }
 
-  const auto pointerPath = activeRuntimeDirPointerPath();
-  if (!pointerPath.isEmpty() && QFileInfo::exists(pointerPath)) {
-    QFile pointerFile(pointerPath);
-    if (pointerFile.open(QIODevice::ReadOnly) && pointerFile.size() <= 8192) {
-      const auto doc = QJsonDocument::fromJson(pointerFile.readAll());
-      if (doc.isObject()) {
-        const auto pointedDir = normalizedDesktopPath(
-            doc.object().value(QStringLiteral("runtimeDir")).toString());
-        if (!pointedDir.isEmpty() && QDir(pointedDir).exists()) {
-          return pointedDir;
-        }
-      }
-    }
+  const auto pointedDir = normalizedDesktopPath(readRuntimeProfileSelection()
+      .value(QStringLiteral("runtimeDir")).toString());
+  if (QFileInfo(pointedDir).isAbsolute() && QFileInfo(pointedDir).isDir()) {
+    return pointedDir;
   }
 
   const auto appDataDir =
@@ -891,6 +902,23 @@ QString defaultRuntimeDir() {
   const auto fallbackDir =
       QDir(QDir::homePath()).filePath(QStringLiteral(".chaft"));
   return desktopPathWithinLimit(fallbackDir) ? fallbackDir : QString();
+}
+
+QString defaultRuntimeIdentityFile(const QString &runtimeDir) {
+  const auto overridePath = qEnvironmentVariable("CHAFT_IDENTITY_FILE");
+  if (!overridePath.isEmpty()) {
+    return overridePath;
+  }
+  const auto selection = readRuntimeProfileSelection();
+  const auto active = normalizedDesktopPath(
+      selection.value(QStringLiteral("runtimeDir")).toString());
+  const auto current = QFileInfo(runtimeDir).canonicalFilePath();
+  if (current.isEmpty() || QFileInfo(active).canonicalFilePath() != current) {
+    return {};
+  }
+  const auto identity = normalizedDesktopPath(
+      selection.value(QStringLiteral("identityFile")).toString());
+  return QFileInfo(identity).isAbsolute() ? identity : QString();
 }
 
 QString friendlyRuntimeStatusText(const QString &status) {

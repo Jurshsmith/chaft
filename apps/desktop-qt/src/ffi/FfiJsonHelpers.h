@@ -89,7 +89,9 @@ void addDesktopQmlImportPaths(QQmlApplicationEngine *engine);
 void loadDesktopQml(QQmlApplicationEngine *engine);
 [[noreturn]] void finishDesktopSmoke(int code);
 QString defaultRuntimeDir();
+QString defaultRuntimeIdentityFile(const QString &runtimeDir);
 QString activeRuntimeDirPointerPath();
+QJsonObject readRuntimeProfileSelection();
 QString friendlyRuntimeStatusText(const QString &status);
 bool replaceTargetWithStagedFile(const QString &stagedPath,
                                  const QString &targetPath,

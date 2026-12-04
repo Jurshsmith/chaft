@@ -249,6 +249,23 @@ bool ChaftController::restoreEncryptedBackup(const QString &backupPath,
         false, QStringLiteral("Choose valid backup and target paths."), {});
     return false;
   }
+  const auto activeProfile = QFileInfo(m_runtimeDir).canonicalFilePath();
+  const QFileInfo targetInfo(normalizedTarget);
+  auto resolvedTarget = targetInfo.canonicalFilePath();
+  if (resolvedTarget.isEmpty()) {
+    const auto parent = targetInfo.dir().canonicalPath();
+    resolvedTarget = parent.isEmpty() ? targetInfo.absoluteFilePath()
+                                     : QDir(parent).absoluteFilePath(targetInfo.fileName());
+  }
+  if (!activeProfile.isEmpty()) {
+    const auto relative = QDir(activeProfile).relativeFilePath(resolvedTarget);
+    if (!QFileInfo(relative).isAbsolute() && relative != QStringLiteral("..") &&
+        !relative.startsWith(QStringLiteral("../"))) {
+      emit encryptedBackupRestored(
+          false, QStringLiteral("Choose a restore folder outside the current profile."), {});
+      return false;
+    }
+  }
   if (passphrase.trimmed().isEmpty()) {
     emit encryptedBackupRestored(
         false, QStringLiteral("Enter the backup passphrase to restore."), {});
