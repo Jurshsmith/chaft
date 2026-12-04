@@ -97,6 +97,7 @@ pub enum WorkspaceOwnershipResult {
         device_id: DeviceId,
         membership_event_id: EventId,
     },
+    AccessRemoved,
 }
 
 #[derive(Debug, Serialize)]
@@ -142,6 +143,15 @@ impl LocalRuntime {
             verified_local_events_for_runtime(&events),
         )?;
         let access = context.state.access_index();
+        if matches!(command, WorkspaceOwnershipCommand::Status)
+            && access.role_for(local_device_id).is_none()
+            && context.events.iter().any(|event| {
+                matches!(&event.event.body, EventBody::MemberRemoved { removed_device_id }
+                    if removed_device_id == local_device_id)
+            })
+        {
+            return Ok(WorkspaceOwnershipResult::AccessRemoved);
+        }
         let local_role =
             access
                 .role_for(local_device_id)
@@ -522,8 +532,22 @@ mod tests {
             Err(RuntimeError::WorkspaceDepartureOwnerRequired)
         ));
         assert!(matches!(
-            owner.workspace_ownership(workspace_id, review()),
+            owner.workspace_ownership(workspace_id.clone(), review()),
             Err(RuntimeError::WorkspaceDepartureChanged)
+        ));
+        owner
+            .remove_member(workspace_id.clone(), member.identity.device_id().clone())
+            .unwrap();
+        copy_events(&owner, &member, &workspace_id);
+        assert!(matches!(
+            member.workspace_ownership(workspace_id.clone(), WorkspaceOwnershipCommand::Status),
+            Ok(WorkspaceOwnershipResult::AccessRemoved)
+        ));
+        assert!(matches!(
+            member.workspace_ownership(workspace_id, WorkspaceOwnershipCommand::PrepareDeparture),
+            Err(RuntimeError::Authorization(
+                AuthorizationError::NotAMember { .. }
+            ))
         ));
     }
 

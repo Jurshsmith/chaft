@@ -331,6 +331,12 @@ SetupSection {
             case "status":
                 management.ownership = result
                 break
+            case "accessRemoved":
+                management.ownership = result
+                management.errorMessage = ""
+                management.statusMessage = ""
+                management.closeDepartureReview()
+                break
             case "prepareDeparture":
                 if (management.app.copyTextToClipboard(result.request, "workspace leave request")) {
                     management.departureStatus = "Request copied. Send it to "
@@ -780,11 +786,17 @@ SetupSection {
 
         Text {
             Layout.fillWidth: true
-            text: management.primaryOwnerDeviceId.length === 0
-                ? "Workspace access must be verified before you can request to leave."
-                : (management.isPrimaryOwner
+            text: {
+                if (management.ownership.action === "accessRemoved") {
+                    return "This device’s access was removed. Ask for a new invitation to rejoin. Copies on this Mac stay here."
+                }
+                if (management.primaryOwnerDeviceId.length === 0) {
+                    return "Workspace access must be verified before you can request to leave."
+                }
+                return management.isPrimaryOwner
                     ? "Transfer primary ownership before removing this device."
-                    : "Send a signed request to the primary owner. This device keeps access until it’s removed. Other devices keep their access. Copies on this Mac stay here, and this device needs a new invitation to rejoin.")
+                    : "Send a signed request to the primary owner. This device keeps access until it’s removed. Other devices keep their access. Copies on this Mac stay here, and this device needs a new invitation to rejoin."
+            }
             color: Tokens.textMuted
             font.pixelSize: Tokens.fontSizeSm
             wrapMode: Text.WordWrap
