@@ -115,7 +115,7 @@ std::unique_ptr<QMenuBar> createMacMenuBar(QQmlApplicationEngine &engine) {
   const auto addAction = [&engine](QMenu *menu, const QString &label,
                                    const QString &command, const QKeySequence &shortcut = {},
                                    QAction::MenuRole role = QAction::NoRole) {
-    auto *action = menu->addAction(label);
+    auto *action = new QAction(label, menu);
     action->setMenuRole(role);
     action->setShortcut(shortcut);
     QObject::connect(action, &QAction::triggered, &engine, [&engine, command]() {
@@ -124,6 +124,7 @@ std::unique_ptr<QMenuBar> createMacMenuBar(QQmlApplicationEngine &engine) {
                                   Q_ARG(QVariant, QVariant(command)));
       }
     });
+    menu->addAction(action);
   };
 
   auto *fileMenu = menuBar->addMenu(QStringLiteral("File"));
@@ -251,10 +252,10 @@ int main(int argc, char *argv[]) {
                    [&chaftController]() { chaftController.shutdown(); });
 
   addDesktopQmlImportPaths(&engine);
-  loadDesktopQml(&engine);
 #ifdef Q_OS_MACOS
   const auto menuBar = createMacMenuBar(engine);
 #endif
+  loadDesktopQml(&engine);
   for (auto *rootObject : engine.rootObjects()) {
     if (auto *window = qobject_cast<QQuickWindow *>(rootObject)) {
       const bool hasSavedPos =
