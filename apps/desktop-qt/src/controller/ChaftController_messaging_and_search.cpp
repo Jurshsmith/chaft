@@ -208,10 +208,11 @@ bool ChaftController::runMessageEdit(const QString &messageId, const QString &te
     const auto runtimeDir = m_runtimeDir;
     const auto identityFile = m_identityFile;
     const auto workspaceId = m_workspaceId;
+    const auto authorDeviceId = m_deviceId;
     const auto timelineLimit = configuredTimelineLimit();
     return m_executor.submit([guard, editFn, snapshotFn, snapshotLatestFn,
                                     freeString, runtimeDir, identityFile,
-                                    workspaceId, messageId, text, generation,
+                                    workspaceId, authorDeviceId, messageId, text, generation,
                                     timelineLimit]() {
       const auto runtimeDirBytes = runtimeDir.toUtf8();
       const auto identityFileBytes = identityFile.toUtf8();
@@ -242,7 +243,7 @@ bool ChaftController::runMessageEdit(const QString &messageId, const QString &te
       QMetaObject::invokeMethod(
           guard.data(),
           [guard, value, snapshotValue, error, snapshotError, workspaceId,
-           messageId, generation]() {
+           runtimeDir, identityFile, authorDeviceId, messageId, generation]() {
             if (guard.isNull()) {
               return;
             }
@@ -252,6 +253,14 @@ bool ChaftController::runMessageEdit(const QString &messageId, const QString &te
                     guard->finishLocalMutation();
                   }
                 });
+            const auto channelId = value.value(QStringLiteral("channelId")).toString();
+            if (guard->m_runtimeDir == runtimeDir && guard->m_identityFile == identityFile
+                && !authorDeviceId.isEmpty() && !channelId.isEmpty()
+                && value.value(QStringLiteral("workspaceId")).toString() == workspaceId
+                && value.value(QStringLiteral("messageId")).toString() == messageId) {
+              guard->rememberSavedMessageEvents(
+                  workspaceId, channelId, authorDeviceId, {value}, true);
+            }
             if (guard->m_workspaceId != workspaceId) {
               emit guard->messageEditFinished(workspaceId, messageId,
                   !value.isEmpty(), friendlyRuntimeStatusText(error));

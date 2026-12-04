@@ -85,4 +85,29 @@ TestCase {
             eventId: "evt_file", messageId: "msg_file", attachmentCount: 1
         }), "Message shared with a peer")
     }
+
+    function test_an_edit_needs_its_own_receipt_even_when_an_earlier_revision_was_shared() {
+        const row = {
+            eventId: "evt_sent", editEventId: "evt_current", messageId: "msg_local",
+            attachmentCount: 1
+        }
+        timeline.recentMessageSharing = {
+            evt_sent: { workspaceId: "wrk_local", sharedWithPeer: true },
+            evt_earlierEdit: { workspaceId: "wrk_local", sharedWithPeer: true },
+            evt_current: { workspaceId: "wrk_other", sharedWithPeer: true }
+        }
+        compare(timeline.messageSharingLabel(row), "")
+
+        timeline.recentMessageSharing = {
+            evt_sent: { workspaceId: "wrk_local", sharedWithPeer: true },
+            evt_earlierEdit: { workspaceId: "wrk_local", sharedWithPeer: true },
+            evt_current: { workspaceId: "wrk_local", sharedWithPeer: false }
+        }
+        compare(timeline.messageSharingLabel(row),
+            Qt.platform.os === "osx" ? "Edit saved on this Mac" : "Edit saved on this device")
+        timeline.recentMessageSharing = {
+            evt_current: { workspaceId: "wrk_local", sharedWithPeer: true }
+        }
+        compare(timeline.messageSharingLabel(row), "Edit shared with a peer")
+    }
 }

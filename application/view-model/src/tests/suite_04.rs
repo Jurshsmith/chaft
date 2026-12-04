@@ -164,6 +164,7 @@ fn snapshot_json_uses_qml_friendly_camel_case_fields() {
         timeline: vec![TimelineItem {
             kind: TimelineItemKind::EncryptedMessage,
             event_id: "evt_test".to_owned(),
+            edit_event_id: None,
             message_id: Some("msg_test".to_owned()),
             reply_to_message_id: None,
             reply_preview: None,

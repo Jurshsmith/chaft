@@ -137,14 +137,21 @@ Item {
         if (!item || !item.messageId || item.deleted) {
             return ""
         }
-        var state = (root.recentMessageSharing || ({}))[String(item.eventId || "")]
+        var editEventId = String(item.editEventId || "")
+        var state = (root.recentMessageSharing || ({}))[editEventId || String(item.eventId || "")]
         if (!state || state.workspaceId !== root.workspaceId) {
             return ""
         }
         if (state.sharedWithPeer) {
+            if (editEventId.length > 0) {
+                return "Edit shared with a peer"
+            }
             return Number(item.attachmentCount || (item.attachments || []).length) > 0
                 ? "Message shared with a peer"
                 : "Shared with a peer"
+        }
+        if (editEventId.length > 0) {
+            return Qt.platform.os === "osx" ? "Edit saved on this Mac" : "Edit saved on this device"
         }
         return Qt.platform.os === "osx" ? "Saved on this Mac" : "Saved on this device"
     }
