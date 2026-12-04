@@ -18,10 +18,6 @@ using RuntimeSetIdentityPassphraseFn =
     decltype(&::chaft_runtime_set_identity_passphrase);
 using RuntimeClearIdentityPassphraseFn =
     decltype(&::chaft_runtime_clear_identity_passphrase);
-using RuntimeLoadDesktopDraftsResultJsonFn =
-    decltype(&::chaft_runtime_load_desktop_drafts_result_json);
-using RuntimeSaveDesktopDraftsResultJsonFn =
-    decltype(&::chaft_runtime_save_desktop_drafts_result_json);
 using FreeStringFn = decltype(&::chaft_string_free);
 
 using StoreSnapshotResultJsonFn =
