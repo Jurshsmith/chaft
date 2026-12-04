@@ -33,13 +33,9 @@ QtObject {
     function createAddAnotherDeviceRecoveryKit() {
         if (!setupScroll.app || !setupScroll.app.runtimeWorkReady
                 || setupScroll.hasUnreturnedInviteResponse()
-                || chaftController.keyTransferInFlight) {
+                || chaftController.keyTransferInFlight
+                || setupScroll.addAnotherDeviceOpenSaveWhenReady) {
             return false
-        }
-        if (chaftController.keyTransferJson.length > 0
-                && setupScroll.keyTransferIsCurrentWorkspaceRecoveryBundle()) {
-            setupScroll.app.openSaveKeyTransferDialog("recovery key backup")
-            return true
         }
         if (setupScroll.addDeviceRecoveryPassphraseField.text.trim().length === 0) {
             setupScroll.addDeviceRecoveryPassphraseField.forceFieldFocus()
@@ -55,13 +51,19 @@ QtObject {
             setupScroll.addDeviceRecoveryPassphraseConfirmationField.forceFieldFocus()
             return false
         }
-        setupScroll.addAnotherDeviceOpenSaveWhenReady =
-            chaftController.exportRecoveryBundle(setupScroll.addDeviceRecoveryPassphraseField.text)
-        if (setupScroll.addAnotherDeviceOpenSaveWhenReady) {
+        setupScroll.messageKeyBackupError = ""
+        setupScroll.addAnotherDeviceOpenSaveWhenReady = true
+        var started = chaftController.exportRecoveryBundle(
+            setupScroll.addDeviceRecoveryPassphraseField.text)
+        if (started) {
             setupScroll.addDeviceRecoveryPassphraseField.text = ""
             setupScroll.addDeviceRecoveryPassphraseConfirmationField.text = ""
+        } else {
+            setupScroll.addAnotherDeviceOpenSaveWhenReady = false
+            setupScroll.messageKeyBackupError = String(chaftController.syncStatus
+                || "Could not prepare the message key backup. Try again.")
         }
-        return setupScroll.addAnotherDeviceOpenSaveWhenReady
+        return started
     }
 
     function clearRecoveryPassphraseDrafts() {
@@ -743,7 +745,7 @@ QtObject {
 
     function keyTransferDisplayLabel() {
         return setupScroll.keyTransferIsRecoveryBundle()
-            ? "recovery key backup"
+            ? "message key backup"
             : setupScroll.keyTransferCopyLabel()
     }
 

@@ -460,6 +460,7 @@ QtObject {
         }
         var transfer = root.keyTransferObject()
         root.saveKeyTransferDialog.transferText = transferText
+        root.saveKeyTransferDialog.transferIsRecoveryBundle = root.keyTransferIsRecoveryBundle()
         root.saveKeyTransferDialog.transferKind = String(
             (transfer && transfer.kind) || "")
         root.saveKeyTransferDialog.operationToken = String(

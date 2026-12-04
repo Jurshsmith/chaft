@@ -182,7 +182,7 @@ Item {
 
                         Text {
                             Layout.fillWidth: true
-                            text: "Portable ZIP"
+                            text: "Readable workspace copy"
                             color: Tokens.textStrong
                             font.pixelSize: Tokens.fontSizeLg
                             font.weight: Font.DemiBold
@@ -190,7 +190,7 @@ Item {
 
                         Text {
                             Layout.fillWidth: true
-                            text: "Offline HTML and structured JSONL"
+                            text: "Browse offline as HTML or open the structured JSONL data."
                             color: Tokens.textMuted
                             font.pixelSize: Tokens.fontSizeXs
                             wrapMode: Text.WordWrap
@@ -200,7 +200,7 @@ Item {
                     Text {
                         objectName: "workspaceCopyDisclosure"
                         Layout.fillWidth: true
-                        text: "Includes messages from rooms and direct messages this device can read, plus locally available attachments. Only data currently available on this device is included; unsynced or missing history and files may be omitted. Deleted content, encryption keys, credentials, invites, and peer addresses are excluded. This ZIP cannot restore a Chaft workspace."
+                        text: "Includes readable room messages, direct messages, and locally available attachments from this workspace. Unsynced history, encryption keys, and credentials are excluded. Use an encrypted Chaft backup to restore the app."
                         color: Tokens.textStrong
                         font.pixelSize: Tokens.fontSizeSm
                         wrapMode: Text.WordWrap
@@ -208,7 +208,7 @@ Item {
 
                     Text {
                         Layout.fillWidth: true
-                        text: "The saved ZIP is not encrypted. Keep it somewhere private and share it only with people who should be able to read the workspace."
+                        text: "This ZIP contains unencrypted messages and files. Keep it somewhere private."
                         color: Tokens.warningText
                         font.pixelSize: Tokens.fontSizeSm
                         wrapMode: Text.WordWrap
@@ -382,9 +382,26 @@ Item {
             + ", and " + attachments + " attachment"
             + (attachments === 1 ? "" : "s") + " included."
         if (warnings > 0) {
-            summary += " " + warnings + " item"
-                + (warnings === 1 ? " may be missing." : "s may be missing.")
-                + " Review completeness.json in the ZIP."
+            var missingFiles = Number(root.exportJob.missingAttachmentCount || 0)
+            var unavailableMessages = Number(root.exportJob.unavailableMessageBodyCount || 0)
+            var historyGaps = Number(root.exportJob.gapCount || 0)
+            if (missingFiles > 0) {
+                summary += " " + missingFiles
+                    + (missingFiles === 1 ? " attachment is missing." : " attachments are missing.")
+            }
+            if (unavailableMessages > 0) {
+                summary += " " + unavailableMessages
+                    + (unavailableMessages === 1 ? " message body is unavailable." : " message bodies are unavailable.")
+            }
+            if (historyGaps > 0) {
+                summary += " " + historyGaps
+                    + (historyGaps === 1 ? " gap in available history." : " gaps in available history.")
+            }
+            if (missingFiles === 0 && unavailableMessages === 0 && historyGaps === 0) {
+                summary += " " + warnings + " item"
+                    + (warnings === 1 ? " may be missing." : "s may be missing.")
+            }
+            summary += " See completeness.json in the ZIP for details."
         }
         return summary
     }

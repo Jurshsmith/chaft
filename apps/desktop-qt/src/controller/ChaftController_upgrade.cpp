@@ -3,11 +3,14 @@
 #include "ffi/FfiJsonHelpers.h"
 #include "ffi/FfiStringPtr.h"
 
+#include <QDateTime>
 #include <QDir>
+#include <QFileInfo>
 #include <QJsonObject>
 #include <QMetaObject>
 #include <QPointer>
 #include <QUrl>
+#include <QUuid>
 
 #include <memory>
 
@@ -230,6 +233,15 @@ bool ChaftController::restoreEncryptedBackup(const QString &backupPath,
   const QUrl maybeTargetUrl(normalizedTarget);
   if (maybeTargetUrl.isLocalFile()) {
     normalizedTarget = maybeTargetUrl.toLocalFile();
+  }
+  if (targetDataDir.trimmed().isEmpty() && desktopPathWithinLimit(m_runtimeDir)) {
+    // The runtime verifies the archive before creating this separate profile.
+    // Keep it alongside the active data directory so restore never writes into it.
+    const auto folderName =
+        QStringLiteral("Chaft Restored %1 %2")
+            .arg(QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyy-MM-dd")),
+                 QUuid::createUuid().toString(QUuid::WithoutBraces));
+    normalizedTarget = QFileInfo(m_runtimeDir).absoluteDir().filePath(folderName);
   }
   if (!desktopPathWithinLimit(normalizedBackup) ||
       !desktopPathWithinLimit(normalizedTarget)) {

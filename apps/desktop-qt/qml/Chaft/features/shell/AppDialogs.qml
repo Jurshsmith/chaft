@@ -198,10 +198,10 @@ Item {
 
             Text {
                 Layout.fillWidth: true
-                text: (root.workspaceSnapshot.name || "Your workspace")
-                    + " is ready. Save an encrypted backup of your recovery keys "
-                    + "so you can restore saved message keys on another device "
-                    + "(adding another owner in People & Access protects admin control)."
+                text: postCreateExportDialog.keyKitBackedUp
+                    ? "Message key backup saved."
+                    : "Save a passphrase-protected copy of the message keys on this device. "
+                        + "To use it elsewhere, that device still needs workspace access."
                 color: Tokens.textMuted
                 font.pixelSize: Tokens.fontSizeSm
                 wrapMode: Text.WordWrap
@@ -212,6 +212,7 @@ Item {
                 Layout.fillWidth: true
                 visible: postCreateExportDialog.recoverySetupOpen
                     && !postCreateExportDialog.keyKitReady
+                    && !postCreateExportDialog.keyKitBackedUp
                 label: "Backup passphrase"
                 placeholderText: "At least 12 characters"
                 echoMode: TextInput.Password
@@ -283,6 +284,7 @@ Item {
 
                 Button {
                     id: postCreateKeyKitButton
+                    visible: !postCreateExportDialog.keyKitBackedUp
                     highlighted: true
                     text: postCreateExportDialog.keyKitReady
                         ? "Save backup file"
@@ -379,8 +381,6 @@ Item {
                         && (normalizedLabel.indexOf("recovery") >= 0
                             || normalizedLabel.indexOf("key kit") >= 0)) {
                     postCreateExportDialog.keyKitBackedUp = true
-                    root.setKeyKitReminder(
-                        postCreateExportDialog.workspaceId, false)
                 }
             }
         }
@@ -596,42 +596,70 @@ Item {
         property string transferLabel: "support detail"
         property string transferText: ""
         property string transferKind: ""
+        property bool transferIsRecoveryBundle: false
         property string operationToken: ""
         property bool trackPendingAccessRequest: false
-        title: "Save " + transferLabel
+        title: transferIsRecoveryBundle ? "Save message key backup" : "Save " + transferLabel
         fileMode: FileDialog.SaveFile
         nameFilters: root.keyTransferNameFilters(transferLabel)
-        onAccepted: {
+
+        function releaseMatchingRecoveryBundle() {
+            if (transferIsRecoveryBundle
+                    && root.keyTransferIsRecoveryBundle()
+                    && root.keyTransferFileText() === transferText) {
+                chaftController.clearKeyTransferJson()
+            }
+        }
+
+        function resetTransfer() {
+            transferLabel = "support detail"
+            transferText = ""
+            transferKind = ""
+            transferIsRecoveryBundle = false
+            operationToken = ""
+            trackPendingAccessRequest = false
+        }
+
+        function saveTransferTo(outputPath) {
             var savedLabel = transferLabel
             var savedText = transferText
             var savedKind = transferKind
             var savedToken = operationToken
-            var shouldTrackPendingAccessRequest = trackPendingAccessRequest
-            var outputPath = root.outputPathWithExtension(
-                root.localPathFromUrl(selectedFile),
-                root.keyTransferFileExtension(savedLabel))
-            var saved = chaftController.saveTextFile(
-                outputPath,
-                savedText,
-                savedLabel)
-            if (saved && shouldTrackPendingAccessRequest) {
+            var recoveryBundleMatches = !transferIsRecoveryBundle
+                || (root.keyTransferIsRecoveryBundle()
+                    && root.keyTransferFileText() === savedText
+                    && root.credentialWorkspaceId(savedText) === root.currentWorkspaceId())
+            var saved = recoveryBundleMatches && chaftController.saveTextFile(
+                outputPath, savedText, transferIsRecoveryBundle ? "message key backup" : savedLabel)
+            if (saved && trackPendingAccessRequest) {
                 saved = root.recordPendingAccessRequestFromArtifact(
                     "file_ready", savedText)
             }
             root.keyTransferFileSaveFinished(
                 saved, savedLabel, savedKind, savedToken)
-            transferLabel = "support detail"
-            transferText = ""
-            transferKind = ""
-            operationToken = ""
-            trackPendingAccessRequest = false
+            if (saved) {
+                if (transferIsRecoveryBundle) {
+                    root.setKeyKitReminder(root.currentWorkspaceId(), false)
+                    root.toastHost.show("success", "Message key backup saved.")
+                }
+                releaseMatchingRecoveryBundle()
+            } else if (transferIsRecoveryBundle) {
+                root.toastHost.show("error", recoveryBundleMatches
+                    ? "Message key backup could not be saved. Choose another location."
+                    : "The prepared backup changed. Prepare a new message key backup.")
+            }
+            resetTransfer()
+            return saved
+        }
+
+        onAccepted: {
+            saveTransferTo(root.outputPathWithExtension(
+                root.localPathFromUrl(selectedFile),
+                root.keyTransferFileExtension(transferLabel)))
         }
         onRejected: {
-            transferLabel = "support detail"
-            transferText = ""
-            transferKind = ""
-            operationToken = ""
-            trackPendingAccessRequest = false
+            releaseMatchingRecoveryBundle()
+            resetTransfer()
         }
     }
 

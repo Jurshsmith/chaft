@@ -61,10 +61,11 @@ TestCase {
     function test_discloses_scope_and_adds_zip_extension() {
         var disclosure = findChild(panel, "workspaceCopyDisclosure")
         verify(disclosure !== null)
-        verify(disclosure.text.indexOf("currently available on this device") >= 0)
+        verify(disclosure.text.indexOf("direct messages") >= 0)
         verify(disclosure.text.indexOf("locally available attachments") >= 0)
-        verify(disclosure.text.indexOf("unsynced or missing history") >= 0)
+        verify(disclosure.text.indexOf("Unsynced history") >= 0)
         verify(disclosure.text.indexOf("encryption keys") >= 0)
+        verify(disclosure.text.indexOf("encrypted Chaft backup to restore") >= 0)
 
         verify(/^chaft-design-guild-\d{8}-\d{6}-\d{3}\.zip$/
             .test(panel.suggestedFileName()))
@@ -142,6 +143,24 @@ TestCase {
         compare(detail.text, "The destination is not writable.")
         compare(button.text, "Try again")
         compare(button.enabled, true)
+    }
+
+    function test_receipt_describes_which_data_was_unavailable() {
+        mockController.workspaceExportJob = ({
+            state: "succeeded",
+            channelCount: 2,
+            messageCount: 12,
+            includedAttachmentCount: 3,
+            missingAttachmentCount: 1,
+            unavailableMessageBodyCount: 2,
+            gapCount: 3,
+            warningCount: 6
+        })
+        wait(0)
+        var detail = findChild(panel, "workspaceCopyStatusDetail")
+        verify(detail.text.indexOf("1 attachment is missing") >= 0)
+        verify(detail.text.indexOf("2 message bodies are unavailable") >= 0)
+        verify(detail.text.indexOf("3 gaps in available history") >= 0)
     }
 
     function test_completed_copy_from_another_workspace_does_not_replace_current_status() {

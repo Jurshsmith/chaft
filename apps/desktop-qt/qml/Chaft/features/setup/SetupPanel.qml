@@ -50,6 +50,8 @@ ScrollView {
     property bool advancedAccessToolsOpen: false
     property bool addAnotherDeviceGuideVisible: false
     property bool addAnotherDeviceOpenSaveWhenReady: false
+    property double messageKeyBackupPreparedAtMs: 0
+    property string messageKeyBackupError: ""
     property string autoLoadedKeyTransferText: ""
     property string profileSaveError: ""
     property string profileDraftWorkspaceId: ""
@@ -73,6 +75,8 @@ ScrollView {
         if (!setupScroll.addAnotherDeviceGuideVisible) {
             addDeviceRecoveryPassphraseField.text = ""
             addDeviceRecoveryPassphraseConfirmationField.text = ""
+            setupScroll.addAnotherDeviceOpenSaveWhenReady = false
+            setupScroll.messageKeyBackupError = ""
         }
     }
 
@@ -422,6 +426,8 @@ ScrollView {
         }
         function onKeyTransferJsonChanged() {
             var transferText = String(chaftController.keyTransferJson || "")
+            setupScroll.messageKeyBackupPreparedAtMs =
+                setupScroll.keyTransferIsRecoveryBundle() ? Date.now() : 0
             if (transferText.length > 0) {
                 workspaceKeyField.text = transferText
                 setupScroll.autoLoadedKeyTransferText = transferText
@@ -451,6 +457,20 @@ ScrollView {
                 setupScroll.peopleAccessTab = "requests"
                 setupScroll.secureAccessReadyDismissed = false
             }
+        }
+        function onKeyTransferInFlightChanged() {
+            if (chaftController.keyTransferInFlight
+                    || !setupScroll.addAnotherDeviceOpenSaveWhenReady) {
+                return
+            }
+            Qt.callLater(function() {
+                if (!chaftController.keyTransferInFlight
+                        && setupScroll.addAnotherDeviceOpenSaveWhenReady) {
+                    setupScroll.addAnotherDeviceOpenSaveWhenReady = false
+                    setupScroll.messageKeyBackupError = String(chaftController.syncStatus
+                        || "Could not prepare the message key backup. Try again.")
+                }
+            })
         }
         function onWorkspaceInviteClaimFinished(success, message) {
             setupScroll.manualInviteClaimPending = false

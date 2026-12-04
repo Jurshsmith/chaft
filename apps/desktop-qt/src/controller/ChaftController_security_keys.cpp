@@ -247,11 +247,17 @@ void ChaftController::runRecoveryBundleExport(const QString &passphrase,
       }
       QMetaObject::invokeMethod(
           guard.data(),
-          [guard, exportedJson, error, successStatus]() {
+          [guard, exportedJson, error, successStatus, workspaceId, runtimeDir]() {
             if (guard.isNull()) {
               return;
             }
             guard->setKeyTransferInFlight(false);
+            if (guard->m_workspaceId != workspaceId || guard->m_runtimeDir != runtimeDir
+                || guard->runtimeLocked()) {
+              guard->setSyncStatus(QStringLiteral(
+                  "Workspace access changed. Create a fresh message key backup."));
+              return;
+            }
             if (exportedJson.isEmpty()) {
               guard->setSyncStatus(error);
               return;
