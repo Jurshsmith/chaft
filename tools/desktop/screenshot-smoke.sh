@@ -44,6 +44,16 @@ fi
 
 require_tool "$python_bin"
 
+# Keep headless captures at the baseline viewport after the app fits its
+# window to the display. Keep explicitly configured platforms as supplied.
+screenshot_platform="${QT_QPA_PLATFORM:-}"
+if [ -z "$screenshot_platform" ] && [ "$(uname -s)" = "Linux" ] && [ -z "${DISPLAY:-}" ]; then
+  screenshot_platform=offscreen
+fi
+if [ "$screenshot_platform" = "offscreen" ]; then
+  export QT_QPA_PLATFORM="offscreen:configfile=$script_dir/screenshot-display.json"
+fi
+
 mkdir -p "$(dirname "$output_path")"
 rm -f "$output_path"
 
