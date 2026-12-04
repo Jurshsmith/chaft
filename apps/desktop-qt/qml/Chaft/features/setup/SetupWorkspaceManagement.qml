@@ -39,6 +39,7 @@ SetupSection {
     property string selectedCandidateDeviceId: ""
     property var review: null
     property var verification: null
+    property var primaryProposalReview: null
     property var primaryTransferReview: null
     property int requestSequence: 0
     property string pendingRequest: ""
@@ -142,6 +143,52 @@ SetupSection {
             false)
     }
 
+    function reviewPrimaryProposal(grant) {
+        if (!ready || !isPrimaryOwner || !grant.acknowledgementVerified) {
+            return
+        }
+        primaryProposalReview = grant
+        primaryProposalConfirm.ask(
+            "Propose primary ownership for " + labelFor(grant.deviceId) + "?",
+            "Ask the guardians of " + workspaceName + " to approve this device within 7 days. "
+                + "Ownership changes only after you receive their approvals and confirm the transfer.\n\n"
+                + "Recipient device support code\n" + grant.deviceId,
+            "Create proposal",
+            grant.grantEventId,
+            false)
+    }
+
+    function createPrimaryProposal(grantEventId) {
+        var grant = primaryProposalReview
+        primaryProposalReview = null
+        if (!ready || !isPrimaryOwner || !grant || grant.grantEventId !== grantEventId) {
+            return
+        }
+        submit({
+            action: "proposePrimaryTransfer",
+            deviceId: grant.deviceId,
+            grantEventId: grant.grantEventId
+        })
+    }
+
+    function copyPrimaryProposalReference(proposal) {
+        var reference = JSON.stringify({
+            kind: "chaft.primary-ownership-proposal.v1",
+            workspaceId: workspaceId,
+            proposalId: proposal.proposalId,
+            proposalEventId: proposal.proposalEventId,
+            recipientDeviceId: proposal.deviceId,
+            governanceEpoch: proposal.governanceEpoch,
+            expiresAtMs: proposal.expiresAtMs
+        })
+        errorMessage = ""
+        if (app.copyTextToClipboard(reference, "ownership proposal reference")) {
+            statusMessage = "Proposal reference copied. Ask your guardians to sync and review it."
+        } else {
+            errorMessage = "Could not copy the proposal reference. Try again."
+        }
+    }
+
     function finalizePrimaryTransfer(proposalEventId) {
         var proposal = primaryTransferReview
         primaryTransferReview = null
@@ -173,6 +220,7 @@ SetupSection {
         selectedCandidateDeviceId = ""
         review = null
         verification = null
+        primaryProposalReview = null
         primaryTransferReview = null
         pendingRequest = ""
         statusMessage = ""
@@ -185,6 +233,9 @@ SetupSection {
         }
         if (primaryTransferConfirm) {
             primaryTransferConfirm.close()
+        }
+        if (primaryProposalConfirm) {
+            primaryProposalConfirm.close()
         }
         if (acknowledgementField) {
             acknowledgementField.text = ""
@@ -246,6 +297,13 @@ SetupSection {
                     + " · " + management.app.shortDeviceId(result.grant.deviceId) + "."
                 management.verification = null
                 acknowledgementField.text = ""
+                management.refresh()
+                break
+            case "proposePrimaryTransfer":
+                management.statusMessage = result.created
+                    ? "Proposal saved for " + management.labelFor(result.proposal.deviceId)
+                        + ". Share its reference with your guardians."
+                    : "A proposal is already open for " + management.labelFor(result.proposal.deviceId) + "."
                 management.refresh()
                 break
             case "finalizePrimaryTransfer":
@@ -480,6 +538,15 @@ SetupSection {
     }
 
     ConfirmDialog {
+        id: primaryProposalConfirm
+        objectName: "primaryOwnershipProposalConfirmation"
+        cancelFirst: true
+        onConfirmed: function (grantEventId) {
+            management.createPrimaryProposal(grantEventId)
+        }
+    }
+
+    ConfirmDialog {
         id: primaryTransferConfirm
         objectName: "primaryOwnershipTransferConfirmation"
         cancelFirst: true
@@ -496,17 +563,37 @@ SetupSection {
         title: "Primary ownership transfer"
         readonly property var transfer: management.ownership.primaryTransfer || ({})
         readonly property var proposals: transfer.proposals || []
+        readonly property bool quorumPossible: transfer.activeGuardianCount >= transfer.requiredGuardianCount
+        readonly property var availableRecipients: (management.ownership.outgoing || []).filter(function (grant) {
+            return grant.acknowledgementVerified
+                && !primaryTransferSection.proposals.some(function (proposal) {
+                    return proposal.deviceId === grant.deviceId
+                })
+        })
 
         Text {
             Layout.fillWidth: true
             text: !primaryTransferSection.transfer.guardianPolicyConfigured
                 ? "A guardian policy must already be configured to transfer primary ownership."
-                : (primaryTransferSection.proposals.length > 0
-                    ? "Guardian approval is required before primary ownership changes."
-                    : "Sync the signed transfer proposal from your guardians after verifying the recipient’s co-owner acknowledgement.")
+                : (!primaryTransferSection.quorumPossible
+                    ? "There are fewer active guardians than the workspace policy requires."
+                    : "Verify the co-owner’s acknowledgement and ask your guardians to approve the proposed transfer.")
             color: Tokens.textMuted
             font.pixelSize: Tokens.fontSizeSm
             wrapMode: Text.WordWrap
+        }
+        Repeater {
+            model: primaryTransferSection.transfer.guardianPolicyConfigured && primaryTransferSection.quorumPossible
+                ? primaryTransferSection.availableRecipients : []
+            delegate: Button {
+                objectName: "proposePrimaryOwnership"
+                required property var modelData
+                Layout.fillWidth: true
+                text: "Propose transfer to " + management.labelFor(modelData.deviceId)
+                Accessible.description: "Device " + management.app.shortDeviceId(modelData.deviceId)
+                enabled: !management.busy
+                onClicked: management.reviewPrimaryProposal(modelData)
+            }
         }
         Repeater {
             model: primaryTransferSection.proposals
@@ -537,11 +624,28 @@ SetupSection {
                     font.pixelSize: Tokens.fontSizeXs
                     wrapMode: Text.WordWrap
                 }
-                Button {
-                    objectName: "reviewPrimaryOwnershipTransfer"
-                    text: "Review primary transfer…"
-                    enabled: !management.busy && primaryProposal.modelData.approved
-                    onClicked: management.reviewPrimaryTransfer(primaryProposal.modelData)
+                Text {
+                    Layout.fillWidth: true
+                    text: "Expires " + new Date(primaryProposal.modelData.expiresAtMs)
+                        .toLocaleString(Qt.locale(), Locale.ShortFormat)
+                    color: Tokens.textMuted
+                    font.pixelSize: Tokens.fontSizeXs
+                    wrapMode: Text.WordWrap
+                }
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: Tokens.space2
+                    Button {
+                        objectName: "copyPrimaryOwnershipProposal"
+                        text: "Copy proposal reference"
+                        onClicked: management.copyPrimaryProposalReference(primaryProposal.modelData)
+                    }
+                    Button {
+                        objectName: "reviewPrimaryOwnershipTransfer"
+                        text: "Review primary transfer…"
+                        enabled: !management.busy && primaryProposal.modelData.approved
+                        onClicked: management.reviewPrimaryTransfer(primaryProposal.modelData)
+                    }
                 }
             }
         }

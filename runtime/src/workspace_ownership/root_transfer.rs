@@ -8,11 +8,14 @@ use super::*;
 use crate::{now_unix_ms, runtime_validation::validate_metadata_field_size};
 
 const MAX_REVIEW_PROPOSALS: usize = 8;
+const TRANSFER_PROPOSAL_LIFETIME_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceRootTransferStatus {
     pub guardian_policy_configured: bool,
+    pub active_guardian_count: usize,
+    pub required_guardian_count: u32,
     pub proposals: Vec<WorkspaceRootTransfer>,
 }
 
@@ -24,6 +27,7 @@ pub struct WorkspaceRootTransfer {
     pub proposal_id: String,
     pub proposal_event_id: EventId,
     pub expires_at_ms: i64,
+    pub governance_epoch: u64,
     pub approved: bool,
     pub verified_guardian_count: Option<usize>,
     pub required_guardian_count: u32,
@@ -45,6 +49,8 @@ impl LocalRuntime {
         let Some(policy) = &context.state.threshold_governance_policy else {
             return WorkspaceRootTransferStatus {
                 guardian_policy_configured: false,
+                active_guardian_count: 0,
+                required_guardian_count: 0,
                 proposals: Vec::new(),
             };
         };
@@ -82,6 +88,8 @@ impl LocalRuntime {
             .collect();
         WorkspaceRootTransferStatus {
             guardian_policy_configured: true,
+            active_guardian_count: active_guardian_count(context, policy),
+            required_guardian_count: policy.threshold,
             proposals,
         }
     }
@@ -111,10 +119,94 @@ impl LocalRuntime {
             proposal_id: proposal.proposal_id.clone(),
             proposal_event_id: proposal.created_event_id.clone(),
             expires_at_ms: proposal.expires_at_ms,
+            governance_epoch: proposal.governance_epoch,
             approved,
             verified_guardian_count,
             required_guardian_count: policy.threshold,
         }
+    }
+
+    pub(super) fn propose_workspace_root_transfer(
+        &self,
+        workspace_id: WorkspaceId,
+        context: &WorkspaceWriteContext,
+        expected_history: &[EventId],
+        device_id: &DeviceId,
+        grant_event_id: &EventId,
+    ) -> Result<WorkspaceOwnershipResult, RuntimeError> {
+        let grant = self.require_acknowledged_transfer_recipient(
+            &workspace_id,
+            context,
+            device_id,
+            grant_event_id,
+        )?;
+        let policy = context
+            .state
+            .threshold_governance_policy
+            .as_ref()
+            .ok_or(AuthorizationError::ThresholdGovernancePolicyMissing)?;
+        let action = ThresholdGovernanceAction::TransferRootOwnership {
+            new_owner_device_id: device_id.clone(),
+        };
+        let now = wall_clock_ms();
+        let existing = context
+            .state
+            .threshold_governance_proposals
+            .values()
+            .filter(|proposal| {
+                proposal.action == action && proposal_current(context, proposal, now)
+            })
+            .max_by(|left, right| {
+                left.created_physical_ms
+                    .cmp(&right.created_physical_ms)
+                    .then_with(|| left.created_event_id.0.cmp(&right.created_event_id.0))
+            });
+        if let Some(proposal) = existing {
+            return Ok(WorkspaceOwnershipResult::ProposePrimaryTransfer {
+                proposal: Self::workspace_root_transfer_view(
+                    &workspace_id,
+                    context,
+                    policy,
+                    proposal,
+                    &grant,
+                ),
+                created: false,
+            });
+        }
+        if active_guardian_count(context, policy) < policy.threshold as usize {
+            return Err(RuntimeError::WorkspacePrimaryTransferGuardiansUnavailable);
+        }
+
+        let mut entropy = [0u8; 32];
+        getrandom::fill(&mut entropy).map_err(|error| std::io::Error::other(error.to_string()))?;
+        let proposal_id = format!("prp_{}", blake3::hash(&entropy).to_hex());
+        let governance_epoch = context.state.access_index().threshold_governance_epoch();
+        let expires_at_ms = now.saturating_add(TRANSFER_PROPOSAL_LIFETIME_MS);
+        let event = self.append_ownership_governance_event(
+            workspace_id,
+            context,
+            expected_history,
+            EventBody::ThresholdGovernanceProposalCreated {
+                proposal_id: proposal_id.clone(),
+                action,
+                governance_epoch,
+                expires_at_ms,
+            },
+        )?;
+        Ok(WorkspaceOwnershipResult::ProposePrimaryTransfer {
+            proposal: WorkspaceRootTransfer {
+                device_id: grant.device_id,
+                grant_event_id: grant.grant_event_id,
+                proposal_id,
+                proposal_event_id: event.event_id,
+                expires_at_ms,
+                governance_epoch,
+                approved: false,
+                verified_guardian_count: Some(0),
+                required_guardian_count: policy.threshold,
+            },
+            created: true,
+        })
     }
 
     pub(super) fn complete_workspace_root_transfer(
@@ -124,28 +216,18 @@ impl LocalRuntime {
         expected_history: &[EventId],
         expected: ExpectedPrimaryTransfer,
     ) -> Result<WorkspaceOwnershipResult, RuntimeError> {
-        let local_device_id = self.identity.device_id();
-        if context
-            .state
-            .access_index()
-            .effective_root_owner_device_id()
-            != Some(local_device_id)
-        {
-            return Err(RuntimeError::WorkspacePrimaryOwnerRequired);
-        }
-        validate_device_id_reference(&expected.device_id)?;
+        self.require_acknowledged_transfer_recipient(
+            &workspace_id,
+            context,
+            &expected.device_id,
+            &expected.grant_event_id,
+        )?;
         validate_event_id_reference(&expected.proposal_event_id)?;
         validate_metadata_field_size(
             "ownership proposal ID",
             &expected.proposal_id,
             THRESHOLD_GOVERNANCE_PROPOSAL_ID_MAX_BYTES,
         )?;
-        let grant = find_owner_grant(context, &expected.grant_event_id, &expected.device_id)?;
-        if grant.granted_by_device_id != *local_device_id
-            || !self.saved_co_owner_acknowledgement(&workspace_id, &grant)?
-        {
-            return Err(RuntimeError::WorkspacePrimaryTransferReceiptRequired);
-        }
         let action = ThresholdGovernanceAction::TransferRootOwnership {
             new_owner_device_id: expected.device_id.clone(),
         };
@@ -164,16 +246,61 @@ impl LocalRuntime {
             context,
             &expected.proposal_id,
         )?;
-        let mut event = SignableEvent::new(
-            workspace_id.clone(),
-            None,
-            local_device_id.clone(),
+        let event = self.append_ownership_governance_event(
+            workspace_id,
+            context,
+            expected_history,
             EventBody::ThresholdGovernanceFinalized {
                 proposal_id: expected.proposal_id,
                 action,
                 aggregate_signature,
                 governance_epoch: proposal.governance_epoch,
             },
+        )?;
+        Ok(WorkspaceOwnershipResult::FinalizePrimaryTransfer {
+            primary_owner_device_id: expected.device_id,
+            event_id: event.event_id,
+        })
+    }
+
+    fn require_acknowledged_transfer_recipient(
+        &self,
+        workspace_id: &WorkspaceId,
+        context: &WorkspaceWriteContext,
+        device_id: &DeviceId,
+        grant_event_id: &EventId,
+    ) -> Result<WorkspaceOwnerGrant, RuntimeError> {
+        let local_device_id = self.identity.device_id();
+        if context
+            .state
+            .access_index()
+            .effective_root_owner_device_id()
+            != Some(local_device_id)
+        {
+            return Err(RuntimeError::WorkspacePrimaryOwnerRequired);
+        }
+        validate_device_id_reference(device_id)?;
+        let grant = find_owner_grant(context, grant_event_id, device_id)?;
+        if grant.granted_by_device_id != *local_device_id
+            || !self.saved_co_owner_acknowledgement(workspace_id, &grant)?
+        {
+            return Err(RuntimeError::WorkspacePrimaryTransferReceiptRequired);
+        }
+        Ok(grant)
+    }
+
+    fn append_ownership_governance_event(
+        &self,
+        workspace_id: WorkspaceId,
+        context: &WorkspaceWriteContext,
+        expected_history: &[EventId],
+        body: EventBody,
+    ) -> Result<SignedEvent, RuntimeError> {
+        let mut event = SignableEvent::new(
+            workspace_id.clone(),
+            None,
+            self.identity.device_id().clone(),
+            body,
         )
         .with_schema_version(SIGNABLE_EVENT_SCHEMA_VERSION_V2);
         event.parents = context.head_event_ids.clone();
@@ -185,11 +312,19 @@ impl LocalRuntime {
                 expected_history,
                 std::slice::from_ref(&event),
             )?;
-        Ok(WorkspaceOwnershipResult::FinalizePrimaryTransfer {
-            primary_owner_device_id: expected.device_id,
-            event_id: event.event_id,
-        })
+        Ok(event)
     }
+}
+
+fn active_guardian_count(
+    context: &WorkspaceWriteContext,
+    policy: &ThresholdGovernancePolicyView,
+) -> usize {
+    policy
+        .guardian_device_ids
+        .iter()
+        .filter(|device_id| context.state.access_index().role_for(device_id).is_some())
+        .count()
 }
 
 fn proposal_current(
@@ -214,6 +349,157 @@ mod tests {
     };
 
     use super::*;
+
+    #[test]
+    fn primary_owner_can_propose_once_without_holding_a_guardian_share() {
+        let owner_dir = tempfile::tempdir().unwrap();
+        let recipient_dir = tempfile::tempdir().unwrap();
+        let guardian_dir = tempfile::tempdir().unwrap();
+        let owner = LocalRuntime::open(owner_dir.path(), None).unwrap();
+        let recipient = LocalRuntime::open(recipient_dir.path(), None).unwrap();
+        let guardian = LocalRuntime::open(guardian_dir.path(), None).unwrap();
+        let owner_id = owner.device_id().clone();
+        let recipient_id = recipient.device_id().clone();
+        let workspace_id = WorkspaceId(
+            owner
+                .create_workspace("Proposal", "general")
+                .unwrap()
+                .workspace_id,
+        );
+        let invite = owner
+            .invite_member(
+                workspace_id.clone(),
+                recipient_id.clone(),
+                WorkspaceRole::Member,
+            )
+            .unwrap();
+        owner
+            .invite_member(
+                workspace_id.clone(),
+                guardian.device_id().clone(),
+                WorkspaceRole::Member,
+            )
+            .unwrap();
+        let WorkspaceOwnershipResult::Grant { grant } = owner
+            .workspace_ownership(
+                workspace_id.clone(),
+                WorkspaceOwnershipCommand::Grant {
+                    device_id: recipient_id.clone(),
+                    expected_membership_event_id: EventId(invite.event_id),
+                },
+            )
+            .unwrap()
+        else {
+            panic!("expected co-owner grant");
+        };
+        let propose = || WorkspaceOwnershipCommand::ProposePrimaryTransfer {
+            device_id: recipient_id.clone(),
+            grant_event_id: grant.grant_event_id.clone(),
+        };
+        assert!(matches!(
+            owner.workspace_ownership(workspace_id.clone(), propose()),
+            Err(RuntimeError::WorkspacePrimaryTransferReceiptRequired)
+        ));
+        for event in owner.workspace_events(&workspace_id).unwrap() {
+            recipient.store.append_event(&event).unwrap();
+        }
+        let WorkspaceOwnershipResult::Acknowledge { receipt, .. } = recipient
+            .workspace_ownership(
+                workspace_id.clone(),
+                WorkspaceOwnershipCommand::Acknowledge {
+                    grant_event_id: grant.grant_event_id.clone(),
+                },
+            )
+            .unwrap()
+        else {
+            panic!("expected signed recipient acknowledgement");
+        };
+        owner
+            .workspace_ownership(
+                workspace_id.clone(),
+                WorkspaceOwnershipCommand::Verify {
+                    device_id: recipient_id.clone(),
+                    grant_event_id: grant.grant_event_id.clone(),
+                    receipt,
+                },
+            )
+            .unwrap();
+        assert!(matches!(
+            owner.workspace_ownership(workspace_id.clone(), propose()),
+            Err(RuntimeError::Authorization(
+                AuthorizationError::ThresholdGovernancePolicyMissing
+            ))
+        ));
+        let package = frost_keygen_dealer(2, 2).unwrap();
+        owner
+            .configure_threshold_governance_policy(
+                workspace_id.clone(),
+                "recipient_and_guardian".into(),
+                2,
+                vec![recipient_id.clone(), guardian.device_id().clone()],
+                package.group_verifying_key.to_vec(),
+                package
+                    .shares
+                    .iter()
+                    .map(|share| share.public_share.to_vec())
+                    .collect(),
+                1,
+            )
+            .unwrap();
+        assert!(matches!(
+            recipient.workspace_ownership(workspace_id.clone(), propose()),
+            Err(RuntimeError::WorkspacePrimaryOwnerRequired)
+        ));
+        let WorkspaceOwnershipResult::ProposePrimaryTransfer {
+            proposal,
+            created: true,
+        } = owner
+            .workspace_ownership(workspace_id.clone(), propose())
+            .unwrap()
+        else {
+            panic!("expected a new proposal");
+        };
+        assert_eq!(proposal.device_id, recipient_id);
+        assert_eq!(proposal.governance_epoch, 1);
+        assert!(!proposal.approved);
+        assert_eq!(proposal.verified_guardian_count, Some(0));
+        let WorkspaceOwnershipResult::ProposePrimaryTransfer {
+            proposal: reused,
+            created: false,
+        } = owner
+            .workspace_ownership(workspace_id.clone(), propose())
+            .unwrap()
+        else {
+            panic!("expected the existing proposal");
+        };
+        assert_eq!(reused.proposal_event_id, proposal.proposal_event_id);
+        let history = owner.workspace_events(&workspace_id).unwrap();
+        let proposal_event = history
+            .iter()
+            .find(|event| event.event_id == proposal.proposal_event_id)
+            .unwrap();
+        assert_eq!(proposal_event.event.author_device_id, owner_id);
+        assert!(
+            matches!(&proposal_event.event.body, EventBody::ThresholdGovernanceProposalCreated {
+            action: ThresholdGovernanceAction::TransferRootOwnership { new_owner_device_id },
+            ..
+        } if new_owner_device_id == &recipient_id)
+        );
+        assert!(!history.iter().any(|event| matches!(
+            event.event.body,
+            EventBody::ThresholdGovernanceFinalized { .. }
+        )));
+        let WorkspaceOwnershipResult::Status {
+            primary_owner_device_id,
+            ..
+        } = owner
+            .workspace_ownership(workspace_id, WorkspaceOwnershipCommand::Status)
+            .unwrap()
+        else {
+            panic!("expected the current primary owner");
+        };
+        assert_eq!(primary_owner_device_id, Some(owner_id));
+    }
 
     #[test]
     fn primary_transfer_requires_exact_acknowledgement_and_a_synced_guardian_quorum() {

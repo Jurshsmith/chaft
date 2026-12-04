@@ -41,6 +41,10 @@ pub enum WorkspaceOwnershipCommand {
         grant_event_id: EventId,
         receipt: String,
     },
+    ProposePrimaryTransfer {
+        device_id: DeviceId,
+        grant_event_id: EventId,
+    },
     FinalizePrimaryTransfer {
         device_id: DeviceId,
         grant_event_id: EventId,
@@ -71,6 +75,10 @@ pub enum WorkspaceOwnershipResult {
     },
     Verify {
         grant: WorkspaceOwnerGrant,
+    },
+    ProposePrimaryTransfer {
+        proposal: WorkspaceRootTransfer,
+        created: bool,
     },
     FinalizePrimaryTransfer {
         primary_owner_device_id: DeviceId,
@@ -255,6 +263,16 @@ impl LocalRuntime {
                 grant.acknowledgement_verified = true;
                 Ok(WorkspaceOwnershipResult::Verify { grant })
             }
+            WorkspaceOwnershipCommand::ProposePrimaryTransfer {
+                device_id,
+                grant_event_id,
+            } => self.propose_workspace_root_transfer(
+                workspace_id,
+                &context,
+                &expected_history,
+                &device_id,
+                &grant_event_id,
+            ),
             WorkspaceOwnershipCommand::FinalizePrimaryTransfer {
                 device_id,
                 grant_event_id,
