@@ -988,7 +988,7 @@ fn anchored_history_includes_the_exact_old_message_and_its_room_neighbors() {
                 .send_message(
                     workspace_id.clone(),
                     channel_id.clone(),
-                    &format!("message {i}"),
+                    format!("message {i}"),
                 )
                 .unwrap();
             MessageId(sent.message_id)
