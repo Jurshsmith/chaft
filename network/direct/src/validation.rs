@@ -1420,6 +1420,7 @@ pub(crate) fn validate_replica_event_privacy_policy(event: &SignedEvent) -> Resu
             sealed_markdown, ..
         } => validate_sealed_message_payload(sealed_markdown),
         EventBody::WorkspaceCreated { .. }
+        | EventBody::WorkspaceDetailsUpdated { .. }
         | EventBody::MemberInvited { .. }
         | EventBody::MemberRoleUpdated { .. }
         | EventBody::WorkspaceAccessPolicyUpdated { .. }

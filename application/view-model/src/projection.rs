@@ -943,6 +943,7 @@ pub(crate) fn channel_access_history_row_parts(
         | EventBody::MemberInvited { .. }
         | EventBody::MemberRoleUpdated { .. }
         | EventBody::WorkspaceAccessPolicyUpdated { .. }
+        | EventBody::WorkspaceDetailsUpdated { .. }
         | EventBody::WorkspaceInviteRecorded { .. }
         | EventBody::WorkspaceInviteCapabilityCreated { .. }
         | EventBody::WorkspaceInviteClaimed { .. }

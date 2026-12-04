@@ -212,7 +212,8 @@ impl WorkspaceAccessIndex {
                     require_role(author_role, Action::UpdateMemberRole)
                 }
             }
-            EventBody::WorkspaceAccessPolicyUpdated { .. } => {
+            EventBody::WorkspaceAccessPolicyUpdated { .. }
+            | EventBody::WorkspaceDetailsUpdated { .. } => {
                 let author_role = self.require_rooted_member(&event.event.author_device_id)?;
                 require_role(author_role, Action::ManageWorkspaceSettings)
             }
@@ -720,7 +721,8 @@ impl WorkspaceAccessIndex {
             } => {
                 self.roles.insert(member_device_id.clone(), *role);
             }
-            EventBody::WorkspaceAccessPolicyUpdated { .. } => {}
+            EventBody::WorkspaceAccessPolicyUpdated { .. }
+            | EventBody::WorkspaceDetailsUpdated { .. } => {}
             EventBody::WorkspaceInviteRecorded {
                 invite_id,
                 invitee_device_id,

@@ -136,6 +136,9 @@ fn all_event_body_variants() -> Vec<EventBody> {
         EventBody::WorkspaceCreated {
             name: "Wire Workspace".to_owned(),
         },
+        EventBody::WorkspaceDetailsUpdated {
+            name: "Wire Workspace · 更新".to_owned(),
+        },
         EventBody::MemberInvited {
             invitee_device_id: DeviceId("dev_invitee".to_owned()),
             role: WorkspaceRole::Admin,
@@ -486,6 +489,32 @@ fn event_body_round_trips_all_typed_variants() {
 
         assert_eq!(decoded, signed);
     }
+}
+
+#[test]
+fn workspace_details_preserve_existing_workspace_created_wire_bytes() {
+    let assert_wire_body = |body, expected_bytes: &[u8]| {
+        let signed = signed_with_body(body);
+        let mut envelope = encode_event_envelope(&signed);
+        assert_eq!(
+            envelope.body.as_ref().unwrap().encode_to_vec(),
+            expected_bytes
+        );
+        envelope.body = Some(WireEventBody::decode(expected_bytes).unwrap());
+        assert_eq!(decode_event_envelope(envelope).unwrap(), signed);
+    };
+    assert_wire_body(
+        EventBody::WorkspaceCreated {
+            name: "Legacy".to_owned(),
+        },
+        b"\x0a\x08\x0a\x06Legacy",
+    );
+    assert_wire_body(
+        EventBody::WorkspaceDetailsUpdated {
+            name: "Renamed".to_owned(),
+        },
+        b"\xda\x02\x09\x0a\x07Renamed",
+    );
 }
 
 #[test]

@@ -77,6 +77,7 @@ pub(crate) fn event_timeline_message_id(event: &SignedEvent) -> Option<&chaft_ty
         | EventBody::MemberInvited { .. }
         | EventBody::MemberRoleUpdated { .. }
         | EventBody::WorkspaceAccessPolicyUpdated { .. }
+        | EventBody::WorkspaceDetailsUpdated { .. }
         | EventBody::WorkspaceInviteRecorded { .. }
         | EventBody::WorkspaceInviteCapabilityCreated { .. }
         | EventBody::WorkspaceInviteClaimed { .. }
@@ -158,6 +159,7 @@ pub(crate) fn channel_activity_body_override_event_id(
         | EventBody::MemberInvited { .. }
         | EventBody::MemberRoleUpdated { .. }
         | EventBody::WorkspaceAccessPolicyUpdated { .. }
+        | EventBody::WorkspaceDetailsUpdated { .. }
         | EventBody::WorkspaceInviteRecorded { .. }
         | EventBody::WorkspaceInviteCapabilityCreated { .. }
         | EventBody::WorkspaceInviteClaimed { .. }
@@ -222,6 +224,7 @@ pub(crate) fn collect_applied_timeline_body_override_event_ids(
         | EventBody::MemberInvited { .. }
         | EventBody::MemberRoleUpdated { .. }
         | EventBody::WorkspaceAccessPolicyUpdated { .. }
+        | EventBody::WorkspaceDetailsUpdated { .. }
         | EventBody::WorkspaceInviteRecorded { .. }
         | EventBody::WorkspaceInviteCapabilityCreated { .. }
         | EventBody::WorkspaceInviteClaimed { .. }

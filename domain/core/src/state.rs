@@ -365,6 +365,9 @@ impl WorkspaceState {
                     },
                 );
             }
+            EventBody::WorkspaceDetailsUpdated { name } => {
+                self.name = Some(name.clone());
+            }
             EventBody::MemberInvited {
                 invitee_device_id,
                 role,
