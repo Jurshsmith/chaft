@@ -78,6 +78,8 @@ pub enum RuntimeError {
     },
     #[error("attachment blob {blob_hash} is not available in the local blob store")]
     AttachmentBlobMissing { blob_hash: String },
+    #[error("This file cannot be previewed. Save a copy to open it.")]
+    AttachmentPreviewUnavailable,
     #[error("attachment {blob_hash} does not include encryption metadata")]
     AttachmentNotEncrypted { blob_hash: String },
     #[error("channel {channel_id:?} was not found in workspace {workspace_id:?}")]

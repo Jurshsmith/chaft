@@ -202,6 +202,10 @@ ColumnLayout {
                         selector: panel.root.attachmentSelectorFor(modelData)
                         runtimeReady: panel.root.runtimeWorkReady
                         fetchState: panel.root.attachmentFetchState(messageId, selector)
+                        previewAvailable: panel.root.supportsAttachmentPreview(modelData)
+                        onPreviewRequested: function(messageId, attachment) {
+                            panel.root.showAttachmentPreview(messageId, attachment)
+                        }
                         onSaveRequested: function(messageId, attachment) {
                             panel.root.openSaveAttachmentDialog(messageId, attachment)
                         }

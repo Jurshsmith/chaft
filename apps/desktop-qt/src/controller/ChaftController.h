@@ -270,6 +270,9 @@ public:
                                           bool includeAttachments = true);
   Q_INVOKABLE bool openContainingFolder(const QString &filePath);
   Q_INVOKABLE bool revealSavedAttachment(const QString &filePath);
+  Q_INVOKABLE bool previewAttachment(const QString &messageId,
+                                     const QString &attachmentSelector,
+                                     int requestId);
   QString currentRuntimeProfileDir() const;
   QString previousRuntimeProfileDir() const;
   Q_INVOKABLE bool switchRuntimeDirAndRestart(const QString &targetDir);
@@ -609,6 +612,8 @@ signals:
                               const QString &message);
   void attachmentSaveFinished(const QString &outputPath, bool success,
                               const QString &message);
+  void attachmentPreviewFinished(const QString &workspaceId, int requestId,
+                                 const QVariantMap &preview, const QString &error);
   void channelWriteFinished(const QString &operation, const QString &workspaceId,
                             const QString &channelId, bool success,
                             const QString &message);
@@ -1079,6 +1084,7 @@ private:
   RuntimeSendAttachmentResultJsonFn m_sendAttachmentJson = nullptr;
   RuntimeSendAttachmentReplyResultJsonFn m_sendAttachmentReplyJson = nullptr;
   RuntimeSaveAttachmentResultJsonFn m_saveAttachmentJson = nullptr;
+  RuntimeAttachmentPreviewResultJsonFn m_attachmentPreviewJson = nullptr;
   ExportScopedWorkspaceArchiveResultJsonFn
       m_exportScopedWorkspaceArchiveJson = nullptr;
   RuntimePruneBlobsResultJsonFn m_pruneBlobsJson = nullptr;

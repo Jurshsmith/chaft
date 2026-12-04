@@ -6,6 +6,7 @@
 #include "ffi/FfiStringPtr.h"
 #include "validation/PeerEndpointValidation.h"
 
+#include <QBuffer>
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDateTime>
@@ -14,6 +15,8 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QImage>
+#include <QImageReader>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -706,6 +709,101 @@ void ChaftController::runAttachmentSave(const QString &messageId,
       setSyncStatus(message);
       emit attachmentSaveFinished(outputPath, false, message);
     }
+  }
+
+static QVariantMap renderLocalAttachmentPreview(const QJsonObject &value,
+                                                QString *error) {
+    const auto mime = value.value(QStringLiteral("mediaType")).toString();
+    const auto content = value.value(QStringLiteral("content")).toString();
+    QVariantMap preview{
+        {QStringLiteral("displayName"), value.value(QStringLiteral("displayName")).toString()}};
+    if (mime == QStringLiteral("text/plain") || mime == QStringLiteral("text/markdown") ||
+        mime == QStringLiteral("text/csv") || mime == QStringLiteral("application/json")) {
+      preview.insert(QStringLiteral("text"), content);
+      return preview;
+    }
+
+    const auto invalid =
+        QStringLiteral("Could not preview this image. Save a copy to open it.");
+    if (mime != QStringLiteral("image/png") && mime != QStringLiteral("image/jpeg")) {
+      *error = invalid;
+      return {};
+    }
+    auto compressed = QByteArray::fromBase64(content.toLatin1(),
+                                            QByteArray::AbortOnBase64DecodingErrors);
+    const bool png = mime == QStringLiteral("image/png");
+    if (!compressed.startsWith(QByteArray::fromHex(png ? "89504e470d0a1a0a" : "ffd8ff"))) {
+      *error = invalid;
+      return {};
+    }
+    QBuffer input(&compressed);
+    if (!input.open(QIODevice::ReadOnly)) {
+      *error = invalid;
+      return {};
+    }
+    QImageReader reader(&input, png ? QByteArrayLiteral("png") : QByteArrayLiteral("jpeg"));
+    reader.setAutoTransform(true);
+    const auto size = reader.size();
+    constexpr qint64 pixelLimit = 16 * 1024 * 1024;
+    if (!size.isValid() || size.isEmpty() || qint64(size.width()) * size.height() > pixelLimit) {
+      *error = invalid;
+      return {};
+    }
+    auto image = reader.read();
+    if (image.width() > 1200 || image.height() > 1200) {
+      image = image.scaled(1200, 1200, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    }
+    QByteArray thumbnail;
+    QBuffer output(&thumbnail);
+    if (image.isNull() || !output.open(QIODevice::WriteOnly) || !image.save(&output, "PNG")) {
+      *error = invalid;
+      return {};
+    }
+    preview.insert(QStringLiteral("image"),
+                   QStringLiteral("data:image/png;base64,") + QString::fromLatin1(thumbnail.toBase64()));
+    return preview;
+  }
+
+bool ChaftController::previewAttachment(const QString &messageId,
+                                       const QString &attachmentSelector,
+                                       int requestId) {
+    QString error;
+    if (!ensureRuntimeWorkspace() || runtimeLocked() ||
+        m_attachmentPreviewJson == nullptr || m_freeString == nullptr ||
+        !validateMetadataTextForWrite(messageId, kMaxMessageIdBytes,
+                                      QStringLiteral("message"), QStringLiteral("128 bytes"),
+                                      &error) ||
+        !validateMetadataTextForWrite(attachmentSelector, kMaxAttachmentSelectorBytes,
+                                      QStringLiteral("attachment"), QStringLiteral("256 bytes"),
+                                      &error)) {
+      return false;
+    }
+    const auto openPreview = m_attachmentPreviewJson;
+    const auto freeString = m_freeString;
+    const auto runtime = m_runtimeDir;
+    const auto identity = m_identityFile;
+    const auto workspaceId = m_workspaceId;
+    const QPointer<ChaftController> guard(this);
+    return m_executor.submit([guard, openPreview, freeString, runtime, identity,
+                              workspaceId, messageId, attachmentSelector, requestId]() {
+      const auto identityBytes = identity.toUtf8();
+      QString error;
+      const auto json = takeFfiString(
+          openPreview(runtime.toUtf8().constData(), nullableUtf8(identityBytes),
+                      workspaceId.toUtf8().constData(), messageId.toUtf8().constData(),
+                      attachmentSelector.toUtf8().constData()),
+          freeString, &error);
+      const auto value = error.isEmpty() ? resultValueFromJson(json, &error) : QJsonObject();
+      const auto preview = value.isEmpty() ? QVariantMap() : renderLocalAttachmentPreview(value, &error);
+      if (guard.isNull()) {
+        return;
+      }
+      QMetaObject::invokeMethod(guard.data(), [guard, workspaceId, requestId, preview, error]() {
+        if (!guard.isNull() && !guard->runtimeLocked() && guard->m_workspaceId == workspaceId) {
+          emit guard->attachmentPreviewFinished(workspaceId, requestId, preview, error);
+        }
+      }, Qt::QueuedConnection);
+    });
   }
 
 bool ChaftController::revealSavedAttachment(const QString &filePath) {

@@ -13,6 +13,7 @@ Item {
     property var recentMessageSharing: ({})
     property bool actionsEnabled: false
     property var attachmentFetchStatus: null
+    property var supportsAttachmentPreview: null
     property bool historyRepairEnabled: false
     property bool historyRepairHasAddress: false
     property bool historyRepairBusy: false
@@ -95,6 +96,7 @@ Item {
     signal externalLinkRequested(string link)
     signal attachmentSaveRequested(string messageId, string attachmentSelector, string displayName)
     signal attachmentFetchRequested(string messageId, var attachment)
+    signal attachmentPreviewRequested(string messageId, var attachment)
     signal proofPublishRequested(string eventId)
     signal messageReferenceCopyRequested(string eventId)
     signal historyRepairRequested(string eventId)
@@ -1115,6 +1117,8 @@ Item {
                             mediaType: String(attachmentChip.modelData.mediaType || "application/octet-stream")
                             byteLen: Number(attachmentChip.modelData.byteLen || 0)
                             available: attachmentChip.modelData.localBlobAvailable !== false
+                            previewAvailable: root.supportsAttachmentPreview
+                                ? root.supportsAttachmentPreview(attachmentChip.modelData) : false
                             actionsEnabled: root.actionsEnabled
                             fetchState: root.attachmentFetchStatus
                                 ? root.attachmentFetchStatus(attachmentChip.messageId, attachmentChip.selector)
@@ -1124,6 +1128,9 @@ Item {
                             }
                             onFetchRequested: function (messageId) {
                                 root.attachmentFetchRequested(messageId, attachmentChip.modelData)
+                            }
+                            onPreviewRequested: function (messageId) {
+                                root.attachmentPreviewRequested(messageId, attachmentChip.modelData)
                             }
                         }
                     }

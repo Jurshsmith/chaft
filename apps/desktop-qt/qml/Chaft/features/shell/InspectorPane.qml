@@ -176,6 +176,12 @@ Rectangle {
                     attachmentFetchStatus: function(messageId, selector) {
                         return inspectorRoot.root.attachmentFetchState(messageId, selector)
                     }
+                    supportsAttachmentPreview: function(attachment) {
+                        return inspectorRoot.root.supportsAttachmentPreview(attachment)
+                    }
+                    onPreviewRequested: function(messageId, attachment) {
+                        inspectorRoot.root.showAttachmentPreview(messageId, attachment)
+                    }
                     onSaveRequested: function(messageId, attachment) {
                         inspectorRoot.root.openSaveAttachmentDialog(messageId, attachment)
                     }

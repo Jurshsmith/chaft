@@ -102,6 +102,8 @@ using RuntimeSendAttachmentReplyResultJsonFn =
     decltype(&::chaft_runtime_send_attachment_reply_result_json);
 using RuntimeSaveAttachmentResultJsonFn =
     decltype(&::chaft_runtime_save_attachment_result_json);
+using RuntimeAttachmentPreviewResultJsonFn =
+    decltype(&::chaft_runtime_attachment_preview_result_json);
 using ExportScopedWorkspaceArchiveResultJsonFn =
     decltype(&::chaft_export_portable_workspace_archive_with_options);
 using RuntimePruneBlobsResultJsonFn =

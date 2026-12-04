@@ -226,6 +226,12 @@ Rectangle {
             attachmentFetchStatus: function(messageId, selector) {
                 return root.attachmentFetchState(messageId, selector)
             }
+            supportsAttachmentPreview: function(attachment) {
+                return root.supportsAttachmentPreview(attachment)
+            }
+            onAttachmentPreviewRequested: function(messageId, attachment) {
+                root.showAttachmentPreview(messageId, attachment)
+            }
             historyRepairEnabled: root.runtimeWorkReady
                 && !root.workspaceOperationInFlight
                 && root.preferredSyncPeerEndpoint().length > 0

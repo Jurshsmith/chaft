@@ -551,6 +551,7 @@ dependencies = [
 name = "chaft-ffi"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "chaft-access-queue",
  "chaft-app",
  "chaft-crypto",

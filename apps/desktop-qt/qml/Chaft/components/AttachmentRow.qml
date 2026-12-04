@@ -10,6 +10,7 @@ Rectangle {
     property string messageId: String((attachment && attachment.messageId) || "")
     property string selector: ""
     property bool runtimeReady: false
+    property bool previewAvailable: false
     property string fetchState: ""
     readonly property string displayName: String((attachment && attachment.displayName) || "attachment")
     readonly property string attachmentId: String((attachment && attachment.attachmentId) || "")
@@ -30,6 +31,7 @@ Rectangle {
         return ""
     }
     signal saveRequested(string messageId, var attachment)
+    signal previewRequested(string messageId, var attachment)
     signal fetchRequested(string messageId, var attachment)
     signal copyRequested(var attachment)
     signal jumpToMessageRequested(string messageId)
@@ -72,6 +74,14 @@ Rectangle {
                 font.pixelSize: Tokens.fontSizeXs
                 elide: Text.ElideRight
             }
+        }
+
+        Button {
+            visible: root.previewAvailable
+            enabled: root.actionBlockedReason.length === 0
+            text: "Preview"
+            Accessible.name: "Preview " + root.displayName
+            onClicked: root.previewRequested(root.messageId, root.attachment)
         }
 
         Button {

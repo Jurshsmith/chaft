@@ -11,6 +11,7 @@ Rectangle {
     property int byteLen: 0
     property bool available: true
     property bool actionsEnabled: false
+    property bool previewAvailable: false
     property string fetchState: ""
     readonly property bool actionable: actionsEnabled && fetchState !== "fetching"
         && selector.length > 0 && messageId.length > 0
@@ -52,9 +53,11 @@ Rectangle {
         + (available ? "" : (fetchState === "fetching"
             ? " · checking for this file" : " · waiting for this file"))
     signal saveRequested(string messageId, string selector, string displayName)
+    signal previewRequested(string messageId)
     signal fetchRequested(string messageId, string selector, string displayName)
 
-    width: Math.min(256, Math.max(108, attachmentGlyph.implicitWidth + attachmentLabel.implicitWidth + 28))
+    width: Math.min(256, Math.max(108, attachmentGlyph.implicitWidth
+        + attachmentLabel.implicitWidth + 28 + (previewAvailable ? previewButton.width : 0)))
     height: 28
     radius: Tokens.radiusSm
     color: available
@@ -108,7 +111,7 @@ Rectangle {
         id: attachmentLabel
         anchors.left: attachmentGlyph.right
         anchors.leftMargin: 6
-        anchors.right: parent.right
+        anchors.right: root.previewAvailable ? previewButton.left : parent.right
         anchors.rightMargin: 9
         anchors.verticalCenter: parent.verticalCenter
         textFormat: Text.PlainText
@@ -120,7 +123,7 @@ Rectangle {
     }
 
     ToolTip.visible: attachmentMouse.containsMouse
-    ToolTip.text: root.detailText
+    ToolTip.text: root.displayName + "\n" + root.detailText
 
     MouseArea {
         id: attachmentMouse
@@ -129,6 +132,22 @@ Rectangle {
         hoverEnabled: true
         cursorShape: root.actionable ? Qt.PointingHandCursor : Qt.ArrowCursor
         onClicked: root.activate()
+    }
+
+    Button {
+        id: previewButton
+        objectName: "timelineAttachmentPreviewButton"
+        anchors.right: parent.right
+        anchors.verticalCenter: parent.verticalCenter
+        height: parent.height - 4
+        padding: 5
+        flat: true
+        visible: root.previewAvailable
+        enabled: root.actionable
+        text: "Preview"
+        font.pixelSize: Tokens.fontSizeXs
+        Accessible.name: "Preview " + root.displayName
+        onClicked: root.previewRequested(root.messageId)
     }
 
     Keys.onPressed: function (event) {

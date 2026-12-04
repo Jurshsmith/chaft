@@ -4,6 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use base64::{Engine, engine::general_purpose::STANDARD};
 use chaft_runtime::{
     AddedChannelMember, AddedReaction, ClaimedWorkspaceInvite, CreatedChannel, CreatedMessage,
     CreatedWorkspace, CreatedWorkspaceInvite, DeletedMessage, EditedMessage,
@@ -504,6 +505,64 @@ pub(crate) fn runtime_save_attachment_result(
                 PathBuf::from(output_path),
             )
             .map_err(|error| ffi_error("runtime_save_attachment_failed", error.to_string()))
+    })
+}
+
+pub(crate) fn runtime_attachment_preview_result(
+    data_dir: *const c_char,
+    identity_file: *const c_char,
+    workspace_id: *const c_char,
+    message_id: *const c_char,
+    selector: *const c_char,
+) -> FfiResult<serde_json::Value> {
+    result_envelope(|| {
+        let workspace_id = WorkspaceId(ffi_workspace_id_arg(read_c_string(
+            workspace_id,
+            "workspace_id",
+        )?)?);
+        let message_id = MessageId(ffi_message_id_arg(read_c_string(
+            message_id,
+            "message_id",
+        )?)?);
+        let selector = read_c_string(selector, "attachment_selector")?;
+        let runtime = open_runtime_from_ffi(data_dir, identity_file)?;
+        let (attachment, bytes) = runtime
+            .read_local_attachment_preview(&workspace_id, &message_id, &selector)
+            .map_err(|error| match error {
+                chaft_runtime::RuntimeError::AttachmentBlobMissing { .. } => ffi_error(
+                    "attachment_preview_missing",
+                    "Fetch this file before previewing it.",
+                ),
+                _ => ffi_error(
+                    "attachment_preview_unavailable",
+                    "Could not preview this file. Save a copy to open it.",
+                ),
+            })?;
+        let content = if attachment.media_type.starts_with("image/") {
+            STANDARD.encode(bytes)
+        } else {
+            let text = String::from_utf8(bytes).map_err(|_| {
+                ffi_error(
+                    "attachment_preview_text_invalid",
+                    "This file is not UTF-8 text.",
+                )
+            })?;
+            if text
+                .chars()
+                .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
+            {
+                return Err(ffi_error(
+                    "attachment_preview_text_invalid",
+                    "This file is not plain text.",
+                ));
+            }
+            text
+        };
+        Ok(serde_json::json!({
+            "displayName": attachment.display_name,
+            "mediaType": attachment.media_type,
+            "content": content
+        }))
     })
 }
 

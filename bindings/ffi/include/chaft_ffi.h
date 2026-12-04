@@ -378,6 +378,13 @@ char *chaft_runtime_save_attachment_result_json(
     const char *blob_hash,
     const char *output_path
 );
+char *chaft_runtime_attachment_preview_result_json(
+    const char *data_dir,
+    const char *identity_file,
+    const char *workspace_id,
+    const char *message_id,
+    const char *attachment_selector
+);
 char *chaft_export_portable_workspace_archive(
     const char *data_dir,
     const char *identity_file,

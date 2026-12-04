@@ -143,6 +143,29 @@ pub unsafe extern "C" fn chaft_runtime_save_attachment_result_json(
     into_c_string(&result)
 }
 
+/// Returns a bounded local preview of a readable file without saving it.
+///
+/// # Safety
+/// All non-null arguments must point to NUL-terminated UTF-8 strings for the
+/// duration of this call. `identity_file` may be null. Release the returned
+/// string with `chaft_string_free`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn chaft_runtime_attachment_preview_result_json(
+    data_dir: *const c_char,
+    identity_file: *const c_char,
+    workspace_id: *const c_char,
+    message_id: *const c_char,
+    attachment_selector: *const c_char,
+) -> *mut c_char {
+    into_c_string(&runtime_attachment_preview_result(
+        data_dir,
+        identity_file,
+        workspace_id,
+        message_id,
+        attachment_selector,
+    ))
+}
+
 /// Writes a decrypted, portable workspace archive directly to `output_path`.
 ///
 /// The returned string is a compact JSON result envelope containing export

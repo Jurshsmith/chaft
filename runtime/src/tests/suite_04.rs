@@ -1360,3 +1360,52 @@ fn runtime_rejects_oversized_attachment_file_path_before_file_stat() {
         "attachment file path",
     );
 }
+
+#[test]
+fn local_attachment_preview_is_bounded_and_ignores_deleted_files() {
+    let runtime_dir = tempfile::tempdir().unwrap();
+    let sample_dir = tempfile::tempdir().unwrap();
+    let runtime = LocalRuntime::open(runtime_dir.path(), None).unwrap();
+    let created = runtime.create_workspace("Preview", "general").unwrap();
+    let workspace = WorkspaceId(created.workspace_id);
+    let channel = ChannelId(created.channel_id);
+    let source = sample_dir.path().join("notes.txt");
+    let text = b"Local text preview remains plain.";
+    std::fs::write(&source, text).unwrap();
+    let sent = runtime
+        .send_message_with_attachment_file(
+            workspace.clone(),
+            channel.clone(),
+            "Preview",
+            &source,
+            "text/plain",
+        )
+        .unwrap();
+    let message = MessageId(sent.message_id);
+    let selector = format!("att_{}_0", message.0);
+    let (_, bytes) = runtime
+        .read_local_attachment_preview(&workspace, &message, &selector)
+        .unwrap();
+    assert_eq!(bytes, text);
+    runtime
+        .delete_message(workspace.clone(), message.clone())
+        .unwrap();
+    assert!(matches!(
+        runtime.read_local_attachment_preview(&workspace, &message, &selector),
+        Err(RuntimeError::AttachmentPreviewUnavailable)
+    ));
+
+    std::fs::write(&source, vec![b'x'; 512 * 1024 + 1]).unwrap();
+    let oversized = runtime
+        .send_message_with_attachment_file(workspace.clone(), channel, "", &source, "text/plain")
+        .unwrap();
+    let selector = format!("att_{}_0", oversized.message_id);
+    assert!(matches!(
+        runtime.read_local_attachment_preview(
+            &workspace,
+            &MessageId(oversized.message_id),
+            &selector
+        ),
+        Err(RuntimeError::AttachmentPreviewUnavailable)
+    ));
+}

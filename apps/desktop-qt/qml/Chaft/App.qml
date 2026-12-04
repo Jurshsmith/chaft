@@ -1613,6 +1613,19 @@ ApplicationWindow {
         }
     }
 
+    AttachmentPreviewDialog {
+        id: attachmentPreviewDialog
+        app: root
+    }
+
+    function supportsAttachmentPreview(attachment) {
+        return attachmentPreviewDialog.supports(attachment)
+    }
+
+    function showAttachmentPreview(messageId, attachment) {
+        return attachmentPreviewDialog.showFile(messageId, attachment)
+    }
+
     InspectorPane {
         id: inspectorPane
         objectName: "conversationInspectorPane"
