@@ -49,8 +49,8 @@ class ChaftController : public QObject {
   Q_PROPERTY(int lastRecoveryImportedChannelCount READ
                  lastRecoveryImportedChannelCount NOTIFY
                      lastRecoveryImportedChannelCountChanged)
-  Q_PROPERTY(QString defaultPeerEndpoint READ defaultPeerEndpoint WRITE
-                 setDefaultPeerEndpoint NOTIFY defaultPeerEndpointChanged)
+  Q_PROPERTY(QString defaultPeerEndpoint READ defaultPeerEndpoint NOTIFY
+                 defaultPeerEndpointChanged)
   Q_PROPERTY(QStringList backupPeerEndpoints READ backupPeerEndpoints NOTIFY
                  backupPeerEndpointsChanged)
   Q_PROPERTY(QVariantMap backupPeerStatuses READ backupPeerStatuses NOTIFY
@@ -115,6 +115,10 @@ class ChaftController : public QObject {
                  channelSearchChanged)
   Q_PROPERTY(QString hostedPeerEndpoint READ hostedPeerEndpoint NOTIFY
                  hostedPeerChanged)
+  Q_PROPERTY(bool hostedPeerLoopbackOnly READ hostedPeerLoopbackOnly NOTIFY
+                 hostedPeerChanged)
+  Q_PROPERTY(QString shareableHostedPeerEndpoint READ shareableHostedPeerEndpoint
+                 NOTIFY hostedPeerChanged)
   Q_PROPERTY(bool peerHosting READ peerHosting NOTIFY hostedPeerChanged)
   Q_PROPERTY(bool peerHostingInFlight READ peerHostingInFlight NOTIFY
                  peerHostingInFlightChanged)
@@ -201,6 +205,8 @@ public:
   QVariantList channelSearchResults() const;
   QString channelSearchQuery() const;
   QString hostedPeerEndpoint() const;
+  bool hostedPeerLoopbackOnly() const;
+  QString shareableHostedPeerEndpoint() const;
   bool peerHosting() const;
   bool peerHostingInFlight() const;
   bool syncInFlight() const;
@@ -297,7 +303,7 @@ public:
   Q_INVOKABLE bool unlockRuntime(const QString &passphrase);
   Q_INVOKABLE void requestRuntimeUnlock();
   Q_INVOKABLE void clearRuntimeUnlock();
-  void setDefaultPeerEndpoint(const QString &peerEndpoint);
+  Q_INVOKABLE bool saveDefaultPeerEndpoint(const QString &peerEndpoint);
   void setAutoBackupEnabled(bool autoBackupEnabled);
   void setThemeId(const QString &themeId);
   void setInspectorPinned(bool inspectorPinned);
@@ -666,7 +672,7 @@ private:
   void recordBackupPeerErrorsFromRetry(const QJsonObject &value);
   void setBackupPeerStatus(const QString &peerEndpoint,
                            const QVariantMap &status);
-  bool startBackupWorkspace(const QString &peerEndpoint, bool persistDefault);
+  bool startBackupWorkspace(const QString &peerEndpoint);
   void runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
                      const QString &peerEndpoint, DirectSyncMode mode);
   void runBlobTransferRetry(const QStringList &peerEndpoints);

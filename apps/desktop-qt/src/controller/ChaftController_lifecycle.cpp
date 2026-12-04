@@ -328,6 +328,16 @@ QString ChaftController::channelSearchQuery() const { return m_channelSearchQuer
 
 QString ChaftController::hostedPeerEndpoint() const { return m_hostedPeerEndpoint; }
 
+bool ChaftController::hostedPeerLoopbackOnly() const {
+  return directPeerEndpointUsesLoopback(m_hostedPeerEndpoint);
+}
+
+QString ChaftController::shareableHostedPeerEndpoint() const {
+  return hostedPeerLoopbackOnly() && !developmentLoopbackFallbackEnabled()
+             ? QString{}
+             : m_hostedPeerEndpoint.trimmed();
+}
+
 bool ChaftController::peerHosting() const { return !m_hostedPeerId.isEmpty(); }
 
 bool ChaftController::peerHostingInFlight() const { return m_peerHostingInFlight; }
@@ -855,7 +865,7 @@ bool ChaftController::stageWorkspaceInviteArtifact(const QString &inviteId) {
         artifact.value(QStringLiteral("peerEndpoint")).toString().trimmed();
     const auto routeChanged =
         !artifactPeerEndpoint.isEmpty() &&
-        artifactPeerEndpoint != m_hostedPeerEndpoint.trimmed();
+        artifactPeerEndpoint != shareableHostedPeerEndpoint();
     setKeyTransferJson(artifactText);
     setSyncStatus(
         routeChanged
@@ -913,7 +923,7 @@ bool ChaftController::stageWorkspaceJoinRequest(const QString &displayName,
     const auto normalizedSourceInviteId = sourceInviteId.trimmed();
     const auto normalizedSourceDisplayName = sourceDisplayName.trimmed();
     const auto normalizedSourceApprovalPolicy = sourceApprovalPolicy.trimmed();
-    const auto normalizedResponsePeerEndpoint = m_hostedPeerEndpoint.trimmed();
+    const auto normalizedResponsePeerEndpoint = shareableHostedPeerEndpoint();
     QString metadataError;
     if (!validateMetadataTextForWrite(
             normalizedDeviceId, kMaxDeviceIdReferenceBytes,

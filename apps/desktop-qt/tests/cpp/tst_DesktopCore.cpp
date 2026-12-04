@@ -235,6 +235,14 @@ private slots:
     QVERIFY(secret.isEmpty());
   }
 
+  void localDirectAddressesCannotReachOtherDevices() {
+    QVERIFY(directPeerEndpointUsesLoopback(QStringLiteral("127.0.0.1:4100")));
+    QVERIFY(directPeerEndpointUsesLoopback(QStringLiteral("tcp://localhost:4100")));
+    QVERIFY(directPeerEndpointUsesLoopback(QStringLiteral("direct+tcp://[::1]:4100")));
+    QVERIFY(!directPeerEndpointUsesLoopback(QStringLiteral("192.0.2.1:4100")));
+    QVERIFY(!directPeerEndpointUsesLoopback(QStringLiteral("tcp://localhost")));
+  }
+
   void peerEndpointValidationRejectsInvalidRoutes() {
     QString err;
     QVERIFY(validatePeerEndpointForUse(

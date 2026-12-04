@@ -1060,12 +1060,17 @@ void ChaftController::runDirectPeerStart(const QString &listenEndpoint) {
             guard->m_hostedPeerTransport = QStringLiteral("direct-tcp");
             emit guard->hostedPeerChanged();
             guard->startRuntimeStoreWatcher();
-            guard->setSyncStatus(
-                QStringLiteral("sharing address %1").arg(endpoint));
-            guard->publishHostedPeerEndpoint(
-                guard->m_hostedPeerEndpointId, endpoint,
-                guard->m_hostedPeerTransport,
-                QStringLiteral("sharing address %1").arg(endpoint));
+            const auto sharedEndpoint = guard->shareableHostedPeerEndpoint();
+            if (sharedEndpoint.isEmpty()) {
+              guard->setSyncStatus(QStringLiteral("local address ready on this device"));
+            } else {
+              const auto status = QStringLiteral("sharing address %1").arg(sharedEndpoint);
+              guard->setSyncStatus(status);
+              guard->publishHostedPeerEndpoint(guard->m_hostedPeerEndpointId,
+                                               sharedEndpoint,
+                                               guard->m_hostedPeerTransport,
+                                               status);
+            }
             guard->queueJoinRequestInboxRefresh(false);
             guard->scheduleJoinRequestInboxPoll();
           },

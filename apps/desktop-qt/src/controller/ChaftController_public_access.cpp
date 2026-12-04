@@ -122,7 +122,7 @@ bool ChaftController::stageWorkspaceAccessCard() {
     // A request card names this device as the admin contact, so only advertise
     // an endpoint hosted by this device. A generic sync peer may be stale or
     // belong to a teammate who is not authorized to receive access requests.
-    const auto peerEndpoint = m_hostedPeerEndpoint.trimmed();
+    const auto peerEndpoint = shareableHostedPeerEndpoint();
     const auto adminDeviceId = m_deviceId.trimmed();
     const auto adminDisplayName =
         profileDisplayNameForDevice(m_workspaceSnapshot, adminDeviceId);
@@ -479,7 +479,7 @@ bool ChaftController::prepareWorkspaceInviteClaim(
     const auto artifactBytes = normalizedArtifactJson.toUtf8();
     const auto displayNameBytes = normalizedDisplayName.toUtf8();
     const auto noteBytes = normalizedNote.toUtf8();
-    const auto responsePeerEndpointBytes = m_hostedPeerEndpoint.trimmed().toUtf8();
+    const auto responsePeerEndpointBytes = shareableHostedPeerEndpoint().toUtf8();
     QString error;
     const auto resultJson = takeFfiString(
         m_prepareWorkspaceInviteClaimJson(
@@ -755,37 +755,44 @@ void ChaftController::syncDefaultPeerEndpointForWorkspace(
   emit defaultPeerEndpointChanged();
 }
 
-void ChaftController::setDefaultPeerEndpoint(const QString &peerEndpoint) {
-    const auto normalized = peerEndpoint.trimmed();
-    if (!normalized.isEmpty()) {
-      QString metadataError;
-      if (!validatePeerEndpointForUse(normalized, &metadataError)) {
-        setSyncStatus(metadataError);
-        return;
-      }
-    }
-    const auto workspaceId = m_workspaceId.trimmed();
-    auto mapChanged = false;
-    if (!workspaceId.isEmpty()) {
-      if (normalized.isEmpty()) {
-        mapChanged = m_defaultPeerEndpointsByWorkspace.remove(workspaceId) > 0;
-      } else if (m_defaultPeerEndpointsByWorkspace.value(workspaceId)
-                     .toString() != normalized) {
-        m_defaultPeerEndpointsByWorkspace.insert(workspaceId, normalized);
-        mapChanged = true;
-      }
-    }
-    if (m_defaultPeerEndpoint == normalized && !mapChanged) {
-      return;
-    }
-
-    const auto endpointChanged = m_defaultPeerEndpoint != normalized;
-    m_defaultPeerEndpoint = normalized;
-    persistDesktopConfig();
-    if (endpointChanged) {
-      emit defaultPeerEndpointChanged();
-    }
+bool ChaftController::saveDefaultPeerEndpoint(const QString &peerEndpoint) {
+  const auto workspaceId = m_workspaceId.trimmed();
+  if (workspaceId.isEmpty() || m_rawEventStoreMode) {
+    setSyncStatus(QStringLiteral("open a workspace to save an address"));
+    return false;
   }
+
+  const auto normalized = peerEndpoint.trimmed();
+  QString metadataError;
+  if (normalized.isEmpty()) {
+    setSyncStatus(QStringLiteral("teammate address required"));
+    return false;
+  }
+  if (!validatePeerEndpointForUse(normalized, &metadataError)) {
+    setSyncStatus(metadataError);
+    return false;
+  }
+
+  const auto previousEndpoint = m_defaultPeerEndpoint;
+  const auto previousSavedEndpoints = m_defaultPeerEndpointsByWorkspace;
+  if (normalized == previousEndpoint &&
+      previousSavedEndpoints.value(workspaceId).toString() == normalized) {
+    return true;
+  }
+
+  m_defaultPeerEndpoint = normalized;
+  m_defaultPeerEndpointsByWorkspace.insert(workspaceId, normalized);
+  if (!persistDesktopConfig()) {
+    m_defaultPeerEndpoint = previousEndpoint;
+    m_defaultPeerEndpointsByWorkspace = previousSavedEndpoints;
+    setSyncStatus(QStringLiteral("Could not save the teammate address."));
+    return false;
+  }
+  if (previousEndpoint != normalized) {
+    emit defaultPeerEndpointChanged();
+  }
+  return true;
+}
 
 void ChaftController::setAutoBackupEnabled(bool autoBackupEnabled) {
     if (m_autoBackupEnabled == autoBackupEnabled) {

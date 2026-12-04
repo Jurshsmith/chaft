@@ -617,13 +617,6 @@ QtObject {
         if (root.smokePrivateRoomRepairSavedAddressActive) {
             return "direct+tcp://127.0.0.1:44944"
         }
-        var manualEndpoint = String(root.peerEndpointField.text || "").trim()
-        if (manualEndpoint.length > 0
-                && root.supportedPeerEndpointRouteKind(manualEndpoint)
-                    !== "unsupported") {
-            return manualEndpoint
-        }
-
         var savedEndpoint = String(
             chaftController.defaultPeerEndpoint || "").trim()
         if (savedEndpoint.length > 0
@@ -637,7 +630,8 @@ QtObject {
         for (var i = 0; i < root.peerEndpointHints.length; i++) {
             var peer = root.peerEndpointHints[i] || {}
             var endpoint = String(peer.endpoint || "").trim()
-            if (endpoint.length === 0 || root.isPeerEndpointExpired(peer)) {
+            if (root.supportedPeerEndpointRouteKind(endpoint) === "unsupported"
+                    || root.isPeerEndpointExpired(peer)) {
                 continue
             }
             if (String(peer.deviceId || "") === localDeviceId) {
@@ -654,15 +648,10 @@ QtObject {
     }
 
     function preferredInvitePeerEndpoint() {
-        return String(chaftController.hostedPeerEndpoint || "").trim()
+        return String(chaftController.shareableHostedPeerEndpoint || "").trim()
     }
 
     function preferredManualBackupPeerEndpoint() {
-        var manualEndpoint = String(root.peerEndpointField.text || "").trim()
-        if (manualEndpoint.length > 0) {
-            return manualEndpoint
-        }
-
         var savedPeers = chaftController.backupPeerEndpoints || []
         for (var i = 0; i < savedPeers.length; i++) {
             var savedEndpoint = String(savedPeers[i] || "").trim()
@@ -680,13 +669,13 @@ QtObject {
     }
 
     function preferredRetryPeerEndpoint() {
-        var manualEndpoint = String(root.peerEndpointField.text || "").trim()
-        if (manualEndpoint.length > 0) {
-            return manualEndpoint
-        }
-
         var discoveredBackup = root.preferredBackupPeerEndpoint()
-        return discoveredBackup.length > 0 ? discoveredBackup : ""
+        if (discoveredBackup.length > 0) {
+            return discoveredBackup
+        }
+        // The controller retries configured backup destinations in order.
+        return (chaftController.backupPeerEndpoints || []).length > 0
+            ? "" : root.preferredSyncPeerEndpoint()
     }
 
     function preferredBackupPeerEndpoint() {
@@ -869,16 +858,6 @@ QtObject {
         return false
     }
 
-    function usePeerEndpoint(peerEndpoint) {
-        var endpoint = String(peerEndpoint || "").trim()
-        if (endpoint.length === 0) {
-            return false
-        }
-        root.peerEndpointField.text = endpoint
-        chaftController.defaultPeerEndpoint = endpoint
-        return true
-    }
-
     function peerEndpointFormValue() {
         return String(root.peerEndpointField.text || "").trim()
     }
@@ -894,7 +873,11 @@ QtObject {
             root.peerEndpointFormError = "Enter a valid teammate address."
             return false
         }
-        chaftController.defaultPeerEndpoint = endpoint
+        if (!chaftController.saveDefaultPeerEndpoint(endpoint)) {
+            root.peerEndpointFormError = String(chaftController.syncStatus || "")
+                || "Could not save the teammate address."
+            return false
+        }
         root.peerEndpointFormError = ""
         root.toastHost.show("success", "Teammate address saved.", "", "", 2500)
         return true
@@ -902,6 +885,9 @@ QtObject {
 
     function connectPeerEndpointFromField() {
         var endpoint = root.peerEndpointFormValue()
+        if (endpoint.length === 0) {
+            return root.syncWorkspaceFromPreferredPeer()
+        }
         if (!root.peerEndpointFormIsValid()) {
             root.peerEndpointFormError = "Enter a valid teammate address."
             return false
@@ -910,7 +896,10 @@ QtObject {
         if (!root.runtimeWorkReady || root.workspaceOperationInFlight) {
             return false
         }
-        chaftController.syncWorkspace(endpoint)
+        if (!chaftController.syncWorkspace(endpoint)) {
+            root.peerEndpointFormError = String(chaftController.syncStatus || "")
+            return false
+        }
         return true
     }
 

@@ -1065,12 +1065,14 @@ QtObject {
             return "Checking for newer messages..."
         }
         if (root.preferredSyncPeerEndpoint().length === 0) {
-            return "Messages stay on this device until you add a teammate address."
+            return "Add a teammate address to sync with their device."
         }
         if (root.autoSyncEnabled) {
-            return "Chaft checks the saved teammate address automatically."
+            return chaftController.defaultPeerEndpoint.length > 0
+                ? "Chaft syncs automatically using the saved address."
+                : "Chaft syncs automatically when a known teammate is reachable."
         }
-        return "A teammate address is saved. Update whenever you are ready."
+        return "Automatic sync is paused. Choose Sync now to check for messages."
     }
 
     readonly property bool macosShortcuts: Qt.platform.os === "osx"

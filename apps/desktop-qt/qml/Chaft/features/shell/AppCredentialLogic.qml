@@ -314,10 +314,6 @@ QtObject {
             }
             root.workspaceEntryDialog.clearCredentialImportFailure()
             root.loadWorkspaceCredentialText(currentInviteText)
-            var endpoint = root.credentialPeerEndpoint(currentInviteText)
-            if (endpoint.length > 0) {
-                root.workspaceEntryDialog.peerEndpointText = endpoint
-            }
         })
         root.toastHost.show(
             "success",
@@ -804,20 +800,22 @@ QtObject {
 
         var workspaceKey = root.credentialWorkspaceKeyObject(parsed)
         if (workspaceKey !== null) {
+            var historyAddress = String(peerEndpoint || "").trim()
+                || root.credentialPeerEndpoint(text)
             row = root.credentialSummaryRow("Workspace",
                 parsed.workspaceName || root.shortAccessIdentifier(workspaceKey.workspaceId || parsed.workspaceId))
             if (row !== null) {
                 rows.push(row)
             }
             row = root.credentialSummaryRow("History",
-                String(peerEndpoint || "").trim().length > 0 ? "Ready to fetch" : "Fetch later")
+                historyAddress.length > 0 ? "Ready to fetch" : "Fetch later")
             if (row !== null) {
                 rows.push(row)
             }
             return ({
                 title: "Workspace ready to join",
-                message: String(peerEndpoint || "").trim().length > 0
-                    ? "Chaft can join and fetch history from the saved teammate address."
+                message: historyAddress.length > 0
+                    ? "Chaft can join and fetch history from the teammate address."
                     : "Chaft can join now. Add a reachable teammate later to fetch history.",
                 rows: rows,
                 canImport: true,
@@ -933,7 +931,10 @@ QtObject {
             root.clearPendingWorkspaceImport()
             root.workspaceEntryDialog.clearCredentialImportFailure()
             if (peerEndpoint.length > 0) {
-                chaftController.defaultPeerEndpoint = peerEndpoint
+                if (completedWorkspaceId === chaftController.selectedWorkspaceId
+                        && !chaftController.defaultPeerEndpoint) {
+                    chaftController.saveDefaultPeerEndpoint(peerEndpoint)
+                }
                 root.pendingJoinPeerEndpoint = peerEndpoint
                 root.rememberJoinWaitingForPeer(
                     completedWorkspaceId,
@@ -1003,10 +1004,6 @@ QtObject {
         }
         root.workspaceEntryDialog.credentialsText = normalized
         root.rebindWorkspaceEntryIdentity(normalized)
-        var endpoint = root.credentialPeerEndpoint(normalized)
-        if (endpoint.length > 0) {
-            root.workspaceEntryDialog.peerEndpointText = endpoint
-        }
         return true
     }
 

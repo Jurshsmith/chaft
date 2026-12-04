@@ -379,12 +379,11 @@ ColumnLayout {
                 Button {
                     Layout.fillWidth: true
                     visible: !setupScroll.invitePackageHasSyncSource()
-                        && chaftController.peerHosting
+                        && app.preferredInvitePeerEndpoint().length > 0
                         && !setupScroll.invitePackageIsClaimable()
                     text: "Add history to invite"
-                    enabled: chaftController.hostedPeerEndpoint.length > 0
                     onClicked: chaftController.updateWorkspaceInvitePeerEndpoint(
-                        chaftController.hostedPeerEndpoint)
+                        app.preferredInvitePeerEndpoint())
                 }
 
                 Button {

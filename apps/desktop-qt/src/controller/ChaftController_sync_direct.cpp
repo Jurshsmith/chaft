@@ -300,7 +300,7 @@ void ChaftController::setBackupPeerStatus(const QString &peerEndpoint,
     emit backupPeerStatusesChanged();
   }
 
-bool ChaftController::startBackupWorkspace(const QString &peerEndpoint, bool persistDefault) {
+bool ChaftController::startBackupWorkspace(const QString &peerEndpoint) {
     if (!ensureRuntimeWorkspace()) {
       return false;
     }
@@ -323,9 +323,6 @@ bool ChaftController::startBackupWorkspace(const QString &peerEndpoint, bool per
       return false;
     }
 
-    if (persistDefault) {
-      setDefaultPeerEndpoint(endpoint);
-    }
     recordBackupAttempt(endpoint);
     setSyncStatus(QStringLiteral("backing up..."));
     runDirectSync(m_backupWorkspaceJson, endpoint, DirectSyncMode::Backup);

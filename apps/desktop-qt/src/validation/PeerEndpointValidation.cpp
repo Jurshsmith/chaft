@@ -237,6 +237,23 @@ bool directTcpPeerListenAddressIsValid(const QString &address) {
   return directTcpAddressIsValid(address, true);
 }
 
+bool directPeerEndpointUsesLoopback(const QString &endpoint) {
+  if (supportedPeerEndpointRoute(endpoint) != PeerEndpointRoute::DirectTcp) {
+    return false;
+  }
+  auto address = endpoint.trimmed();
+  const auto schemeEnd = address.indexOf(QStringLiteral("://"));
+  if (schemeEnd >= 0) {
+    address = address.mid(schemeEnd + 3);
+  }
+  QString host;
+  QString port;
+  bool bracketedIpv6 = false;
+  return splitHostPort(address, &host, &port, &bracketedIpv6) &&
+         (host.compare(QStringLiteral("localhost"), Qt::CaseInsensitive) == 0 ||
+          QHostAddress(host).isLoopback());
+}
+
 bool nativeIrohDirectAddrIsValid(const QString &address) {
   QString host;
   QString port;

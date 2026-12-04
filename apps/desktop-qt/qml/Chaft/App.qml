@@ -878,7 +878,6 @@ ApplicationWindow {
     function peerEndpointDetailLabel(peer) { return peerLogic.peerEndpointDetailLabel(peer) }
     function peerEndpointExpiryLabel(expiresAtMs) { return peerLogic.peerEndpointExpiryLabel(expiresAtMs) }
     function isBackupPeerSaved(peerEndpoint) { return peerLogic.isBackupPeerSaved(peerEndpoint) }
-    function usePeerEndpoint(peerEndpoint) { return peerLogic.usePeerEndpoint(peerEndpoint) }
     function peerEndpointFormValue() { return peerLogic.peerEndpointFormValue() }
     function peerEndpointFormIsValid() { return peerLogic.peerEndpointFormIsValid() }
     function savePeerEndpointFromField() { return peerLogic.savePeerEndpointFromField() }

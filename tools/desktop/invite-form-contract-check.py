@@ -686,13 +686,33 @@ class InviteFormContracts(unittest.TestCase):
 
     def test_invalid_address_edits_do_not_trap_live_updates_on(self) -> None:
         preferred_peer = function_body(self.app, "preferredSyncPeerEndpoint")
-        self.assertIn("supportedPeerEndpointRouteKind(manualEndpoint)", preferred_peer)
         self.assertIn("chaftController.defaultPeerEndpoint", preferred_peer)
+        for function_name in (
+            "preferredSyncPeerEndpoint",
+            "preferredManualBackupPeerEndpoint",
+            "preferredRetryPeerEndpoint",
+        ):
+            route = function_body(self.app, function_name)
+            self.assertNotIn("peerEndpointField", route)
+            self.assertNotIn("peerEndpointForm", route)
 
         checkbox = object_block(self.app, "CheckBox", "liveUpdatesCheckBox")
-        self.assertIn("root.autoSyncEnabled", checkbox)
-        self.assertIn("root.peerEndpointFormIsValid()", checkbox)
-        self.assertIn("onToggled: root.autoSyncEnabled = checked", checkbox)
+        self.assertIn("panel.root.autoSyncEnabled", checkbox)
+        self.assertIn("panel.root.preferredSyncPeerEndpoint()", checkbox)
+        self.assertIn("onToggled: panel.root.autoSyncEnabled = checked", checkbox)
+
+    def test_workspace_transfers_do_not_save_the_target_as_default(self) -> None:
+        for function_name in (
+            "publishWorkspace",
+            "publishEventWithTrustSnapshot",
+            "pullWorkspace",
+            "syncWorkspace",
+            "startBackupWorkspace",
+            "retryBlobTransfers",
+        ):
+            function = cpp_bool_function_body(self.main_cpp, function_name)
+            self.assertNotIn("DefaultPeerEndpoint", function)
+            self.assertNotIn("m_defaultPeerEndpoint", function)
 
     def test_display_name_is_byte_validated_before_create_and_join(self) -> None:
         field = object_block(self.entry, "LabeledField", "displayNameField")

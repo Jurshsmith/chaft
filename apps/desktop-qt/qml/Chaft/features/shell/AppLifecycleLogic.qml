@@ -803,12 +803,10 @@ QtObject {
                 || root.pendingEntryDisplayNameUpdateInFlight) {
             return false
         }
-        root.peerEndpointField.text = endpoint
         root.toastHost.show("info", "Fetching workspace history", "", "", 3000)
         root.pendingJoinPullCompletion = true
         if (chaftController.pullWorkspace(endpoint)) {
             root.pendingJoinPeerEndpoint = ""
-            root.autoSyncEnabled = true
             return true
         }
         root.pendingJoinPullCompletion = false

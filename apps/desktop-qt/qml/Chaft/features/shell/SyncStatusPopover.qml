@@ -7,10 +7,13 @@ Rectangle {
     id: panel
     required property var root
     property alias peerEndpointField: peerEndpointField
+    readonly property string savedAddress: String(chaftController.defaultPeerEndpoint || "").trim()
+    readonly property string enteredAddress: panel.root.peerEndpointFormValue()
+    readonly property bool addressDraft: enteredAddress !== savedAddress
 
     Layout.fillWidth: true
     Layout.preferredHeight: visible
-        ? syncControlsFlow.childrenRect.height + Tokens.space3 * 2
+        ? syncControlsFlow.implicitHeight + Tokens.space3 * 2
         : 0
     visible: chaftController.hasRuntimeWorkspace && panel.root.syncDrawerOpen
     clip: true
@@ -70,13 +73,17 @@ Rectangle {
 
             TextField {
                 id: peerEndpointField
+                objectName: "syncPeerAddressField"
+                property bool edited: false
                 width: 240
                 placeholderText: "Paste a teammate address"
                 color: Tokens.textStrong
                 placeholderTextColor: Tokens.textMuted
-                Component.onCompleted: text = chaftController.defaultPeerEndpoint
-                onTextEdited: panel.root.peerEndpointFormError = ""
-                onAccepted: panel.root.connectPeerEndpointFromField()
+                Component.onCompleted: text = panel.savedAddress
+                onTextEdited: {
+                    edited = panel.addressDraft
+                    panel.root.peerEndpointFormError = ""
+                }
                 Accessible.name: "Teammate address"
                 Accessible.description: panel.root.peerEndpointFormError
                 background: Rectangle {
@@ -88,18 +95,25 @@ Rectangle {
                 Connections {
                     target: chaftController
                     function onDefaultPeerEndpointChanged() {
-                        if (!peerEndpointField.activeFocus) {
-                            peerEndpointField.text = chaftController.defaultPeerEndpoint
+                        if (!peerEndpointField.edited || !panel.addressDraft) {
+                            peerEndpointField.text = panel.savedAddress
+                            peerEndpointField.edited = false
                         }
+                    }
+                    function onSelectedWorkspaceChanged() {
+                        peerEndpointField.text = panel.savedAddress
+                        peerEndpointField.edited = false
+                        panel.root.peerEndpointFormError = ""
                     }
                 }
             }
 
             Button {
+                objectName: "savePeerAddressButton"
                 text: "Save address"
-                enabled: panel.root.peerEndpointFormIsValid()
-                    && panel.root.peerEndpointFormValue()
-                        !== String(chaftController.defaultPeerEndpoint || "").trim()
+                enabled: panel.root.runtimeWorkReady
+                    && panel.root.peerEndpointFormIsValid()
+                    && panel.addressDraft
                 onClicked: panel.root.savePeerEndpointFromField()
                 ToolTip.visible: hovered && !enabled
                 ToolTip.text: panel.root.peerEndpointFormIsValid()
@@ -109,28 +123,30 @@ Rectangle {
 
             CheckBox {
                 id: liveUpdatesCheckBox
-                enabled: root.autoSyncEnabled
-                    || (root.runtimeWorkReady
-                        && root.peerEndpointFormIsValid())
-                text: "Automatic updates"
-                checked: root.autoSyncEnabled
-                onToggled: root.autoSyncEnabled = checked
+                enabled: panel.root.autoSyncEnabled
+                    || (panel.root.runtimeWorkReady
+                        && panel.root.preferredSyncPeerEndpoint().length > 0)
+                text: "Automatic sync"
+                checked: panel.root.autoSyncEnabled
+                onToggled: panel.root.autoSyncEnabled = checked
                 ToolTip.visible: hovered
-                ToolTip.text: root.peerEndpointFormIsValid()
-                    ? "Periodically update from the saved teammate address"
-                    : root.autoSyncEnabled
-                        ? "Turn off automatic updates or enter a valid teammate address"
-                        : "Enter a valid teammate address before enabling automatic updates"
+                ToolTip.text: panel.root.preferredSyncPeerEndpoint().length > 0
+                    ? "Sync using your saved address or known teammates"
+                    : "Save a teammate address to sync automatically"
             }
 
             Button {
+                objectName: "syncPeerOnceButton"
                 highlighted: true
                 enabled: panel.root.runtimeWorkReady
                     && !panel.root.workspaceOperationInFlight
-                    && panel.root.peerEndpointFormIsValid()
+                    && (panel.enteredAddress.length > 0
+                        ? panel.root.peerEndpointFormIsValid()
+                        : panel.root.preferredSyncPeerEndpoint().length > 0)
                 text: chaftController.syncInFlight
-                    ? "Updating..."
-                    : "Update now"
+                    ? "Syncing..."
+                    : panel.addressDraft && panel.enteredAddress.length > 0
+                        ? "Sync once" : "Sync now"
                 onClicked: panel.root.connectPeerEndpointFromField()
             }
 
@@ -163,6 +179,16 @@ Rectangle {
             Layout.fillWidth: true
             text: panel.root.peerEndpointFormError
             color: Tokens.warningText
+            font.pixelSize: Tokens.fontSizeXs
+            wrapMode: Text.WordWrap
+        }
+
+        Text {
+            visible: panel.addressDraft && panel.enteredAddress.length > 0
+                && panel.root.peerEndpointFormError.length === 0
+            Layout.fillWidth: true
+            text: "Save the address for future syncs, or use it for one exchange."
+            color: Tokens.textMuted
             font.pixelSize: Tokens.fontSizeXs
             wrapMode: Text.WordWrap
         }
@@ -208,7 +234,12 @@ Rectangle {
                 visible: panel.root.syncAdvancedToolsOpen
                 enabled: !chaftController.peerHostingInFlight
                     && (chaftController.peerHosting || panel.root.runtimeWorkReady)
-                text: chaftController.peerHosting ? "Stop sharing" : "Host direct address"
+                text: chaftController.peerHosting
+                    ? (chaftController.hostedPeerLoopbackOnly ? "Stop local host" : "Stop sharing")
+                    : localPeerListenField.text.trim().length > 0 ? "Host direct address" : "Host locally"
+                ToolTip.visible: hovered && !chaftController.peerHosting
+                    && localPeerListenField.text.trim().length === 0
+                ToolTip.text: "Host a connection on this computer only"
                 onClicked: {
                     if (chaftController.peerHosting) {
                         chaftController.stopLocalPeer()
@@ -244,7 +275,7 @@ Rectangle {
                     && !chaftController.peerHosting
                 width: 148
                 enabled: !chaftController.peerHostingInFlight
-                placeholderText: "Optional address"
+                placeholderText: "Host:port"
                 Accessible.name: "Custom connection address"
                 color: Tokens.textStrong
                 placeholderTextColor: Tokens.textMuted
@@ -254,7 +285,9 @@ Rectangle {
                 width: 132
                 height: 30
                 visible: panel.root.syncAdvancedToolsOpen && chaftController.peerHosting
-                text: chaftController.hostedPeerEndpoint
+                text: chaftController.hostedPeerLoopbackOnly
+                    ? (Qt.platform.os === "osx" ? "This Mac only" : "This computer only")
+                    : chaftController.hostedPeerEndpoint
                 color: Tokens.textMuted
                 font.family: Tokens.fontMono
                 font.pixelSize: Tokens.fontSizeSm
@@ -266,11 +299,10 @@ Rectangle {
                 visible: panel.root.syncAdvancedToolsOpen
                     && chaftController.peerHosting
                     && chaftController.hostedPeerEndpoint.length > 0
-                text: "Copy"
-                width: 58
+                text: chaftController.hostedPeerLoopbackOnly ? "Copy local address" : "Copy address"
                 onClicked: panel.root.copyTextToClipboard(
                     chaftController.hostedPeerEndpoint,
-                    "sharing address")
+                    chaftController.hostedPeerLoopbackOnly ? "local address" : "sharing address")
             }
 
             Button {

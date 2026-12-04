@@ -324,7 +324,7 @@ Dialog {
         root.avatarIdText = ""
         credentialsArea.text = ""
         recoveryPassphraseField.text = ""
-        peerEndpointField.text = chaftController.defaultPeerEndpoint
+        peerEndpointField.text = ""
         joinRequestNoteArea.text = ""
         root.joinRequestPrepared = false
         root.joinRequestPreparedAction = "prepared"
@@ -349,7 +349,7 @@ Dialog {
         // dropping the identity captured when the request was signed.
         credentialsArea.text = ""
         recoveryPassphraseField.text = ""
-        peerEndpointField.text = chaftController.defaultPeerEndpoint
+        peerEndpointField.text = ""
         joinRequestNoteArea.text = ""
         root.joinRequestPrepared = false
         root.joinRequestPreparedAction = "prepared"
@@ -737,6 +737,7 @@ Dialog {
                         font.pixelSize: Tokens.fontSizeSm
                         wrapMode: TextEdit.WrapAnywhere
                         onTextChanged: {
+                            peerEndpointField.text = ""
                             if (root.visible) {
                                 credentialIdentityRebindTimer.restart()
                             }
@@ -1015,7 +1016,7 @@ Dialog {
                         Layout.fillWidth: true
                         text: root.restoreCredentialSelected
                             ? "Matching history must already be on this device or come from a reachable teammate. Use a newer kit if recent content remains locked."
-                            : "Invites let you join; Chaft loads history when a teammate is reachable."
+                            : "Chaft can save this address for this workspace and fetch history when your teammate is reachable."
                         color: Tokens.textMuted
                         font.pixelSize: Tokens.fontSizeXs
                         wrapMode: Text.WordWrap
@@ -1318,7 +1319,6 @@ Dialog {
     }
 
     onOpened: {
-        peerEndpointField.text = chaftController.defaultPeerEndpoint
         if (!AvatarCatalog.isValid(root.avatarIdText)) {
             var savedAvatarId = root.app
                 ? root.app.avatarIdForDevice(

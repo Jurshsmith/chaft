@@ -737,12 +737,13 @@ bool ChaftController::stopLocalPeer() {
   }
 
 bool ChaftController::refreshHostedPeerEndpointHint() {
-    if (!peerHosting() || m_hostedPeerEndpoint.isEmpty() ||
+    const auto endpoint = shareableHostedPeerEndpoint();
+    if (!peerHosting() || endpoint.isEmpty() ||
         m_hostedPeerEndpointId.isEmpty() || m_hostedPeerTransport.isEmpty()) {
       return false;
     }
 
-    publishHostedPeerEndpoint(m_hostedPeerEndpointId, m_hostedPeerEndpoint,
+    publishHostedPeerEndpoint(m_hostedPeerEndpointId, endpoint,
                               m_hostedPeerTransport,
                               QStringLiteral("sharing address refreshed"));
     return true;
@@ -767,21 +768,20 @@ bool ChaftController::publishWorkspace(const QString &peerEndpoint) {
       return false;
     }
 
-    setDefaultPeerEndpoint(endpoint);
     setSyncStatus(QStringLiteral("sharing updates..."));
     runDirectSync(m_publishWorkspaceJson, endpoint, DirectSyncMode::Publish);
     return true;
   }
 
 bool ChaftController::backupWorkspace(const QString &peerEndpoint) {
-    return startBackupWorkspace(peerEndpoint, true);
+    return startBackupWorkspace(peerEndpoint);
   }
 
 bool ChaftController::backupWorkspaceIfIdle(const QString &peerEndpoint) {
     if (workspaceOperationInFlight()) {
       return false;
     }
-    return startBackupWorkspace(peerEndpoint, false);
+    return startBackupWorkspace(peerEndpoint);
   }
 
 bool ChaftController::backupConfiguredPeersIfIdle() {
@@ -809,7 +809,7 @@ bool ChaftController::backupConfiguredPeersIfIdle() {
       }
 
       m_nextBackupPeerIndex = (index + 1) % m_backupPeerEndpoints.size();
-      return startBackupWorkspace(endpoint, false);
+      return startBackupWorkspace(endpoint);
     }
 
     if (sawCoolingPeer) {
@@ -858,7 +858,6 @@ bool ChaftController::publishEventWithTrustSnapshot(const QString &eventId,
       return false;
     }
 
-    setDefaultPeerEndpoint(endpoint);
     setSyncStatus(QStringLiteral("sharing message support info..."));
     runDirectEventPublishWithTrustSnapshot(normalizedEventId, endpoint);
     return true;
@@ -883,7 +882,6 @@ bool ChaftController::pullWorkspace(const QString &peerEndpoint) {
       return false;
     }
 
-    setDefaultPeerEndpoint(endpoint);
     setSyncStatus(QStringLiteral("fetching updates..."));
     runDirectSync(m_pullWorkspaceJson, endpoint, DirectSyncMode::Pull);
     return true;
@@ -908,7 +906,6 @@ bool ChaftController::syncWorkspace(const QString &peerEndpoint) {
       return false;
     }
 
-    setDefaultPeerEndpoint(endpoint);
     setSyncStatus(QStringLiteral("sharing and fetching updates..."));
     runDirectSync(m_syncWorkspaceJson, endpoint, DirectSyncMode::Sync);
     return true;
@@ -1127,7 +1124,6 @@ bool ChaftController::retryBlobTransfers(const QString &peerEndpoint) {
         setSyncStatus(metadataError);
         return false;
       }
-      setDefaultPeerEndpoint(endpoint);
     }
     const auto peerEndpoints = orderedBlobRetryPeerEndpoints(
         endpoint, m_backupPeerEndpoints, m_backupPeerStatuses,

@@ -1,0 +1,171 @@
+import QtQuick
+import QtTest
+import Chaft
+
+TestCase {
+    id: testCase
+    name: "PeerRouteConsent"
+
+    readonly property string savedAddress: "direct+tcp://192.0.2.10:4100"
+    readonly property string draftAddress: "direct+tcp://192.0.2.20:4100"
+    readonly property string knownAddress: "direct+tcp://192.0.2.30:4100"
+    readonly property string backupAddress: "direct+tcp://192.0.2.40:4100"
+
+    property QtObject peerEndpointField: QtObject {
+        property string text: ""
+    }
+    property QtObject chaftController: QtObject {
+        property string deviceId: "local-device"
+        property string defaultPeerEndpoint: ""
+        property var backupPeerEndpoints: []
+        property bool peerHosting: false
+        property string syncStatus: ""
+        property string lastSyncEndpoint: ""
+        property bool saveAllowed: true
+
+        function syncWorkspace(endpoint) {
+            lastSyncEndpoint = endpoint
+            return true
+        }
+
+        function syncWorkspaceIfIdle(endpoint) {
+            return syncWorkspace(endpoint)
+        }
+
+        function saveDefaultPeerEndpoint(endpoint) {
+            if (!saveAllowed) {
+                syncStatus = "Could not save the teammate address."
+                return false
+            }
+            defaultPeerEndpoint = endpoint
+            return true
+        }
+    }
+
+    property QtObject toastHost: QtObject {
+        property string lastMessage: ""
+
+        function show(_tone, message, _actionLabel, _actionId, _timeout) {
+            lastMessage = message
+        }
+    }
+
+    property bool smokePrivateRoomRepairSavedAddressActive: false
+    property bool runtimeWorkReady: true
+    property bool workspaceOperationInFlight: false
+    property bool pendingEntryDisplayNameUpdateInFlight: false
+    property bool autoSyncEnabled: true
+    property var peerEndpointHints: []
+    property var backupPeerEndpointHints: []
+    property string peerEndpointFormError: ""
+
+    property AppPeerLogic peerLogic: AppPeerLogic { root: testCase }
+    property AppLifecycleLogic lifecycleLogic: AppLifecycleLogic { root: testCase }
+
+    function supportedPeerEndpointRouteKind(endpoint) {
+        return peerLogic.supportedPeerEndpointRouteKind(endpoint)
+    }
+
+    function directTcpAddressIsValid(address) {
+        return peerLogic.directTcpAddressIsValid(address)
+    }
+
+    function splitHostPort(address) {
+        return peerLogic.splitHostPort(address)
+    }
+
+    function validTcpPort(port) {
+        return peerLogic.validTcpPort(port)
+    }
+
+    function validDirectTcpHost(host, bracketedIpv6) {
+        return peerLogic.validDirectTcpHost(host, bracketedIpv6)
+    }
+
+    function containsAsciiWhitespace(value) {
+        return peerLogic.containsAsciiWhitespace(value)
+    }
+
+    function isPeerEndpointExpired(peer) {
+        return peerLogic.isPeerEndpointExpired(peer)
+    }
+
+    function preferredSyncPeerEndpoint() {
+        return peerLogic.preferredSyncPeerEndpoint()
+    }
+
+    function preferredBackupPeerEndpoint() {
+        return peerLogic.preferredBackupPeerEndpoint()
+    }
+
+    function peerEndpointFormValue() {
+        return peerLogic.peerEndpointFormValue()
+    }
+
+    function peerEndpointFormIsValid() {
+        return peerLogic.peerEndpointFormIsValid()
+    }
+
+    function pendingJoinPeerEndpointTargetsCurrentWorkspace() { return false }
+
+    function init() {
+        chaftController.defaultPeerEndpoint = savedAddress
+        chaftController.backupPeerEndpoints = [backupAddress]
+        chaftController.lastSyncEndpoint = ""
+        chaftController.saveAllowed = true
+        chaftController.syncStatus = ""
+        toastHost.lastMessage = ""
+        peerEndpointField.text = draftAddress
+        peerEndpointFormError = ""
+        peerEndpointHints = []
+        backupPeerEndpointHints = []
+    }
+
+    function test_sync_and_backup_use_saved_addresses_while_editing() {
+        compare(peerLogic.preferredSyncPeerEndpoint(), savedAddress)
+        compare(peerLogic.preferredManualBackupPeerEndpoint(), backupAddress)
+        compare(peerLogic.preferredRetryPeerEndpoint(), "")
+        lifecycleLogic.syncSelectedPeerIfReady()
+        compare(chaftController.lastSyncEndpoint, savedAddress)
+
+        peerEndpointField.text = "invalid address"
+        lifecycleLogic.syncSelectedPeerIfReady()
+        compare(chaftController.lastSyncEndpoint, savedAddress)
+        compare(peerLogic.preferredManualBackupPeerEndpoint(), backupAddress)
+    }
+
+    function test_draft_does_not_create_a_route() {
+        chaftController.defaultPeerEndpoint = ""
+        chaftController.backupPeerEndpoints = []
+        lifecycleLogic.syncSelectedPeerIfReady()
+        compare(chaftController.lastSyncEndpoint, "")
+        compare(peerLogic.preferredManualBackupPeerEndpoint(), "")
+        compare(peerLogic.preferredRetryPeerEndpoint(), "")
+
+        peerEndpointHints = [{endpoint: knownAddress, deviceId: "known-teammate"}]
+        lifecycleLogic.syncSelectedPeerIfReady()
+        compare(chaftController.lastSyncEndpoint, knownAddress)
+    }
+
+    function test_sync_once_and_save_have_distinct_effects() {
+        verify(peerLogic.connectPeerEndpointFromField())
+        compare(chaftController.lastSyncEndpoint, draftAddress)
+        compare(chaftController.defaultPeerEndpoint, savedAddress)
+        lifecycleLogic.syncSelectedPeerIfReady()
+        compare(chaftController.lastSyncEndpoint, savedAddress)
+
+        verify(peerLogic.savePeerEndpointFromField())
+        compare(chaftController.defaultPeerEndpoint, draftAddress)
+        lifecycleLogic.syncSelectedPeerIfReady()
+        compare(chaftController.lastSyncEndpoint, draftAddress)
+    }
+
+    function test_save_error_preserves_draft_and_previous_route() {
+        chaftController.saveAllowed = false
+        verify(!peerLogic.savePeerEndpointFromField())
+        compare(chaftController.defaultPeerEndpoint, savedAddress)
+        compare(peerEndpointField.text, draftAddress)
+        compare(peerEndpointFormError, chaftController.syncStatus)
+        compare(toastHost.lastMessage, "")
+    }
+}

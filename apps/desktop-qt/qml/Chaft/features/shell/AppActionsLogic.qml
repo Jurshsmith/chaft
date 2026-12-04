@@ -91,7 +91,6 @@ QtObject {
         var peerEndpoint = root.workspaceEntryDialog.peerEndpointText.trim()
         if (peerEndpoint.length === 0 && packagePeerEndpoint.length > 0) {
             peerEndpoint = packagePeerEndpoint
-            root.workspaceEntryDialog.peerEndpointText = peerEndpoint
         }
         // Whitespace-only input is blank, but leading and trailing whitespace
         // in a real passphrase is significant and must reach crypto unchanged.
