@@ -830,6 +830,7 @@ QtObject {
         if (chaftController.peerUpdateState === "history_unavailable") {
             return "Change address"
         }
+        return firstHistoryPeerEndpoint().length > 0 ? "Fetch history" : "Add address"
     }
 
     function firstSyncWaitingHelpNeedText() {
@@ -848,7 +849,7 @@ QtObject {
             "What I need: " + root.firstSyncWaitingHelpNeedText(),
             "This device: " + root.supportDeviceCodeLabel(chaftController.deviceId)
         ]
-        var endpoint = root.preferredSyncPeerEndpoint()
+        var endpoint = firstHistoryPeerEndpoint()
         if (endpoint.length > 0) {
             lines.push("Teammate address: " + endpoint)
         }
@@ -920,8 +921,20 @@ QtObject {
         return true
     }
 
+    function firstHistoryPeerEndpoint() {
+        return root.preferredSyncPeerEndpoint()
+            || String(root.pendingJoinPeerEndpoints[root.currentWorkspaceId()] || "").trim()
+    }
+
+    function forgetPendingJoinPeerEndpoint(workspaceId) {
+        var endpoints = Object.assign({}, root.pendingJoinPeerEndpoints)
+        delete endpoints[workspaceId]
+        root.pendingJoinPeerEndpoints = endpoints
+    }
+
     function pendingJoinPeerEndpointTargetsCurrentWorkspace() {
-        return String(root.pendingJoinPeerEndpoints[root.currentWorkspaceId()] || "").trim().length > 0
+        return root.autoSyncEnabled
+            && String(root.pendingJoinPeerEndpoints[root.currentWorkspaceId()] || "").trim().length > 0
     }
 
     function pullPendingJoinPeerIfReady() {
@@ -933,13 +946,10 @@ QtObject {
                 || root.pendingEntryDisplayNameUpdateInFlight) {
             return false
         }
-        var endpoints = Object.assign({}, root.pendingJoinPeerEndpoints)
-        delete endpoints[workspaceId]
-        root.pendingJoinPeerEndpoints = endpoints
+        forgetPendingJoinPeerEndpoint(workspaceId)
         if (!chaftController.pullWorkspace(endpoint)) {
             return false
         }
-        return firstHistoryPeerEndpoint().length > 0 ? "Fetch history" : "Add address"
         root.pendingJoinPullWorkspaceId = workspaceId
         return true
     }
@@ -966,7 +976,7 @@ QtObject {
         if (!root.runtimeWorkReady || root.workspaceOperationInFlight) {
             return false
         }
-        var endpoint = firstHistoryPeerEndpoint()
+        var endpoint = root.preferredSyncPeerEndpoint()
         if (endpoint.length === 0) {
             return false
         }
@@ -1026,17 +1036,6 @@ QtObject {
     }
 
     function retryBlobTransfersWithPreferredPeers() {
-    function firstHistoryPeerEndpoint() {
-        return root.preferredSyncPeerEndpoint()
-            || String(root.pendingJoinPeerEndpoints[root.currentWorkspaceId()] || "").trim()
-    }
-
-    function forgetPendingJoinPeerEndpoint(workspaceId) {
-        var endpoints = Object.assign({}, root.pendingJoinPeerEndpoints)
-        delete endpoints[workspaceId]
-        root.pendingJoinPeerEndpoints = endpoints
-    }
-
         var endpoint = root.preferredRetryPeerEndpoint()
         return root.runtimeWorkReady
             && !root.workspaceOperationInFlight
