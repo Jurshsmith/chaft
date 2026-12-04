@@ -12,6 +12,17 @@
 
 @implementation ChaftNotificationDelegate
 - (void)userNotificationCenter:(UNUserNotificationCenter *)center
+       willPresentNotification:(UNNotification *)notification
+         withCompletionHandler:(void (^)(UNNotificationPresentationOptions))completionHandler {
+  (void)center;
+  const auto sound = notification.request.content.sound == nil
+                         ? UNNotificationPresentationOptionNone
+                         : UNNotificationPresentationOptionSound;
+  completionHandler(UNNotificationPresentationOptionBanner |
+                    UNNotificationPresentationOptionList | sound);
+}
+
+- (void)userNotificationCenter:(UNUserNotificationCenter *)center
     didReceiveNotificationResponse:(UNNotificationResponse *)response
              withCompletionHandler:(void (^)(void))completionHandler {
   (void)center;
@@ -142,7 +153,8 @@ void MacNotifications::requestAuthorization() {
 bool MacNotifications::show(const QString &title, const QString &body, bool playSound,
                             const QString &workspaceId, const QString &channelId,
                             const QString &messageId, const QString &eventId) {
-  if (!m_platform || m_authorization != QStringLiteral("allowed")) {
+  if (!m_platform || (m_authorization != QStringLiteral("allowed") &&
+                      m_authorization != QStringLiteral("alerts_disabled"))) {
     return false;
   }
   if (workspaceId.isEmpty() || channelId.isEmpty() || messageId.isEmpty() || eventId.isEmpty()) {
@@ -162,11 +174,32 @@ bool MacNotifications::show(const QString &title, const QString &body, bool play
       @"messageId": messageId.toNSString(),
       @"eventId": eventId.toNSString(),
   };
-  UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:content.threadIdentifier
+  const auto identifier = (workspaceId + QStringLiteral("/") + eventId).toNSString();
+  UNNotificationRequest *request = [UNNotificationRequest requestWithIdentifier:identifier
                                                                          content:content
                                                                          trigger:nil];
   [m_platform->center addNotificationRequest:request withCompletionHandler:nil];
   return true;
+}
+
+void MacNotifications::clearReadRoom(const QString &workspaceId,
+                                     const QString &channelId, qint64 readStartedAtMs) {
+  if (!m_platform || workspaceId.isEmpty() || channelId.isEmpty()) {
+    return;
+  }
+  UNUserNotificationCenter *center = m_platform->center;
+  NSString *thread = (workspaceId + QStringLiteral("/") + channelId).toNSString();
+  NSDate *cutoff = [NSDate dateWithTimeIntervalSince1970:readStartedAtMs / 1000.0];
+  [center getDeliveredNotificationsWithCompletionHandler:^(NSArray<UNNotification *> *delivered) {
+    NSMutableArray<NSString *> *read = [NSMutableArray array];
+    for (UNNotification *notification in delivered) {
+      if ([notification.request.content.threadIdentifier isEqualToString:thread] &&
+          [notification.date compare:cutoff] != NSOrderedDescending) {
+        [read addObject:notification.request.identifier];
+      }
+    }
+    [center removeDeliveredNotificationsWithIdentifiers:read];
+  }];
 }
 
 } // namespace chaft::desktop

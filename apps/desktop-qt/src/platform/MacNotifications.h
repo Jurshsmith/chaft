@@ -20,6 +20,8 @@ public:
   bool show(const QString &title, const QString &body, bool playSound,
             const QString &workspaceId, const QString &channelId,
             const QString &messageId, const QString &eventId);
+  void clearReadRoom(const QString &workspaceId, const QString &channelId,
+                     qint64 readStartedAtMs);
 
 signals:
   void authorizationChanged();

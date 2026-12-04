@@ -533,6 +533,23 @@ void ChaftController::requestDesktopNotificationAuthorization() {
 #endif
   }
 
+bool ChaftController::openDesktopNotificationSettings() const {
+#ifdef Q_OS_MACOS
+  return QDesktopServices::openUrl(QUrl(QStringLiteral(
+      "x-apple.systempreferences:com.apple.preference.notifications")));
+#else
+  return false;
+#endif
+}
+
+void ChaftController::setDesktopUnreadBadge(int unread) const {
+#ifdef Q_OS_MACOS
+  qGuiApp->setBadgeNumber(m_notificationsEnabled ? qBound(0, unread, 100) : 0);
+#else
+  Q_UNUSED(unread);
+#endif
+}
+
 bool ChaftController::showDesktopNotification(const QString &title, const QString &message,
                                              bool playSound, const QString &workspaceId,
                                              const QString &channelId, const QString &messageId,

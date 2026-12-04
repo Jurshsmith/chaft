@@ -420,6 +420,14 @@ ColumnLayout {
             onClicked: chaftController.requestDesktopNotificationAuthorization()
         }
 
+        Button {
+            visible: Qt.platform.os === "osx" && chaftController.notificationsEnabled
+                && (chaftController.notificationAuthorization === "denied"
+                    || chaftController.notificationAuthorization === "alerts_disabled")
+            text: "Open Notification Settings"
+            onClicked: chaftController.openDesktopNotificationSettings()
+        }
+
         Text {
             Layout.fillWidth: true
             text: app ? app.notificationScopeText() : ""

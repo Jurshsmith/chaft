@@ -6,6 +6,10 @@
 #include "ffi/FfiStringPtr.h"
 #include "validation/PeerEndpointValidation.h"
 
+#ifdef Q_OS_MACOS
+#include "platform/MacNotifications.h"
+#endif
+
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDateTime>
@@ -1089,10 +1093,11 @@ void ChaftController::runChannelReadMark(const QString &channelId, quint64 readG
     const auto identityFile = m_identityFile;
     const auto workspaceId = m_workspaceId;
     const auto timelineLimit = configuredTimelineLimit();
+    const auto readStartedAtMs = QDateTime::currentMSecsSinceEpoch();
     m_executor.submit([guard, markFn, snapshotFn, snapshotLatestFn,
                                     freeString, runtimeDir, identityFile,
                                     workspaceId, channelId, readGeneration,
-                                    writeGeneration, timelineLimit]() {
+                                    writeGeneration, timelineLimit, readStartedAtMs]() {
       const auto runtimeDirBytes = runtimeDir.toUtf8();
       const auto identityFileBytes = identityFile.toUtf8();
       const auto workspaceIdBytes = workspaceId.toUtf8();
@@ -1121,10 +1126,19 @@ void ChaftController::runChannelReadMark(const QString &channelId, quint64 readG
       QMetaObject::invokeMethod(
           guard.data(),
           [guard, value, snapshotValue, error, snapshotError, workspaceId,
-           readGeneration, writeGeneration]() {
+           readGeneration, writeGeneration, channelId, runtimeDir, readStartedAtMs]() {
             if (guard.isNull()) {
               return;
             }
+#ifdef Q_OS_MACOS
+            if (!value.isEmpty() && guard->m_runtimeDir == runtimeDir) {
+              guard->m_macNotifications->clearReadRoom(workspaceId, channelId, readStartedAtMs);
+            }
+#else
+            Q_UNUSED(channelId);
+            Q_UNUSED(runtimeDir);
+            Q_UNUSED(readStartedAtMs);
+#endif
             if (guard->m_workspaceId != workspaceId) {
               return;
             }

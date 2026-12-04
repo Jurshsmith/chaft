@@ -609,12 +609,15 @@ QtObject {
         var previous = root.lastNotificationUnreadSnapshot
         root.lastNotificationUnreadSnapshot = current
         if (!root.unreadNotificationsReady || current.workspaceId !== previous.workspaceId
-                || root.active || !root.runtimeWorkReady || !chaftController.notificationsEnabled) {
+                || !root.runtimeWorkReady || !chaftController.notificationsEnabled) {
             return
         }
         for (var key of Object.keys(current.sources)) {
             var source = current.sources[key]
-            if (source.quiet) {
+            if (source.quiet || (root.active && root.visible && root.conversationDestination
+                    && !root.searchHasTerms && source.workspaceId === root.currentWorkspaceId()
+                    && source.channelId === root.selectedChannelId && root.selectedChannelTimelineReady
+                    && !root.timelineWindow.hasMoreAfter && root.timelineView.isNearLatest())) {
                 continue
             }
             var before = previous.sources[key]

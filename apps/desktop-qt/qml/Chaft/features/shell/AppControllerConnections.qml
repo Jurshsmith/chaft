@@ -2,11 +2,24 @@ import QtQuick
 import Chaft
 
 Item {
+    id: controllerConnections
     required property var root
     visible: false
 
+    function refreshUnreadBadge() {
+        chaftController.setDesktopUnreadBadge(root.runtimeWorkReady ? root.totalUnreadCount : 0)
+    }
+
+    Component.onCompleted: refreshUnreadBadge()
+    Connections {
+        target: root
+        function onTotalUnreadCountChanged() { controllerConnections.refreshUnreadBadge() }
+        function onRuntimeWorkReadyChanged() { controllerConnections.refreshUnreadBadge() }
+    }
+
     Connections {
         target: chaftController
+        function onNotificationSettingsChanged() { controllerConnections.refreshUnreadBadge() }
         function onWorkspaceSnapshotChanged() {
             var channelChanged = root.ensureSelectedChannelInSnapshot()
             if (root.pendingDraftRestoreWorkspaceId.length > 0

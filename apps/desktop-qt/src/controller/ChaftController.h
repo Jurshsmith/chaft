@@ -281,6 +281,8 @@ public:
                                            const QString &channelId, const QString &messageId,
                                            const QString &eventId);
   Q_INVOKABLE void requestDesktopNotificationAuthorization();
+  Q_INVOKABLE bool openDesktopNotificationSettings() const;
+  Q_INVOKABLE void setDesktopUnreadBadge(int unread) const;
   Q_INVOKABLE QVariantMap externalMessageLinkDetails(const QString &link) const;
   Q_INVOKABLE bool openExternalMessageLink(const QString &link) const;
   Q_INVOKABLE QString readCredentialFile(const QString &filePath);
