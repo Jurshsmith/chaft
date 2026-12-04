@@ -133,7 +133,7 @@ Item {
         return ""
     }
 
-    function dayLabel(physicalMs) {
+    function dayLabel(physicalMs, relativeTo) {
         var value = Number(physicalMs || 0)
         if (!isFinite(value) || value <= 0) {
             return ""
@@ -142,16 +142,17 @@ Item {
         if (isNaN(date.getTime())) {
             return ""
         }
-        var now = new Date()
+        var now = relativeTo === undefined ? new Date() : new Date(relativeTo)
         var todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+        var yesterdayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).getTime()
         var targetStart = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
         if (targetStart === todayStart) {
             return "Today"
         }
-        if (targetStart === todayStart - 86400000) {
+        if (targetStart === yesterdayStart) {
             return "Yesterday"
         }
-        return Qt.formatDateTime(date, "ddd, MMM d yyyy")
+        return Qt.formatDate(date, Qt.locale().dateFormat(Locale.ShortFormat))
     }
 
     function timeLabel(physicalMs) {
@@ -172,9 +173,10 @@ Item {
         if (date.getFullYear() === now.getFullYear()
                 && date.getMonth() === now.getMonth()
                 && date.getDate() === now.getDate()) {
-            return Qt.formatDateTime(date, "HH:mm")
+            return root.shortTimeLabel(physicalMs)
         }
-        return Qt.formatDateTime(date, "MMM d HH:mm")
+        return Qt.formatDate(date, Qt.locale().dateFormat(Locale.ShortFormat))
+            + " · " + root.shortTimeLabel(physicalMs)
     }
 
     function shortTimeLabel(physicalMs) {
@@ -189,7 +191,7 @@ Item {
         if (isNaN(date.getTime())) {
             return ""
         }
-        return Qt.formatDateTime(date, "HH:mm")
+        return Qt.formatTime(date, Qt.locale().timeFormat(Locale.ShortFormat))
     }
 
     function channelLabel(channelName, channelId) {

@@ -122,6 +122,18 @@ TestCase {
         }
     }
 
+    function test_calendar_labels_cover_daylight_saving_boundaries() {
+        var spring = new Date(2026, 2, 8, 12)
+        var springNext = new Date(2026, 2, 9, 12)
+        var autumn = new Date(2026, 10, 1, 12)
+        var autumnNext = new Date(2026, 10, 2, 12)
+        compare(timelineView.dayLabel(spring.getTime(), springNext), "Yesterday")
+        compare(timelineView.dayLabel(autumn.getTime(), autumnNext), "Yesterday")
+        compare(timelineView.dayLabel(autumn.getTime(), autumn), "Today")
+        compare(timelineView.shortTimeLabel(spring.getTime()),
+                Qt.formatTime(spring, Qt.locale().timeFormat(Locale.ShortFormat)))
+    }
+
     function test_untrusted_resource_markup_falls_back_to_plain_text() {
         var source = "**Bold** ![tracker](https://tracker.invalid/pixel.png)"
             + " <img src=\"file:///tmp/private.png\"> [link](https://example.com)"
