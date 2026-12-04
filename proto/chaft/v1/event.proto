@@ -95,6 +95,10 @@ message WorkspaceCreated {
   string name = 1;
 }
 
+message WorkspaceDetailsUpdated {
+  string name = 1;
+}
+
 message MemberInvited {
   string invitee_device_id = 1;
   WorkspaceRole role = 2;
@@ -438,6 +442,7 @@ message EventBody {
     ThresholdGovernanceProposalCreated threshold_governance_proposal_created = 40;
     ThresholdGovernanceShareSubmitted threshold_governance_share_submitted = 41;
     ThresholdGovernanceFinalized threshold_governance_finalized = 42;
+    WorkspaceDetailsUpdated workspace_details_updated = 43;
   }
 }
 

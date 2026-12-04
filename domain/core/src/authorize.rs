@@ -401,6 +401,7 @@ fn collect_trust_snapshot_dependencies(event: &SignedEvent, deps: &mut SnapshotD
 
     match &event.event.body {
         EventBody::WorkspaceCreated { .. }
+        | EventBody::WorkspaceDetailsUpdated { .. }
         | EventBody::WorkspaceAccessPolicyUpdated { .. }
         | EventBody::DeviceProfileUpdated { .. }
         | EventBody::DeviceKeyPackagePublished { .. }

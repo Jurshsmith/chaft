@@ -90,6 +90,9 @@ pub enum EventBody {
     WorkspaceCreated {
         name: String,
     },
+    WorkspaceDetailsUpdated {
+        name: String,
+    },
     MemberInvited {
         invitee_device_id: DeviceId,
         role: WorkspaceRole,
@@ -793,6 +796,7 @@ pub fn validate_strict_signed_event_ids(
 fn validate_strict_event_body_ids(body: &EventBody) -> Result<(), StrictIdValidationError> {
     match body {
         EventBody::WorkspaceCreated { .. }
+        | EventBody::WorkspaceDetailsUpdated { .. }
         | EventBody::WorkspaceAccessPolicyUpdated { .. }
         | EventBody::DeviceProfileUpdated { .. }
         | EventBody::PeerEndpointPublished { .. }

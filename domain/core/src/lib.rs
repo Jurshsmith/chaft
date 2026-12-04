@@ -50,6 +50,8 @@ pub enum AuthorizationError {
     MissingWorkspaceRoot,
     #[error("workspace root already exists")]
     WorkspaceAlreadyCreated,
+    #[error("workspace details update must not specify a channel")]
+    WorkspaceDetailsChannelContext,
     #[error("device {device_id:?} is already a workspace member")]
     MemberAlreadyExists { device_id: DeviceId },
     #[error("event is missing a channel context")]
