@@ -11,6 +11,7 @@ Rectangle {
     property alias peerEndpointField: syncPopover.peerEndpointField
     property alias setupPanel: setupPanel
     property alias timelineView: timelineView
+    property alias searchResultsPane: searchResults
 
     Layout.fillWidth: true
     Layout.fillHeight: true
@@ -31,7 +32,7 @@ Rectangle {
     ColumnLayout {
         id: conversationView
         anchors.fill: parent
-        visible: root.conversationDestination
+        visible: root.conversationDestination && !root.searchHasTerms
         spacing: 0
 
         EmptyWorkspaceView {
@@ -146,9 +147,7 @@ Rectangle {
                 && root.preferredSyncPeerEndpoint().length > 0
             historyRepairHasAddress: root.preferredSyncPeerEndpoint().length > 0
             historyRepairBusy: chaftController.syncInFlight
-            autoFollowLatest: root.normalizedSearchQuery.length === 0
             openReactionPickerOnLoad: String(chaftController.smokeUiState || "") === "reaction-picker"
-            showChannelLabels: root.runtimeSearchReady
             selectedItemKey: root.inspectorItemKey
             pendingDeleteMessageIds: root.pendingDeleteIds
             onItemSelected: function(item) {
@@ -313,6 +312,13 @@ Rectangle {
                 }
             }
         }
+    }
+
+    WorkspaceSearchPane {
+        id: searchResults
+        anchors.fill: parent
+        visible: root.conversationDestination && root.searchHasTerms
+        app: pane.root
     }
 
     SettingsView {

@@ -248,6 +248,10 @@ QtObject {
         }
         root.saveCurrentDraft()
         root.mainDestination = "conversation"
+        if (root.searchHasTerms) {
+            root.searchField.text = ""
+            root.searchQuery = ""
+        }
         if (root.selectedChannelId !== normalizedChannelId) {
             root.selectedChannelId = normalizedChannelId
             root.cancelReplyMessage()
@@ -325,12 +329,17 @@ QtObject {
     }
 
     function focusSearch() {
+        root.mainDestination = "conversation"
         root.searchField.forceActiveFocus()
         root.searchField.selectAll()
     }
 
     function focusComposer() {
         root.mainDestination = "conversation"
+        if (root.searchHasTerms) {
+            root.searchField.text = ""
+            root.searchQuery = ""
+        }
         root.composer.focusDraft()
     }
 
@@ -345,19 +354,7 @@ QtObject {
     }
 
     function activateSearchResult() {
-        if (root.normalizedSearchQuery.length > 0 && root.runtimeSearchReady && root.runtimeSearchTimeline.length > 0) {
-            return root.openTimelineMessageById(
-                root.runtimeSearchTimeline[0].messageId)
-        }
-        if (root.normalizedSearchQuery.length > 0 && root.filteredChannels.length > 0) {
-            root.selectChannelId(root.filteredChannels[0].channelId, false)
-            root.searchField.text = ""
-            root.searchQuery = ""
-            root.focusComposer()
-            return true
-        }
-        root.focusComposer()
-        return false
+        return root.searchResultsPane.activateSelection()
     }
 
     function hasOpenModalDialog() {
@@ -426,7 +423,7 @@ QtObject {
     }
 
     function scheduleMarkSelectedChannelRead() {
-        if (!root.runtimeWorkReady) {
+        if (!root.runtimeWorkReady || root.searchHasTerms) {
             return
         }
         if (String(root.selectedChannel.channelId || "").length === 0) {

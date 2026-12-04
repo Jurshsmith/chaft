@@ -349,18 +349,19 @@ QtObject {
             return ""
         }
         if (!root.runtimeWorkReady) {
-            return "Unlock the workspace to search its history."
+            return root.demoTourActive || chaftController.rawEventStoreMode
+                ? "Searching loaded messages and conversations."
+                : "Unlock the workspace to search its history."
         }
         if (!root.indexedSearchHasTerms) {
             return "Showing loaded matches in this room. Workspace search needs letters or numbers."
         }
         if (root.searchResultsLoading) {
-            return "Showing loaded matches while workspace search runs..."
+            return "Searching local workspace history…"
         }
         var messageCount = root.messageSearchHitCountLabel()
-        var conversationCount =
-            (chaftController.channelSearchResults || []).length
-        return "Workspace: " + messageCount
+        var conversationCount = root.filteredChannels.length
+        return messageCount
             + (messageCount === "1" ? " message" : " messages")
             + " · " + String(conversationCount)
             + (conversationCount === 1 ? " conversation" : " conversations")

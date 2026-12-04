@@ -34,6 +34,7 @@ TimelineReplyPreview 1.0 components/TimelineReplyPreview.qml
 TimelineThreadChip 1.0 components/TimelineThreadChip.qml
 WorkspaceRailItem 1.0 components/WorkspaceRailItem.qml
 TimelineView 1.0 features/timeline/TimelineView.qml
+WorkspaceSearchPane 1.0 features/shell/WorkspaceSearchPane.qml
 SetupAccessLogic 1.0 features/setup/SetupAccessLogic.qml
 SetupBackupSafetyPage 1.0 features/setup/SetupBackupSafetyPage.qml
 SetupDevicesKeysPage 1.0 features/setup/SetupDevicesKeysPage.qml

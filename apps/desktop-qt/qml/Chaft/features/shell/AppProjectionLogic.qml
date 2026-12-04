@@ -962,7 +962,7 @@ QtObject {
     }
 
     function attachmentDetailLabel(attachment) {
-        return root.friendlyMediaLabel(attachment && attachment.mediaType)
+        return friendlyMediaLabel(attachment && attachment.mediaType)
             + " · "
             + root.byteSizeLabel(Number((attachment && attachment.byteLen) || 0))
             + ((attachment && attachment.localBlobAvailable === false) ? " · missing on this device" : "")

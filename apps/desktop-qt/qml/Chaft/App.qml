@@ -51,6 +51,7 @@ ApplicationWindow {
     property alias addWorkspacePopup: workspaceRailPane.addWorkspacePopup
     property alias newChannelPopup: channelSidebarPane.newChannelPopup
     property alias searchField: channelSidebarPane.searchField
+    property alias searchResultsPane: conversationPane.searchResultsPane
     property alias channelDetailsPopup: conversationPane.channelDetailsPopup
     property alias composer: conversationPane.composer
     property alias peerEndpointField: conversationPane.peerEndpointField
@@ -193,8 +194,9 @@ ApplicationWindow {
     readonly property var localSearchTimeline: channelTimeline.filter(function(item) {
         return root.timelineItemMatchesSearch(item)
     })
-    readonly property var decoratedLocalSearchTimeline: root.timelineWithUnreadDivider(localSearchTimeline)
-    readonly property var selectedTimeline: runtimeSearchReady ? runtimeSearchTimeline : decoratedLocalSearchTimeline
+    readonly property bool loadedSearchAvailable: root.runtimeWorkReady
+        || chaftController.rawEventStoreMode || root.demoTourActive
+    readonly property var selectedTimeline: root.timelineWithUnreadDivider(channelTimeline)
     readonly property var visibleSelectedTimeline: root.timelineWithPendingComposerFeedback()
     property string inspectorItemKey: ""
     property var inspectorSelectedItemSnapshot: ({})
@@ -1299,11 +1301,12 @@ ApplicationWindow {
         root.scheduleMarkSelectedChannelRead()
     }
     onNormalizedSearchQueryChanged: {
-        if (root.normalizedSearchQuery.length > 0) {
-            root.timelineView.resetToBeginningOnNextModel()
-        } else {
+        if (root.normalizedSearchQuery.length === 0) {
             root.resetTimelineForChannelContext()
             root.scheduleControllerIdleWork()
+            root.scheduleMarkSelectedChannelRead()
+        } else {
+            root.markReadDebounce.stop()
         }
     }
     onInspectorItemKeyChanged: {

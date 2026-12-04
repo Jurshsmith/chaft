@@ -143,6 +143,18 @@ Rectangle {
                     event.accepted = true
                 }
             }
+            Keys.onDownPressed: function(event) {
+                if (root.searchHasTerms) {
+                    root.searchResultsPane.moveSelection(1)
+                    event.accepted = true
+                }
+            }
+            Keys.onUpPressed: function(event) {
+                if (root.searchHasTerms) {
+                    root.searchResultsPane.moveSelection(-1)
+                    event.accepted = true
+                }
+            }
             onTextChanged: {
                 root.searchQuery = text
                 if (root.runtimeWorkReady) {
