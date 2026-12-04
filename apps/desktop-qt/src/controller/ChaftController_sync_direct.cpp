@@ -150,7 +150,8 @@ bool ChaftController::dismissFirstHistory(const QString &workspaceId) {
 void ChaftController::rememberSavedMessageEvents(const QString &workspaceId,
                                                 const QString &channelId,
                                                 const QString &authorDeviceId,
-                                                const QList<QJsonObject> &savedMessages) {
+                                                const QList<QJsonObject> &savedMessages,
+                                                bool isEdit) {
     const auto savedAt = QDateTime::currentMSecsSinceEpoch();
     auto messages = m_recentMessageSharing;
     for (const auto &saved : savedMessages) {
@@ -161,10 +162,18 @@ void ChaftController::rememberSavedMessageEvents(const QString &workspaceId,
       QVariantMap entry{{QStringLiteral("workspaceId"), workspaceId},
                         {QStringLiteral("savedAtMs"), savedAt},
                         {QStringLiteral("authorDeviceId"), authorDeviceId}};
+      if (const auto *acknowledgedWorkspace = m_sharingAcknowledgementsBeforeSave.object(eventId);
+          acknowledgedWorkspace != nullptr && *acknowledgedWorkspace == workspaceId) {
+        entry.insert(QStringLiteral("sharedWithPeer"), true);
+        m_sharingAcknowledgementsBeforeSave.remove(eventId);
+      }
       if (saved.value(QStringLiteral("workspaceId")).toString() == workspaceId
           && saved.value(QStringLiteral("channelId")).toString() == channelId) {
         entry.insert(QStringLiteral("channelId"), channelId);
         entry.insert(QStringLiteral("messageId"), saved.value(QStringLiteral("messageId")).toString());
+        if (isEdit) {
+          entry.insert(QStringLiteral("isEdit"), true);
+        }
       }
       messages.insert(eventId, entry);
     }
@@ -188,6 +197,10 @@ void ChaftController::rememberSharedMessageEvents(const QString &workspaceId,
       if (row.value(QStringLiteral("workspaceId")).toString() == workspaceId) {
         row.insert(QStringLiteral("sharedWithPeer"), true);
         messages.insert(key, row);
+      } else if (row.isEmpty() && m_localMutationInFlightCount > 0 && isCanonicalEventId(key)) {
+        // A concurrent publish can acknowledge an appended event before the
+        // local write's completion callback has registered its receipt.
+        m_sharingAcknowledgementsBeforeSave.insert(key, new QString(workspaceId));
       }
     }
     if (messages != m_recentMessageSharing) {

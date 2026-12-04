@@ -122,11 +122,12 @@ Item {
         interval: 450
         repeat: false
         onTriggered: {
-            if (!root.runtimeWorkReady || root.currentWorkspaceId().length === 0) {
-                restart()
+            if (root.runtimeWorkReady && !root.workspaceOperationInFlight
+                    && root.currentWorkspaceId().length > 0
+                    && root.startDirectMessage("dev_visual_smoke_member", "Mina Park")) {
                 return
             }
-            root.startDirectMessage("dev_visual_smoke_member", "Mina Park")
+            restart()
         }
     }
 

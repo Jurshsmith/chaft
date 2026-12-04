@@ -5,6 +5,7 @@
 #include "models/TimelineListModel.h"
 
 #include <QByteArray>
+#include <QCache>
 #include <QDateTime>
 #include <QFileSystemWatcher>
 #include <QJsonArray>
@@ -824,7 +825,8 @@ private:
   void rememberSavedMessageEvents(const QString &workspaceId,
                                   const QString &channelId,
                                   const QString &authorDeviceId,
-                                  const QList<QJsonObject> &savedMessages);
+                                  const QList<QJsonObject> &savedMessages,
+                                  bool isEdit = false);
   void rememberSharedMessageEvents(const QString &workspaceId,
                                    const QJsonObject &published);
   bool storeIncomingPeerConnectionsAllowed(bool allowed);
@@ -1361,6 +1363,7 @@ private:
   QVariantMap m_roomActivityPreferences;
   QStringList m_hiddenWorkspaceIds;
   QVariantMap m_recentMessageSharing;
+  QCache<QString, QString> m_sharingAcknowledgementsBeforeSave{256};
   QVariantMap m_workspaceInviteArtifacts;
   bool m_workspaceInviteArtifactStoreCanBeRewritten = true;
   bool m_workspaceInviteArtifactStoreDirty = false;

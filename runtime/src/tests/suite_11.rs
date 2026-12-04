@@ -1,5 +1,64 @@
 use super::*;
 
+#[test]
+fn workspace_details_rename_appears_in_snapshot_and_summaries_after_reopen() {
+    let directory = tempfile::tempdir().unwrap();
+    let runtime = LocalRuntime::open(directory.path(), None).unwrap();
+    let workspace_id = WorkspaceId(
+        runtime
+            .create_workspace("Original", "general")
+            .unwrap()
+            .workspace_id,
+    );
+    let untouched_id = WorkspaceId(
+        runtime
+            .create_workspace("Untouched", "general")
+            .unwrap()
+            .workspace_id,
+    );
+    assert_eq!(
+        runtime
+            .workspace_snapshot(workspace_id.clone())
+            .unwrap()
+            .name,
+        "Original"
+    );
+
+    let context = runtime.workspace_write_context(&workspace_id).unwrap();
+    let mut event = SignableEvent::new(
+        workspace_id.clone(),
+        None,
+        runtime.device_id().clone(),
+        EventBody::WorkspaceDetailsUpdated {
+            name: "Studio · 更新".to_owned(),
+        },
+    );
+    event.parents = context.head_event_ids;
+    let signed = runtime.identity.sign_event(event);
+    runtime.store.append_event(&signed).unwrap();
+    drop(runtime);
+
+    let runtime = LocalRuntime::open(directory.path(), None).unwrap();
+    assert_eq!(
+        runtime
+            .decrypted_workspace_snapshot(workspace_id.clone())
+            .unwrap()
+            .name,
+        "Studio · 更新"
+    );
+    let summaries = runtime.list_workspaces().unwrap();
+    assert!(
+        summaries.iter().any(
+            |summary| summary.workspace_id == workspace_id.0 && summary.name == "Studio · 更新"
+        )
+    );
+    assert!(
+        summaries
+            .iter()
+            .any(|summary| summary.workspace_id == untouched_id.0 && summary.name == "Untouched")
+    );
+}
+
 #[tokio::test]
 async fn pull_workspace_from_peer_auto_joins_openmls_channel_group() {
     let alice_dir = tempfile::tempdir().unwrap();

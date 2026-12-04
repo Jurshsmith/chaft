@@ -741,6 +741,9 @@ QVariantMap sanitizedRecentMessageSharing(const QVariantMap &messages) {
         && messageId.toUtf8().size() <= kMaxMessageIdBytes && !messageId.contains(QChar::Null)) {
       receipt.insert(QStringLiteral("channelId"), channelId);
       receipt.insert(QStringLiteral("messageId"), messageId);
+      if (row.value(QStringLiteral("isEdit")).toBool()) {
+        receipt.insert(QStringLiteral("isEdit"), true);
+      }
     }
     rows.append({it.key(), receipt});
   }

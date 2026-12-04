@@ -63,6 +63,16 @@ pub(crate) fn validate_signed_event_ids(event: &SignedEvent) -> Result<(), Autho
     if event.event.schema_version == 0 {
         return Err(AuthorizationError::InvalidSchemaVersion { version: 0 });
     }
+    if matches!(event.event.body, EventBody::WorkspaceDetailsUpdated { .. }) {
+        if event.event.channel_id.is_some() {
+            return Err(AuthorizationError::WorkspaceDetailsChannelContext);
+        }
+        if event.event.parents.is_empty() {
+            return Err(AuthorizationError::EventPayloadRequired {
+                label: "workspace details update parent event ID",
+            });
+        }
+    }
     if event.event.parents.len() > EVENT_PARENTS_MAX_COUNT {
         return Err(AuthorizationError::EventItemCountTooLarge {
             label: "event parents",
@@ -139,6 +149,7 @@ pub(crate) fn validate_signed_event_ids(event: &SignedEvent) -> Result<(), Autho
 pub(crate) fn validate_event_body_ids(body: &EventBody) -> Result<(), AuthorizationError> {
     match body {
         EventBody::WorkspaceCreated { .. }
+        | EventBody::WorkspaceDetailsUpdated { .. }
         | EventBody::WorkspaceAccessPolicyUpdated { .. }
         | EventBody::DeviceProfileUpdated { .. }
         | EventBody::PeerEndpointPublished { .. } => Ok(()),
@@ -496,6 +507,10 @@ pub(crate) fn validate_event_body_payload_sizes(
 ) -> Result<(), AuthorizationError> {
     match body {
         EventBody::WorkspaceCreated { name } => {
+            validate_event_text_size("workspace name", name, WORKSPACE_NAME_MAX_BYTES)
+        }
+        EventBody::WorkspaceDetailsUpdated { name } => {
+            validate_event_text_required("workspace name", name)?;
             validate_event_text_size("workspace name", name, WORKSPACE_NAME_MAX_BYTES)
         }
         EventBody::WorkspaceAccessPolicyUpdated { .. } => Ok(()),

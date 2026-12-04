@@ -289,6 +289,7 @@ pub(crate) fn demo_workspace_snapshot() -> WorkspaceSnapshot {
             TimelineItem {
                 kind: TimelineItemKind::EncryptedMessage,
                 event_id: "evt_ciphertext".to_owned(),
+                edit_event_id: None,
                 message_id: Some("msg_ciphertext".to_owned()),
                 reply_to_message_id: None,
                 reply_preview: None,
@@ -318,6 +319,7 @@ pub(crate) fn demo_workspace_snapshot() -> WorkspaceSnapshot {
             TimelineItem {
                 kind: TimelineItemKind::MissingHistoryGap,
                 event_id: "evt_later_slice".to_owned(),
+                edit_event_id: None,
                 message_id: None,
                 reply_to_message_id: None,
                 reply_preview: None,

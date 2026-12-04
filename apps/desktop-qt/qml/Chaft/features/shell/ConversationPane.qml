@@ -127,10 +127,11 @@ Rectangle {
     function localSharingRows() {
         const deviceId = String(chaftController.deviceId || "")
         const workspaceId = pane.root.currentWorkspaceId()
-        const timeline = pane.root.timeline
-        const itemsByEvent = new Map(timeline.filter(function(item) {
+        const authoredRows = pane.root.timeline.filter(function(item) {
             return item.authorDeviceId === deviceId
-        }).map(function(item) { return [item.eventId, item] }))
+        })
+        const itemsByEvent = new Map(authoredRows.map(function(item) { return [item.eventId, item] }))
+        const itemsByMessage = new Map(authoredRows.map(function(item) { return [item.messageId, item] }))
         const receipts = chaftController.recentMessageSharing || ({})
         const rows = []
         for (const eventId of Object.keys(receipts)) {
@@ -139,11 +140,11 @@ Rectangle {
                     || (receipt.authorDeviceId && receipt.authorDeviceId !== deviceId)) {
                 continue
             }
-            const target = itemsByEvent.get(eventId)
+            const target = itemsByEvent.get(eventId) || itemsByMessage.get(receipt.messageId)
             if (!receipt.authorDeviceId && !target) {
                 continue
             }
-            if (target && target.deleted) {
+            if (target && (target.deleted || eventId !== (target.editEventId || target.eventId))) {
                 continue
             }
             const channelId = String(receipt.channelId || (target && target.channelId) || "")
@@ -157,7 +158,7 @@ Rectangle {
             rows.push({
                 workspaceId: workspaceId, kind: "sharing", channelId: channelId, messageId: messageId,
                 title: title,
-                detail: status + " · " + roomName + " · "
+                detail: (receipt.isEdit ? "Edit · " : "") + status + " · " + roomName + " · "
                     + new Date(receipt.savedAtMs).toLocaleString(Qt.locale(), Locale.ShortFormat),
                 action: channelId.length > 0 && messageId.length > 0 ? "Open message" : "",
                 savedAtMs: receipt.savedAtMs

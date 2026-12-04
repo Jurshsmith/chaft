@@ -13,6 +13,7 @@ use crate::{
     verified_local_events_for_runtime,
 };
 
+mod departure;
 mod root_transfer;
 pub use root_transfer::{WorkspaceRootTransfer, WorkspaceRootTransferStatus};
 
@@ -51,6 +52,10 @@ pub enum WorkspaceOwnershipCommand {
         proposal_id: String,
         proposal_event_id: EventId,
     },
+    PrepareDeparture,
+    ReviewDeparture {
+        request: String,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -84,6 +89,15 @@ pub enum WorkspaceOwnershipResult {
         primary_owner_device_id: DeviceId,
         event_id: EventId,
     },
+    PrepareDeparture {
+        request: String,
+        primary_owner_device_id: DeviceId,
+    },
+    ReviewDeparture {
+        device_id: DeviceId,
+        membership_event_id: EventId,
+    },
+    AccessRemoved,
 }
 
 #[derive(Debug, Serialize)]
@@ -129,6 +143,15 @@ impl LocalRuntime {
             verified_local_events_for_runtime(&events),
         )?;
         let access = context.state.access_index();
+        if matches!(command, WorkspaceOwnershipCommand::Status)
+            && access.role_for(local_device_id).is_none()
+            && context.events.iter().any(|event| {
+                matches!(&event.event.body, EventBody::MemberRemoved { removed_device_id }
+                    if removed_device_id == local_device_id)
+            })
+        {
+            return Ok(WorkspaceOwnershipResult::AccessRemoved);
+        }
         let local_role =
             access
                 .role_for(local_device_id)
@@ -289,6 +312,12 @@ impl LocalRuntime {
                     proposal_event_id,
                 },
             ),
+            WorkspaceOwnershipCommand::PrepareDeparture => {
+                self.prepare_workspace_departure(&workspace_id, &context)
+            }
+            WorkspaceOwnershipCommand::ReviewDeparture { request } => {
+                self.review_workspace_departure(&workspace_id, &context, &request)
+            }
         }
     }
 
@@ -407,6 +436,119 @@ mod tests {
         for event in events {
             destination.store.append_event(&event).unwrap();
         }
+    }
+
+    #[test]
+    fn workspace_departure_review_requires_the_current_primary_owner_and_membership() {
+        let owner_dir = tempfile::tempdir().unwrap();
+        let member_dir = tempfile::tempdir().unwrap();
+        let owner = LocalRuntime::open(owner_dir.path(), None).unwrap();
+        let member = LocalRuntime::open(member_dir.path(), None).unwrap();
+        let workspace_id = WorkspaceId(
+            owner
+                .create_workspace("Studio", "general")
+                .unwrap()
+                .workspace_id,
+        );
+        let other_workspace_id = WorkspaceId(
+            owner
+                .create_workspace("Other", "general")
+                .unwrap()
+                .workspace_id,
+        );
+        let device_id = member.identity.device_id().clone();
+        let invited = owner
+            .invite_member(
+                workspace_id.clone(),
+                device_id.clone(),
+                WorkspaceRole::Member,
+            )
+            .unwrap();
+        copy_events(&owner, &member, &workspace_id);
+
+        assert!(matches!(
+            owner.workspace_ownership(
+                workspace_id.clone(),
+                WorkspaceOwnershipCommand::PrepareDeparture
+            ),
+            Err(RuntimeError::WorkspacePrimaryOwnerCannotDepart)
+        ));
+        let prepare = serde_json::from_str(r#"{"action":"prepareDeparture"}"#).unwrap();
+        let WorkspaceOwnershipResult::PrepareDeparture {
+            request,
+            primary_owner_device_id,
+        } = member
+            .workspace_ownership(workspace_id.clone(), prepare)
+            .unwrap()
+        else {
+            panic!("expected a signed departure request");
+        };
+        assert_eq!(&primary_owner_device_id, owner.identity.device_id());
+        let review = || {
+            serde_json::from_value(serde_json::json!({
+                "action": "reviewDeparture",
+                "request": request,
+            }))
+            .unwrap()
+        };
+        assert!(matches!(
+            member.workspace_ownership(workspace_id.clone(), review()),
+            Err(RuntimeError::WorkspaceDepartureOwnerRequired)
+        ));
+        assert!(matches!(
+            owner.workspace_ownership(other_workspace_id, review()),
+            Err(RuntimeError::WorkspaceDepartureInvalid)
+        ));
+
+        let count = owner
+            .store
+            .count_events_for_workspace(&workspace_id.0)
+            .unwrap();
+        let reviewed = owner
+            .workspace_ownership(workspace_id.clone(), review())
+            .unwrap();
+        assert_eq!(
+            serde_json::to_value(reviewed).unwrap(),
+            serde_json::json!({
+                "action": "reviewDeparture",
+                "deviceId": device_id,
+                "membershipEventId": invited.event_id,
+            })
+        );
+        assert_eq!(
+            owner
+                .store
+                .count_events_for_workspace(&workspace_id.0)
+                .unwrap(),
+            count
+        );
+
+        owner
+            .update_member_role(workspace_id.clone(), device_id, WorkspaceRole::Owner)
+            .unwrap();
+        copy_events(&owner, &member, &workspace_id);
+        assert!(matches!(
+            member.workspace_ownership(workspace_id.clone(), review()),
+            Err(RuntimeError::WorkspaceDepartureOwnerRequired)
+        ));
+        assert!(matches!(
+            owner.workspace_ownership(workspace_id.clone(), review()),
+            Err(RuntimeError::WorkspaceDepartureChanged)
+        ));
+        owner
+            .remove_member(workspace_id.clone(), member.identity.device_id().clone())
+            .unwrap();
+        copy_events(&owner, &member, &workspace_id);
+        assert!(matches!(
+            member.workspace_ownership(workspace_id.clone(), WorkspaceOwnershipCommand::Status),
+            Ok(WorkspaceOwnershipResult::AccessRemoved)
+        ));
+        assert!(matches!(
+            member.workspace_ownership(workspace_id, WorkspaceOwnershipCommand::PrepareDeparture),
+            Err(RuntimeError::Authorization(
+                AuthorizationError::NotAMember { .. }
+            ))
+        ));
     }
 
     #[test]

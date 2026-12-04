@@ -284,6 +284,7 @@ pub(crate) fn timeline_item_for_applied_event(
                     TimelineItemKind::Message
                 },
                 event_id: event.event_id.0.clone(),
+                edit_event_id: message.edit_event_id.as_ref().map(|event| event.0.clone()),
                 message_id: Some(message.message_id.0.clone()),
                 reply_to_message_id: message
                     .reply_to_message_id
@@ -330,6 +331,7 @@ pub(crate) fn timeline_item_for_applied_event(
         | EventBody::MemberInvited { .. }
         | EventBody::MemberRoleUpdated { .. }
         | EventBody::WorkspaceAccessPolicyUpdated { .. }
+        | EventBody::WorkspaceDetailsUpdated { .. }
         | EventBody::WorkspaceInviteRecorded { .. }
         | EventBody::WorkspaceInviteCapabilityCreated { .. }
         | EventBody::WorkspaceInviteClaimed { .. }
@@ -435,6 +437,7 @@ pub(crate) fn gap_timeline_item(gap: &MissingHistoryGap) -> TimelineItem {
     TimelineItem {
         kind: TimelineItemKind::MissingHistoryGap,
         event_id: gap.event_id.0.clone(),
+        edit_event_id: None,
         message_id: None,
         reply_to_message_id: None,
         reply_preview: None,
@@ -480,6 +483,7 @@ pub(crate) fn invalid_signature_timeline_item(invalid: &InvalidSignatureSnapshot
     TimelineItem {
         kind: TimelineItemKind::InvalidSignature,
         event_id: invalid.event_id.clone(),
+        edit_event_id: None,
         message_id: None,
         reply_to_message_id: None,
         reply_preview: None,
