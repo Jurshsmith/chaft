@@ -268,12 +268,22 @@ Item {
                 "",
                 success ? 4500 : 6000)
         }
+        function onComposerDraftsChanged() {
+            if (!chaftController.composerDraftStoreChecked) {
+                return
+            }
+            if (!chaftController.composerDraftStoreAvailable) {
+                root.toastHost.show("warning", "Saved drafts couldn’t be opened. New changes stay here while Chaft is open.")
+                return
+            }
+            root.loadPersistedComposerDrafts()
+        }
         function onRuntimeUnlockChanged() {
             if (chaftController.runtimeUnlockRequired) {
                 root.runtimeUnlockDismissed = false
             }
-            if (!chaftController.runtimeUnlocked) {
-                root.saveCurrentDraft()
+            if (!root.runtimeAccessReady) {
+                root.clearComposerDraftView()
                 root.inspectorItemKey = ""
                 root.replyTarget = ({})
                 root.editingMessageId = ""
@@ -283,9 +293,6 @@ Item {
                 root.suppressComposerDraftSave = false
                 root.attachmentDialog.pendingDraftContext = ""
                 root.attachmentDialog.close()
-            } else {
-                root.loadPersistedComposerDrafts()
-                root.restoreSelectedDraft(false)
             }
         }
     }

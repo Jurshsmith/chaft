@@ -33,6 +33,7 @@ mod blob_transfer_runtime;
 mod compromise;
 mod compromise_runtime;
 mod content_keys;
+mod desktop_drafts;
 mod error;
 #[cfg(feature = "formal-trace")]
 pub mod formal_trace;
@@ -101,6 +102,7 @@ pub use content_keys::{
     ChannelKeyExport, ExportedContentKeyMaterial, ImportedChannelKey, ImportedWorkspaceKey,
     RotatedChannelKey, RotatedWorkspaceKey, RotatedWorkspaceManualKeys, WorkspaceKeyExport,
 };
+pub use desktop_drafts::DESKTOP_DRAFTS_MAX_BYTES;
 pub use error::RuntimeError;
 pub use full_backup::{
     EncryptedBackupExportSummary, EncryptedBackupRestoreSummary, FULL_BACKUP_KIND,

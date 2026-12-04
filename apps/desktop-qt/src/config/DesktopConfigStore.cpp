@@ -214,31 +214,24 @@ QVariantMap loadMutedChannels(const QString &runtimeDir) {
                                     .toVariantMap());
 }
 
-QVariantMap sanitizedComposerDrafts(const QVariantMap &drafts) {
+QVariantMap loadLegacyComposerDrafts(const QString &runtimeDir) {
+  const auto drafts = loadDesktopConfig(runtimeDir)
+                          .value(QStringLiteral("composerDrafts"))
+                          .toObject()
+                          .toVariantMap();
   QVariantMap sanitized;
   for (auto it = drafts.constBegin(); it != drafts.constEnd(); ++it) {
-    if (sanitized.size() >= kMaxComposerDrafts) {
-      break;
-    }
     const auto key = it.key().trimmed();
-    if (key.isEmpty() || key.toUtf8().size() > kMaxComposerDraftKeyBytes) {
+    if (key.indexOf(QStringLiteral("::")) <= 0) {
       continue;
     }
     const auto draft = it.value().toString();
-    if (draft.trimmed().isEmpty() ||
-        draft.toUtf8().size() > kMaxComposerDraftBytes) {
+    if (draft.trimmed().isEmpty()) {
       continue;
     }
     sanitized.insert(key, draft);
   }
   return sanitized;
-}
-
-QVariantMap loadComposerDrafts(const QString &runtimeDir) {
-  return sanitizedComposerDrafts(loadDesktopConfig(runtimeDir)
-                                     .value(QStringLiteral("composerDrafts"))
-                                     .toObject()
-                                     .toVariantMap());
 }
 
 QVariantMap sanitizedKeyKitReminders(const QVariantMap &reminders) {
@@ -733,7 +726,7 @@ bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId,
                        bool notificationPreviewEnabled,
                        bool externalLinkConfirmationEnabled,
                        const QVariantMap &mutedChannels,
-                       const QVariantMap &composerDrafts,
+                       bool removeLegacyComposerDrafts,
                        const QVariantMap &keyKitReminders,
                        const QVariantMap &pendingJoinRequests,
                        const QVariantMap &windowGeometry,
@@ -773,7 +766,6 @@ bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId,
       QStringLiteral("notificationPreviewEnabled"),
       QStringLiteral("externalLinkConfirmationEnabled"),
       QStringLiteral("mutedChannels"),
-      QStringLiteral("composerDrafts"),
       QStringLiteral("keyKitReminders"),
       QStringLiteral("pendingJoinRequests"),
       QStringLiteral("pendingFirstHistory"),
@@ -862,10 +854,8 @@ bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId,
     config.insert(QStringLiteral("mutedChannels"),
                   QJsonObject::fromVariantMap(sanitizedMuted));
   }
-  const auto sanitizedDrafts = sanitizedComposerDrafts(composerDrafts);
-  if (!sanitizedDrafts.isEmpty()) {
-    config.insert(QStringLiteral("composerDrafts"),
-                  QJsonObject::fromVariantMap(sanitizedDrafts));
+  if (removeLegacyComposerDrafts) {
+    config.remove(QStringLiteral("composerDrafts"));
   }
   const auto sanitizedReminders =
       sanitizedKeyKitReminders(keyKitReminders);
@@ -982,8 +972,6 @@ DesktopConfigSnapshot loadDesktopConfigSnapshot(const QString &runtimeDir) {
           .toBool(true);
   snapshot.mutedChannels = sanitizedMutedChannels(
       config.value(QStringLiteral("mutedChannels")).toObject().toVariantMap());
-  snapshot.composerDrafts = sanitizedComposerDrafts(
-      config.value(QStringLiteral("composerDrafts")).toObject().toVariantMap());
   snapshot.keyKitReminders = sanitizedKeyKitReminders(
       config.value(QStringLiteral("keyKitReminders")).toObject().toVariantMap());
   snapshot.pendingJoinRequests = sanitizedPendingJoinRequests(

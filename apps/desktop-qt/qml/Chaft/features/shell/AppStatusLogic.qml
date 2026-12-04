@@ -917,32 +917,55 @@ QtObject {
 
     function loadPersistedComposerDrafts() {
         if (!root.runtimeAccessReady) {
-            root.clearPersistedDrafts()
+            root.clearComposerDraftView()
             return
         }
-        root.composerDrafts = chaftController.composerDrafts || ({})
+        if (root.composerDraftsDirty) {
+            return
+        }
+        var drafts = chaftController.composerDrafts || ({})
+        root.composerDrafts = drafts.text || ({})
+        root.composerReplyDrafts = drafts.replies || ({})
+        root.composerThreadDrafts = drafts.threads || ({})
+        root.suppressComposerDraftSave = true
+        root.composer.restoreAttachmentDrafts(drafts.files || ({}))
+        root.suppressComposerDraftSave = false
+        root.restoreSelectedDraft(false)
     }
 
     function persistComposerDrafts() {
-        if (!root.runtimeAccessReady) {
-            chaftController.composerDrafts = ({})
-            return
+        if (!root.composerDraftsDirty) {
+            return true
         }
-        chaftController.composerDrafts = root.composerDrafts || ({})
+        var saved = root.runtimeAccessReady && chaftController.saveComposerDrafts({
+            text: root.composerDrafts,
+            replies: root.composerReplyDrafts,
+            threads: root.composerThreadDrafts,
+            files: root.composer.attachmentDraftUrls()
+        })
+        root.composerDraftSaveFailed = !saved
+        root.composerDraftsDirty = !saved
+        return saved
     }
 
     function scheduleComposerDraftPersist() {
-        if (!root.runtimeAccessReady) {
-            root.clearPersistedDrafts()
+        if (root.suppressComposerDraftSave || !root.runtimeAccessReady) {
             return
         }
+        root.composerDraftsDirty = true
         root.composerDraftPersistTimer.restart()
     }
 
-    function clearPersistedDrafts() {
+    function clearComposerDraftView() {
         root.composerDraftPersistTimer.stop()
+        root.suppressComposerDraftSave = true
         root.composerDrafts = ({})
-        chaftController.composerDrafts = ({})
+        root.composerReplyDrafts = ({})
+        root.composerThreadDrafts = ({})
+        root.composer.restoreAttachmentDrafts({})
+        root.composerDraftsDirty = false
+        root.composerDraftSaveFailed = false
+        root.suppressComposerDraftSave = false
     }
 
     function startDemoTour() {

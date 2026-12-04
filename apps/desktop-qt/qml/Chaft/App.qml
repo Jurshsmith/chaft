@@ -258,6 +258,11 @@ ApplicationWindow {
     property var replyTarget: ({})
     readonly property string replyTargetMessageId: String(replyTarget.messageId || "")
     property var composerDrafts: ({})
+    property var composerReplyDrafts: ({})
+    property var composerThreadDrafts: ({})
+    property bool composerDraftsDirty: false
+    property bool composerDraftSaveFailed: false
+    property bool closeWithUnsavedDrafts: false
     property string pendingComposerOperationKind: ""
     property string pendingComposerOperationWorkspaceId: ""
     property string pendingComposerOperationChannelId: ""
@@ -651,7 +656,14 @@ ApplicationWindow {
             }
             return
         }
-        root.persistComposerDrafts()
+        if (!root.closeWithUnsavedDrafts && !root.persistComposerDrafts()) {
+            closeEvent.accepted = false
+            root.confirmDialog.ask(
+                "Close without saving drafts?",
+                "Chaft couldn’t save your latest drafts to this device.",
+                "Close anyway", "close-with-unsaved-drafts", true)
+            return
+        }
         root.persistWindowGeometry()
         root.flushPendingDeletes()
     }
@@ -661,7 +673,14 @@ ApplicationWindow {
         parent: Overlay.overlay
         onConfirmed: function (contextId) {
             var id = String(contextId || "")
-            if (id.indexOf("remove-member:") === 0) {
+            if (id === "close-with-unsaved-drafts") {
+                root.closeWithUnsavedDrafts = true
+                Qt.callLater(function() { root.close() })
+            } else if (id === "lock-with-unsaved-drafts") {
+                if (!root.composerContextChangeBlocked(true)) {
+                    chaftController.clearRuntimeUnlock()
+                }
+            } else if (id.indexOf("remove-member:") === 0) {
                 var memberTarget = id.slice("remove-member:".length).split("::")
                 if (memberTarget.length === 2
                         && decodeURIComponent(memberTarget[0]) === root.currentWorkspaceId()) {
@@ -1053,7 +1072,7 @@ ApplicationWindow {
     function loadPersistedComposerDrafts() { return statusLogic.loadPersistedComposerDrafts() }
     function persistComposerDrafts() { return statusLogic.persistComposerDrafts() }
     function scheduleComposerDraftPersist() { return statusLogic.scheduleComposerDraftPersist() }
-    function clearPersistedDrafts() { return statusLogic.clearPersistedDrafts() }
+    function clearComposerDraftView() { return statusLogic.clearComposerDraftView() }
     function startDemoTour() { return statusLogic.startDemoTour() }
     function exitDemoTour() { return statusLogic.exitDemoTour() }
     function applyThemeChoice(themeId) { return statusLogic.applyThemeChoice(themeId) }
@@ -1082,6 +1101,7 @@ ApplicationWindow {
     function restoreSelectedDraft(focusDraft) { return projectionLogic.restoreSelectedDraft(focusDraft) }
     function clearDraftForChannel(channelId) { return projectionLogic.clearDraftForChannel(channelId) }
     function clearDraftForWorkspaceChannel(workspaceId, channelId) { return projectionLogic.clearDraftForWorkspaceChannel(workspaceId, channelId) }
+    function saveComposerReplyDraft(workspaceId, channelId, item) { return projectionLogic.saveComposerReplyDraft(workspaceId, channelId, item) }
     function pendingAttachmentName(filePath) { return projectionLogic.pendingAttachmentName(filePath) }
     function timelineWithPendingComposerFeedback() { return projectionLogic.timelineWithPendingComposerFeedback() }
     function beginComposerOperation(kind, workspaceId, channelId, replyToMessageId, messageId, text, filePaths) { return projectionLogic.beginComposerOperation(kind, workspaceId, channelId, replyToMessageId, messageId, text, filePaths) }

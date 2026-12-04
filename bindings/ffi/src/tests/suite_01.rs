@@ -54,6 +54,25 @@ fn ffi_json_contract_snapshot_matches_declared_shapes() {
 
     let tempdir = tempfile::tempdir().unwrap();
     let data_dir = CString::new(tempdir.path().to_string_lossy().as_bytes()).unwrap();
+    let draft_payload = c"{\"text\":{\"wrk_demo::chn_general\":\"Private draft\"}}";
+    insert_contract_shape(
+        &mut contract,
+        "chaft_runtime_save_desktop_drafts_result_json",
+        parse_ffi_json(unsafe {
+            chaft_runtime_save_desktop_drafts_result_json(
+                data_dir.as_ptr(),
+                std::ptr::null(),
+                draft_payload.as_ptr(),
+            )
+        }),
+    );
+    insert_contract_shape(
+        &mut contract,
+        "chaft_runtime_load_desktop_drafts_result_json",
+        parse_ffi_json(unsafe {
+            chaft_runtime_load_desktop_drafts_result_json(data_dir.as_ptr(), std::ptr::null())
+        }),
+    );
     let workspace_name = CString::new("FFI Contract Workspace").unwrap();
     let channel_name = CString::new("general").unwrap();
     let created = parse_ffi_json(unsafe {

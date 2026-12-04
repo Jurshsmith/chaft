@@ -21,6 +21,7 @@ Rectangle {
     property var inspectAttachmentFile
     property var attachmentDrafts: ({})
     property string attachmentSendError: ""
+    property bool draftSaveFailed: false
     readonly property var stagedAttachments: attachmentDrafts[attachmentDraftContext] || []
     readonly property var stagedAttachmentPaths: stagedAttachments
         .map(function(file) { return file.path })
@@ -44,6 +45,7 @@ Rectangle {
     signal cancelEditRequested()
     signal cancelReplyRequested()
     signal draftChanged(string text)
+    signal retryDraftSaveRequested()
     signal blockedActionRequested()
     readonly property int inputHeight: Math.min(112, Math.max(40, messageField.contentHeight + 16))
 
@@ -59,6 +61,38 @@ Rectangle {
         root.attachmentDrafts = drafts
     }
 
+    function attachmentDraftUrls() {
+        var result = {}
+        for (var context in root.attachmentDrafts) {
+            var urls = root.attachmentDrafts[context].map(function(file) { return file.url })
+            if (urls.length > 0) {
+                result[context] = urls
+            }
+        }
+        return result
+    }
+
+    function restoreAttachmentDrafts(drafts) {
+        var restored = {}
+        for (var context in drafts) {
+            var urls = Array.from(drafts[context] || [])
+            if (urls.length > 0) {
+                restored[context] = urls.map(function(url) { return root.attachmentDraftFile(url) })
+            }
+        }
+        root.attachmentDrafts = restored
+    }
+
+    function attachmentDraftFile(url) {
+        var details = root.inspectAttachmentFile(url)
+        return {
+            url: String(url),
+            path: String(details.path || ""),
+            name: String(details.name || "File"),
+            error: String(details.error || "")
+        }
+    }
+
     function stageAttachments(context, urls) {
         if (!root.attachmentActionsEnabled || context !== root.attachmentDraftContext
                 || typeof root.inspectAttachmentFile !== "function" || urls.length === 0) {
@@ -66,20 +100,13 @@ Rectangle {
         }
         var files = root.stagedAttachments.slice()
         for (var i = 0; i < urls.length; ++i) {
-            var url = String(urls[i])
-            var details = root.inspectAttachmentFile(urls[i])
-            var path = String(details.path || "")
+            var staged = root.attachmentDraftFile(urls[i])
             if (files.some(function(file) {
-                    return file.url === url || (path.length > 0 && file.path === path)
+                    return file.url === staged.url || (staged.path.length > 0 && file.path === staged.path)
                 })) {
                 continue
             }
-            files.push({
-                url: url,
-                path: path,
-                name: String(details.name || "File"),
-                error: String(details.error || "")
-            })
+            files.push(staged)
         }
         root.attachmentSendError = ""
         root.setAttachmentsForContext(context, files)
@@ -239,6 +266,26 @@ Rectangle {
                     Layout.minimumWidth: implicitWidth
                     enabled: root.enabled && !root.operationPending
                     onClicked: root.blockedActionRequested()
+                }
+            }
+
+            RowLayout {
+                visible: root.draftSaveFailed
+                Layout.fillWidth: true
+
+                Text {
+                    Layout.fillWidth: true
+                    text: "Draft changes are only here while Chaft is open."
+                    color: Tokens.warningText
+                    font.pixelSize: Tokens.fontSizeSm
+                    wrapMode: Text.WordWrap
+                    Accessible.role: Accessible.AlertMessage
+                    Accessible.name: text
+                }
+
+                Button {
+                    text: "Retry save"
+                    onClicked: root.retryDraftSaveRequested()
                 }
             }
 

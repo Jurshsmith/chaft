@@ -702,6 +702,17 @@
       }
     }
   },
+  "chaft_runtime_load_desktop_drafts_result_json": {
+    "error": "null",
+    "ok": "bool",
+    "value": {
+      "drafts": {
+        "text": {
+          "wrk_demo::chn_general": "string"
+        }
+      }
+    }
+  },
   "chaft_runtime_publish_event_with_trust_snapshot_direct_result_json.error": {
     "error": {
       "code": "string",
@@ -791,6 +802,13 @@
         "arrayOf": "empty"
       },
       "workspaceId": "string"
+    }
+  },
+  "chaft_runtime_save_desktop_drafts_result_json": {
+    "error": "null",
+    "ok": "bool",
+    "value": {
+      "saved": "bool"
     }
   },
   "chaft_runtime_search_workspace_channels_result_json": {

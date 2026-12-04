@@ -88,7 +88,8 @@ bool ChaftController::persistDesktopConfig() {
         m_darkThemeId, m_lightThemeId, m_inspectorPinned,
         m_reducedMotionEnabled, m_notificationsEnabled,
         m_notificationSoundEnabled, m_notificationPreviewEnabled,
-        m_externalLinkConfirmationEnabled, m_mutedChannels, m_composerDrafts,
+        m_externalLinkConfirmationEnabled, m_mutedChannels,
+        m_removeLegacyComposerDrafts,
         m_keyKitReminders, m_pendingJoinRequests, m_windowGeometry,
         m_pendingFirstHistory, m_automaticSyncEnabled,
         m_incomingPeerConnectionsAllowed, m_recentMessageSharing);
@@ -1230,6 +1231,10 @@ void ChaftController::runRuntimeHydration(quint64 generation, quint64 summariesG
             const auto hydrationStillCurrent =
                 guard->m_workspaceId == requestedWorkspaceId &&
                 generation >= guard->m_lastAppliedRuntimeWriteGeneration;
+
+            if (hydrationStillCurrent && !deviceValue.isEmpty()) {
+              guard->loadPrivateComposerDrafts();
+            }
 
             if (guard->m_workspaceSummariesGeneration == summariesGeneration) {
               if (!summariesError.isEmpty()) {

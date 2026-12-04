@@ -18,6 +18,7 @@ ColumnLayout {
     property string messageId: ""
     property bool messageDeleted: false
     property var threadDrafts: ({})
+    property var storeThreadDraft: null
     property string replyStatus: ""
     readonly property string activeDraftKey: root.draftKey(root.workspaceId, root.messageId)
     readonly property bool hasReplies: replyCount > 0
@@ -31,13 +32,20 @@ ColumnLayout {
     }
 
     function setDraft(key, text) {
+        if (String(root.threadDrafts[key] || "") === text) {
+            return
+        }
         var next = Object.assign({}, root.threadDrafts)
         if (text.length > 0) {
             next[key] = text
         } else {
             delete next[key]
         }
-        root.threadDrafts = next
+        if (typeof root.storeThreadDraft === "function") {
+            root.storeThreadDraft(next)
+        } else {
+            root.threadDrafts = next
+        }
     }
 
     function completeReply(workspaceId, messageId, text, success, status) {

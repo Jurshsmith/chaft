@@ -247,6 +247,14 @@ QtObject {
         if (root.composerContextChangeBlocked(true)) {
             return false
         }
+        root.saveCurrentDraft()
+        if (!root.persistComposerDrafts()) {
+            root.confirmDialog.ask(
+                "Lock without saving drafts?",
+                "Chaft couldn’t save your latest drafts to this device.",
+                "Lock anyway", "lock-with-unsaved-drafts", true)
+            return false
+        }
         chaftController.clearRuntimeUnlock()
         return true
     }
@@ -279,7 +287,6 @@ QtObject {
         }
         if (root.selectedChannelId !== normalizedChannelId) {
             root.selectedChannelId = normalizedChannelId
-            root.cancelReplyMessage()
         }
         if (focusDraft) {
             Qt.callLater(function() {
@@ -341,7 +348,6 @@ QtObject {
         if (root.editingMessageId.length > 0) {
             root.editingMessageId = ""
         }
-        root.cancelReplyMessage()
         return true
     }
 
@@ -509,8 +515,8 @@ QtObject {
             return false
         }
         root.saveCurrentDraft()
-        root.cancelReplyMessage()
         root.editingMessageId = normalizedMessageId
+        root.replyTarget = ({})
         root.composer.setDraft(String(body || ""))
         return true
     }
@@ -544,7 +550,8 @@ QtObject {
                 4000)
             return false
         }
-        root.replyTarget = item
+        root.saveComposerReplyDraft(root.currentWorkspaceId(), channelId, item)
+        root.replyTarget = root.composerReplyDrafts[root.selectedComposerDraftKey()] || ({})
         root.focusComposer()
         return true
     }
@@ -553,6 +560,7 @@ QtObject {
         if (root.replyTargetMessageId.length === 0) {
             return false
         }
+        root.saveComposerReplyDraft(root.currentWorkspaceId(), root.selectedChannelKey, null)
         root.replyTarget = ({})
         return true
     }

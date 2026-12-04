@@ -89,8 +89,12 @@ class ChaftController : public QObject {
                          externalLinkSettingsChanged)
   Q_PROPERTY(QVariantMap mutedChannels READ mutedChannels NOTIFY
                  mutedChannelsChanged)
-  Q_PROPERTY(QVariantMap composerDrafts READ composerDrafts WRITE
-                 setComposerDrafts NOTIFY composerDraftsChanged)
+  Q_PROPERTY(QVariantMap composerDrafts READ composerDrafts NOTIFY
+                 composerDraftsChanged)
+  Q_PROPERTY(bool composerDraftStoreChecked READ composerDraftStoreChecked
+                 NOTIFY composerDraftsChanged)
+  Q_PROPERTY(bool composerDraftStoreAvailable READ composerDraftStoreAvailable
+                 NOTIFY composerDraftsChanged)
   Q_PROPERTY(QVariantMap keyKitReminders READ keyKitReminders WRITE
                  setKeyKitReminders NOTIFY keyKitRemindersChanged)
   Q_PROPERTY(QVariantMap pendingJoinRequests READ pendingJoinRequests WRITE
@@ -198,6 +202,8 @@ public:
   bool externalLinkConfirmationEnabled() const;
   QVariantMap mutedChannels() const;
   QVariantMap composerDrafts() const;
+  bool composerDraftStoreChecked() const { return m_composerDraftStoreChecked; }
+  bool composerDraftStoreAvailable() const { return m_composerDraftsLoaded; }
   QVariantMap keyKitReminders() const;
   QVariantMap pendingJoinRequests() const;
   QVariantMap pendingFirstHistory() const { return m_pendingFirstHistory; }
@@ -336,7 +342,7 @@ public:
       bool externalLinkConfirmationEnabled);
   Q_INVOKABLE bool setChannelMuted(const QString &workspaceId,
                                    const QString &channelId, bool muted);
-  void setComposerDrafts(const QVariantMap &composerDrafts);
+  Q_INVOKABLE bool saveComposerDrafts(const QVariantMap &composerDrafts);
   void setKeyKitReminders(const QVariantMap &keyKitReminders);
   Q_INVOKABLE bool
   storeKeyKitReminders(const QVariantMap &keyKitReminders);
@@ -625,6 +631,7 @@ private:
   void clearStoredRuntimeUnlockPassphrase();
   void handleRuntimeUnlockFailure(const QString &error);
   void clearRuntimeSensitiveViewState();
+  void loadPrivateComposerDrafts();
   void loadFfi();
   bool ensureFfiReady();
   bool validateFfiPathForDispatch(const QString &path, const QString &label,
@@ -1158,6 +1165,8 @@ private:
   RuntimeStopDirectPeerResultJsonFn m_stopDirectPeerJson = nullptr;
   RuntimeSetIdentityPassphraseFn m_setIdentityPassphrase = nullptr;
   RuntimeClearIdentityPassphraseFn m_clearIdentityPassphrase = nullptr;
+  RuntimeLoadDesktopDraftsResultJsonFn m_loadDesktopDrafts = nullptr;
+  RuntimeSaveDesktopDraftsResultJsonFn m_saveDesktopDrafts = nullptr;
   FreeStringFn m_freeString = nullptr;
   std::unique_ptr<QSystemTrayIcon> m_notificationTrayIcon;
   QFileSystemWatcher *m_runtimeStoreWatcher = nullptr;
@@ -1194,6 +1203,10 @@ private:
   bool m_externalLinkConfirmationEnabled = true;
   QVariantMap m_mutedChannels;
   QVariantMap m_composerDrafts;
+  bool m_composerDraftStoreChecked = false;
+  bool m_composerDraftsLoaded = false;
+  bool m_draftSaveNeedsRetry = false;
+  bool m_removeLegacyComposerDrafts = false;
   QVariantMap m_keyKitReminders;
   QVariantMap m_pendingJoinRequests;
   QVariantMap m_pendingFirstHistory;

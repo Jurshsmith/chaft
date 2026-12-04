@@ -540,7 +540,11 @@ fn create_pre_upgrade_snapshot(
             record_snapshot_entry(&mut entries, rel, &dest)?;
         }
     }
-    for optional_name in ["desktop.json", "workspace-invite-artifacts.json"] {
+    for optional_name in [
+        "desktop.json",
+        "workspace-invite-artifacts.json",
+        crate::desktop_drafts::DRAFT_FILE,
+    ] {
         let src = paths.data_dir.join(optional_name);
         if is_regular_file_no_follow(&src) {
             let dest = staging_dir.join(optional_name);

@@ -17,6 +17,11 @@ TestCase {
         property string editingMessageId: ""
         property string selectedChannelId: "chn_next"
         property var selectedChannel: ({ channelId: "chn_previous" })
+        property var composerReplyDrafts: ({
+            "wrk_local::chn_next": { messageId: "msg_next", channelId: "chn_next" },
+            "wrk_local::chn_previous": { messageId: "msg_previous", channelId: "chn_previous" }
+        })
+        property var replyTarget: ({})
         property bool suppressComposerDraftSave: false
         property string visibleDraft: ""
         property int draftWrites: 0
@@ -31,6 +36,8 @@ TestCase {
         function draftTextForChannel(channel) {
             return channel === selectedChannelId ? "Next room draft" : "Previous room draft"
         }
+        function currentWorkspaceId() { return "wrk_local" }
+        function composerDraftKey(workspace, channel) { return workspace + "::" + channel }
     }
 
     AppProjectionLogic {
@@ -41,6 +48,7 @@ TestCase {
     function test_restoring_a_room_draft_uses_the_destination_and_does_not_write_it_back() {
         projection.restoreSelectedDraft(false)
         compare(composeRoot.visibleDraft, "Next room draft")
+        compare(composeRoot.replyTarget.messageId, "msg_next")
         compare(composeRoot.draftWrites, 0)
         compare(composeRoot.suppressComposerDraftSave, false)
     }

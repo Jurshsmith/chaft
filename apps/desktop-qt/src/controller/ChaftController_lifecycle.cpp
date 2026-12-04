@@ -129,7 +129,6 @@ ChaftController::ChaftController(QVariantMap fallbackSnapshot,
     m_externalLinkConfirmationEnabled =
         loadedConfig.externalLinkConfirmationEnabled;
     m_mutedChannels = loadedConfig.mutedChannels;
-    m_composerDrafts = loadedConfig.composerDrafts;
     m_keyKitReminders = loadedConfig.keyKitReminders;
     m_pendingJoinRequests = loadedConfig.pendingJoinRequests;
     m_pendingFirstHistory = loadedConfig.pendingFirstHistory;

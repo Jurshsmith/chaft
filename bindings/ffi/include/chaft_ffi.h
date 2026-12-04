@@ -17,6 +17,15 @@ const char *chaft_core_version(void);
 uint32_t chaft_ffi_abi_version(void);
 bool chaft_runtime_set_identity_passphrase(const char *data_dir, const char *passphrase);
 bool chaft_runtime_clear_identity_passphrase(const char *data_dir);
+char *chaft_runtime_load_desktop_drafts_result_json(
+    const char *data_dir,
+    const char *identity_file
+);
+char *chaft_runtime_save_desktop_drafts_result_json(
+    const char *data_dir,
+    const char *identity_file,
+    const char *drafts_json
+);
 void chaft_string_free(char *value);
 
 /* exports_snapshot.rs */

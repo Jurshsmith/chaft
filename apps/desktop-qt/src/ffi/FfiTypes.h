@@ -18,6 +18,10 @@ using RuntimeSetIdentityPassphraseFn =
     decltype(&::chaft_runtime_set_identity_passphrase);
 using RuntimeClearIdentityPassphraseFn =
     decltype(&::chaft_runtime_clear_identity_passphrase);
+using RuntimeLoadDesktopDraftsResultJsonFn =
+    decltype(&::chaft_runtime_load_desktop_drafts_result_json);
+using RuntimeSaveDesktopDraftsResultJsonFn =
+    decltype(&::chaft_runtime_save_desktop_drafts_result_json);
 using FreeStringFn = decltype(&::chaft_string_free);
 
 using StoreSnapshotResultJsonFn =
@@ -240,9 +244,6 @@ constexpr int kDesktopConfigSchemaVersion = 1;
 constexpr qint64 kMaxDesktopConfigBytes = 256LL * 1024;
 constexpr qsizetype kMaxWorkspaceIdBytes = 128;
 constexpr qsizetype kMaxThemeIdBytes = 64;
-constexpr qsizetype kMaxComposerDrafts = 12;
-constexpr qsizetype kMaxComposerDraftKeyBytes = 320;
-constexpr qsizetype kMaxComposerDraftBytes = 4096;
 constexpr qsizetype kMaxKeyKitReminders = 128;
 constexpr qsizetype kMinDecryptionKeyKitPassphraseCharacters = 12;
 constexpr qsizetype kMaxPendingJoinRequests = 5;

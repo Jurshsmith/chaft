@@ -467,6 +467,9 @@ QtObject {
         var wasSuppressingDraftSave = root.suppressComposerDraftSave
         root.suppressComposerDraftSave = true
         root.composer.restoreDraft(root.draftTextForChannel(root.selectedChannelId))
+        var replyKey = root.composerDraftKey(root.currentWorkspaceId(), root.selectedChannelId)
+        var reply = root.composerReplyDrafts[replyKey]
+        root.replyTarget = reply && reply.channelId === root.selectedChannelId ? reply : ({})
         root.suppressComposerDraftSave = wasSuppressingDraftSave
         if (focusDraft) {
             root.focusComposer()
@@ -479,6 +482,35 @@ QtObject {
 
     function clearDraftForWorkspaceChannel(workspaceId, channelId) {
         root.saveDraftForKey(root.composerDraftKey(workspaceId, channelId), "")
+    }
+
+    function saveComposerReplyDraft(workspaceId, channelId, item) {
+        var key = root.composerDraftKey(workspaceId, channelId)
+        if (key.length === 0 || (!item && !root.composerReplyDrafts[key])) {
+            return
+        }
+        var drafts = Object.assign({}, root.composerReplyDrafts)
+        if (item) {
+            drafts[key] = {
+                messageId: String(item.messageId || ""),
+                channelId: channelId,
+                authorDeviceId: String(item.authorDeviceId || ""),
+                authorDisplayName: String(item.authorDisplayName || ""),
+                authorAvatarId: String(item.authorAvatarId || ""),
+                body: root.compactInlineText(item.body, "")
+            }
+        } else {
+            delete drafts[key]
+        }
+        root.composerReplyDrafts = drafts
+        root.scheduleComposerDraftPersist()
+    }
+
+    function clearSentReplyDraft(workspaceId, channelId, replyToMessageId, draftKey) {
+        var reply = root.composerReplyDrafts[draftKey]
+        if (reply && reply.messageId === replyToMessageId) {
+            root.saveComposerReplyDraft(workspaceId, channelId, null)
+        }
     }
 
     function pendingAttachmentName(filePath) {
@@ -673,6 +705,7 @@ QtObject {
         if (success) {
             if (storedDraft === sentText) {
                 root.clearDraftForWorkspaceChannel(workspaceId, channelId)
+                clearSentReplyDraft(workspaceId, channelId, replyToMessageId, draftKey)
             }
             if (visibleDraftUnchanged) {
                 root.composer.clearDraft()
@@ -748,6 +781,9 @@ QtObject {
         if (sentPaths.length > 0) {
             if (storedDraft === sentText) {
                 root.clearDraftForWorkspaceChannel(workspaceId, channelId)
+                if (failedPath.length === 0) {
+                    clearSentReplyDraft(workspaceId, channelId, replyToMessageId, draftKey)
+                }
             }
             if (visibleDraftUnchanged) {
                 root.composer.clearDraft()

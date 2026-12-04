@@ -361,6 +361,11 @@ void ChaftController::handleRuntimeUnlockFailure(const QString &error) {
   }
 
 void ChaftController::clearRuntimeSensitiveViewState() {
+    m_composerDraftStoreChecked = false;
+    m_composerDraftsLoaded = false;
+    m_draftSaveNeedsRetry = false;
+    m_composerDrafts.clear();
+    emit composerDraftsChanged();
     m_lastAppliedRuntimeWriteGeneration = ++m_runtimeWriteGeneration;
     ++m_messageSearchGeneration;
     ++m_channelSearchGeneration;
@@ -433,6 +438,10 @@ void ChaftController::loadFfi() {
       m_clearIdentityPassphrase =
           reinterpret_cast<RuntimeClearIdentityPassphraseFn>(
               m_library.resolve("chaft_runtime_clear_identity_passphrase"));
+      m_loadDesktopDrafts = reinterpret_cast<RuntimeLoadDesktopDraftsResultJsonFn>(
+          m_library.resolve("chaft_runtime_load_desktop_drafts_result_json"));
+      m_saveDesktopDrafts = reinterpret_cast<RuntimeSaveDesktopDraftsResultJsonFn>(
+          m_library.resolve("chaft_runtime_save_desktop_drafts_result_json"));
       m_runtimeSnapshotJson =
           reinterpret_cast<RuntimeSnapshotResultJsonFn>(m_library.resolve(
               "chaft_decrypted_workspace_snapshot_from_runtime_result_json"));

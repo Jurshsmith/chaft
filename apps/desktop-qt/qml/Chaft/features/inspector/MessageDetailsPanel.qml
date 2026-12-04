@@ -235,13 +235,18 @@ ColumnLayout {
         workspaceId: panel.root.currentWorkspaceId()
         replyCount: panel.root.inspectorThreadReplyCount
         replyPreviews: panel.root.inspectorThreadReplyPreviews
-        runtimeReady: panel.root.runtimeWorkReady
+        runtimeReady: panel.root.runtimeWorkReady && chaftController.composerDraftStoreChecked
         operationPending: panel.root.composerOperationPending
         replySending: panel.root.pendingComposerContextMatches(
             "thread-reply", workspaceId, undefined, messageId, undefined)
         replyBlocked: panel.root.selectedChannelKeyPending
         messageId: String(panel.root.inspectorItem.messageId || "")
         messageDeleted: Boolean(panel.root.inspectorItem.deleted)
+        threadDrafts: panel.root.composerThreadDrafts
+        storeThreadDraft: function(drafts) {
+            panel.root.composerThreadDrafts = drafts
+            panel.root.scheduleComposerDraftPersist()
+        }
         onReplySelected: function(messageId) {
             panel.root.openTimelineMessageById(messageId)
         }

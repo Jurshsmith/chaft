@@ -265,12 +265,13 @@ Rectangle {
             replyIdentityId: String(root.replyTarget.authorDeviceId || "")
             replyDisplayName: root.itemAuthorLabel(root.replyTarget)
             attachmentDraftContext: root.selectedComposerDraftKey()
+            draftSaveFailed: root.composerDraftSaveFailed
             inspectAttachmentFile: function(url) {
                 return chaftController.inspectAttachmentDraftFile(url)
             }
             operationPending: root.composerOperationPending
             enabled: root.conversationDestination && root.runtimeWorkReady
-                && root.selectedChannelKey.length > 0
+                && root.selectedChannelKey.length > 0 && chaftController.composerDraftStoreChecked
             blockedReason: root.selectedChannelKeyPending
                 ? "Waiting for access to this private room. Your draft stays on this device."
                 : ""
@@ -278,6 +279,8 @@ Rectangle {
                 ? "Check for access"
                 : ""
             onBlockedActionRequested: root.checkSelectedPrivateRoomKey()
+            onAttachmentDraftsChanged: root.scheduleComposerDraftPersist()
+            onRetryDraftSaveRequested: root.persistComposerDrafts()
             onDraftChanged: function(text) {
                 if (!root.suppressComposerDraftSave) {
                     root.saveSelectedDraftText(text)
