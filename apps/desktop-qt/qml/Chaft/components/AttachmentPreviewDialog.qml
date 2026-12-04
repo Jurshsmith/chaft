@@ -32,6 +32,7 @@ Dialog {
         requestId++
         loading = false
         preview = ({})
+        imageViewport.fitImage()
         attachment = ({})
         messageId = ""
         error = ""
@@ -130,20 +131,131 @@ Dialog {
             }
         }
 
-        Image {
-            objectName: "attachmentPreviewImage"
+        RowLayout {
+            Layout.alignment: Qt.AlignHCenter
+            visible: previewImage.status === Image.Ready
+            spacing: Tokens.space2
+
+            Button {
+                objectName: "attachmentPreviewZoomOut"
+                text: "Zoom out"
+                enabled: imageViewport.zoomStep > 0
+                onClicked: imageViewport.changeZoom(-1)
+            }
+            Button {
+                objectName: "attachmentPreviewFit"
+                text: "Fit"
+                Accessible.name: "Fit image to preview"
+                enabled: imageViewport.zoomStep > 0
+                onClicked: imageViewport.fitImage()
+            }
+            Button {
+                objectName: "attachmentPreviewZoomIn"
+                text: "Zoom in"
+                enabled: imageViewport.zoomStep < imageViewport.zoomFactors.length - 1
+                onClicked: imageViewport.changeZoom(1)
+            }
+        }
+
+        Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
             visible: root.imageUrl.length > 0
-            source: root.imageUrl
-            cache: false
-            fillMode: Image.PreserveAspectFit
-            Accessible.role: Accessible.Graphic
-            Accessible.name: String(root.attachment.displayName || "")
-            onStatusChanged: {
-                if (status === Image.Error) {
-                    root.error = "Could not display this image. Save a copy to open it."
+
+            Flickable {
+                id: imageViewport
+                objectName: "attachmentPreviewViewport"
+                anchors.fill: parent
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                flickableDirection: Flickable.AutoFlickDirection
+                contentWidth: Math.max(width, previewImage.width)
+                contentHeight: Math.max(height, previewImage.height)
+                interactive: previewImage.status === Image.Ready && zoomStep > 0
+                activeFocusOnTab: previewImage.status === Image.Ready
+                Accessible.role: Accessible.Pane
+                Accessible.name: "Image preview"
+                Accessible.description: "Use the arrow keys to pan. Press plus or minus to zoom, or 0 to fit."
+
+                readonly property var zoomFactors: [1, 1.5, 2, 3, 4]
+                property int zoomStep: 0
+                readonly property real scaleToFit: previewImage.status === Image.Ready
+                    ? Math.min(width / previewImage.sourceSize.width, height / previewImage.sourceSize.height, 1)
+                    : 0
+
+                function position(x, y) {
+                    contentX = Math.max(0, Math.min(x, contentWidth - width))
+                    contentY = Math.max(0, Math.min(y, contentHeight - height))
                 }
+
+                function changeZoom(steps) {
+                    const next = Math.max(0, Math.min(zoomStep + steps, zoomFactors.length - 1))
+                    if (next === zoomStep) return
+                    cancelFlick()
+                    const centerX = previewImage.width > width ? (contentX + width / 2) / previewImage.width : 0.5
+                    const centerY = previewImage.height > height ? (contentY + height / 2) / previewImage.height : 0.5
+                    zoomStep = next
+                    position(previewImage.width * centerX - width / 2,
+                             previewImage.height * centerY - height / 2)
+                }
+
+                function fitImage() {
+                    cancelFlick()
+                    zoomStep = 0
+                    position(0, 0)
+                }
+
+                function panBy(x, y) {
+                    cancelFlick()
+                    position(contentX + x, contentY + y)
+                }
+
+                Keys.enabled: previewImage.status === Image.Ready
+                Keys.onLeftPressed: panBy(-48, 0)
+                Keys.onRightPressed: panBy(48, 0)
+                Keys.onUpPressed: panBy(0, -48)
+                Keys.onDownPressed: panBy(0, 48)
+                Keys.onPressed: function(event) {
+                    if (event.key === Qt.Key_Plus || event.key === Qt.Key_Equal) {
+                        changeZoom(1)
+                    } else if (event.key === Qt.Key_Minus) {
+                        changeZoom(-1)
+                    } else if (event.key === Qt.Key_0) {
+                        fitImage()
+                    } else {
+                        return
+                    }
+                    event.accepted = true
+                }
+
+                ScrollBar.horizontal: ScrollBar {}
+                ScrollBar.vertical: ScrollBar {}
+
+                Image {
+                    id: previewImage
+                    objectName: "attachmentPreviewImage"
+                    x: (imageViewport.contentWidth - width) / 2
+                    y: (imageViewport.contentHeight - height) / 2
+                    width: sourceSize.width * imageViewport.scaleToFit * imageViewport.zoomFactors[imageViewport.zoomStep]
+                    height: sourceSize.height * imageViewport.scaleToFit * imageViewport.zoomFactors[imageViewport.zoomStep]
+                    source: root.imageUrl
+                    cache: false
+                    fillMode: Image.PreserveAspectFit
+                    Accessible.role: Accessible.Graphic
+                    Accessible.name: String(root.attachment.displayName || "")
+                    onStatusChanged: {
+                        if (status === Image.Error) {
+                            root.error = "Could not display this image. Save a copy to open it."
+                        }
+                    }
+                }
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                visible: imageViewport.activeFocus
+                color: "transparent"
+                border.color: Tokens.accent
             }
         }
 
