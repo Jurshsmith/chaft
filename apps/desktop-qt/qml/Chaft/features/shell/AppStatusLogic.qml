@@ -128,15 +128,6 @@ QtObject {
             : "No room members are listed in this snapshot."
     }
 
-    function privateRoomHistoryHelperLabel() {
-        var localDevice = String(chaftController.deviceId || "")
-        var helper = (root.selectedChannelAccessMembers || []).find(function(member) {
-            return member.deviceId !== localDevice && member.supportLabel.length === 0
-                && member.displayLabel.length > 0
-        })
-        return helper ? helper.displayLabel : "someone with this room's history"
-    }
-
     function selectedChannelPeopleSummary() {
         var count = root.selectedChannelMemberCount
         if (root.selectedChannelDirectMessage) {
@@ -191,207 +182,11 @@ QtObject {
         return "No messages in this room yet"
     }
 
-    function privateRoomReadabilityTitle() {
-        if (root.privateRoomHistoryRepairFailedVisible()) {
-            return "Room history still missing"
-        }
-        if (root.selectedChannelKeyPending || root.selectedChannelLockedMessageCount > 0) {
-            return "Waiting for this room’s keys"
-        }
-        if (root.selectedChannelLoadedMessageCount > 0) {
-            return "Loaded messages readable"
-        }
-        return "No messages on this Mac"
-    }
-
-    function privateRoomReadabilityText() {
-        if (root.privateRoomHistoryRepairFailedVisible()) {
-            return root.privateRoomHistoryRepairFailedText()
-        }
-        if (!root.privateRoomHistoryRepairActionVisible()) {
-            return root.selectedChannelLoadedMessageCount > 0
-                ? "Older history may still arrive when a teammate is reachable."
-                : "Messages will appear here when someone posts."
-        }
-        var helper = root.privateRoomHistoryHelperLabel()
-        if (root.preferredSyncPeerEndpoint().length === 0 && !root.smokePrivateRoomRepairSavedAddressActive) {
-            return "Ask " + helper + " for a Chaft address to fetch this room’s history."
-        }
-        return "Ask " + helper + " to keep Chaft open while you fetch this room’s history."
-    }
-
     function privateRoomKeyRefreshText() {
         if (root.canManageWorkspaceAccess()) {
             return "Use after adding or removing access."
         }
         return "Admins can protect new messages after access changes."
-    }
-
-    function privateRoomHistoryHelpText() {
-        var helper = root.privateRoomHistoryHelperLabel()
-        if (root.selectedChannelLockedMessageCount > 0) {
-            return "Copy a note for " + helper
-                + " to keep Chaft open. If it stays locked, ask an admin to add you again."
-        }
-        if (root.selectedChannelLoadedMessageCount === 0) {
-            return "Copy a note for " + helper
-                + " to keep Chaft open while you fetch history."
-        }
-        return "Copy a note for a teammate if older private history is missing."
-    }
-
-    function privateRoomHistoryRepairActionVisible() {
-        return root.smokePrivateRoomRepairFailureActive
-            || (root.selectedChannelPrivate
-            && !root.selectedChannelDirectMessage
-            && (root.selectedChannelKeyPending || root.selectedChannelLockedMessageCount > 0
-                || (root.selectedChannelLoadedMessageCount === 0
-                    && root.privateRoomAccessMemberLabels(1, false).length > 0)))
-    }
-
-    function privateRoomHistoryRepairFailedVisible() {
-        return root.privateRoomHistoryRepairActionVisible()
-            && root.selectedChannelKey.length > 0
-            && (root.smokePrivateRoomRepairFailureActive
-                || root.lastPrivateRoomHistoryRepairFailedChannelId === root.selectedChannelKey)
-    }
-
-    function privateRoomHistoryRepairFailedText() {
-        if (!root.privateRoomHistoryRepairFailedVisible()) {
-            return ""
-        }
-        var helper = root.privateRoomHistoryHelperLabel()
-        if (root.preferredSyncPeerEndpoint().length === 0
-                && !root.smokePrivateRoomRepairSavedAddressActive) {
-            return "Ask " + helper + " for a Chaft address, then add it here."
-        }
-        if (chaftController.syncInFlight) {
-            return "Chaft is checking the saved address. Ask " + helper + " to keep Chaft open."
-        }
-        return "Ask " + helper + " to keep Chaft open, then fetch the history again."
-    }
-
-    function privateRoomHistoryRepairActionLabel() {
-        if (root.preferredSyncPeerEndpoint().length > 0 && chaftController.syncInFlight) {
-            return "Fetching..."
-        }
-        if (root.privateRoomHistoryRepairFailedVisible()
-                && root.preferredSyncPeerEndpoint().length > 0) {
-            return "Fetch again"
-        }
-        return root.preferredSyncPeerEndpoint().length > 0 ? "Fetch history" : "Add teammate address"
-    }
-
-    function privateRoomHistoryRepairActionEnabled() {
-        return root.preferredSyncPeerEndpoint().length === 0
-            || !root.workspaceOperationInFlight
-    }
-
-    function privateRoomHistoryRepairActionTooltip() {
-        if (root.preferredSyncPeerEndpoint().length > 0 && chaftController.syncInFlight) {
-            return "Chaft is already fetching history"
-        }
-        return root.preferredSyncPeerEndpoint().length > 0
-            ? "Fetch history from a reachable teammate"
-            : "Add a teammate address"
-    }
-
-    function handlePrivateRoomHistoryRepairAction() {
-        if (root.preferredSyncPeerEndpoint().length === 0) {
-            return root.focusPeerAddressField()
-        }
-        root.lastPrivateRoomHistoryRepairFailedChannelId = ""
-        if (root.pullWorkspaceFromPreferredPeer()) {
-            root.pendingPrivateRoomHistoryRepairCompletion = true
-            root.pendingPrivateRoomHistoryRepairChannelId = root.selectedChannelKey
-            root.pendingPrivateRoomHistoryRepairRoomName = root.selectedChannelDisplayName
-            root.toastHost.show("info", "Fetching room history", "", "", 3000)
-            return true
-        }
-        root.lastPrivateRoomHistoryRepairFailedChannelId = root.selectedChannelKey
-        root.toastHost.show(
-            "warning",
-            "History could not fetch yet. Ask someone with room access to keep Chaft open, then fetch again.",
-            "Copy help",
-            "copy-private-room-help",
-            7000)
-        return false
-    }
-
-    function handlePrivateRoomHistoryRepairCompletion() {
-        if (!root.pendingPrivateRoomHistoryRepairCompletion
-                || chaftController.syncInFlight) {
-            return
-        }
-        var status = String(chaftController.syncStatus || "").trim()
-        if (status.length === 0) {
-            return
-        }
-        var channelId = String(root.pendingPrivateRoomHistoryRepairChannelId || "").trim()
-        var roomName = String(root.pendingPrivateRoomHistoryRepairRoomName || "private room").trim()
-        root.pendingPrivateRoomHistoryRepairCompletion = false
-        root.pendingPrivateRoomHistoryRepairChannelId = ""
-        root.pendingPrivateRoomHistoryRepairRoomName = ""
-        if (root.historySyncStatusSucceeded(status)) {
-            if (channelId.length > 0
-                    && root.lastPrivateRoomHistoryRepairFailedChannelId === channelId) {
-                root.lastPrivateRoomHistoryRepairFailedChannelId = ""
-            }
-            root.toastHost.show(
-                "success",
-                "History fetch finished. Check #" + roomName + " for newly loaded messages.",
-                "",
-                "",
-                4500)
-            return
-        }
-        root.lastPrivateRoomHistoryRepairFailedChannelId = channelId.length > 0
-            ? channelId
-            : root.selectedChannelKey
-        root.toastHost.show(
-            "warning",
-            "History still needs a reachable teammate. Ask someone with room access to keep Chaft open, then fetch again.",
-            "Copy help",
-            "copy-private-room-help",
-            8000)
-    }
-
-    function privateRoomHelpCopyText() {
-        var workspaceName = String(root.workspaceSnapshot.name || "Workspace").trim()
-        var roomName = String(root.selectedChannelDisplayName || "room").trim()
-        var helper = root.privateRoomHistoryHelperLabel()
-        var nextStep = root.selectedChannelLockedMessageCount > 0
-            ? "Keep Chaft open while I fetch history. If it stays locked, an admin may need to add me again."
-            : "Keep Chaft open while I fetch history."
-        var lines = [
-            "Please help me fetch private-room history in Chaft.",
-            nextStep,
-            "",
-            "Workspace: " + workspaceName,
-            "Room: #" + roomName,
-            "Status: " + root.privateRoomReadabilityTitle(),
-            "What I see: " + root.privateRoomReadabilityText(),
-            "Who can help: " + helper,
-            "People with room access: " + root.privateRoomAccessPeopleText(),
-            "This device: " + root.supportDeviceCodeLabel(chaftController.deviceId)
-        ]
-        var endpoint = root.preferredSyncPeerEndpoint()
-        if (endpoint.length > 0) {
-            lines.push("Saved teammate address: " + endpoint)
-        }
-        if (root.privateRoomHistoryRepairFailedVisible()) {
-            lines.push(root.preferredSyncPeerEndpoint().length > 0
-                ? "Last fetch: the saved teammate address did not answer. Send a fresh address if this one changed."
-                : "Last fetch: no reachable teammate address was saved.")
-        }
-        return lines.join("\n")
-    }
-
-    function copyPrivateRoomHelpNote() {
-        return root.copyTextToClipboard(
-            root.privateRoomHelpCopyText(),
-            "private room help"
-        )
     }
 
     function privateRoomKeyRefreshUnavailableReason() {
@@ -1108,7 +903,6 @@ QtObject {
                 root.pendingSmokePrivateChannelRepairFailedSelection = false
                 root.pendingSmokePrivateChannelRepairFailedSavedAddress = false
                 if (repairFailed) {
-                    root.lastPrivateRoomHistoryRepairFailedChannelId = rows[i].channelId
                 }
                 root.selectChannelId(rows[i].channelId, true)
                 Qt.callLater(function() {

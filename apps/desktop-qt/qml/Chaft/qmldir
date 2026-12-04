@@ -83,5 +83,7 @@ ChannelMediaPanel 1.0 features/inspector/ChannelMediaPanel.qml
 InspectorThreadPanel 1.0 features/inspector/InspectorThreadPanel.qml
 MessageDetailsPanel 1.0 features/inspector/MessageDetailsPanel.qml
 RoomFileCatalogDialog 1.0 features/inspector/RoomFileCatalogDialog.qml
+PrivateRoomRecovery 1.0 features/shell/PrivateRoomRecovery.qml
+PrivateRoomHistoryCard 1.0 features/shell/PrivateRoomHistoryCard.qml
 RoomInfoPanel 1.0 features/inspector/RoomInfoPanel.qml
 depends QtQuick

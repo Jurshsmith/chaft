@@ -73,61 +73,12 @@ ColumnLayout {
         }
     }
 
-    Rectangle {
-        visible: panel.root.selectedChannelPrivate
-            && !panel.root.selectedChannelDirectMessage
-        Layout.fillWidth: true
-        implicitHeight: privateReadabilityLayout.implicitHeight + Tokens.space3 * 2
-        radius: Tokens.radiusSm
-        color: panel.root.selectedChannelLockedMessageCount > 0
-            ? Tokens.warningSurface
-            : (panel.root.selectedChannelLoadedMessageCount > 0
-                ? Tokens.secureSurface
-                : Tokens.surfaceBase)
-        border.width: 1
-        border.color: panel.root.selectedChannelLockedMessageCount > 0
-            ? Tokens.warning
-            : (panel.root.selectedChannelLoadedMessageCount > 0
-                ? Tokens.secure
-                : Tokens.borderSubtle)
-
-        ColumnLayout {
-            id: privateReadabilityLayout
-            anchors.fill: parent
-            anchors.margins: Tokens.space3
-            spacing: Tokens.space1
-
-            Text {
-                Layout.fillWidth: true
-                text: panel.root.privateRoomReadabilityTitle()
-                color: panel.root.selectedChannelLockedMessageCount > 0
-                    ? Tokens.warningText
-                    : (panel.root.selectedChannelLoadedMessageCount > 0
-                        ? Tokens.secure
-                        : Tokens.textStrong)
-                font.pixelSize: Tokens.fontSizeXs
-                font.weight: Font.DemiBold
-                wrapMode: Text.WordWrap
-            }
-
-            Text {
-                Layout.fillWidth: true
-                text: panel.root.privateRoomReadabilityText()
-                color: panel.root.selectedChannelLockedMessageCount > 0
-                    ? Tokens.warningText
-                    : Tokens.textMuted
-                font.pixelSize: Tokens.fontSizeXs
-                wrapMode: Text.WordWrap
-            }
-
-            Button {
-                visible: panel.root.privateRoomHistoryRepairActionVisible()
-                Layout.topMargin: Tokens.space1
-                text: panel.root.privateRoomHistoryRepairActionLabel()
-                enabled: panel.root.privateRoomHistoryRepairActionEnabled()
-                onClicked: panel.root.handlePrivateRoomHistoryRepairAction()
-            }
-        }
+    Button {
+        visible: panel.root.privateRoomRecovery.roomSelected
+            && !panel.root.privateRoomRecovery.showInConversation
+        text: "Recover earlier history"
+        enabled: panel.root.runtimeWorkReady
+        onClicked: panel.root.privateRoomRecovery.openFromRoomInfo()
     }
 
     ColumnLayout {

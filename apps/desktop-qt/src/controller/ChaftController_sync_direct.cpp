@@ -92,7 +92,31 @@ bool ChaftController::persistDesktopConfig() {
         m_removeLegacyComposerDrafts,
         m_keyKitReminders, m_pendingJoinRequests, m_windowGeometry,
         m_pendingFirstHistory, m_automaticSyncEnabled,
-        m_incomingPeerConnectionsAllowed, m_recentMessageSharing, m_textSizePercent);
+        m_incomingPeerConnectionsAllowed, m_recentMessageSharing, m_textSizePercent,
+        m_privateRoomHistoryRecovery);
+  }
+
+bool ChaftController::savePrivateRoomHistoryRecovery(const QString &workspaceId,
+                                                      const QString &channelId,
+                                                      const QString &phase) {
+    const auto key = workspaceId + QStringLiteral("::") + channelId;
+    auto next = m_privateRoomHistoryRecovery;
+    if (phase.isEmpty()) {
+      next.remove(key);
+    } else {
+      next.insert(key, phase);
+    }
+    next = sanitizedPrivateRoomHistoryRecovery(next);
+    if (next == m_privateRoomHistoryRecovery) {
+      return true;
+    }
+    m_privateRoomHistoryRecovery.swap(next);
+    if (!persistDesktopConfig()) {
+      m_privateRoomHistoryRecovery.swap(next);
+      return false;
+    }
+    emit privateRoomHistoryRecoveryChanged();
+    return true;
   }
 
 bool ChaftController::rememberFirstHistory(const QString &workspaceId,
@@ -343,7 +367,8 @@ bool ChaftController::startBackupWorkspace(const QString &peerEndpoint) {
   }
 
 bool ChaftController::runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
-                     const QString &peerEndpoint, DirectSyncMode mode) {
+                     const QString &peerEndpoint, DirectSyncMode mode,
+                     const QString &recoveryChannelId) {
     if (mode != DirectSyncMode::Backup) {
       setPeerUpdateState(
           QStringLiteral("updating"),
@@ -404,7 +429,7 @@ bool ChaftController::runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
                                     runtimeDir, identityFile, workspaceId,
                                     timelineChannelId, peerEndpoint, peerDeviceId, savedEndpoint, mode,
                                     generation, timelineLimit, updatesRuntime,
-                                    operationId]() {
+                                    recoveryChannelId, operationId]() {
       const auto runtimeDirBytes = runtimeDir.toUtf8();
       const auto identityFileBytes = identityFile.toUtf8();
       const auto workspaceIdBytes = workspaceId.toUtf8();
@@ -461,6 +486,13 @@ bool ChaftController::runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
       }
       const auto history = workspaceHistoryCheckFromJson(
           pulledValue, snapshotValue, workspaceId);
+      QStringList receivedRoomCheckEventIds;
+      if (!recoveryChannelId.isEmpty()) {
+        const auto fetched = pulledValue.value(QStringLiteral("fetchedEventIds")).toArray();
+        for (const auto &eventId : fetched) {
+          receivedRoomCheckEventIds.append(eventId.toString());
+        }
+      }
       const auto pendingHistoryCount = history.pendingEventCount;
       const auto fetchedCount = history.receivedEventCount;
       const auto historyOutcome = history.outcome;
@@ -479,7 +511,7 @@ bool ChaftController::runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
            fetchedBlobCount, pulledMissingBlobCount, pendingHistoryCount,
            pendingItemCount, historyOutcome, compromiseSummary, error, errorCode, snapshotError,
            mode, peerEndpoint, peerDeviceId, savedEndpoint, workspaceId, generation, updatesRuntime,
-           operationId]() {
+           recoveryChannelId, receivedRoomCheckEventIds, operationId]() {
             if (guard.isNull()) {
               return;
             }
@@ -494,8 +526,8 @@ bool ChaftController::runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
                   }
                 });
             [[maybe_unused]] const auto historyCompletion =
-                qScopeGuard([guard, updatesRuntime, workspaceId,
-                             historyOutcome]() {
+                qScopeGuard([guard, updatesRuntime, workspaceId, recoveryChannelId,
+                             historyOutcome, receivedRoomCheckEventIds]() {
                   if (guard.isNull() || !updatesRuntime) {
                     return;
                   }
@@ -505,6 +537,10 @@ bool ChaftController::runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
                   }
                   emit guard->workspaceHistoryCheckFinished(workspaceId,
                                                             historyOutcome);
+                  if (!recoveryChannelId.isEmpty()) {
+                    emit guard->privateRoomHistoryCheckFinished(workspaceId, recoveryChannelId,
+                                                               historyOutcome, receivedRoomCheckEventIds);
+                  }
                 });
             if (mode == DirectSyncMode::Backup) {
               const bool checked =

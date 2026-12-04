@@ -892,20 +892,6 @@ QtObject {
         return true
     }
 
-    function openPeopleAccessForPrivateRoomHelp() {
-        if (root.channelDetailsPopup.opened) {
-            root.channelDetailsPopup.close()
-        }
-        root.openPeopleAccess(false)
-        root.toastHost.show(
-            "info",
-            "Message someone with this room's history, or ask an admin to add you again.",
-            "",
-            "",
-            4500)
-        return true
-    }
-
     function handleFirstSyncWaitingAction() {
         var endpoint = firstHistoryPeerEndpoint()
         if (endpoint.length === 0

@@ -941,6 +941,29 @@ bool ChaftController::pullWorkspace(const QString &peerEndpoint) {
     return runDirectSync(m_pullWorkspaceJson, endpoint, DirectSyncMode::Pull);
   }
 
+bool ChaftController::pullPrivateRoomHistory(const QString &workspaceId,
+                                              const QString &channelId,
+                                              const QString &peerEndpoint) {
+    if (!ensureRuntimeWorkspace() || workspaceOperationInFlight() ||
+        m_pullWorkspaceJson == nullptr || workspaceId != m_workspaceId ||
+        m_workspaceSnapshot.value(QStringLiteral("workspaceId")).toString() != workspaceId) {
+      return false;
+    }
+    const auto rooms = m_workspaceSnapshot.value(QStringLiteral("channels")).toList();
+    const auto room = std::find_if(rooms.cbegin(), rooms.cend(), [&channelId](const QVariant &row) {
+      const auto channel = row.toMap();
+      return channel.value(QStringLiteral("channelId")).toString() == channelId &&
+             channel.value(QStringLiteral("isPrivate")).toBool() &&
+             !channel.value(QStringLiteral("directMessage")).toBool();
+    });
+    QString error;
+    if (room == rooms.cend() || !validatePeerEndpointForUse(peerEndpoint, &error)) {
+      setSyncStatus(error.isEmpty() ? QStringLiteral("Private room unavailable.") : error);
+      return false;
+    }
+    return runDirectSync(m_pullWorkspaceJson, peerEndpoint, DirectSyncMode::Pull, channelId);
+  }
+
 bool ChaftController::syncWorkspace(const QString &peerEndpoint) {
     if (!ensureRuntimeWorkspace()) {
       return false;

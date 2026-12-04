@@ -124,6 +124,12 @@ Rectangle {
             root: pane.root
         }
 
+        PrivateRoomHistoryCard {
+            recovery: root.privateRoomRecovery
+            visible: root.conversationDestination && !root.searchHasTerms
+                && root.privateRoomRecovery.showInConversation
+        }
+
         PostCreateOnboardingBanner {
             root: pane.root
         }
@@ -232,7 +238,7 @@ Rectangle {
             onAttachmentPreviewRequested: function(messageId, attachment) {
                 root.showAttachmentPreview(messageId, attachment)
             }
-            historyRepairEnabled: root.runtimeWorkReady
+            historyRepairEnabled: root.runtimeWorkReady && !root.privateRoomRecovery.roomSelected
                 && !root.workspaceOperationInFlight
                 && root.preferredSyncPeerEndpoint().length > 0
             historyRepairHasAddress: root.preferredSyncPeerEndpoint().length > 0
@@ -375,7 +381,7 @@ Rectangle {
             blockedReason: root.selectedChannelKeyPending
                 ? "Waiting for access to this private room. Your draft stays on this device."
                 : ""
-            blockedActionLabel: root.selectedChannelKeyPending
+            blockedActionLabel: root.selectedChannelKeyPending && root.selectedChannelDirectMessage
                 ? "Check for access"
                 : ""
             onBlockedActionRequested: root.checkSelectedPrivateRoomKey()

@@ -121,14 +121,12 @@ Item {
         }
         function onSyncInFlightChanged() {
             if (!chaftController.syncInFlight) {
-                root.handlePrivateRoomHistoryRepairCompletion()
                 root.applyPendingEntryDisplayName()
                 root.scheduleMarkSelectedChannelRead()
                 root.scheduleControllerIdleWork()
                 Qt.callLater(function() {
                     root.openPostCreateCheckpointIfReady()
                 })
-                root.pendingPrivateRoomHistoryRepairCompletionTimer.restart()
             }
         }
         function onTimelineLoadInFlightChanged() {
@@ -151,8 +149,8 @@ Item {
                 }
             }
         }
-        function onSyncStatusChanged() {
-            root.handlePrivateRoomHistoryRepairCompletion()
+        function onPrivateRoomHistoryCheckFinished(workspaceId, channelId, outcome, receivedEventIds) {
+            root.privateRoomRecovery.finishFetch(workspaceId, channelId, outcome, receivedEventIds)
         }
         function onWorkspaceHistoryCheckFinished(workspaceId, outcome) {
             root.handleFirstHistoryCheckFinished(workspaceId, outcome)

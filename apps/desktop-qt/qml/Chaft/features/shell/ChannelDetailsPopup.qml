@@ -369,7 +369,7 @@ Popup {
                     Layout.alignment: Qt.AlignLeft
                     flat: true
                     text: (popup.root.channelAccessToolsOpen ? "▾ " : "▸ ")
-                        + "History & key refresh"
+                        + "Access tools"
                     onClicked: popup.root.channelAccessToolsOpen = !popup.root.channelAccessToolsOpen
                 }
 
@@ -377,64 +377,6 @@ Popup {
                     visible: popup.root.channelAccessToolsOpen
                     Layout.fillWidth: true
                     spacing: Tokens.space2
-
-                    Rectangle {
-                        Layout.fillWidth: true
-                        implicitHeight: privateRoomReadabilityLayout.implicitHeight + Tokens.space3 * 2
-                        radius: Tokens.radiusSm
-                        color: popup.root.selectedChannelLockedMessageCount > 0
-                            ? Tokens.warningSurface
-                            : (popup.root.selectedChannelLoadedMessageCount > 0
-                                ? Tokens.secureSurface
-                                : Tokens.surfaceBase)
-                        border.width: 1
-                        border.color: popup.root.selectedChannelLockedMessageCount > 0
-                            ? Tokens.warning
-                            : (popup.root.selectedChannelLoadedMessageCount > 0
-                                ? Tokens.secure
-                                : Tokens.borderSubtle)
-
-                        ColumnLayout {
-                            id: privateRoomReadabilityLayout
-                            anchors.fill: parent
-                            anchors.margins: Tokens.space3
-                            spacing: Tokens.space1
-
-                            Text {
-                                Layout.fillWidth: true
-                                text: popup.root.privateRoomReadabilityTitle()
-                                color: popup.root.selectedChannelLockedMessageCount > 0
-                                    ? Tokens.warningText
-                                    : (popup.root.selectedChannelLoadedMessageCount > 0
-                                        ? Tokens.secure
-                                        : Tokens.textStrong)
-                                font.pixelSize: Tokens.fontSizeXs
-                                font.weight: Font.DemiBold
-                                wrapMode: Text.WordWrap
-                            }
-
-                            Text {
-                                Layout.fillWidth: true
-                                text: popup.root.privateRoomReadabilityText()
-                                color: popup.root.selectedChannelLockedMessageCount > 0
-                                    ? Tokens.warningText
-                                    : Tokens.textMuted
-                                font.pixelSize: Tokens.fontSizeXs
-                                wrapMode: Text.WordWrap
-                            }
-
-                            Button {
-                                objectName: "privateRoomHistoryAction"
-                                visible: popup.root.privateRoomHistoryRepairActionVisible()
-                                Layout.alignment: Qt.AlignRight
-                                Layout.topMargin: Tokens.space1
-                                text: popup.root.privateRoomHistoryRepairActionLabel()
-                                enabled: popup.root.privateRoomHistoryRepairActionEnabled()
-                                Accessible.name: text + " for private room history"
-                                onClicked: popup.root.handlePrivateRoomHistoryRepairAction()
-                            }
-                        }
-                    }
 
                     RowLayout {
                         Layout.fillWidth: true

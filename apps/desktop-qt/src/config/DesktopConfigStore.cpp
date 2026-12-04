@@ -680,6 +680,22 @@ QVariantMap sanitizedPendingFirstHistory(const QVariantMap &reminders) {
   return sanitized;
 }
 
+QVariantMap sanitizedPrivateRoomHistoryRecovery(const QVariantMap &recoveries) {
+  constexpr qsizetype maxRecoveries = 128;
+  QVariantMap sanitized;
+  for (auto it = recoveries.cbegin(); it != recoveries.cend() && sanitized.size() < maxRecoveries;
+       ++it) {
+    const auto ids = it.key().split(QStringLiteral("::"));
+    const auto phase = it.value().toString();
+    if (ids.size() == 2 && !normalizedSelectedWorkspaceId(ids[0]).isEmpty() &&
+        !ids[1].isEmpty() && ids[1].toUtf8().size() <= kMaxChannelIdBytes &&
+        (phase == QStringLiteral("address_requested") || phase == QStringLiteral("retry"))) {
+      sanitized.insert(it.key(), phase);
+    }
+  }
+  return sanitized;
+}
+
 QVariantMap sanitizedRecentMessageSharing(const QVariantMap &messages) {
   constexpr qsizetype maxRecentMessages = 96;
   QList<QPair<QString, QVariantMap>> rows;
@@ -737,7 +753,8 @@ bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId,
                        const QVariantMap &pendingFirstHistory,
                        bool automaticSyncEnabled,
                        bool incomingPeerConnectionsAllowed,
-                       const QVariantMap &recentMessageSharing, int textSizePercent) {
+                       const QVariantMap &recentMessageSharing, int textSizePercent,
+                       const QVariantMap &privateRoomHistoryRecovery) {
   const auto configPath = desktopConfigPath(runtimeDir);
   if (configPath.isEmpty()) {
     return false;
@@ -774,6 +791,7 @@ bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId,
       QStringLiteral("keyKitReminders"),
       QStringLiteral("pendingJoinRequests"),
       QStringLiteral("pendingFirstHistory"),
+      QStringLiteral("privateRoomHistoryRecovery"),
       QStringLiteral("recentMessageSharing"),
       QStringLiteral("workspaceInviteArtifacts"),
       QStringLiteral("windowGeometry"),
@@ -882,6 +900,11 @@ bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId,
   if (const auto size = normalizedDesktopTextSizePercent(textSizePercent); size != 100) {
     config.insert(QStringLiteral("textSizePercent"), size);
   }
+  const auto sanitizedRoomRecovery = sanitizedPrivateRoomHistoryRecovery(privateRoomHistoryRecovery);
+  if (!sanitizedRoomRecovery.isEmpty()) {
+    config.insert(QStringLiteral("privateRoomHistoryRecovery"),
+                  QJsonObject::fromVariantMap(sanitizedRoomRecovery));
+  }
   const auto sanitizedSharing = sanitizedRecentMessageSharing(recentMessageSharing);
   if (!sanitizedSharing.isEmpty()) {
     config.insert(QStringLiteral("recentMessageSharing"),
@@ -988,6 +1011,8 @@ DesktopConfigSnapshot loadDesktopConfigSnapshot(const QString &runtimeDir) {
           .toVariantMap());
   snapshot.pendingFirstHistory = sanitizedPendingFirstHistory(
       config.value(QStringLiteral("pendingFirstHistory")).toObject().toVariantMap());
+  snapshot.privateRoomHistoryRecovery = sanitizedPrivateRoomHistoryRecovery(
+      config.value(QStringLiteral("privateRoomHistoryRecovery")).toObject().toVariantMap());
   snapshot.recentMessageSharing = sanitizedRecentMessageSharing(
       config.value(QStringLiteral("recentMessageSharing")).toObject().toVariantMap());
   snapshot.textSizePercent = normalizedDesktopTextSizePercent(

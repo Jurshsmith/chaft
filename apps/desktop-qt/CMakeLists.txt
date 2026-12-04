@@ -400,6 +400,8 @@ qt_add_qml_module(ChaftDesktop
         qml/Chaft/features/shell/ChannelSidebarPane.qml
         qml/Chaft/features/shell/ConversationPane.qml
         qml/Chaft/features/shell/FirstSyncWaitingBanner.qml
+        qml/Chaft/features/shell/PrivateRoomRecovery.qml
+        qml/Chaft/features/shell/PrivateRoomHistoryCard.qml
         qml/Chaft/features/shell/InspectorPane.qml
         qml/Chaft/features/shell/PostCreateOnboardingBanner.qml
         qml/Chaft/features/shell/SyncStatusPopover.qml

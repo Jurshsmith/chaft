@@ -22,7 +22,6 @@ ApplicationWindow {
     property alias pendingAccessResponseAutoCheckTimer: syncTimers.pendingAccessResponseAutoCheckTimer
     property alias pendingDeleteTimer: pendingDeleteTimer
     property alias pendingEntryDisplayNameRetryTimer: syncTimers.pendingEntryDisplayNameRetryTimer
-    property alias pendingPrivateRoomHistoryRepairCompletionTimer: pendingPrivateRoomHistoryRepairCompletionTimer
     property alias searchDebounce: syncTimers.searchDebounce
     property alias shortcutOverlay: shortcutOverlay
     property alias toastHost: toastHost
@@ -344,10 +343,8 @@ ApplicationWindow {
     property bool hostedRuntimeReconcileDue: true
     property bool controllerIdleWorkPending: false
     property bool controllerIdleWorkScheduled: false
-    property bool pendingPrivateRoomHistoryRepairCompletion: false
-    property string pendingPrivateRoomHistoryRepairChannelId: ""
-    property string pendingPrivateRoomHistoryRepairRoomName: ""
-    property string lastPrivateRoomHistoryRepairFailedChannelId: ""
+    readonly property alias privateRoomRecovery: privateRoomRecovery
+    PrivateRoomRecovery { id: privateRoomRecovery; root: root }
     readonly property var pendingFirstHistory:
         (chaftController.pendingFirstHistory || ({}))[root.currentWorkspaceId()] || ({})
     property bool pendingWorkspaceImportActive: false
@@ -575,8 +572,6 @@ ApplicationWindow {
             var id = String(actionId || "")
             if (id.indexOf("undo-delete:") === 0) {
                 root.undoMessageDelete(id.slice("undo-delete:".length))
-            } else if (id === "copy-private-room-help") {
-                root.copyPrivateRoomHelpNote()
             } else if (id === "open-received-approval") {
                 root.openReceivedApprovalInvite(true)
             } else if (id === "open-access-requests") {
@@ -636,13 +631,6 @@ ApplicationWindow {
         interval: 800
         repeat: false
         onTriggered: root.persistWindowGeometry()
-    }
-
-    Timer {
-        id: pendingPrivateRoomHistoryRepairCompletionTimer
-        interval: 100
-        repeat: false
-        onTriggered: root.handlePrivateRoomHistoryRepairCompletion()
     }
 
     AppSmokeTimers {
@@ -1021,26 +1009,12 @@ ApplicationWindow {
     function humanList(labels) { return statusLogic.humanList(labels) }
     function privateRoomAccessMemberLabels(limit, includeLocal) { return statusLogic.privateRoomAccessMemberLabels(limit, includeLocal) }
     function privateRoomAccessPeopleText() { return statusLogic.privateRoomAccessPeopleText() }
-    function privateRoomHistoryHelperLabel() { return statusLogic.privateRoomHistoryHelperLabel() }
     function selectedChannelPeopleSummary() { return statusLogic.selectedChannelPeopleSummary() }
     function selectedConversationNoun() { return statusLogic.selectedConversationNoun() }
     function selectedMuteAccessibleName() { return statusLogic.selectedMuteAccessibleName() }
     function selectedMuteTooltip() { return statusLogic.selectedMuteTooltip() }
     function selectedTimelineEmptyText() { return statusLogic.selectedTimelineEmptyText() }
-    function privateRoomReadabilityTitle() { return statusLogic.privateRoomReadabilityTitle() }
-    function privateRoomReadabilityText() { return statusLogic.privateRoomReadabilityText() }
     function privateRoomKeyRefreshText() { return statusLogic.privateRoomKeyRefreshText() }
-    function privateRoomHistoryHelpText() { return statusLogic.privateRoomHistoryHelpText() }
-    function privateRoomHistoryRepairActionVisible() { return statusLogic.privateRoomHistoryRepairActionVisible() }
-    function privateRoomHistoryRepairFailedVisible() { return statusLogic.privateRoomHistoryRepairFailedVisible() }
-    function privateRoomHistoryRepairFailedText() { return statusLogic.privateRoomHistoryRepairFailedText() }
-    function privateRoomHistoryRepairActionLabel() { return statusLogic.privateRoomHistoryRepairActionLabel() }
-    function privateRoomHistoryRepairActionEnabled() { return statusLogic.privateRoomHistoryRepairActionEnabled() }
-    function privateRoomHistoryRepairActionTooltip() { return statusLogic.privateRoomHistoryRepairActionTooltip() }
-    function handlePrivateRoomHistoryRepairAction() { return statusLogic.handlePrivateRoomHistoryRepairAction() }
-    function handlePrivateRoomHistoryRepairCompletion() { return statusLogic.handlePrivateRoomHistoryRepairCompletion() }
-    function privateRoomHelpCopyText() { return statusLogic.privateRoomHelpCopyText() }
-    function copyPrivateRoomHelpNote() { return statusLogic.copyPrivateRoomHelpNote() }
     function privateRoomKeyRefreshUnavailableReason() { return statusLogic.privateRoomKeyRefreshUnavailableReason() }
     function confirmRefreshSelectedPrivateRoomKey() { return statusLogic.confirmRefreshSelectedPrivateRoomKey() }
     function grantSelectedPrivateRoomAccess(comboBox) { return statusLogic.grantSelectedPrivateRoomAccess(comboBox) }
@@ -1470,7 +1444,6 @@ ApplicationWindow {
     function copyFirstSyncWaitingHelpNote() { return lifecycleLogic.copyFirstSyncWaitingHelpNote() }
     function confirmHideFirstSyncWaiting() { return lifecycleLogic.confirmHideFirstSyncWaiting() }
     function focusPeerAddressField() { return lifecycleLogic.focusPeerAddressField() }
-    function openPeopleAccessForPrivateRoomHelp() { return lifecycleLogic.openPeopleAccessForPrivateRoomHelp() }
     function handleFirstSyncWaitingAction() { return lifecycleLogic.handleFirstSyncWaitingAction() }
     function pendingJoinPeerEndpointTargetsCurrentWorkspace() { return lifecycleLogic.pendingJoinPeerEndpointTargetsCurrentWorkspace() }
     function pullPendingJoinPeerIfReady() { return lifecycleLogic.pullPendingJoinPeerIfReady() }

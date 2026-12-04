@@ -110,6 +110,8 @@ class ChaftController : public QObject {
                  setPendingJoinRequests NOTIFY pendingJoinRequestsChanged)
   Q_PROPERTY(QVariantMap pendingFirstHistory READ pendingFirstHistory NOTIFY
                  pendingFirstHistoryChanged)
+  Q_PROPERTY(QVariantMap privateRoomHistoryRecovery READ privateRoomHistoryRecovery NOTIFY
+                 privateRoomHistoryRecoveryChanged)
   Q_PROPERTY(QVariantMap recentMessageSharing READ recentMessageSharing NOTIFY
                  recentMessageSharingChanged)
   Q_PROPERTY(bool automaticSyncEnabled READ automaticSyncEnabled NOTIFY
@@ -221,6 +223,7 @@ public:
   QVariantMap keyKitReminders() const;
   QVariantMap pendingJoinRequests() const;
   QVariantMap pendingFirstHistory() const { return m_pendingFirstHistory; }
+  QVariantMap privateRoomHistoryRecovery() const { return m_privateRoomHistoryRecovery; }
   QVariantMap recentMessageSharing() const { return m_recentMessageSharing; }
   bool automaticSyncEnabled() const { return m_automaticSyncEnabled; }
   bool incomingPeerConnectionsAllowed() const { return m_incomingPeerConnectionsAllowed; }
@@ -516,6 +519,11 @@ public:
   Q_INVOKABLE bool peerAddressAvailableForSync(const QString &peerEndpoint,
                                              bool discovered) const;
   Q_INVOKABLE bool pullWorkspace(const QString &peerEndpoint);
+  Q_INVOKABLE bool pullPrivateRoomHistory(const QString &workspaceId, const QString &channelId,
+                                          const QString &peerEndpoint);
+  Q_INVOKABLE bool savePrivateRoomHistoryRecovery(const QString &workspaceId,
+                                                  const QString &channelId,
+                                                  const QString &phase);
   Q_INVOKABLE bool syncWorkspace(const QString &peerEndpoint);
   Q_INVOKABLE bool syncWorkspaceIfIdle(const QString &peerEndpoint);
   Q_INVOKABLE bool reconcileRuntimeSnapshotIfIdle();
@@ -576,6 +584,9 @@ signals:
   void keyKitRemindersChanged();
   void pendingJoinRequestsChanged();
   void pendingFirstHistoryChanged();
+  void privateRoomHistoryRecoveryChanged();
+  void privateRoomHistoryCheckFinished(const QString &workspaceId, const QString &channelId,
+                                       const QString &outcome, const QStringList &receivedEventIds);
   void recentMessageSharingChanged();
   void automaticSyncEnabledChanged();
   void incomingPeerConnectionsAllowedChanged();
@@ -781,7 +792,8 @@ private:
                            const QVariantMap &status);
   bool startBackupWorkspace(const QString &peerEndpoint);
   bool runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
-                     const QString &peerEndpoint, DirectSyncMode mode);
+                     const QString &peerEndpoint, DirectSyncMode mode,
+                     const QString &recoveryChannelId = {});
   void runBlobTransferRetry(const QStringList &peerEndpoints);
   void runBlobPrune();
   void runWorkspaceSummariesRefresh(quint64 generation);
@@ -1276,6 +1288,7 @@ private:
   QVariantMap m_keyKitReminders;
   QVariantMap m_pendingJoinRequests;
   QVariantMap m_pendingFirstHistory;
+  QVariantMap m_privateRoomHistoryRecovery;
   QVariantMap m_recentMessageSharing;
   QVariantMap m_workspaceInviteArtifacts;
   bool m_workspaceInviteArtifactStoreCanBeRewritten = true;
