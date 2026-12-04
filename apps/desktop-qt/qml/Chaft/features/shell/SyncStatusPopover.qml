@@ -11,18 +11,29 @@ Rectangle {
     readonly property string enteredAddress: panel.root.peerEndpointFormValue()
     readonly property bool addressDraft: enteredAddress !== savedAddress
 
-    property string selectedTeammateKey: ""
+    property var selectedRoute: null
+    property string addressRequestTeammateKey: ""
     property string copiedTeammateKey: ""
     property string actionError: ""
     readonly property var teammateOptions: visible ? panel.root.syncTeammateOptions() : []
-    readonly property var selectedTeammate: panel.teammateOptions.find(function(option) {
-        return option.key === panel.selectedTeammateKey
-    }) || panel.teammateOptions[0] || null
+    readonly property var syncRoutes: panel.teammateOptions.filter(function(option) { return option.endpoint.length > 0 })
+    readonly property var teammatesWithoutAddresses: panel.teammateOptions.filter(function(option) { return option.endpoint.length === 0 })
+    readonly property var selectedTeammate: panel.selectedRoute
+        ? panel.syncRoutes.find(function(option) {
+            return option.key === panel.selectedRoute.key && option.endpoint === panel.selectedRoute.endpoint
+        }) || null
+        : panel.syncRoutes[0] || null
+    readonly property var addressRequestTeammate: panel.addressRequestTeammateKey.length > 0
+        ? panel.teammatesWithoutAddresses.find(function(option) {
+            return option.key === panel.addressRequestTeammateKey
+        }) || null
+        : panel.teammatesWithoutAddresses[0] || null
 
     Connections {
         target: chaftController
         function onSelectedWorkspaceChanged() {
-            panel.selectedTeammateKey = ""
+            panel.selectedRoute = null
+            panel.addressRequestTeammateKey = ""
             panel.copiedTeammateKey = ""
             panel.actionError = ""
         }
@@ -35,30 +46,30 @@ Rectangle {
         }
     }
 
-    function checkWithTeammate() {
+    function syncWithTeammate() {
         var selected = panel.selectedTeammate
         var current = selected && panel.root.syncTeammateOptions().find(function(option) {
             return option.key === selected.key && option.endpoint === selected.endpoint
         })
         panel.actionError = ""
         if (!current || current.endpoint.length === 0) {
-            panel.actionError = "That address changed. Choose a teammate and try again."
+            panel.actionError = "That address changed. Choose a teammate to sync with."
             return
         }
-        if (!chaftController.pullWorkspace(current.endpoint)) {
-            panel.actionError = String(chaftController.syncStatus || "Could not start checking for messages.")
+        if (!chaftController.syncWorkspace(current.endpoint)) {
+            panel.actionError = String(chaftController.syncStatus || "Could not start syncing with this teammate.")
         }
     }
 
     function copyRequestForTeammate() {
-        var teammate = panel.selectedTeammate
-        if (!teammate || teammate.endpoint.length > 0) {
+        var teammate = panel.addressRequestTeammate
+        if (!teammate) {
             return
         }
         var greeting = teammate.name ? "Hi " + teammate.name + ", " : "Hi, "
         var workspace = panel.root.workspaceDisplayName(panel.root.workspaceSnapshot)
         if (panel.root.copyTextToClipboard(greeting + "could you open Chaft and share your address for "
-                + workspace + "? I’d like to check for new messages.", "address request")) {
+                    + workspace + "? I’d like to exchange messages.", "address request")) {
             panel.copiedTeammateKey = teammate.key
         }
     }
@@ -112,7 +123,7 @@ Rectangle {
         RowLayout {
             Layout.fillWidth: true
             spacing: Tokens.space2
-            visible: panel.selectedTeammate !== null
+            visible: panel.syncRoutes.length > 0
 
             ColumnLayout {
                 Layout.fillWidth: true
@@ -121,23 +132,25 @@ Rectangle {
                 ComboBox {
                     objectName: "syncTeammateSelector"
                     Layout.fillWidth: true
-                    visible: panel.teammateOptions.length > 1
-                    model: panel.teammateOptions
+                    visible: panel.syncRoutes.length > 1 || panel.selectedTeammate === null
+                    model: panel.syncRoutes
                     textRole: "choiceLabel"
                     valueRole: "key"
                     currentIndex: panel.selectedTeammate
-                        ? panel.teammateOptions.indexOf(panel.selectedTeammate) : -1
-                    Accessible.name: "Teammate for this check"
+                        ? panel.syncRoutes.indexOf(panel.selectedTeammate) : -1
+                    displayText: panel.selectedTeammate ? currentText : "Choose a teammate"
+                    Accessible.name: "Teammate to sync with"
                     onActivated: function(index) {
-                        panel.selectedTeammateKey = panel.teammateOptions[index].key
+                        var option = panel.syncRoutes[index]
+                        panel.selectedRoute = { key: option.key, endpoint: option.endpoint }
                         panel.actionError = ""
                     }
                 }
 
                 Text {
                     Layout.fillWidth: true
-                    visible: panel.teammateOptions.length === 1
-                    text: panel.selectedTeammate ? panel.selectedTeammate.label : ""
+                    visible: panel.syncRoutes.length === 1 && panel.selectedTeammate !== null
+                    text: panel.selectedTeammate ? panel.selectedTeammate.choiceLabel : ""
                     textFormat: Text.PlainText
                     color: Tokens.textStrong
                     font.pixelSize: Tokens.fontSizeSm
@@ -147,7 +160,8 @@ Rectangle {
 
                 Text {
                     Layout.fillWidth: true
-                    text: panel.selectedTeammate ? panel.selectedTeammate.detail : ""
+                    text: panel.selectedTeammate ? panel.selectedTeammate.detail
+                        : "The selected address changed. Choose a teammate to continue."
                     color: Tokens.textMuted
                     font.pixelSize: Tokens.fontSizeXs
                     wrapMode: Text.WordWrap
@@ -155,37 +169,79 @@ Rectangle {
             }
 
             Button {
-                objectName: "checkForPeerMessages"
-                visible: panel.selectedTeammate !== null && panel.selectedTeammate.endpoint.length > 0
+                objectName: "syncWithTeammateButton"
                 highlighted: true
-                text: chaftController.syncInFlight ? "Checking…" : "Check for new messages"
-                enabled: panel.root.runtimeWorkReady && !panel.root.workspaceOperationInFlight
-                onClicked: panel.checkWithTeammate()
-            }
-
-            Button {
-                objectName: "copyTeammateAddressRequest"
-                visible: panel.selectedTeammate !== null && panel.selectedTeammate.endpoint.length === 0
-                highlighted: true
-                text: panel.selectedTeammate && panel.copiedTeammateKey === panel.selectedTeammate.key
-                    ? "Request copied" : "Copy address request"
-                Accessible.name: panel.selectedTeammate ? text + " for " + panel.selectedTeammate.label : text
-                enabled: panel.root.runtimeWorkReady
-                onClicked: panel.copyRequestForTeammate()
+                text: chaftController.syncInFlight ? "Syncing…" : "Sync with teammate"
+                enabled: panel.selectedTeammate !== null
+                    && panel.root.runtimeWorkReady && !panel.root.workspaceOperationInFlight
+                ToolTip.visible: hovered
+                ToolTip.text: "Send and receive available messages once using this address."
+                Accessible.description: ToolTip.text
+                onClicked: panel.syncWithTeammate()
             }
         }
 
-        Text {
+        ColumnLayout {
             Layout.fillWidth: true
-            visible: panel.selectedTeammate !== null && panel.selectedTeammate.endpoint.length === 0
-            text: panel.selectedTeammate
-                ? "Send the request to " + (panel.selectedTeammate.name || "this teammate")
-                    + ", then paste the address they share in Addresses & options."
-                : ""
-            textFormat: Text.PlainText
-            color: Tokens.textMuted
-            font.pixelSize: Tokens.fontSizeXs
-            wrapMode: Text.Wrap
+            spacing: Tokens.space1
+            visible: panel.teammatesWithoutAddresses.length > 0
+
+            Text {
+                Layout.fillWidth: true
+                text: "Teammates without addresses"
+                color: Tokens.textMuted
+                font.pixelSize: Tokens.fontSizeXs
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Tokens.space2
+
+                ComboBox {
+                    objectName: "addressRequestTeammateSelector"
+                    Layout.fillWidth: true
+                    visible: panel.teammatesWithoutAddresses.length > 1 || panel.addressRequestTeammate === null
+                    model: panel.teammatesWithoutAddresses
+                    textRole: "choiceLabel"
+                    valueRole: "key"
+                    currentIndex: panel.addressRequestTeammate
+                        ? panel.teammatesWithoutAddresses.indexOf(panel.addressRequestTeammate) : -1
+                    displayText: panel.addressRequestTeammate ? currentText : "Choose a teammate"
+                    Accessible.name: "Teammate to ask for an address"
+                    onActivated: function(index) {
+                        panel.addressRequestTeammateKey = panel.teammatesWithoutAddresses[index].key
+                        panel.copiedTeammateKey = ""
+                    }
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    visible: panel.teammatesWithoutAddresses.length === 1 && panel.addressRequestTeammate !== null
+                    text: panel.addressRequestTeammate ? panel.addressRequestTeammate.choiceLabel : ""
+                    textFormat: Text.PlainText
+                    color: Tokens.textStrong
+                    font.pixelSize: Tokens.fontSizeSm
+                    wrapMode: Text.Wrap
+                }
+
+                Button {
+                    objectName: "copyTeammateAddressRequest"
+                    highlighted: panel.syncRoutes.length === 0
+                    text: panel.addressRequestTeammate && panel.copiedTeammateKey === panel.addressRequestTeammate.key
+                        ? "Request copied" : "Copy address request"
+                    Accessible.name: panel.addressRequestTeammate ? text + " for " + panel.addressRequestTeammate.choiceLabel : text
+                    enabled: panel.addressRequestTeammate !== null && panel.root.runtimeWorkReady
+                    onClicked: panel.copyRequestForTeammate()
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: "Send the request to your teammate, then paste the address they share in Addresses & options."
+                color: Tokens.textMuted
+                font.pixelSize: Tokens.fontSizeXs
+                wrapMode: Text.Wrap
+            }
         }
 
         Button {

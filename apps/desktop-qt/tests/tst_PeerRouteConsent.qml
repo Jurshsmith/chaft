@@ -213,6 +213,35 @@ TestCase {
         compare(peerLogic.syncTeammateOptions().length, 0)
     }
 
+    function test_available_routes_keep_teammates_without_addresses_visible() {
+        members = [
+            {deviceId: "local-device", displayName: "You"},
+            {deviceId: "device-with-route", displayName: "Mira Chen"},
+            {deviceId: "device-without-route", displayName: "Riley Chen"},
+            {deviceId: "device-with-expired-route", displayName: "Taylor Chen"}
+        ]
+        peerEndpointHints = [
+            {deviceId: "device-with-route", endpoint: knownAddress},
+            {deviceId: "device-with-expired-route", endpoint: backupAddress, expiresAtMs: 1}
+        ]
+
+        var choices = peerLogic.syncTeammateOptions()
+        compare(choices.map(function(choice) { return choice.key }),
+            ["saved", "device-with-route", "device-without-route", "device-with-expired-route"])
+        compare(choices.map(function(choice) { return choice.endpoint }),
+            [savedAddress, knownAddress, "", ""])
+        compare(choices[2].name, "Riley Chen")
+        compare(choices[3].name, "Taylor Chen")
+
+        peerEndpointHints = peerEndpointHints.concat([
+            {deviceId: "device-without-route", endpoint: draftAddress}
+        ])
+        choices = peerLogic.syncTeammateOptions()
+        compare(choices.filter(function(choice) { return choice.key === "device-without-route" }).length, 1)
+        compare(choices.find(function(choice) { return choice.key === "device-without-route" }).endpoint, draftAddress)
+        compare(chaftController.defaultPeerEndpoint, savedAddress)
+    }
+
     function test_sync_once_and_save_have_distinct_effects() {
         verify(peerLogic.connectPeerEndpointFromField())
         compare(chaftController.lastSyncEndpoint, draftAddress)

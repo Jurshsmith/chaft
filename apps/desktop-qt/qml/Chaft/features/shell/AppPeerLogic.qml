@@ -708,11 +708,10 @@ QtObject {
                 label: name || "Unnamed teammate",
                 detail: hint.isBackupPeer ? "Backup address" : "Shared with this workspace" })
         }
-        if (routes.length > 0) {
-            return peerLogicRoot.disambiguatedSyncTeammates(routes)
-        }
         var members = root.members.filter(function(member) {
-            return String(member.deviceId || "").length > 0 && member.deviceId !== chaftController.deviceId
+            return String(member.deviceId || "").length > 0
+                && member.deviceId !== chaftController.deviceId
+                && !seenDevices.has(member.deviceId)
         })
         members.sort(function(a, b) {
             return Number(Boolean(b.displayName)) - Number(Boolean(a.displayName))
@@ -720,11 +719,12 @@ QtObject {
                     - Number(a.role === "owner" || a.role === "admin")
                 || String(a.displayName || "").localeCompare(String(b.displayName || ""))
         })
-        return peerLogicRoot.disambiguatedSyncTeammates(members.map(function(member) {
+        for (var member of members) {
             var name = String(member.displayName || "").trim()
-            return { key: member.deviceId, endpoint: "", name: name,
-                label: name || "Unnamed teammate", detail: "No sharing address yet" }
-        }))
+            routes.push({ key: member.deviceId, endpoint: "", name: name,
+                label: name || "Unnamed teammate", detail: "No sharing address yet" })
+        }
+        return peerLogicRoot.disambiguatedSyncTeammates(routes)
     }
 
     function disambiguatedSyncTeammates(rows) {
