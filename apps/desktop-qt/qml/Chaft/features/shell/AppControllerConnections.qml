@@ -265,10 +265,8 @@ Item {
                 root.suppressComposerDraftSave = true
                 root.composer.clearDraft()
                 root.suppressComposerDraftSave = false
-                root.attachmentDialog.pendingText = ""
-                root.attachmentDialog.pendingWorkspaceId = ""
-                root.attachmentDialog.pendingChannelId = ""
-                root.attachmentDialog.pendingReplyToMessageId = ""
+                root.attachmentDialog.pendingDraftContext = ""
+                root.attachmentDialog.close()
             } else {
                 root.loadPersistedComposerDrafts()
                 root.restoreSelectedDraft(false)

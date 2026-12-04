@@ -629,7 +629,7 @@ class InviteFormContracts(unittest.TestCase):
             "pullWorkspaceFromPreferredPeer",
             "retryBlobTransfersWithPreferredPeers",
             "repairHistoryFromPeer",
-            "publishEventWithTrustSnapshotToPreferredPeer",
+            "messageShareTarget",
         ):
             function = function_body(self.app, function_name)
             self.assertIn("workspaceOperationInFlight", function)
