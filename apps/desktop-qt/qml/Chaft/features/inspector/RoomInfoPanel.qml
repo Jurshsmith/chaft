@@ -120,48 +120,12 @@ ColumnLayout {
                 wrapMode: Text.WordWrap
             }
 
-            Flow {
+            Button {
                 visible: panel.root.privateRoomHistoryRepairActionVisible()
-                Layout.fillWidth: true
                 Layout.topMargin: Tokens.space1
-                spacing: Tokens.space2
-
-                Button {
-                    visible: panel.root.privateRoomHistoryRepairChangeAddressVisible()
-                    text: "Change address"
-                    onClicked: panel.root.focusPeerAddressField()
-                }
-
-                Button {
-                    text: panel.root.privateRoomHistoryRepairActionLabel()
-                    enabled: panel.root.privateRoomHistoryRepairActionEnabled()
-                    onClicked: panel.root.handlePrivateRoomHistoryRepairAction()
-                }
-            }
-
-            Text {
-                visible: panel.root.privateRoomHistoryRepairFailedVisible()
-                Layout.fillWidth: true
-                text: panel.root.privateRoomHistoryRepairFailedText()
-                color: Tokens.warningText
-                font.pixelSize: Tokens.fontSizeXs
-                wrapMode: Text.WordWrap
-            }
-
-            Flow {
-                visible: panel.root.privateRoomHistoryRepairFailedVisible()
-                Layout.fillWidth: true
-                spacing: Tokens.space2
-
-                Button {
-                    text: "Message someone"
-                    onClicked: panel.root.openPeopleAccessForPrivateRoomHelp()
-                }
-
-                Button {
-                    text: "Copy help"
-                    onClicked: panel.root.copyPrivateRoomHelpNote()
-                }
+                text: panel.root.privateRoomHistoryRepairActionLabel()
+                enabled: panel.root.privateRoomHistoryRepairActionEnabled()
+                onClicked: panel.root.handlePrivateRoomHistoryRepairAction()
             }
         }
     }

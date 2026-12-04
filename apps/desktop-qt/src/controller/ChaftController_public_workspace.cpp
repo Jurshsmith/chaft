@@ -129,7 +129,8 @@ bool ChaftController::createWorkspace(const QString &name,
     return true;
   }
 
-bool ChaftController::createChannel(const QString &name, bool isPrivate) {
+bool ChaftController::createChannel(const QString &name, bool isPrivate,
+                                    const QStringList &initialMembers) {
     if (!ensureRuntimeWorkspace()) {
       return false;
     }
@@ -151,10 +152,36 @@ bool ChaftController::createChannel(const QString &name, bool isPrivate) {
       return false;
     }
 
+    QStringList memberDeviceIds;
+    if (!initialMembers.isEmpty()) {
+      if (!isPrivate || m_addChannelMemberJson == nullptr) {
+        setSyncStatus(QStringLiteral("Initial room access is unavailable."));
+        return false;
+      }
+      for (const auto &member : initialMembers) {
+        const auto deviceId = member.trimmed();
+        if (deviceId.isEmpty() || !validateMetadataTextForWrite(
+                deviceId, kMaxDeviceIdReferenceBytes, QStringLiteral("support code"),
+                QStringLiteral("512 bytes"), &metadataError)) {
+          setSyncStatus(metadataError.isEmpty()
+                            ? QStringLiteral("A selected device is no longer available.")
+                            : metadataError);
+          return false;
+        }
+        if (deviceId != m_deviceId && !memberDeviceIds.contains(deviceId)) {
+          memberDeviceIds.append(deviceId);
+        }
+      }
+    }
+
     const auto generation = ++m_runtimeWriteGeneration;
     setSyncStatus(QStringLiteral("creating room..."));
     beginLocalMutation();
-    runChannelCreate(channelName, isPrivate, generation);
+    if (!runChannelCreate(channelName, isPrivate, memberDeviceIds, generation)) {
+      finishLocalMutation();
+      setSyncStatus(QStringLiteral("Could not start creating the room. Try again."));
+      return false;
+    }
     return true;
   }
 

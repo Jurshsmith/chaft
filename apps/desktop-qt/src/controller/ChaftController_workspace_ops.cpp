@@ -30,10 +30,12 @@
 
 namespace chaft::desktop {
 
-void ChaftController::runChannelCreate(const QString &channelName, bool isPrivate,
-                        quint64 generation) {
+bool ChaftController::runChannelCreate(const QString &channelName, bool isPrivate,
+                                      const QStringList &initialMembers,
+                                      quint64 generation) {
     const QPointer<ChaftController> guard(this);
     const auto createFn = m_createChannelJson;
+    const auto addMemberFn = m_addChannelMemberJson;
     const auto snapshotFn = m_runtimeSnapshotJson;
     const auto snapshotLatestFn = m_runtimeSnapshotLatestJson;
     const auto freeString = m_freeString;
@@ -41,10 +43,10 @@ void ChaftController::runChannelCreate(const QString &channelName, bool isPrivat
     const auto identityFile = m_identityFile;
     const auto workspaceId = m_workspaceId;
     const auto timelineLimit = configuredTimelineLimit();
-    m_executor.submit([guard, createFn, snapshotFn,
-                                    snapshotLatestFn, freeString, runtimeDir,
-                                    identityFile, workspaceId, channelName,
-                                    isPrivate, generation, timelineLimit]() {
+    return m_executor.submit([guard, createFn, addMemberFn, snapshotFn,
+                              snapshotLatestFn, freeString, runtimeDir,
+                              identityFile, workspaceId, channelName, isPrivate,
+                              initialMembers, generation, timelineLimit]() {
       const auto runtimeDirBytes = runtimeDir.toUtf8();
       const auto identityFileBytes = identityFile.toUtf8();
       const auto workspaceIdBytes = workspaceId.toUtf8();
@@ -63,6 +65,48 @@ void ChaftController::runChannelCreate(const QString &channelName, bool isPrivat
           value.value(QStringLiteral("provisioningState")).toString().trimmed();
       const auto provisioningError =
           value.value(QStringLiteral("provisioningError")).toString().trimmed();
+      const auto createdChannelId = value.value(QStringLiteral("channelId")).toString();
+      QString accessNotice;
+      if (!createdChannelId.isEmpty() && !initialMembers.isEmpty()) {
+        const auto channelIdBytes = createdChannelId.toUtf8();
+        int membershipFailed = 0;
+        int keysPending = 0;
+        int keysFailed = 0;
+        for (const auto &deviceId : initialMembers) {
+          const auto deviceIdBytes = deviceId.toUtf8();
+          QString memberError;
+          const auto memberJson = takeFfiString(
+              addMemberFn(runtimeDirBytes.constData(),
+                          identityFileBytes.isEmpty() ? nullptr : identityFileBytes.constData(),
+                          workspaceIdBytes.constData(), channelIdBytes.constData(),
+                          deviceIdBytes.constData()),
+              freeString, &memberError);
+          const auto member = memberError.isEmpty()
+                                  ? resultValueFromJson(memberJson, &memberError)
+                                  : QJsonObject();
+          if (member.isEmpty()) {
+            ++membershipFailed;
+            continue;
+          }
+          const auto keyState = member.value(QStringLiteral("provisioningState")).toString();
+          if (keyState == QStringLiteral("failed")) {
+            ++keysFailed;
+          } else if (!keyState.isEmpty() && keyState != QStringLiteral("ready") &&
+                     keyState != QStringLiteral("mls_welcome_published")) {
+            ++keysPending;
+          }
+        }
+        if (membershipFailed > 0) {
+          accessNotice = QStringLiteral(
+              "Room created. Some selected devices could not be added. Review room access to try again.");
+        } else if (keysFailed > 0) {
+          accessNotice = QStringLiteral(
+              "Room created and devices added. Some message keys could not be prepared. Review room access.");
+        } else if (keysPending > 0) {
+          accessNotice = QStringLiteral(
+              "Room created and devices added. Some devices still need to sync their message keys.");
+        }
+      }
       QJsonObject snapshotValue;
       QString snapshotError;
       if (!value.isEmpty()) {
@@ -77,19 +121,20 @@ void ChaftController::runChannelCreate(const QString &channelName, bool isPrivat
       QMetaObject::invokeMethod(
           guard.data(),
           [guard, value, snapshotValue, error, snapshotError, workspaceId,
-           provisioningState, provisioningError, isPrivate, generation]() {
+           createdChannelId, accessNotice, provisioningState, provisioningError,
+           isPrivate, generation]() {
             if (guard.isNull()) {
               return;
             }
-            const auto createdChannelId = value.value(QStringLiteral("channelId")).toString();
             const bool saved = !createdChannelId.isEmpty();
             [[maybe_unused]] const auto operationCompletion =
-                qScopeGuard([guard, saved, workspaceId, createdChannelId, error]() {
+                qScopeGuard([guard, saved, workspaceId, createdChannelId, accessNotice,
+                             error]() {
                   if (!guard.isNull()) {
                     guard->finishLocalMutation();
                     emit guard->channelWriteFinished(
                         QStringLiteral("create"), workspaceId, createdChannelId, saved,
-                        saved ? QString() : friendlyRuntimeStatusText(error));
+                        saved ? accessNotice : friendlyRuntimeStatusText(error));
                   }
                 });
             if (!value.isEmpty()) {
@@ -119,7 +164,9 @@ void ChaftController::runChannelCreate(const QString &channelName, bool isPrivat
             guard->applyRuntimeSnapshot(snapshotValue, false);
             guard->m_lastAppliedRuntimeWriteGeneration = generation;
             guard->setLastCreatedChannelId(createdChannelId);
-            if (!isPrivate || provisioningState.isEmpty() ||
+            if (!accessNotice.isEmpty()) {
+              guard->setSyncStatus(accessNotice);
+            } else if (!isPrivate || provisioningState.isEmpty() ||
                 provisioningState == QStringLiteral("ready") ||
                 provisioningState == QStringLiteral("mls_welcome_published")) {
               guard->setSyncStatus(isPrivate

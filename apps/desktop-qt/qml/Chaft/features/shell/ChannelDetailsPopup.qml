@@ -413,50 +413,15 @@ Popup {
                                 wrapMode: Text.WordWrap
                             }
 
-                            RowLayout {
+                            Button {
+                                objectName: "privateRoomHistoryAction"
                                 visible: popup.root.privateRoomHistoryRepairActionVisible()
                                 Layout.alignment: Qt.AlignRight
                                 Layout.topMargin: Tokens.space1
-                                spacing: Tokens.space2
-
-                                Button {
-                                    visible: popup.root.privateRoomHistoryRepairChangeAddressVisible()
-                                    text: "Change address"
-                                    Accessible.name: "Change teammate address for private room history"
-                                    onClicked: popup.root.focusPeerAddressField()
-                                }
-
-                                Button {
-                                    text: popup.root.privateRoomHistoryRepairActionLabel()
-                                    enabled: popup.root.privateRoomHistoryRepairActionEnabled()
-                                    Accessible.name: text + " for private room history"
-                                    onClicked: popup.root.handlePrivateRoomHistoryRepairAction()
-                                }
-                            }
-
-                            Text {
-                                visible: popup.root.privateRoomHistoryRepairFailedVisible()
-                                Layout.fillWidth: true
-                                text: popup.root.privateRoomHistoryRepairFailedText()
-                                color: Tokens.warningText
-                                font.pixelSize: Tokens.fontSizeXs
-                                wrapMode: Text.WordWrap
-                            }
-
-                            RowLayout {
-                                visible: popup.root.privateRoomHistoryRepairFailedVisible()
-                                Layout.alignment: Qt.AlignRight
-                                spacing: Tokens.space2
-
-                                Button {
-                                    text: "Message someone"
-                                    onClicked: popup.root.openPeopleAccessForPrivateRoomHelp()
-                                }
-
-                                Button {
-                                    text: "Copy help"
-                                    onClicked: popup.root.copyPrivateRoomHelpNote()
-                                }
+                                text: popup.root.privateRoomHistoryRepairActionLabel()
+                                enabled: popup.root.privateRoomHistoryRepairActionEnabled()
+                                Accessible.name: text + " for private room history"
+                                onClicked: popup.root.handlePrivateRoomHistoryRepairAction()
                             }
                         }
                     }

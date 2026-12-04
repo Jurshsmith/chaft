@@ -981,7 +981,6 @@ ApplicationWindow {
     function privateRoomHistoryRepairFailedVisible() { return statusLogic.privateRoomHistoryRepairFailedVisible() }
     function privateRoomHistoryRepairFailedText() { return statusLogic.privateRoomHistoryRepairFailedText() }
     function privateRoomHistoryRepairActionLabel() { return statusLogic.privateRoomHistoryRepairActionLabel() }
-    function privateRoomHistoryRepairChangeAddressVisible() { return statusLogic.privateRoomHistoryRepairChangeAddressVisible() }
     function privateRoomHistoryRepairActionEnabled() { return statusLogic.privateRoomHistoryRepairActionEnabled() }
     function privateRoomHistoryRepairActionTooltip() { return statusLogic.privateRoomHistoryRepairActionTooltip() }
     function handlePrivateRoomHistoryRepairAction() { return statusLogic.handlePrivateRoomHistoryRepairAction() }

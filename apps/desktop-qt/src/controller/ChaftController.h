@@ -366,7 +366,8 @@ public:
   Q_INVOKABLE bool createWorkspace(const QString &name,
                                    const QString &defaultChannelName,
                                    const QString &accessPolicy);
-  Q_INVOKABLE bool createChannel(const QString &name, bool isPrivate);
+  Q_INVOKABLE bool createChannel(const QString &name, bool isPrivate,
+                                 const QStringList &initialMembers = {});
   Q_INVOKABLE bool updateChannelDetails(const QString &channelId,
                                         const QString &name,
                                         const QString &topic);
@@ -828,8 +829,8 @@ private:
                           quint64 writeGeneration);
   void runDirectEventPublishWithTrustSnapshot(const QString &eventId,
                                               const QString &peerEndpoint);
-  void runChannelCreate(const QString &channelName, bool isPrivate,
-                        quint64 generation);
+  bool runChannelCreate(const QString &channelName, bool isPrivate,
+                        const QStringList &initialMembers, quint64 generation);
   void runChannelDetailsUpdate(const QString &channelId,
                                const QString &channelName,
                                const QString &channelTopic,
