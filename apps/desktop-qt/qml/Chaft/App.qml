@@ -540,8 +540,8 @@ ApplicationWindow {
                 root.openAccessRequestsPanel()
             } else if (id === "invite-after-create") {
                 root.openPeopleAccess(true)
-            } else if (id === "open-safety-settings") {
-                root.openSettings("backup")
+            } else if (id.indexOf("open-message-key-backup:") === 0) {
+                root.openMessageKeyBackup(decodeURIComponent(id.slice("open-message-key-backup:".length)))
             } else if (id === "check-private-room-key") {
                 root.checkSelectedPrivateRoomKey()
             } else if (id === "keep-open-during-workspace-export") {
@@ -1180,8 +1180,8 @@ ApplicationWindow {
     function credentialSummaryRow(label, value) { return credentialLogic.credentialSummaryRow(label, value) }
     function workspaceCardAdminLabel(card) { return credentialLogic.workspaceCardAdminLabel(card) }
     function workspaceCardRequestRouteLabel(card) { return credentialLogic.workspaceCardRequestRouteLabel(card) }
-    function credentialImportSummary(credentials, restoreMode, peerEndpoint, passphrase) { return credentialLogic.credentialImportSummary(credentials, restoreMode, peerEndpoint, passphrase) }
-    function credentialCanSubmit(credentials, restoreMode, passphrase) { return credentialLogic.credentialCanSubmit(credentials, restoreMode, passphrase) }
+    function credentialImportSummary(credentials, peerEndpoint, passphrase) { return credentialLogic.credentialImportSummary(credentials, peerEndpoint, passphrase) }
+    function credentialCanSubmit(credentials, passphrase) { return credentialLogic.credentialCanSubmit(credentials, passphrase) }
     function credentialImportFailureSummary(source, status) { return credentialLogic.credentialImportFailureSummary(source, status) }
     function clearPendingWorkspaceImport() { return credentialLogic.clearPendingWorkspaceImport() }
     function handleWorkspaceCredentialImportFinished(source, workspaceId, success, message) { return credentialLogic.handleWorkspaceCredentialImportFinished(source, workspaceId, success, message) }
@@ -1195,6 +1195,8 @@ ApplicationWindow {
     function setKeyKitReminder(workspaceId, pending) { return actionsLogic.setKeyKitReminder(workspaceId, pending) }
     function openPostCreateCheckpointIfReady() { return actionsLogic.openPostCreateCheckpointIfReady() }
     function openPostCreateBackupPrompt() { return actionsLogic.openPostCreateBackupPrompt() }
+    function showMessageKeyBackupReminder(workspaceId) { return actionsLogic.showMessageKeyBackupReminder(workspaceId) }
+    function openMessageKeyBackup(workspaceId) { return actionsLogic.openMessageKeyBackup(workspaceId) }
     function submitWorkspaceJoin() { return actionsLogic.submitWorkspaceJoin() }
     function selectedChannelIndex() { return actionsLogic.selectedChannelIndex() }
     function composerContextChangeBlocked() { return actionsLogic.composerContextChangeBlocked() }
@@ -1448,11 +1450,13 @@ ApplicationWindow {
         WorkspaceRailPane {
             id: workspaceRailPane
             root: root
+            visible: root.hasWorkspaceContent || root.workspaceRailItems.length > 0
         }
 
         ChannelSidebarPane {
             id: channelSidebarPane
             root: root
+            visible: root.hasWorkspaceContent
         }
 
         ConversationPane {

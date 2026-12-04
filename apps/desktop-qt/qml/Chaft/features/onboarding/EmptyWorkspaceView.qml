@@ -9,30 +9,13 @@ import Chaft
 // actions reuse the existing workspace entry flow on the App root.
 Item {
     id: root
+    objectName: "workspaceWelcome"
     property var app
     property bool appearanceOptionsOpen: false
 
     readonly property bool rawStoreMode: chaftController.rawEventStoreMode
-    // Idle prompts from the controller restate what the cards already say;
-    // only surface statuses that carry real signal (errors, lock state).
-    readonly property var idleStatuses: [
-        "create a workspace first",
-        "local history ready",
-        "local history preview",
-        "demo workspace",
-        "loading workspace data...",
-        "loading local history..."
-    ]
-    readonly property string meaningfulStatus: {
-        var status = String(chaftController.syncStatus || "").trim();
-        var normalized = status.toLowerCase();
-        if (status.length === 0
-                || root.idleStatuses.indexOf(normalized) !== -1
-                || normalized.indexOf("sharing address ") === 0) {
-            return "";
-        }
-        return status;
-    }
+    readonly property bool needsUnlock: chaftController.runtimeLocked
+        || chaftController.runtimeUnlockRequired
     readonly property var pendingAccessRequests: root.app ? root.app.pendingAccessRequests : []
     readonly property var curatedThemeIds: [
         "chaft-signal",
@@ -40,23 +23,6 @@ Item {
         "midnight-relay",
         "terminal-phosphor",
         "sakura-morning"
-    ]
-    readonly property var onboardingSteps: [
-        {
-            step: "1",
-            title: "Create",
-            caption: "Name a private workspace"
-        },
-        {
-            step: "2",
-            title: "Invite",
-            caption: "Share a one-use or multi-use invite"
-        },
-        {
-            step: "3",
-            title: "Stay reachable",
-            caption: "Keep Chaft open while teammates sync"
-        }
     ]
 
     PeerMeshBackdrop {
@@ -93,7 +59,7 @@ Item {
                 Layout.fillWidth: true
                 text: root.rawStoreMode
                     ? "Viewing read-only history"
-                    : "Start with a workspace."
+                    : "Start with a workspace"
                 color: Tokens.textStrong
                 font.pixelSize: Tokens.fontSizeDisplay
                 font.weight: Font.Bold
@@ -106,11 +72,33 @@ Item {
                 Layout.maximumWidth: 560
                 text: root.rawStoreMode
                     ? "Choose a workspace folder to unlock the full app."
-                    : "Create a private space or join one with an invite. Conversations sync directly when teammates are online."
+                    : "Messages sync directly between devices when teammates are reachable."
                 color: Tokens.textMuted
                 font.pixelSize: Tokens.fontSizeMd
                 lineHeight: 1.25
                 wrapMode: Text.WordWrap
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                visible: root.needsUnlock && !root.rawStoreMode
+                spacing: Tokens.space3
+
+                Text {
+                    Layout.fillWidth: true
+                    text: "Unlock this device to create or join a workspace."
+                    color: Tokens.textMuted
+                    font.pixelSize: Tokens.fontSizeSm
+                    wrapMode: Text.WordWrap
+                }
+
+                Button {
+                    text: "Unlock"
+                    onClicked: {
+                        root.app.runtimeUnlockDismissed = false
+                        chaftController.requestRuntimeUnlock()
+                    }
+                }
             }
 
             OnboardingActionCard {
@@ -382,69 +370,34 @@ Item {
                 visible: !root.rawStoreMode
                 spacing: Tokens.space3
 
-                OnboardingActionCard {
+                GridLayout {
                     Layout.fillWidth: true
-                    primary: true
-                    glyph: "+"
-                    title: "Create workspace"
-                    body: "Create a private space and invite your team."
-                    actionable: Boolean(root.app && root.app.runtimeAccessReady)
-                    onActivated: {
-                        if (root.app) {
-                            root.app.openWorkspaceEntry("create")
-                        }
+                    columns: onboardingContent.width >= 620 ? 2 : 1
+                    uniformCellWidths: true
+                    uniformCellHeights: true
+                    columnSpacing: Tokens.space3
+                    rowSpacing: Tokens.space2
+
+                    OnboardingActionCard {
+                        objectName: "welcomeCreateWorkspace"
+                        Layout.fillWidth: true
+                        primary: true
+                        glyph: "+"
+                        title: "Create workspace"
+                        body: "Start a private space for your team."
+                        actionable: Boolean(root.app && root.app.runtimeAccessReady)
+                        onActivated: root.app.openWorkspaceEntry("create")
                     }
-                }
 
-                Rectangle {
-                    Layout.fillWidth: true
-                    implicitHeight: joinRow.implicitHeight + Tokens.space3 * 2
-                    radius: Tokens.radiusLg
-                    color: Tokens.surfaceRaised
-                    border.width: 1
-                    border.color: Tokens.cardBorder
-
-                    RowLayout {
-                        id: joinRow
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.verticalCenter: parent.verticalCenter
-                        anchors.leftMargin: Tokens.space4
-                        anchors.rightMargin: Tokens.space4
-                        spacing: Tokens.space3
-
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 2
-
-                            Text {
-                                Layout.fillWidth: true
-                                text: "Join a workspace"
-                                color: Tokens.textStrong
-                                font.pixelSize: Tokens.fontSizeSm
-                                font.weight: Font.DemiBold
-                                elide: Text.ElideRight
-                            }
-
-                            Text {
-                                Layout.fillWidth: true
-                                text: "Use an invite link or code from a teammate."
-                                color: Tokens.textMuted
-                                font.pixelSize: Tokens.fontSizeXs
-                                elide: Text.ElideRight
-                            }
-                        }
-
-                        Button {
-                            text: "Join workspace"
-                            enabled: Boolean(root.app && root.app.runtimeAccessReady)
-                            Accessible.description: "Paste or open a workspace invite"
-                            onClicked: {
-                                if (root.app) {
-                                    root.app.openWorkspaceEntry("join")
-                                }
-                            }
-                        }
+                    OnboardingActionCard {
+                        objectName: "welcomeJoinWorkspace"
+                        Layout.fillWidth: true
+                        primary: true
+                        glyph: "→"
+                        title: "Join workspace"
+                        body: "Paste an invite link or open an invite file."
+                        actionable: Boolean(root.app && root.app.runtimeAccessReady)
+                        onActivated: root.app.openWorkspaceEntry("join")
                     }
                 }
 
@@ -453,6 +406,7 @@ Item {
                     spacing: Tokens.space2
 
                     Button {
+                        objectName: "welcomeDemoButton"
                         text: "Explore demo"
                         Accessible.name: "Explore demo workspace"
                         Accessible.description: "Open a read-only sample workspace"
@@ -465,9 +419,8 @@ Item {
 
                     Button {
                         flat: true
-                        text: "Import recovery keys"
+                        text: "Import message keys"
                         enabled: Boolean(root.app && root.app.runtimeAccessReady)
-                        Accessible.name: "Import recovery key backup"
                         Accessible.description: "Import saved decryption keys. A fresh device still needs an invite."
                         onClicked: {
                             if (root.app) {
@@ -487,74 +440,12 @@ Item {
                             }
                         }
                     }
-                }
-            }
 
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.topMargin: Tokens.space3
-                visible: !root.rawStoreMode
-                Layout.preferredHeight: 1
-                color: Tokens.borderSubtle
-                opacity: 0.6
-            }
-
-            GridLayout {
-                Layout.fillWidth: true
-                visible: !root.rawStoreMode
-                columns: root.width > 640 ? 3 : 1
-                columnSpacing: Tokens.space4
-                rowSpacing: Tokens.space2
-
-                Repeater {
-                    model: root.onboardingSteps
-
-                    delegate: RowLayout {
-                        id: stepDelegate
-                        required property var modelData
-
-                        Layout.fillWidth: true
-                        spacing: Tokens.space3
-
-                        Rectangle {
-                            Layout.alignment: Qt.AlignTop
-                            Layout.preferredWidth: 24
-                            Layout.preferredHeight: 24
-                            radius: Tokens.radiusPill
-                            color: Tokens.accentSoft
-                            border.width: 1
-                            border.color: Tokens.accentBorder
-
-                            Text {
-                                anchors.centerIn: parent
-                                text: stepDelegate.modelData.step
-                                color: Tokens.accent
-                                font.family: Tokens.fontMono
-                                font.pixelSize: Tokens.fontSizeXs
-                                font.weight: Font.Bold
-                            }
-                        }
-
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 2
-
-                            Text {
-                                Layout.fillWidth: true
-                                text: stepDelegate.modelData.title
-                                color: Tokens.textStrong
-                                font.pixelSize: Tokens.fontSizeSm
-                                font.weight: Font.DemiBold
-                            }
-
-                            Text {
-                                Layout.fillWidth: true
-                                text: stepDelegate.modelData.caption
-                                color: Tokens.textMuted
-                                font.pixelSize: Tokens.fontSizeXs
-                                wrapMode: Text.WordWrap
-                            }
-                        }
+                    Button {
+                        objectName: "welcomeSettingsButton"
+                        flat: true
+                        text: "Settings"
+                        onClicked: root.app.openSettings("preferences")
                     }
                 }
             }
@@ -607,15 +498,6 @@ Item {
                 }
             }
 
-            Text {
-                Layout.fillWidth: true
-                visible: root.meaningfulStatus.length > 0
-                text: root.meaningfulStatus
-                color: Tokens.textMuted
-                font.family: Tokens.fontMono
-                font.pixelSize: Tokens.fontSizeXs
-                wrapMode: Text.WordWrap
-            }
         }
     }
 }

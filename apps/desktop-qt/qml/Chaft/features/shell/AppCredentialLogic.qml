@@ -556,7 +556,7 @@ QtObject {
         return root.workspaceCardAdminLabel(card) + " in Chaft"
     }
 
-    function credentialImportSummary(credentials, restoreMode, peerEndpoint, passphrase) {
+    function credentialImportSummary(credentials, peerEndpoint, passphrase) {
         var text = String(credentials || "").trim()
         if (text.length === 0) {
             return ({
@@ -832,9 +832,8 @@ QtObject {
         })
     }
 
-    function credentialCanSubmit(credentials, restoreMode, passphrase) {
-        return root.credentialImportSummary(
-            credentials, restoreMode, "", passphrase).canImport === true
+    function credentialCanSubmit(credentials, passphrase) {
+        return root.credentialImportSummary(credentials, "", passphrase).canImport === true
     }
 
     function credentialImportFailureSummary(source, status) {

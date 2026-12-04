@@ -52,6 +52,32 @@ QtObject {
         return true
     }
 
+    function showMessageKeyBackupReminder(workspaceId) {
+        root.toastHost.show(
+            "info",
+            "Back up message keys anytime in Settings → Devices & keys.",
+            "Open key backup",
+            "open-message-key-backup:" + encodeURIComponent(workspaceId),
+            6000)
+    }
+
+    function openMessageKeyBackup(workspaceId) {
+        if (root.currentWorkspaceId() !== workspaceId
+                && !root.selectWorkspaceId(workspaceId)) {
+            return false
+        }
+        if (!root.openSettings("devices")) {
+            return false
+        }
+        Qt.callLater(function() {
+            if (root.settingsDestination && root.settingsCategory === "devices"
+                    && root.currentWorkspaceId() === workspaceId) {
+                root.setupPanel.openMessageKeyBackup()
+            }
+        })
+        return true
+    }
+
     function submitWorkspaceJoin() {
         var credentials = root.workspaceEntryDialog.credentialsText.trim()
         var parsedCredential = root.parsedCredentialObject(credentials)
@@ -83,7 +109,6 @@ QtObject {
         root.workspaceEntryDialog.clearCredentialImportFailure()
         if (!root.credentialCanSubmit(
                     credentials,
-                    root.workspaceEntryDialog.restoreMode,
                     root.workspaceEntryDialog.recoveryPassphraseText)) {
             return false
         }

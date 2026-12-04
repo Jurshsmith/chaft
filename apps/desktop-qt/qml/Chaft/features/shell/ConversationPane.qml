@@ -20,6 +20,15 @@ Rectangle {
     clip: true
     color: Tokens.surfaceBase
 
+    Connections {
+        target: chaftController
+        function onRuntimeWorkspaceChanged() {
+            if (root.demoTourActive && chaftController.hasRuntimeWorkspace) {
+                root.exitDemoTour()
+            }
+        }
+    }
+
     ConfirmDialog {
         id: messageShareDialog
         objectName: "messageShareDialog"
@@ -70,7 +79,7 @@ Rectangle {
 
                 Text {
                     Layout.fillWidth: true
-                    text: "Read-only demo preview — nothing here is saved or shared."
+                    text: "Read-only demo"
                     color: Tokens.textStrong
                     font.pixelSize: Tokens.fontSizeSm
                     font.weight: Font.Medium
@@ -78,13 +87,19 @@ Rectangle {
                 }
 
                 Button {
+                    objectName: "demoCreateWorkspace"
                     text: "Create workspace"
-                    highlighted: true
                     Accessible.name: "Create workspace from demo"
-                    onClicked: {
-                        root.exitDemoTour()
-                        root.openWorkspaceEntry("create")
-                    }
+                    enabled: root.runtimeAccessReady
+                    onClicked: root.openWorkspaceEntry("create")
+                }
+
+                Button {
+                    objectName: "demoJoinWorkspace"
+                    text: "Join workspace"
+                    Accessible.name: "Join workspace from demo"
+                    enabled: root.runtimeAccessReady
+                    onClicked: root.openWorkspaceEntry("join")
                 }
 
                 Button {
@@ -324,10 +339,8 @@ Rectangle {
     SettingsView {
         id: setupPanel
         anchors.fill: parent
-        visible: !root.conversationDestination
-            && (chaftController.deviceId.length > 0
-                || chaftController.hasRuntimeWorkspace
-                || (root.settingsDestination && root.settingsCategory === "backup"))
+        visible: root.settingsDestination
+            || (root.peopleAccessDestination && chaftController.hasRuntimeWorkspace)
         app: root
         destination: root.mainDestination
         category: root.settingsCategory

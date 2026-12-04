@@ -47,6 +47,10 @@ Item {
         return 0
     }
 
+    function openMessageKeyBackup() {
+        return setupPanel.startAddAnotherDeviceFlow()
+    }
+
     function startPendingWorkspaceInviteReplacement(inviteId) {
         return setupPanel.startPendingWorkspaceInviteReplacement(inviteId)
     }
@@ -124,14 +128,17 @@ Item {
 
                 Button {
                     flat: true
-                    text: "← Back to chat"
+                    readonly property string backLabel: root.app.demoTourActive
+                        ? "Back to demo"
+                        : root.app.hasWorkspaceContent ? "Back to chat" : "Back to start"
+                    text: "← " + backLabel
                     implicitHeight: 34
                     Accessible.name: root.settingsDestination
-                        ? "Back to chat from settings"
+                        ? backLabel + " from settings"
                         : "Back to chat from People & Access"
                     onClicked: root.closeRequested()
                     ToolTip.visible: hovered
-                    ToolTip.text: "Back to chat (Esc)"
+                    ToolTip.text: backLabel + " (Esc)"
                 }
             }
 

@@ -175,7 +175,7 @@ Item {
         width: Math.min(root.width - 48, 560)
         height: Math.min(implicitHeight, Math.max(260, root.height - Tokens.space6))
         closePolicy: Popup.CloseOnEscape
-        title: "Save recovery key backup"
+        title: "Back up message keys"
 
         ScrollView {
             id: postCreateBodyScroll
@@ -401,6 +401,7 @@ Item {
             var shouldRemind = postCreateExportDialog.openedForNewWorkspace
                 && !postCreateExportDialog.keyKitBackedUp
                 && postCreateExportDialog.explicitlyDeferred
+            var workspaceId = postCreateExportDialog.workspaceId
             postCreateRecoveryPassphraseField.text = ""
             postCreateRecoveryPassphraseConfirmationField.text = ""
             postCreateExportDialog.advancedOpen = false
@@ -411,12 +412,7 @@ Item {
             postCreateExportDialog.explicitlyDeferred = false
             postCreateExportDialog.workspaceId = ""
             if (shouldRemind) {
-                root.toastHost.show(
-                    "info",
-                    "You can save a recovery key backup anytime in Settings → Safety.",
-                    "Open Safety",
-                    "open-safety-settings",
-                    6000)
+                root.showMessageKeyBackupReminder(workspaceId)
             }
         }
     }
