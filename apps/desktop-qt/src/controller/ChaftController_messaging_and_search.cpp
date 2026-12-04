@@ -81,11 +81,12 @@ void ChaftController::runMessageSend(const QString &channelId, const QString &re
     const auto runtimeDir = m_runtimeDir;
     const auto identityFile = m_identityFile;
     const auto workspaceId = m_workspaceId;
+    const auto authorDeviceId = m_deviceId;
     const auto timelineLimit = configuredTimelineLimit();
     m_executor.submit(
         [guard, sendFn, sendReplyFn, snapshotFn, snapshotLatestFn, freeString,
          runtimeDir, identityFile, workspaceId, channelId, replyToMessageId,
-         text, generation, timelineLimit]() {
+         authorDeviceId, text, generation, timelineLimit]() {
           const auto runtimeDirBytes = runtimeDir.toUtf8();
           const auto identityFileBytes = identityFile.toUtf8();
           const auto workspaceIdBytes = workspaceId.toUtf8();
@@ -128,7 +129,7 @@ void ChaftController::runMessageSend(const QString &channelId, const QString &re
           QMetaObject::invokeMethod(
               guard.data(),
               [guard, value, snapshotValue, error, snapshotError, workspaceId,
-               channelId, replyToMessageId, generation]() {
+               channelId, replyToMessageId, authorDeviceId, generation]() {
                 if (guard.isNull()) {
                   return;
                 }
@@ -139,9 +140,7 @@ void ChaftController::runMessageSend(const QString &channelId, const QString &re
                       }
                     });
                 if (!value.isEmpty()) {
-                  guard->rememberSavedMessageEvents(
-                      workspaceId,
-                      {value.value(QStringLiteral("eventId")).toString()});
+                  guard->rememberSavedMessageEvents(workspaceId, channelId, authorDeviceId, {value});
                   if (guard->m_workspaceId == workspaceId) {
                     guard->noteLocalWorkspaceMutationCommitted();
                   }
@@ -581,7 +580,7 @@ void ChaftController::runAttachmentSend(const QString &channelId,
     m_executor.submit(
         [guard, sendFn, sendReplyFn, snapshotFn, snapshotLatestFn, freeString,
          runtimeDir, identityFile, workspaceId, channelId, replyToMessageId,
-         text, filePaths, generation, timelineLimit, operationId]() {
+         authorDeviceId = m_deviceId, text, filePaths, generation, timelineLimit, operationId]() {
           const auto runtimeDirBytes = runtimeDir.toUtf8();
           const auto identityFileBytes = identityFile.toUtf8();
           const auto workspaceIdBytes = workspaceId.toUtf8();
@@ -592,7 +591,7 @@ void ChaftController::runAttachmentSend(const QString &channelId,
               identityFileBytes.isEmpty() ? nullptr : identityFileBytes.constData();
 
           QStringList sentPaths;
-          QStringList savedEventIds;
+          QList<QJsonObject> savedMessages;
           QString failure;
           // Each file is its own message under the existing file-send API.
           // The caption is committed with the first file, and the reply
@@ -620,7 +619,7 @@ void ChaftController::runAttachmentSend(const QString &channelId,
               break;
             }
             sentPaths.append(filePath);
-            savedEventIds.append(value.value(QStringLiteral("eventId")).toString());
+            savedMessages.append(value);
           }
 
           QJsonObject snapshotValue;
@@ -637,7 +636,7 @@ void ChaftController::runAttachmentSend(const QString &channelId,
           QMetaObject::invokeMethod(
               guard.data(),
               [guard, snapshotValue, snapshotError, workspaceId, channelId,
-               replyToMessageId, sentPaths, savedEventIds, failure, generation, operationId]() {
+               replyToMessageId, authorDeviceId, sentPaths, savedMessages, failure, generation, operationId]() {
                 if (guard.isNull()) {
                   return;
                 }
@@ -648,7 +647,7 @@ void ChaftController::runAttachmentSend(const QString &channelId,
                       }
                     });
                 if (!sentPaths.isEmpty()) {
-                  guard->rememberSavedMessageEvents(workspaceId, savedEventIds);
+                  guard->rememberSavedMessageEvents(workspaceId, channelId, authorDeviceId, savedMessages);
                   if (guard->m_workspaceId == workspaceId) {
                     guard->noteLocalWorkspaceMutationCommitted();
                   }

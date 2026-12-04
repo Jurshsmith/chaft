@@ -981,6 +981,14 @@ QtObject {
     // enabled() while building rows, so state stays live while it is open.
     readonly property var paletteActions: [
         {
+            id: "drafts-sharing",
+            label: "Drafts & sharing",
+            keywords: "outbox resume saved sent",
+            shortcut: "",
+            enabled: function () { return root.draftsSharingDialog && root.draftsSharingDialog.available },
+            run: function () { root.draftsSharingDialog.open() }
+        },
+        {
             id: "new-channel",
             label: "New room",
             keywords: "channel create add",

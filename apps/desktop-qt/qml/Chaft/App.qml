@@ -53,6 +53,7 @@ ApplicationWindow {
     property alias searchField: channelSidebarPane.searchField
     property alias searchResultsPane: conversationPane.searchResultsPane
     property alias channelDetailsPopup: conversationPane.channelDetailsPopup
+    property alias draftsSharingDialog: conversationPane.draftsSharingDialog
     property alias composer: conversationPane.composer
     property alias peerEndpointField: conversationPane.peerEndpointField
     property alias setupPanel: conversationPane.setupPanel

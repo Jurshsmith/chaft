@@ -26,12 +26,18 @@ Rectangle {
     property var attachmentDrafts: ({})
     property string attachmentSendError: ""
     property bool draftSaveFailed: false
+    property bool showDraftsAndSharing: false
+    property bool attachmentSendAvailable: true
+    property bool teammateLookupEnabled: true
+    property alias teammateSuggestions: teammateSuggestions
     readonly property var stagedAttachments: attachmentDrafts[attachmentDraftContext] || []
     readonly property var stagedAttachmentPaths: stagedAttachments
         .map(function(file) { return file.path })
         .filter(function(path) { return path.length > 0 })
     readonly property bool attachmentSelectionInvalid:
         stagedAttachmentPaths.length !== stagedAttachments.length
+    readonly property string captionFileName:
+        !editMode && stagedAttachments.length > 0 ? stagedAttachments[0].name : ""
     readonly property bool inputHasFocus: messageField.activeFocus
     readonly property bool blocked: blockedReason.trim().length > 0
     readonly property bool attachmentActionsEnabled:
@@ -43,6 +49,7 @@ Rectangle {
                 ? messageField.text.trim().length > 0
                     && messageField.text.trim() !== root.editOriginalText.trim()
                 : !root.attachmentSelectionInvalid
+                    && (root.stagedAttachments.length === 0 || root.attachmentSendAvailable)
                     && (messageField.text.trim().length > 0
                         || root.stagedAttachmentPaths.length > 0))
     signal sendRequested(string text)
@@ -54,6 +61,7 @@ Rectangle {
     signal draftChanged(string text)
     signal retryDraftSaveRequested()
     signal blockedActionRequested()
+    signal draftsAndSharingRequested()
     readonly property int inputHeight: Math.min(112, Math.max(40, messageField.contentHeight + 16))
 
     onAttachmentDraftContextChanged: attachmentSendError = ""
@@ -191,6 +199,12 @@ Rectangle {
         }
         root.cancelEditRequested()
         return true
+    }
+
+    ComposerMentions {
+        id: teammateSuggestions
+        editor: messageField
+        available: root.teammateLookupEnabled && root.enabled && !root.editMode && !root.operationPending
     }
 
     implicitHeight: composerCardColumn.implicitHeight + 34
@@ -405,6 +419,16 @@ Rectangle {
                 Accessible.role: Accessible.AlertMessage
             }
 
+            Text {
+                visible: root.captionFileName.length > 0
+                Layout.fillWidth: true
+                text: "Caption for " + root.captionFileName
+                textFormat: Text.PlainText
+                color: Tokens.textStrong
+                font.pixelSize: Tokens.fontSizeSm
+                elide: Text.ElideRight
+            }
+
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 6
@@ -435,7 +459,8 @@ Rectangle {
                             visible: messageField.text.length === 0
                             text: root.editMode
                                 ? "Edit message"
-                                : "Message " + (root.directMessage ? "@" : "#") + root.channelName
+                                : (root.captionFileName.length > 0 ? "Write a caption"
+                                : "Message " + (root.directMessage ? "@" : "#") + root.channelName)
                             color: Tokens.textMuted
                             font.pixelSize: Tokens.fontSizeMd
                             elide: Text.ElideRight
@@ -460,12 +485,17 @@ Rectangle {
                             selectByKeyboard: true
                             activeFocusOnTab: true
                             Accessible.role: Accessible.EditableText
-                            Accessible.name: composerPlaceholderText.text
+                            Accessible.name: root.captionFileName.length > 0
+                                ? "Caption for " + root.captionFileName
+                                : composerPlaceholderText.text
                             Accessible.description: root.editMode ? root.editTargetLabel : ""
                             Accessible.editable: root.enabled
                             onTextChanged: root.draftChanged(text)
                             Keys.onEscapePressed: function(event) {
-                                if (root.editMode) {
+                                if (teammateSuggestions.visible) {
+                                    teammateSuggestions.clear()
+                                    event.accepted = true
+                                } else if (root.editMode) {
                                     root.cancelEdit()
                                     event.accepted = true
                                 } else if (root.replyMode && (!root.operationPending || root.editSavePending)) {
@@ -477,7 +507,9 @@ Rectangle {
                                 if (event.modifiers & Qt.ShiftModifier) {
                                     event.accepted = false
                                 } else {
-                                    root.submitDraft()
+                                    if (!teammateSuggestions.accept(teammateSuggestions.currentIndex)) {
+                                        root.submitDraft()
+                                    }
                                     event.accepted = true
                                 }
                             }
@@ -485,9 +517,20 @@ Rectangle {
                                 if (event.modifiers & Qt.ShiftModifier) {
                                     event.accepted = false
                                 } else {
-                                    root.submitDraft()
+                                    if (!teammateSuggestions.accept(teammateSuggestions.currentIndex)) {
+                                        root.submitDraft()
+                                    }
                                     event.accepted = true
                                 }
+                            }
+                            Keys.onUpPressed: function(event) {
+                                event.accepted = teammateSuggestions.move(-1)
+                            }
+                            Keys.onDownPressed: function(event) {
+                                event.accepted = teammateSuggestions.move(1)
+                            }
+                            Keys.onTabPressed: function(event) {
+                                event.accepted = teammateSuggestions.accept(teammateSuggestions.currentIndex)
                             }
                         }
                     }
@@ -551,24 +594,44 @@ Rectangle {
                         ? root.blockedReason
                         : (root.attachmentSelectionInvalid && !root.editMode
                             ? "Remove files that could not be added"
-                            : (root.editMode ? "Save changes (Enter)" : "Send message (Enter)"))
+                            : (root.captionFileName.length > 0 && !root.attachmentSendAvailable
+                                ? "Wait for the current workspace operation"
+                                : (root.editMode ? "Save changes (Enter)" : "Send message (Enter)")))
                 }
             }
 
-            Text {
+            RowLayout {
                 Layout.fillWidth: true
-                Layout.bottomMargin: 4
-                visible: messageField.activeFocus || messageField.text.length > 0
-                    || composerDropArea.containsDrag || root.stagedAttachmentPaths.length > 1
-                text: composerDropArea.containsDrag
-                    ? "Drop files to add them to the draft"
-                    : (root.editMode ? "Enter to save · Shift+Enter for new line"
-                        : (root.stagedAttachmentPaths.length > 1
-                        ? "Files send separately. Your text goes with the first file."
-                        : "Enter to send · Shift+Enter for new line"))
-                color: composerDropArea.containsDrag ? Tokens.accent : Tokens.textMuted
-                font.pixelSize: Tokens.fontSizeXs
-                elide: Text.ElideRight
+                Layout.bottomMargin: 2
+                visible: hint.visible || draftsButton.visible
+
+                Text {
+                    id: hint
+                    Layout.fillWidth: true
+                    visible: messageField.activeFocus || messageField.text.length > 0
+                        || composerDropArea.containsDrag || root.stagedAttachmentPaths.length > 1
+                    text: composerDropArea.containsDrag
+                        ? "Drop files to add them to the draft"
+                        : (root.editMode ? "Enter to save · Shift+Enter for new line"
+                            : (root.stagedAttachmentPaths.length > 1
+                            ? "Additional files send without a caption."
+                            : "Enter to send · Shift+Enter for new line"))
+                    color: composerDropArea.containsDrag ? Tokens.accent : Tokens.textMuted
+                    font.pixelSize: Tokens.fontSizeXs
+                    elide: Text.ElideRight
+                }
+
+                Item { Layout.fillWidth: true; visible: !hint.visible }
+
+                Button {
+                    id: draftsButton
+                    objectName: "composerDraftsAndSharingButton"
+                    visible: root.showDraftsAndSharing
+                    flat: true
+                    text: "Drafts & sharing"
+                    Accessible.description: "Review local drafts and recent message sharing"
+                    onClicked: root.draftsAndSharingRequested()
+                }
             }
         }
     }

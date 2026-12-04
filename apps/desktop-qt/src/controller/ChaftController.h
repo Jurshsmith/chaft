@@ -798,7 +798,9 @@ private:
   bool restartWithRuntimeProfile(const QString &targetDir,
                                  const QString &identityFile);
   void rememberSavedMessageEvents(const QString &workspaceId,
-                                  const QStringList &eventIds);
+                                  const QString &channelId,
+                                  const QString &authorDeviceId,
+                                  const QList<QJsonObject> &savedMessages);
   void rememberSharedMessageEvents(const QString &workspaceId,
                                    const QJsonObject &published);
   bool storeIncomingPeerConnectionsAllowed(bool allowed);

@@ -152,6 +152,8 @@ TestCase {
             "file:///one.txt", "file:///two.txt", "file:///one.txt"
         ]))
         compare(composer.stagedAttachmentPaths, ["/one.txt", "/two.txt"])
+        compare(composer.captionFileName, "one.txt")
+        compare(findChild(composer, "composerMessageField").Accessible.name, "Caption for one.txt")
         compare(composer.draftText(), "A caption")
         compare(composer.replyMode, true)
         compare(sendSpy.count, 0)
@@ -166,6 +168,75 @@ TestCase {
         composer.removeStagedAttachment(0)
         compare(composer.stagedAttachmentPaths, ["/one.txt", "/two.txt"])
         compare(sendSpy.count, 1)
+    }
+
+    function test_mention_completion_uses_exact_teammates_and_does_not_send() {
+        var suggestions = composer.teammateSuggestions
+        suggestions.workspaceId = "wrk_one"
+        suggestions.channelId = "room_one"
+        suggestions.ownDeviceId = "dev_own"
+        suggestions.localMembers = [
+            {deviceId: "dev_own", displayName: "Ari Example"},
+            {deviceId: "dev_first00000001", displayName: "Ari Example"},
+            {deviceId: "dev_second00000002", displayName: "Ari Example"},
+            {deviceId: "dev_other00000003", displayName: "Ari Example"}
+        ]
+        suggestions.privateParticipantIds = ["dev_own", "dev_first00000001", "dev_second00000002"]
+        var request = ""
+        suggestions.searchMembers = function(query, token) {
+            compare(query, "Ar")
+            request = token
+            return true
+        }
+
+        composer.setDraft("Hello @Ar")
+        tryCompare(suggestions, "visible", true)
+        compare(suggestions.matches.map(function(item) { return item.deviceId }),
+            ["dev_first00000001", "dev_second00000002"])
+        verify(request.startsWith("mention:"))
+        suggestions.finishSearch("wrk_one", request, {members: [
+            {deviceId: "dev_other00000003", displayName: "Ari Example"},
+            {deviceId: "dev_first00000001", displayName: "Ari Example"},
+            {deviceId: "dev_second00000002", displayName: "Ari Example"}
+        ]})
+        keyClick(Qt.Key_Down)
+        keyClick(Qt.Key_Return)
+        compare(composer.draftText(), "Hello @Ari Example (00000002) ")
+        compare(sendSpy.count, 0)
+        compare(suggestions.visible, false)
+
+        keyClick(Qt.Key_Return)
+        compare(sendSpy.count, 1)
+    }
+
+    function test_mention_results_cannot_cross_workspace_or_room() {
+        var suggestions = composer.teammateSuggestions
+        suggestions.workspaceId = "wrk_one"
+        suggestions.channelId = "room_one"
+        var request = ""
+        suggestions.searchMembers = function(query, token) {
+            request = token
+            return true
+        }
+        composer.setDraft("Check @Casey")
+        tryVerify(function() { return request.length > 0 })
+        suggestions.finishSearch("wrk_other", request, {
+            members: [{deviceId: "dev_01", displayName: "Casey"}]
+        })
+        compare(suggestions.visible, false)
+
+        suggestions.channelId = "room_two"
+        suggestions.finishSearch("wrk_one", request, {
+            members: [{deviceId: "dev_01", displayName: "Casey"}]
+        })
+        compare(suggestions.visible, false)
+        compare(composer.draftText(), "Check @Casey")
+
+        composer.teammateLookupEnabled = false
+        composer.setDraft("Wait @Ca")
+        wait(180)
+        compare(suggestions.requestToken.length, 0)
+        compare(suggestions.visible, false)
     }
 
     function test_attachment_only_send_and_removing_rejected_file() {

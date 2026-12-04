@@ -93,13 +93,18 @@ ColumnLayout {
         return JSON.stringify([workspaceId, messageId])
     }
 
+    function draftText(key) {
+        const draft = root.threadDrafts[key]
+        return typeof draft === "string" ? draft : String((draft || {}).text || "")
+    }
+
     function setDraft(key, text) {
-        if (String(root.threadDrafts[key] || "") === text) {
+        if (root.draftText(key) === text) {
             return
         }
         var next = Object.assign({}, root.threadDrafts)
         if (text.length > 0) {
-            next[key] = text
+            next[key] = { channelId: root.channelId, text: text }
         } else {
             delete next[key]
         }
@@ -112,7 +117,7 @@ ColumnLayout {
 
     function completeReply(workspaceId, messageId, text, success, status) {
         var key = root.draftKey(workspaceId, messageId)
-        if (success && root.threadDrafts[key] === text) {
+        if (success && root.draftText(key) === text) {
             root.setDraft(key, "")
         }
         if (key === root.activeDraftKey) {
@@ -327,7 +332,7 @@ ColumnLayout {
             id: inlineReplyField
             objectName: "inspectorInlineReplyField"
             Layout.fillWidth: true
-            text: String(root.threadDrafts[root.activeDraftKey] || "")
+            text: root.draftText(root.activeDraftKey)
             enabled: root.runtimeReady && !root.operationPending && !root.replyBlocked
                 && root.messageId.length > 0 && !root.messageDeleted
             placeholderText: root.replyBlocked

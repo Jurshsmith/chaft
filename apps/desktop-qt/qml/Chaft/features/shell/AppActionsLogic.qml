@@ -384,6 +384,7 @@ QtObject {
             root.softwareUpdatesDialog,
             root.confirmDialog,
             root.reactionDetailsDialog,
+            root.draftsSharingDialog,
             root.externalLinkDialog,
             root.infoDialog,
             root.postCreateExportDialog,
@@ -407,6 +408,10 @@ QtObject {
                     && typeof openModal.close === "function") {
                 openModal.close()
             }
+            return true
+        }
+        if (root.composer.teammateSuggestions && root.composer.teammateSuggestions.visible) {
+            root.composer.teammateSuggestions.clear()
             return true
         }
         if (root.commandPalette && root.commandPalette.opened) {

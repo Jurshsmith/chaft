@@ -147,16 +147,25 @@ bool ChaftController::dismissFirstHistory(const QString &workspaceId) {
   }
 
 void ChaftController::rememberSavedMessageEvents(const QString &workspaceId,
-                                                const QStringList &eventIds) {
+                                                const QString &channelId,
+                                                const QString &authorDeviceId,
+                                                const QList<QJsonObject> &savedMessages) {
     const auto savedAt = QDateTime::currentMSecsSinceEpoch();
     auto messages = m_recentMessageSharing;
-    for (const auto &eventId : eventIds) {
+    for (const auto &saved : savedMessages) {
+      const auto eventId = saved.value(QStringLiteral("eventId")).toString();
       if (!isCanonicalEventId(eventId) || messages.contains(eventId)) {
         continue;
       }
-      messages.insert(eventId,
-                      QVariantMap{{QStringLiteral("workspaceId"), workspaceId},
-                                  {QStringLiteral("savedAtMs"), savedAt}});
+      QVariantMap entry{{QStringLiteral("workspaceId"), workspaceId},
+                        {QStringLiteral("savedAtMs"), savedAt},
+                        {QStringLiteral("authorDeviceId"), authorDeviceId}};
+      if (saved.value(QStringLiteral("workspaceId")).toString() == workspaceId
+          && saved.value(QStringLiteral("channelId")).toString() == channelId) {
+        entry.insert(QStringLiteral("channelId"), channelId);
+        entry.insert(QStringLiteral("messageId"), saved.value(QStringLiteral("messageId")).toString());
+      }
+      messages.insert(eventId, entry);
     }
     messages = sanitizedRecentMessageSharing(messages);
     if (messages != m_recentMessageSharing) {

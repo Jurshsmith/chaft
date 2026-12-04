@@ -7,11 +7,13 @@ Rectangle {
     id: pane
     required property var root
     property alias channelDetailsPopup: channelHeaderBar.channelDetailsPopup
+    property alias draftsSharingDialog: draftsSharingDialog
     property alias composer: composer
     property alias peerEndpointField: syncPopover.peerEndpointField
     property alias setupPanel: setupPanel
     property alias timelineView: timelineView
     property alias searchResultsPane: searchResults
+    property var pendingDraftEdit: null
 
     Layout.fillWidth: true
     Layout.fillHeight: true
@@ -25,6 +27,175 @@ Rectangle {
         function onRuntimeWorkspaceChanged() {
             if (root.demoTourActive && chaftController.hasRuntimeWorkspace) {
                 root.exitDemoTour()
+            }
+        }
+        function onWorkspaceMemberSearchFinished(workspaceId, requestToken, page) {
+            composer.teammateSuggestions.finishSearch(workspaceId, requestToken, page)
+        }
+    }
+
+    Connections {
+        target: pane.root
+        function onSelectedChannelIdChanged() {
+            if (pane.pendingDraftEdit
+                    && pane.pendingDraftEdit.channelId !== pane.root.selectedChannelId) {
+                pane.pendingDraftEdit = null
+            }
+        }
+        function onSelectedChannelKeyChanged() { pane.resumeDraftEdit() }
+    }
+
+    function localRoomName(channelId) {
+        return pane.root.hasChannelId(channelId)
+            ? pane.root.channelDisplayName(pane.root.channelById(channelId))
+            : "Room"
+    }
+
+    function localDraftRows() {
+        const workspaceId = pane.root.currentWorkspaceId()
+        const prefix = workspaceId + "::"
+        const rows = []
+        const text = pane.root.composerDrafts
+        const replies = pane.root.composerReplyDrafts
+        const files = composer.attachmentDrafts
+        const roomKeys = new Set(Object.keys(text).concat(Object.keys(replies), Object.keys(files)))
+        for (const key of roomKeys) {
+            if (!key.startsWith(prefix)) {
+                continue
+            }
+            const channelId = key.slice(prefix.length)
+            const details = []
+            const fileCount = (files[key] || []).length
+            if (String(text[key] || "").trim().length > 0) {
+                details.push(fileCount > 0 ? "Caption" : "Message")
+            }
+            if (replies[key]) {
+                details.push("Reply")
+            }
+            if (fileCount > 0) {
+                details.push(fileCount === 1 ? "1 file" : fileCount + " files")
+            }
+            if (channelId.length > 0 && details.length > 0) {
+                rows.push({
+                    workspaceId: workspaceId, channelId: channelId, kind: "compose",
+                    title: pane.localRoomName(channelId), detail: details.join(" · "), action: "Resume"
+                })
+            }
+        }
+        for (const draft of Object.values(pane.root.composerEditDrafts)) {
+            if (draft.workspaceId === workspaceId) {
+                rows.push({
+                    workspaceId: workspaceId, channelId: draft.channelId, messageId: draft.messageId,
+                    kind: "edit", title: pane.localRoomName(draft.channelId),
+                    detail: "Unsaved edit", action: "Resume"
+                })
+            }
+        }
+        const threadPrefix = JSON.stringify([workspaceId]).slice(0, -1) + ","
+        const timeline = pane.root.timeline
+        for (const [key, draft] of Object.entries(pane.root.composerThreadDrafts)) {
+            if (!draft || !key.startsWith(threadPrefix)) {
+                continue
+            }
+            const messageId = JSON.parse(key)[1]
+            const target = !draft.channelId
+                ? timeline.find(function(item) { return item.messageId === messageId }) : null
+            const channelId = String(draft.channelId || (target && target.channelId) || "")
+            rows.push({
+                workspaceId: workspaceId, kind: "thread", channelId: channelId, messageId: messageId,
+                title: channelId.length > 0 ? pane.localRoomName(channelId) : "Thread",
+                detail: channelId.length > 0 ? "Thread reply" : "Open the original thread to resume this reply",
+                action: channelId.length > 0 ? "Resume" : ""
+            })
+        }
+        return rows.sort(function(a, b) { return a.title.localeCompare(b.title) })
+    }
+
+    function localSharingRows() {
+        const deviceId = String(chaftController.deviceId || "")
+        const workspaceId = pane.root.currentWorkspaceId()
+        const timeline = pane.root.timeline
+        const itemsByEvent = new Map(timeline.filter(function(item) {
+            return item.authorDeviceId === deviceId
+        }).map(function(item) { return [item.eventId, item] }))
+        const receipts = chaftController.recentMessageSharing || ({})
+        const rows = []
+        for (const eventId of Object.keys(receipts)) {
+            const receipt = receipts[eventId]
+            if (receipt.workspaceId !== workspaceId || deviceId.length === 0
+                    || (receipt.authorDeviceId && receipt.authorDeviceId !== deviceId)) {
+                continue
+            }
+            const target = itemsByEvent.get(eventId)
+            if (!receipt.authorDeviceId && !target) {
+                continue
+            }
+            if (target && target.deleted) {
+                continue
+            }
+            const channelId = String(receipt.channelId || (target && target.channelId) || "")
+            const messageId = String(receipt.messageId || (target && target.messageId) || "")
+            const status = receipt.sharedWithPeer ? "Shared with a peer"
+                : (Qt.platform.os === "osx" ? "Saved on this Mac" : "Saved on this device")
+            const file = target && (target.attachments || [])[0]
+            const roomName = pane.localRoomName(channelId)
+            const title = file ? String(file.displayName || "File")
+                : pane.root.compactInlineText(target && target.body, "Message " + messageId.slice(-6))
+            rows.push({
+                workspaceId: workspaceId, kind: "sharing", channelId: channelId, messageId: messageId,
+                title: title,
+                detail: status + " · " + roomName + " · "
+                    + new Date(receipt.savedAtMs).toLocaleString(Qt.locale(), Locale.ShortFormat),
+                action: channelId.length > 0 && messageId.length > 0 ? "Open message" : "",
+                savedAtMs: receipt.savedAtMs
+            })
+        }
+        return rows.sort(function(a, b) { return b.savedAtMs - a.savedAtMs })
+    }
+
+    function resumeDraftEdit() {
+        const row = pane.pendingDraftEdit
+        if (row && row.workspaceId === pane.root.currentWorkspaceId()
+                && row.channelId === pane.root.selectedChannelKey && pane.root.runtimeWorkReady) {
+            pane.pendingDraftEdit = null
+            const key = pane.root.messageEditDraftKey(row.workspaceId, row.channelId, row.messageId)
+            const draft = pane.root.composerEditDrafts[key]
+            if (draft) {
+                pane.root.beginEditMessage(draft.messageId, draft.originalText)
+            }
+        }
+    }
+
+    DraftsSharingDialog {
+        id: draftsSharingDialog
+        workspaceId: pane.root.currentWorkspaceId()
+        available: pane.root.runtimeWorkReady && chaftController.composerDraftStoreChecked
+        draftSaveFailed: pane.root.composerDraftSaveFailed
+        draftRows: visible ? pane.localDraftRows() : []
+        sharingRows: visible ? pane.localSharingRows() : []
+        onWorkspaceIdChanged: pane.pendingDraftEdit = null
+        onAvailableChanged: {
+            if (!available) {
+                pane.pendingDraftEdit = null
+            }
+        }
+        onRowRequested: function(row) {
+            if (!available || row.workspaceId !== workspaceId || row.channelId.length === 0) {
+                return
+            }
+            if (pane.root.composerOperationPending || !pane.root.selectChannelId(
+                    row.channelId, row.kind === "compose")) {
+                actionError = pane.root.composerOperationPending
+                    ? "Wait for the current message operation to finish."
+                    : "This room is unavailable on this device."
+                return
+            }
+            close()
+            if (row.kind === "edit") {
+                pane.pendingDraftEdit = row
+                pane.resumeDraftEdit()
+            } else if (row.kind === "sharing" || row.kind === "thread") {
+                pane.root.openTimelineMessageById(row.messageId)
             }
         }
     }
@@ -375,6 +546,19 @@ Rectangle {
             replyDisplayName: root.itemAuthorLabel(root.replyTarget)
             attachmentDraftContext: root.selectedComposerDraftKey()
             draftSaveFailed: root.composerDraftSaveFailed
+            showDraftsAndSharing: draftsSharingDialog.available
+            attachmentSendAvailable: !root.workspaceOperationInFlight
+            teammateLookupEnabled: root.hasChannelId(root.selectedChannelKey)
+            teammateSuggestions.workspaceId: root.currentWorkspaceId()
+            teammateSuggestions.channelId: root.selectedChannelKey
+            teammateSuggestions.ownDeviceId: String(chaftController.deviceId || "")
+            teammateSuggestions.localMembers: root.selectedChannelPrivate
+                ? root.selectedChannelAccessMembers : root.members
+            teammateSuggestions.privateParticipantIds: root.selectedChannelPrivate
+                ? root.selectedChannelMemberDeviceIds : null
+            teammateSuggestions.searchMembers: function(query, requestToken) {
+                return chaftController.searchWorkspaceMembers(query, requestToken)
+            }
             inspectAttachmentFile: function(url) {
                 return chaftController.inspectAttachmentDraftFile(url)
             }
@@ -388,6 +572,7 @@ Rectangle {
                 ? "Check for access"
                 : ""
             onBlockedActionRequested: root.checkSelectedPrivateRoomKey()
+            onDraftsAndSharingRequested: draftsSharingDialog.open()
             onAttachmentDraftsChanged: root.scheduleComposerDraftPersist()
             onRetryDraftSaveRequested: root.persistComposerDrafts()
             onResumeEditRequested: root.resumeMessageEdit()

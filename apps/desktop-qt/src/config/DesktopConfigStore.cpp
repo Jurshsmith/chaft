@@ -710,11 +710,24 @@ QVariantMap sanitizedRecentMessageSharing(const QVariantMap &messages) {
     if (workspaceId.isEmpty() || savedAt <= 0) {
       continue;
     }
-    rows.append({it.key(),
-                 {{QStringLiteral("workspaceId"), workspaceId},
-                  {QStringLiteral("savedAtMs"), savedAt},
-                  {QStringLiteral("sharedWithPeer"),
-                   row.value(QStringLiteral("sharedWithPeer")).toBool()}}});
+    QVariantMap receipt{{QStringLiteral("workspaceId"), workspaceId},
+                        {QStringLiteral("savedAtMs"), savedAt},
+                        {QStringLiteral("sharedWithPeer"),
+                         row.value(QStringLiteral("sharedWithPeer")).toBool()}};
+    const auto channelId = row.value(QStringLiteral("channelId")).toString();
+    const auto messageId = row.value(QStringLiteral("messageId")).toString();
+    const auto authorDeviceId = row.value(QStringLiteral("authorDeviceId")).toString();
+    if (!authorDeviceId.isEmpty() && authorDeviceId.toUtf8().size() <= kMaxDeviceIdReferenceBytes
+        && !authorDeviceId.contains(QChar::Null)) {
+      receipt.insert(QStringLiteral("authorDeviceId"), authorDeviceId);
+    }
+    if (!channelId.isEmpty() && !messageId.isEmpty()
+        && channelId.toUtf8().size() <= kMaxChannelIdBytes && !channelId.contains(QChar::Null)
+        && messageId.toUtf8().size() <= kMaxMessageIdBytes && !messageId.contains(QChar::Null)) {
+      receipt.insert(QStringLiteral("channelId"), channelId);
+      receipt.insert(QStringLiteral("messageId"), messageId);
+    }
+    rows.append({it.key(), receipt});
   }
   std::stable_sort(rows.begin(), rows.end(), [](const auto &left, const auto &right) {
     return left.second.value(QStringLiteral("savedAtMs")).toLongLong()

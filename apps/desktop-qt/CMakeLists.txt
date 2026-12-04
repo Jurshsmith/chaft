@@ -421,6 +421,8 @@ qt_add_qml_module(ChaftDesktop
         qml/Chaft/features/timeline/TimelineView.qml
         qml/Chaft/features/shell/WorkspaceSearchPane.qml
         qml/Chaft/features/composer/ComposerBar.qml
+        qml/Chaft/features/composer/ComposerMentions.qml
+        qml/Chaft/features/composer/DraftsSharingDialog.qml
         qml/Chaft/features/inspector/ChannelMediaPanel.qml
         qml/Chaft/features/inspector/InspectorThreadPanel.qml
         qml/Chaft/features/inspector/MessageDetailsPanel.qml
