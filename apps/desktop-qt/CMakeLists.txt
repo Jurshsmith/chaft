@@ -144,6 +144,7 @@ add_library(ChaftDesktopCore STATIC
     src/controller/ChaftController.h
     src/controller/ChaftController_access_inboxes.cpp
     src/controller/ChaftController_access_mutations.cpp
+    src/controller/ChaftController_files_and_archive.cpp
     src/controller/ChaftController_lifecycle.cpp
     src/controller/ChaftController_messaging_and_search.cpp
     src/controller/ChaftController_public_access.cpp

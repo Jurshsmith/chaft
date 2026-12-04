@@ -13,8 +13,8 @@ ApplicationWindow {
     property alias autoSyncTimer: syncTimers.autoSyncTimer
     property alias commandPalette: commandPalette
     property alias composerDraftPersistTimer: composerDraftPersistTimer
-    property alias confirmDialog: confirmDialog
-    property alias reactionDetailsDialog: reactionDetailsDialog
+    property alias confirmDialog: appDialogs.confirmDialog
+    property alias reactionDetailsDialog: appDialogs.reactionDetailsDialog
     property alias hostedPeerHintRefreshTimer: syncTimers.hostedPeerHintRefreshTimer
     property alias hostedRuntimeReconcileTimer: syncTimers.hostedRuntimeReconcileTimer
     property alias immediateSyncDebounce: syncTimers.immediateSyncDebounce
@@ -680,214 +680,15 @@ ApplicationWindow {
         root.flushPendingDeletes()
     }
 
-    ConfirmDialog {
-        id: confirmDialog
-        parent: Overlay.overlay
-        onConfirmed: function (contextId) {
-            var id = String(contextId || "")
-            if (id === "close-with-unsaved-drafts") {
-                root.closeWithUnsavedDrafts = true
-                Qt.callLater(function() { root.close() })
-            } else if (id === "lock-with-unsaved-drafts") {
-                if (!root.composerContextChangeBlocked(true)) {
-                    chaftController.clearRuntimeUnlock()
-                }
-            } else if (id.indexOf("remove-member:") === 0) {
-                var memberTarget = id.slice("remove-member:".length).split("::")
-                if (memberTarget.length === 2
-                        && decodeURIComponent(memberTarget[0]) === root.currentWorkspaceId()) {
-                    chaftController.removeMember(decodeURIComponent(memberTarget[1]))
-                }
-            } else if (id.indexOf("update-member-role:") === 0) {
-                var roleTarget = id.slice("update-member-role:".length).split("::")
-                if (roleTarget.length === 3
-                        && decodeURIComponent(roleTarget[0]) === root.currentWorkspaceId()) {
-                    chaftController.updateMemberRole(decodeURIComponent(roleTarget[1]), roleTarget[2])
-                }
-            } else if (id.indexOf("revoke-workspace-invite:") === 0) {
-                chaftController.resolveWorkspaceInvite(
-                    id.slice("revoke-workspace-invite:".length),
-                    "revoked")
-            } else if (id.indexOf("decline-join-request:") === 0) {
-                var declineTarget = id.slice("decline-join-request:".length)
-                var declineSeparator = declineTarget.indexOf("::")
-                var declineRequestId = declineSeparator >= 0
-                    ? decodeURIComponent(declineTarget.slice(0, declineSeparator))
-                    : declineTarget
-                var declineResponseEndpoint = declineSeparator >= 0
-                    ? decodeURIComponent(declineTarget.slice(declineSeparator + 2))
-                    : ""
-                chaftController.resolveWorkspaceJoinRequest(
-                    declineRequestId,
-                    "declined",
-                    declineResponseEndpoint)
-            } else if (id.indexOf("revoke-join-request:") === 0) {
-                var revokeJoinTarget = id.slice("revoke-join-request:".length)
-                var revokeJoinSeparator = revokeJoinTarget.indexOf("::")
-                var revokeJoinRequestId = revokeJoinSeparator >= 0
-                    ? decodeURIComponent(revokeJoinTarget.slice(0, revokeJoinSeparator))
-                    : revokeJoinTarget
-                var revokeJoinResponseEndpoint = revokeJoinSeparator >= 0
-                    ? decodeURIComponent(revokeJoinTarget.slice(revokeJoinSeparator + 2))
-                    : ""
-                chaftController.resolveWorkspaceJoinRequest(
-                    revokeJoinRequestId,
-                    "revoked",
-                    revokeJoinResponseEndpoint)
-            } else if (id.indexOf("replace-workspace-invite:") === 0) {
-                root.setupPanel.startPendingWorkspaceInviteReplacement(
-                    id.slice("replace-workspace-invite:".length))
-            } else if (id === "discard-secure-invite-response") {
-                root.setupPanel.discardSecureInviteResponse()
-            } else if (id.indexOf("dismiss-pending-access-request:") === 0) {
-                root.dismissPendingAccessRequest({
-                    key: id.slice("dismiss-pending-access-request:".length)
-                })
-            } else if (id.indexOf("hide-first-sync-waiting:") === 0) {
-                root.clearJoinWaitingForPeer(id.slice("hide-first-sync-waiting:".length))
-            } else if (id.indexOf("grant-unnamed-channel-device:") === 0) {
-                var grantTarget = id.slice("grant-unnamed-channel-device:".length).split("::")
-                if (grantTarget.length === 3
-                        && decodeURIComponent(grantTarget[0]) === root.currentWorkspaceId()
-                        && decodeURIComponent(grantTarget[1]) === root.selectedChannelKey
-                        && root.runtimeWorkReady && root.canManageWorkspaceAccess()) {
-                    var grantDeviceId = decodeURIComponent(grantTarget[2])
-                    var stillEligible = root.selectedChannelGrantCandidates.some(function(candidate) {
-                        return candidate.deviceId === grantDeviceId
-                    })
-                    if (stillEligible) chaftController.addChannelMember(root.selectedChannelKey, grantDeviceId)
-                }
-            } else if (id.indexOf("revoke-channel-member:") === 0) {
-                var revokeTarget = id.slice("revoke-channel-member:".length)
-                var revokeChannelId = root.selectedChannelKey
-                var revokeDeviceId = revokeTarget
-                var revokeSeparator = revokeTarget.indexOf("::")
-                if (revokeSeparator >= 0) {
-                    revokeChannelId = revokeTarget.slice(0, revokeSeparator)
-                    revokeDeviceId = revokeTarget.slice(revokeSeparator + 2)
-                }
-                chaftController.removeChannelMember(revokeChannelId, revokeDeviceId)
-            } else if (id.indexOf("leave-private-room:") === 0) {
-                var leaveChannelId = id.slice("leave-private-room:".length)
-                if (leaveChannelId.length > 0 && chaftController.deviceId.length > 0) {
-                    chaftController.removeChannelMember(
-                        leaveChannelId,
-                        chaftController.deviceId)
-                }
-            } else if (id === "rotate-keys") {
-                chaftController.rotateWorkspaceManualKeys()
-            } else if (id.indexOf("rotate-channel-key:") === 0) {
-                var roomTarget = id.slice("rotate-channel-key:".length).split("::")
-                if (roomTarget.length === 2 && decodeURIComponent(roomTarget[0]) === root.currentWorkspaceId()) {
-                    chaftController.rotateChannelKey(decodeURIComponent(roomTarget[1]))
-                }
-            } else if (id.indexOf("archive-room:") === 0) {
-                var archiveTarget = id.slice("archive-room:".length).split("::")
-                if (archiveTarget.length === 3 && decodeURIComponent(archiveTarget[0]) === root.currentWorkspaceId()
-                        && decodeURIComponent(archiveTarget[1]) === root.selectedChannelKey
-                        && root.selectedChannelCanArchive) {
-                    if (!chaftController.updateChannelArchive(root.selectedChannelKey, archiveTarget[2] === "true")) {
-                        root.showInfo("Room update unavailable", String(chaftController.syncStatus || "Try again shortly."))
-                    }
-                }
-            }
-        }
-    }
-
-
-    function showInfo(title, message) {
-        root.infoDialog.title = String(title || "Details")
-        root.infoDialog.message = String(message || "")
-        root.infoDialog.open()
-    }
-
-    function openSoftwareUpdates(checkNow) {
-        root.softwareUpdatesDialog.open()
-        if (checkNow) {
-            updateController.checkForUpdates()
-        }
-    }
-
-    function runDesktopMenuAction(action) {
-        switch (String(action)) {
-        case "about":
-            root.showInfo("About Chaft", "Version " + updateController.currentVersion + "\nPrivate workspace chat")
-            break
-        case "settings":
-            root.openSettings("preferences")
-            break
-        case "updates":
-            root.openSoftwareUpdates(true)
-            break
-        case "new-workspace":
-            root.openWorkspaceEntry("create")
-            break
-        case "join-workspace":
-            root.openWorkspaceEntry("join")
-            break
-        case "shortcuts":
-            root.shortcutOverlay.open()
-            break
-        case "close":
-            root.close()
-            break
-        case "minimize":
-            root.showMinimized()
-            break
-        case "zoom":
-            if (root.visibility === Window.Maximized) {
-                root.showNormal()
-            } else {
-                root.showMaximized()
-            }
-            break
-        case "undo":
-        case "redo":
-        case "cut":
-        case "copy":
-        case "paste":
-        case "selectAll":
-            var item = root.activeFocusItem
-            if (item && typeof item[action] === "function") {
-                item[action]()
-            }
-            break
-        }
-    }
-
-
-    function requestExternalLink(link) {
-        var detail = chaftController.externalMessageLinkDetails(String(link || ""))
-        if (!detail.url) {
-            root.showInfo("Link unavailable", "Chaft can open a valid web or email link from messages.")
-            return
-        }
-        root.pendingExternalLink = detail.url
-        root.externalLinkError = ""
-        if (!chaftController.externalLinkConfirmationEnabled) {
-            if (chaftController.openExternalMessageLink(detail.url)) {
-                root.pendingExternalLink = ""
-                return
-            }
-            root.externalLinkError = "The system could not open this link. Copy it to try in another app."
-        }
-        root.externalLinkDialog.open()
-    }
-
-    function openPendingExternalLink() {
-        if (chaftController.openExternalMessageLink(root.pendingExternalLink)) {
-            root.externalLinkDialog.close()
-        } else {
-            root.externalLinkError = "The system could not open this link. Copy it to try in another app."
-        }
-    }
-
-    // Danger-zone confirmation path shared with SetupPanel. Everything routed
-    // here renders with destructive styling; actionId dispatch stays in
-    // confirmDialog.onConfirmed above.
+    function showInfo(title, message) { appDialogs.showInfo(title, message) }
+    function openSoftwareUpdates(checkNow) { appDialogs.openSoftwareUpdates(checkNow) }
+    function runDesktopMenuAction(action) { appDialogs.runDesktopMenuAction(action) }
+    function requestExternalLink(link) { appDialogs.requestExternalLink(link) }
+    function openPendingExternalLink() { appDialogs.openPendingExternalLink() }
     function confirmSetupAction(title, message, confirmLabel, actionId) {
-        confirmDialog.ask(title, message, confirmLabel, actionId, true)
+        appDialogs.confirmSetupAction(title, message, confirmLabel, actionId)
     }
+
     readonly property var publishQueue: chaftController.publishQueue || ({})
     readonly property var publishQueueSummary: publishQueue.summary || ({})
     readonly property int queuedPublishableEventCount: publishQueueSummary.publishableEventCount === undefined
@@ -1610,24 +1411,6 @@ ApplicationWindow {
     }
 
 
-    ReactionDetailsDialog {
-        id: reactionDetailsDialog
-        activeWorkspaceId: root.currentWorkspaceId()
-        activeChannelId: root.selectedChannelKey
-        roomAccessible: root.runtimeWorkReady && root.conversationDestination
-            && !root.selectedChannelKeyPending && !root.searchHasTerms
-        requestPage: function(workspaceId, channelId, messageId, offset, revision) {
-            return chaftController.loadMessageReactions(workspaceId, channelId, messageId, offset, revision)
-        }
-
-        Connections {
-            target: chaftController
-            function onMessageReactionPageFinished(revision, page) {
-                reactionDetailsDialog.finishPage(revision, page)
-            }
-        }
-    }
-
     AppDialogs {
         id: appDialogs
         root: root
@@ -1694,27 +1477,12 @@ ApplicationWindow {
         }
     }
 
-    AttachmentPreviewDialog {
-        id: attachmentPreviewDialog
-        app: root
-        z: 2
-    }
-
-    RoomFileCatalogDialog {
-        id: roomFileCatalogDialog
-        app: root
-    }
-
-    function showRoomFiles() {
-        return roomFileCatalogDialog.openRoom()
-    }
-
+    function showRoomFiles() { return appDialogs.showRoomFiles() }
     function supportsAttachmentPreview(attachment) {
-        return attachmentPreviewDialog.supports(attachment)
+        return appDialogs.supportsAttachmentPreview(attachment)
     }
-
     function showAttachmentPreview(messageId, attachment) {
-        return attachmentPreviewDialog.showFile(messageId, attachment)
+        return appDialogs.showAttachmentPreview(messageId, attachment)
     }
 
     InspectorPane {
