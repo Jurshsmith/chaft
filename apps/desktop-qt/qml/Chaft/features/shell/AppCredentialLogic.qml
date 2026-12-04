@@ -252,12 +252,12 @@ QtObject {
     function workspaceDisplayName(workspace) {
         var row = workspace || {}
         var name = String(row.name || row.workspaceName || "").trim()
-        if (name.length > 0) {
+        var workspaceId = String(row.workspaceId || "").trim()
+        if (name.length > 0 && name !== workspaceId) {
             return name
         }
-        var workspaceId = String(row.workspaceId || "").trim()
         return workspaceId.length > 0
-            ? root.shortAccessIdentifier(workspaceId)
+            ? "Workspace unavailable"
             : "Workspace"
     }
 
@@ -281,7 +281,8 @@ QtObject {
 
         items.push({
             workspaceId: selectedId,
-            name: root.workspaceSnapshot.name || selectedId
+            name: root.workspaceSnapshot.workspaceId === selectedId
+                ? root.workspaceSnapshot.name : ""
         })
         return items
     }

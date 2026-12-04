@@ -149,12 +149,12 @@ Rectangle {
         width: 40
         height: 40
         text: "+"
-        Accessible.name: "Add workspace"
-        Accessible.description: "Join, create, or restore a recovery key backup"
+        Accessible.name: "Workspaces"
+        Accessible.description: "Switch workspaces, open requests, or restore access"
         enabled: root.runtimeAccessReady && !root.composerContextBusy
         onClicked: root.openAddWorkspaceChooser()
         ToolTip.visible: hovered
-        ToolTip.text: "Add workspace"
+        ToolTip.text: "Workspaces"
         background: Rectangle {
             radius: addWorkspaceButton.hovered ? Tokens.radiusLg : Tokens.radiusMd
             color: addWorkspaceButton.hovered ? Tokens.railElevated : "transparent"
@@ -193,7 +193,7 @@ Rectangle {
         y: Math.max(
             -addWorkspaceButton.y + Tokens.space2,
             Math.min(0, addWorkspaceButton.height - height))
-        width: 252
+        width: 280
         height: Math.min(
             addWorkspaceColumn.implicitHeight + topPadding + bottomPadding,
             Math.max(180, root.height - Tokens.space4 * 2))
@@ -201,6 +201,12 @@ Rectangle {
         modal: true
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        readonly property var recentConversations: (root.channels || []).filter(function(room) {
+            return Boolean(room.latestActivity) && !root.channelArchived(room)
+        }).sort(function(left, right) {
+            return Number(right.latestActivity.physicalMs || 0)
+                - Number(left.latestActivity.physicalMs || 0)
+        }).slice(0, 3)
 
         background: Rectangle {
             radius: Tokens.radiusMd
@@ -223,11 +229,64 @@ Rectangle {
 
             Text {
                 Layout.fillWidth: true
-                text: "Add workspace"
+                text: "Workspaces"
                 color: Tokens.textStrong
                 font.pixelSize: Tokens.fontSizeLg
                 font.weight: Font.Bold
                 elide: Text.ElideRight
+            }
+
+            Repeater {
+                model: root.workspaceRailItems
+                delegate: Button {
+                    id: switchWorkspaceEntry
+                    objectName: "workspaceSwitcherEntry"
+                    required property var modelData
+                    readonly property string workspaceId: String(modelData.workspaceId || "")
+                    readonly property bool current: workspaceId === root.currentWorkspaceId()
+                    Layout.fillWidth: true
+                    checkable: true
+                    checked: current
+                    text: root.workspaceDisplayName(modelData)
+                    Accessible.description: current ? "Current workspace" : "Switch to workspace"
+                    onClicked: {
+                        if (current || root.selectWorkspaceId(workspaceId)) {
+                            addWorkspacePopup.close()
+                            root.closeMainDestination(false)
+                        }
+                        checked = Qt.binding(function() { return switchWorkspaceEntry.current })
+                    }
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                visible: addWorkspacePopup.recentConversations.length > 0
+                text: "Recent conversations"
+                color: Tokens.textMuted
+                font.pixelSize: Tokens.fontSizeXs
+                font.weight: Font.DemiBold
+                Accessible.role: Accessible.Heading
+            }
+
+            Repeater {
+                model: addWorkspacePopup.recentConversations
+                delegate: Button {
+                    id: recentConversation
+                    objectName: "workspaceSwitcherRecentConversation"
+                    required property var modelData
+                    Layout.fillWidth: true
+                    flat: true
+                    text: root.channelDisplayName(modelData)
+                    Accessible.description: root.channelIsDirectMessage(modelData)
+                        ? "Open direct message in current workspace"
+                        : "Open room in current workspace"
+                    onClicked: {
+                        if (root.selectChannelId(String(modelData.channelId || ""), true)) {
+                            addWorkspacePopup.close()
+                        }
+                    }
+                }
             }
 
             Button {
@@ -320,11 +379,22 @@ Rectangle {
             }
 
             Button {
+                objectName: "workspaceSwitcherBackupButton"
+                Layout.fillWidth: true
+                visible: root.hasWorkspaceContent
+                text: "Backup & restore"
+                onClicked: {
+                    addWorkspacePopup.close()
+                    root.openSettings("backup")
+                }
+            }
+
+            Button {
                 id: addWorkspaceRestoreButton
                 Layout.fillWidth: true
-                text: "Restore from backup"
+                text: "Restore message keys"
                 Accessible.name: text
-                Accessible.description: "Import a saved recovery key backup"
+                Accessible.description: "Import a saved message key backup"
                 onClicked: root.chooseWorkspaceEntry("join", "restore")
 
                 background: Rectangle {
