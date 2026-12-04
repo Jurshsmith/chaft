@@ -264,7 +264,8 @@ QtObject {
             deadlineMs: Date.now() + 5000
         })
         while (next.length > 8) {
-            root.dispatchMessageDelete(next.shift())
+            var index = next.findIndex(function(pending) { return !undoDeleteFocused(pending) })
+            root.dispatchMessageDelete(next.splice(index, 1)[0])
         }
         root.pendingDeletes = next
         root.schedulePendingDeleteTimer()
@@ -285,17 +286,24 @@ QtObject {
     }
 
     function schedulePendingDeleteTimer() {
-        if (root.pendingDeletes.length === 0) {
+        var candidates = root.pendingDeletes.filter(function(pending) {
+            return !undoDeleteFocused(pending)
+        })
+        if (candidates.length === 0) {
             root.pendingDeleteTimer.stop()
             return
         }
         var now = Date.now()
-        var nextDeadline = Number(root.pendingDeletes[0].deadlineMs || now)
-        for (var i = 1; i < root.pendingDeletes.length; ++i) {
-            nextDeadline = Math.min(nextDeadline, Number(root.pendingDeletes[i].deadlineMs || now))
+        var nextDeadline = Number(candidates[0].deadlineMs || now)
+        for (var i = 1; i < candidates.length; ++i) {
+            nextDeadline = Math.min(nextDeadline, Number(candidates[i].deadlineMs || now))
         }
         root.pendingDeleteTimer.interval = Math.max(1, nextDeadline - now)
         root.pendingDeleteTimer.restart()
+    }
+
+    function undoDeleteFocused(pending) {
+        return root.toastHost.focusedActionId === "undo-delete:" + pending.messageId
     }
 
     function undoMessageDelete(messageId) {
@@ -343,7 +351,7 @@ QtObject {
         var remaining = []
         for (var i = 0; i < root.pendingDeletes.length; ++i) {
             var pending = root.pendingDeletes[i]
-            if (Number(pending.deadlineMs || 0) <= now) {
+            if (!undoDeleteFocused(pending) && Number(pending.deadlineMs || 0) <= now) {
                 expired.push(pending)
             } else {
                 remaining.push(pending)
@@ -720,6 +728,21 @@ QtObject {
         return true
     }
 
+    property var sendIssues: ({})
+
+    function setSendIssue(draftKey, issue) {
+        if (!draftKey || (!issue && !sendIssues[draftKey])) {
+            return
+        }
+        var next = Object.assign({}, sendIssues)
+        if (issue) {
+            next[draftKey] = issue
+        } else {
+            delete next[draftKey]
+        }
+        sendIssues = next
+    }
+
     function completePendingMessageSend(workspaceId, channelId,
                                         replyToMessageId, success, message) {
         if (root.pendingComposerContextMatches(
@@ -749,6 +772,7 @@ QtObject {
         var visibleDraftUnchanged = selectedContext
             && root.composer.draftText() === sentText
         if (success) {
+            setSendIssue(draftKey, null)
             if (storedDraft === sentText) {
                 root.clearDraftForWorkspaceChannel(workspaceId, channelId)
                 clearSentReplyDraft(workspaceId, channelId, replyToMessageId, draftKey)
@@ -763,13 +787,11 @@ QtObject {
         } else {
             var keyPending = root.rememberPrivateRoomKeyPending(
                 workspaceId, channelId, message)
-            root.toastHost.show(
-                "error",
-                root.friendlyComposerFailure(message, "Message could not be saved.")
+            setSendIssue(draftKey, {
+                text: root.friendlyComposerFailure(message, "Message could not be saved.")
                     + " Your draft is still here.",
-                keyPending ? "Check for key" : "",
-                keyPending ? "check-private-room-key" : "",
-                8000)
+                keyPending: keyPending
+            })
         }
         root.clearPendingComposerOperation()
     }

@@ -553,6 +553,7 @@ ApplicationWindow {
         anchors.right: parent ? parent.right : undefined
         anchors.rightMargin: Tokens.space4
         width: Math.min(340, parent ? Math.max(220, parent.width - Tokens.space4 * 2) : 340)
+        onFocusedActionIdChanged: root.schedulePendingDeleteTimer()
         onActionTriggered: function (actionId) {
             var id = String(actionId || "")
             if (id.indexOf("undo-delete:") === 0) {
@@ -1157,6 +1158,8 @@ ApplicationWindow {
     function positionTimelineMessageById(messageId) { return projectionLogic.positionTimelineMessageById(messageId) }
     function selectedTimelineContainsMessageId(messageId) { return projectionLogic.selectedTimelineContainsMessageId(messageId) }
     function openTimelineMessageById(messageId) { return projectionLogic.openTimelineMessageById(messageId) }
+    function dismissSelectedSendIssue() { projectionLogic.setSendIssue(root.selectedComposerDraftKey(), null) }
+    readonly property var selectedSendIssue: projectionLogic.sendIssues[root.selectedComposerDraftKey()] || null
     function clearTimelineMessageContext() { projectionLogic.messageContext = null }
     function returnToLatestTimeline() {
         if (chaftController.loadChannelTimelineLatest(root.selectedChannelId)) {

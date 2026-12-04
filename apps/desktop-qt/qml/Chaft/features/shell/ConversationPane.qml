@@ -293,6 +293,45 @@ Rectangle {
             }
         }
 
+        RowLayout {
+            id: sendIssueNotice
+            objectName: "composerSendIssueNotice"
+            Layout.fillWidth: true
+            Layout.leftMargin: Tokens.space4
+            Layout.rightMargin: Tokens.space4
+            readonly property var issue: root.selectedSendIssue
+            visible: Boolean(issue) && root.hasWorkspaceContent
+
+            Text {
+                id: sendIssueLabel
+                Layout.fillWidth: true
+                text: sendIssueNotice.issue ? sendIssueNotice.issue.text : ""
+                color: Tokens.dangerText
+                font.pixelSize: Tokens.fontSizeSm
+                wrapMode: Text.WordWrap
+                Accessible.role: Accessible.AlertMessage
+                onTextChanged: {
+                    if (sendIssueLabel.text.length > 0 && sendIssueNotice.visible) {
+                        Accessible.announce(sendIssueLabel.text, Accessible.Assertive)
+                    }
+                }
+            }
+
+            Button {
+                visible: Boolean(sendIssueNotice.issue && sendIssueNotice.issue.keyPending)
+                enabled: root.runtimeWorkReady
+                flat: true
+                text: "Check for key"
+                onClicked: root.checkSelectedPrivateRoomKey()
+            }
+
+            Button {
+                flat: true
+                text: "Dismiss"
+                onClicked: root.dismissSelectedSendIssue()
+            }
+        }
+
         ComposerBar {
             id: composer
             visible: root.hasWorkspaceContent
