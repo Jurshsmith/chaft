@@ -274,6 +274,7 @@ ApplicationWindow {
         composerOperationPending || editingMessageId.length > 0
     property string pendingDraftRestoreWorkspaceId: ""
     property string mainDestination: "conversation"
+    property Item mainDestinationEntryFocus: null
     property string settingsCategory: "profile"
     readonly property bool compactAppChrome: root.width < 1120
     readonly property bool pinnedInspectorAvailable: root.width >= 1280

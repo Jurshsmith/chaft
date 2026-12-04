@@ -10,6 +10,7 @@ ColumnLayout {
     property alias identityProfileSection: identityProfileSection
     property alias displayNameField: displayNameField
     property alias profileAvatarPicker: profileAvatarPicker
+    property string startupSettingsStatus: ""
     readonly property string profileNameValidationError: displayNameField.text.trim().length > 0
         ? chaftController.deviceDisplayNameValidationError(displayNameField.text) : ""
     Layout.fillWidth: true
@@ -416,11 +417,26 @@ ColumnLayout {
 
         Button {
             Layout.fillWidth: true
-            text: "Startup settings"
-            Accessible.name: "Open startup settings"
+            text: Qt.platform.os === "osx" ? "Open Login Items" : "Open startup settings"
+            Accessible.name: text
             ToolTip.visible: hovered
             ToolTip.text: "Choose whether Chaft launches when you sign in"
-            onClicked: chaftController.openStartupSettings()
+            onClicked: {
+                var opened = chaftController.openStartupSettings()
+                profilePrefsRoot.startupSettingsStatus = Qt.platform.os !== "osx"
+                    ? (opened ? "Choose your preference in system settings." : "Could not open startup settings.")
+                    : (opened ? "Choose Chaft under Open at Login in System Settings."
+                        : "Open System Settings → General → Login Items & Extensions to manage Open at Login.")
+            }
+        }
+
+        Text {
+            Layout.fillWidth: true
+            visible: profilePrefsRoot.startupSettingsStatus.length > 0
+            text: profilePrefsRoot.startupSettingsStatus
+            color: Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeSm
+            wrapMode: Text.WordWrap
         }
     }
 
@@ -490,11 +506,8 @@ ColumnLayout {
         Text {
             Layout.fillWidth: true
             text: app && app.systemThemeMode
-                ? "System " + (app.systemPrefersDark ? "dark" : "light") + " active (Default Dark: "
-                    + Themes.themeById(app.resolvedDarkThemeId).name + ", Default Light: "
-                    + Themes.themeById(app.resolvedLightThemeId).name
-                    + "). Picking a theme below updates your default dark or light appearance."
-                : Tokens.activeTheme.name + " — " + Tokens.activeTheme.tagline
+                ? (app.systemPrefersDark ? "Dark appearance is active." : "Light appearance is active.")
+                : Tokens.activeTheme.name
             color: Tokens.textMuted
             font.pixelSize: Tokens.fontSizeXs
             wrapMode: Text.WordWrap
@@ -519,7 +532,9 @@ ColumnLayout {
                     required property var modelData
 
                     themeData: darkThemeSwatchDelegate.modelData
-                    active: darkThemeSwatchDelegate.modelData.id === Tokens.activeThemeId
+                    active: darkThemeSwatchDelegate.modelData.id === (app && app.systemThemeMode
+                        ? app.resolvedDarkThemeId : Tokens.activeThemeId)
+                    activeDescription: app && app.systemThemeMode ? "Default dark appearance." : "Current theme."
                     onChosen: function (themeId) {
                         setupScroll.applyThemeChoice(themeId)
                     }
@@ -546,7 +561,9 @@ ColumnLayout {
                     required property var modelData
 
                     themeData: lightThemeSwatchDelegate.modelData
-                    active: lightThemeSwatchDelegate.modelData.id === Tokens.activeThemeId
+                    active: lightThemeSwatchDelegate.modelData.id === (app && app.systemThemeMode
+                        ? app.resolvedLightThemeId : Tokens.activeThemeId)
+                    activeDescription: app && app.systemThemeMode ? "Default light appearance." : "Current theme."
                     onChosen: function (themeId) {
                         setupScroll.applyThemeChoice(themeId)
                     }

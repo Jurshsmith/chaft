@@ -51,6 +51,10 @@ Item {
         return setupPanel.startAddAnotherDeviceFlow()
     }
 
+    function focusHeading() {
+        settingsHeading.forceActiveFocus()
+    }
+
     function startPendingWorkspaceInviteReplacement(inviteId) {
         return setupPanel.startPendingWorkspaceInviteReplacement(inviteId)
     }
@@ -106,8 +110,11 @@ Item {
                     spacing: 1
 
                     Text {
+                        id: settingsHeading
+                        objectName: "settingsHeading"
                         Layout.fillWidth: true
                         text: root.settingsDestination ? "Settings" : "People & Access"
+                        Accessible.role: Accessible.Heading
                         color: Tokens.textStrong
                         font.pixelSize: Tokens.fontSizeXl
                         font.weight: Font.Bold

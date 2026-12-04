@@ -67,10 +67,21 @@ QtObject {
                 && root.composerContextChangeBlocked()) {
             return false
         }
+        if (root.conversationDestination) {
+            root.mainDestinationEntryFocus = root.activeFocusItem
+        }
+        var enteringSettings = !root.settingsDestination
         root.saveCurrentDraft()
         root.settingsCategory = root.normalizedSettingsCategory(
             requestedCategory.length > 0 ? requestedCategory : root.settingsCategory)
         root.mainDestination = "settings"
+        if (enteringSettings) {
+            Qt.callLater(function() {
+                if (root.settingsDestination) {
+                    root.setupPanel.focusHeading()
+                }
+            })
+        }
         return true
     }
 
@@ -81,6 +92,9 @@ QtObject {
         if (root.conversationDestination
                 && root.composerContextChangeBlocked()) {
             return false
+        }
+        if (root.conversationDestination) {
+            root.mainDestinationEntryFocus = root.activeFocusItem
         }
         root.saveCurrentDraft()
         root.mainDestination = "peopleAccess"
@@ -98,12 +112,19 @@ QtObject {
         if (root.conversationDestination) {
             return false
         }
+        var previousFocus = root.mainDestinationEntryFocus
+        root.mainDestinationEntryFocus = null
         root.mainDestination = "conversation"
-        if (focusComposerAfterClose && root.hasWorkspaceContent) {
-            Qt.callLater(function() {
+        Qt.callLater(function() {
+            if (!root.conversationDestination) {
+                return
+            }
+            if (previousFocus && previousFocus.visible && previousFocus.enabled) {
+                previousFocus.forceActiveFocus()
+            } else if (focusComposerAfterClose && root.hasWorkspaceContent) {
                 root.composer.focusDraft()
-            })
-        }
+            }
+        })
         return true
     }
 
