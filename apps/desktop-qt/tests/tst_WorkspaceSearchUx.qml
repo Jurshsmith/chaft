@@ -5,6 +5,7 @@ import Chaft
 TestCase {
     id: testCase
     name: "WorkspaceSearchUx"
+    visible: true
 
     property QtObject model: QtObject {
         property bool searchHasTerms: true
@@ -14,6 +15,7 @@ TestCase {
         property bool indexedSearchHasTerms: true
         property bool searchResultsLoading: !runtimeSearchReady
         property string trimmedSearchQuery: "planning"
+        readonly property string normalizedSearchQuery: trimmedSearchQuery.toLowerCase()
         property string selectedChannelKey: ""
         property string openedMessageId: ""
         property bool composerFocused: false
@@ -24,14 +26,14 @@ TestCase {
         function channelIsDirectMessage(_channel) { return false }
         function channelDisplayName(channel) { return channel.name }
         function channelById(_id) { return ({}) }
+        function hasChannelId(_id) { return false }
         function itemAuthorLabel(_message) { return "Teammate" }
         function searchStatusText() { return "Search local history" }
         function selectChannelId(channelId, _focus) {
             selectedChannelKey = channelId
             return true
         }
-        function selectInspectorItem(message) { openedMessageId = message.messageId }
-        function positionTimelineMessageById(_messageId) {}
+        function openTimelineMessageById(messageId) { openedMessageId = messageId; return true }
         function focusComposer() { composerFocused = true }
     }
 
@@ -50,6 +52,7 @@ TestCase {
         model.openedMessageId = ""
         model.composerFocused = false
         pane.selectedKey = ""
+        pane.pendingActivationQuery = ""
     }
 
     function completeSearch() {
@@ -62,15 +65,13 @@ TestCase {
         model.runtimeSearchReady = true
     }
 
-    function test_return_selects_then_opens_the_same_result_as_search_finishes() {
+    function test_return_opens_the_first_result_after_search_finishes() {
         verify(pane.activateSelection())
-        compare(pane.selectedKey, "conversation/planning-room")
         compare(model.selectedChannelKey, "")
         completeSearch()
-        compare(pane.selectedKey, "conversation/planning-room")
-        verify(pane.activateSelection())
-        compare(model.selectedChannelKey, "planning-room")
+        tryCompare(model, "selectedChannelKey", "planning-room")
         compare(model.openedMessageId, "")
+        verify(model.composerFocused)
     }
 
     function test_message_result_opens_its_conversation_without_focusing_the_composer() {
