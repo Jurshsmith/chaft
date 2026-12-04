@@ -581,6 +581,32 @@ fn ffi_json_contract_snapshot_matches_declared_shapes() {
         }),
     );
 
+    let reaction = c"✅";
+    let added_reaction = parse_ffi_json(unsafe {
+        chaft_runtime_add_reaction_result_json(
+            data_dir.as_ptr(),
+            std::ptr::null(),
+            runtime_workspace_id.as_ptr(),
+            reply_to.as_ptr(),
+            reaction.as_ptr(),
+        )
+    });
+    assert_eq!(added_reaction["ok"], true);
+    insert_contract_shape(
+        &mut contract,
+        "chaft_runtime_workspace_message_reactions_result_json",
+        parse_ffi_json(unsafe {
+            chaft_runtime_workspace_message_reactions_result_json(
+                data_dir.as_ptr(),
+                std::ptr::null(),
+                runtime_workspace_id.as_ptr(),
+                runtime_channel_id.as_ptr(),
+                reply_to.as_ptr(),
+                0,
+            )
+        }),
+    );
+
     let actual = Value::Object(contract);
     if std::env::var_os("CHAFT_UPDATE_FFI_JSON_CONTRACT").is_some() {
         let snapshot_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

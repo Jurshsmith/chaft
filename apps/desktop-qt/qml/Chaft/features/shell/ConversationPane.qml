@@ -250,6 +250,9 @@ Rectangle {
             onReactionRemoveRequested: function(messageId, reaction) {
                 chaftController.removeReaction(messageId, reaction)
             }
+            onReactionDetailsRequested: function(item, reaction, source) {
+                root.openMessageReactionDetails(item, reaction, source)
+            }
             onReplyRequested: function(item) {
                 root.beginReplyMessage(item)
             }

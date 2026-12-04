@@ -382,6 +382,7 @@ QtObject {
             root.workspaceEntryDialog,
             root.softwareUpdatesDialog,
             root.confirmDialog,
+            root.reactionDetailsDialog,
             root.externalLinkDialog,
             root.infoDialog,
             root.postCreateExportDialog,

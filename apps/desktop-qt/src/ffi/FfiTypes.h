@@ -118,6 +118,8 @@ using RuntimeAddReactionResultJsonFn =
     decltype(&::chaft_runtime_add_reaction_result_json);
 using RuntimeRemoveReactionResultJsonFn =
     decltype(&::chaft_runtime_remove_reaction_result_json);
+using RuntimeWorkspaceMessageReactionsResultJsonFn =
+    decltype(&::chaft_runtime_workspace_message_reactions_result_json);
 using RuntimeMarkChannelReadResultJsonFn =
     decltype(&::chaft_runtime_mark_channel_read_result_json);
 using RuntimeInviteMemberResultJsonFn =

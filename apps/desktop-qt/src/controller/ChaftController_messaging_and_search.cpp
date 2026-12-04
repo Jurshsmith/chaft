@@ -34,6 +34,42 @@
 
 namespace chaft::desktop {
 
+bool ChaftController::loadMessageReactions(const QString &workspaceId,
+                                          const QString &channelId,
+                                          const QString &messageId, int offset,
+                                          int requestId) {
+    if (!ensureRuntimeWorkspace() || m_workspaceMessageReactionsJson == nullptr ||
+        workspaceId != m_workspaceId || channelId.isEmpty() ||
+        messageId.isEmpty() || offset < 0) {
+      return false;
+    }
+    const QPointer<ChaftController> guard(this);
+    const auto readPage = m_workspaceMessageReactionsJson;
+    const auto freeString = m_freeString;
+    const auto runtimeDir = m_runtimeDir.toUtf8();
+    const auto identityFile = m_identityFile.toUtf8();
+    return m_executor.submit([guard, readPage, freeString, runtimeDir, identityFile,
+                              workspaceId, channelId, messageId, offset, requestId]() {
+      QString error;
+      const auto json = takeWorkerFfiString(
+          readPage(runtimeDir.constData(), identityFile.isEmpty() ? nullptr
+                                                                : identityFile.constData(),
+                   workspaceId.toUtf8().constData(), channelId.toUtf8().constData(),
+                   messageId.toUtf8().constData(), static_cast<size_t>(offset)),
+          freeString, &error);
+      const auto page = error.isEmpty() ? resultValueFromJson(json, &error)
+                                        : QJsonObject();
+      if (guard.isNull()) {
+        return;
+      }
+      QMetaObject::invokeMethod(guard.data(), [guard, workspaceId, requestId, page]() {
+        if (!guard.isNull() && !guard->runtimeLocked() && guard->m_workspaceId == workspaceId) {
+          emit guard->messageReactionPageFinished(requestId, page.toVariantMap());
+        }
+      }, Qt::QueuedConnection);
+    });
+  }
+
 void ChaftController::runMessageSend(const QString &channelId, const QString &replyToMessageId,
                       const QString &text, quint64 generation) {
     const QPointer<ChaftController> guard(this);

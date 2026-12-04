@@ -43,6 +43,7 @@ mod local_file_io;
 mod local_secret;
 mod local_secret_store;
 mod materialization_health;
+mod message_reactions;
 mod openmls_actions;
 mod openmls_helpers;
 mod openmls_provisioning;
@@ -106,6 +107,7 @@ pub use content_keys::{
 };
 pub use desktop_drafts::DESKTOP_DRAFTS_MAX_BYTES;
 pub use error::RuntimeError;
+pub use message_reactions::{MessageReactionGroup, MessageReactionPage};
 pub use full_backup::{
     EncryptedBackupExportSummary, EncryptedBackupRestoreSummary, FULL_BACKUP_KIND,
     FULL_BACKUP_SCHEMA_VERSION,

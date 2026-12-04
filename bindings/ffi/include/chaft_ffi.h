@@ -45,6 +45,14 @@ char *chaft_runtime_workspace_message_context_result_json(
     const char *message_id,
     size_t timeline_limit
 );
+char *chaft_runtime_workspace_message_reactions_result_json(
+    const char *data_dir,
+    const char *identity_file,
+    const char *workspace_id,
+    const char *channel_id,
+    const char *message_id,
+    size_t offset
+);
 char *chaft_demo_workspace_snapshot_json(void);
 char *chaft_workspace_snapshot_from_events_result_json(
     const char *workspace_id,

@@ -88,6 +88,7 @@ Item {
     signal itemSelected(var item)
     signal reactionRequested(string messageId, string reaction)
     signal reactionRemoveRequested(string messageId, string reaction)
+    signal reactionDetailsRequested(var item, string reaction, Item source)
     signal replyRequested(var item)
     signal replyParentRequested(string messageId)
     signal threadRequested(var item)
@@ -313,9 +314,10 @@ Item {
             }
         }
         entries.sort(function(left, right) {
-            return left.reaction.localeCompare(right.reaction)
+            return Number(right.mine) - Number(left.mine) || right.count - left.count
+                || left.reaction.localeCompare(right.reaction)
         })
-        return entries
+        return entries.slice(0, 4)
     }
 
     function reactionKeyCount(reactions) {
@@ -343,11 +345,8 @@ Item {
 
     function reactionOverflowLabel(item) {
         var reactions = (item && item.reactions) || {}
-        var hidden = root.reactionTotalCount(item) - root.reactionKeyCount(reactions)
-        if (hidden <= 0) {
-            return ""
-        }
-        return String(hidden) + (hidden === 1 ? " more reaction" : " more reactions")
+        var visible = root.reactionEntries(reactions, (item && item.myReactions) || []).length
+        return root.reactionTotalCount(item) > visible ? "See all reactions" : ""
     }
 
     function quickReactionEntries(myReactions) {
@@ -1146,6 +1145,7 @@ Item {
 
                         delegate: TimelineReactionChip {
                             id: reactionChip
+                            objectName: "timelineReactionCount"
                             required property var modelData
 
                             messageId: row.rowMessageId
@@ -1155,22 +1155,20 @@ Item {
                             actionsEnabled: root.actionsEnabled
                             messageDeleted: row.messageDeleted
                             warningRow: row.warningRow
-                            onAddRequested: function (messageId, reaction) {
-                                root.reactionRequested(messageId, reaction)
-                            }
-                            onRemoveRequested: function (messageId, reaction) {
-                                root.reactionRemoveRequested(messageId, reaction)
-                            }
+                            onDetailsRequested: root.reactionDetailsRequested(
+                                row.modelData, reactionChip.reaction, reactionChip)
                         }
                     }
 
                     TimelineOverflowChip {
+                        id: reactionOverflowChip
+                        objectName: "timelineAllReactions"
                         label: root.reactionOverflowLabel(row.modelData)
                         clickable: root.actionsEnabled && row.rowMessageId.length > 0
                             && !row.messageDeleted && !row.warningRow
                         minimumWidth: 92
                         maximumWidth: 170
-                        onActivated: reactionPicker.open()
+                        onActivated: root.reactionDetailsRequested(row.modelData, "", reactionOverflowChip)
                     }
 
                     TimelineThreadChip {
@@ -1243,6 +1241,7 @@ Item {
 
                 TimelineActionChip {
                     anchors.verticalCenter: hoverActionsRow.verticalCenter
+                    objectName: "timelineAddReaction"
                     label: "+"
                     tooltip: "Add reaction"
                     minimumWidth: 30
@@ -1275,6 +1274,7 @@ Item {
 
             anchorItem: hoverActions
             choices: root.reactionChoices
+            existingReactions: row.modelData.reactions || ({})
             myReactions: row.modelData.myReactions || []
             messageId: row.rowMessageId
             actionsEnabled: root.actionsEnabled
@@ -1291,6 +1291,18 @@ Item {
         Menu {
             id: rowMenu
             objectName: "timelineMessageActionsMenu"
+
+            MenuItem {
+                text: "See reactions"
+                visible: root.reactionTotalCount(row.modelData) > 0 && !row.messageDeleted && !row.warningRow
+                onTriggered: root.reactionDetailsRequested(row.modelData, "", row)
+            }
+
+            MenuItem {
+                text: "Add reaction"
+                visible: root.actionsEnabled && row.rowMessageId.length > 0 && !row.messageDeleted && !row.warningRow
+                onTriggered: reactionPicker.open()
+            }
 
             MenuItem {
                 text: "Reply in thread"

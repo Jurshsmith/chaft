@@ -638,6 +638,9 @@ void ChaftController::loadFfi() {
       m_removeReactionJson =
           reinterpret_cast<RuntimeRemoveReactionResultJsonFn>(
               m_library.resolve("chaft_runtime_remove_reaction_result_json"));
+      m_workspaceMessageReactionsJson =
+          reinterpret_cast<RuntimeWorkspaceMessageReactionsResultJsonFn>(
+              m_library.resolve("chaft_runtime_workspace_message_reactions_result_json"));
       m_markChannelReadJson =
           reinterpret_cast<RuntimeMarkChannelReadResultJsonFn>(
               m_library.resolve("chaft_runtime_mark_channel_read_result_json"));

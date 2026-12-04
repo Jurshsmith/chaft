@@ -445,6 +445,10 @@ public:
                                const QString &reaction);
   Q_INVOKABLE bool removeReaction(const QString &messageId,
                                   const QString &reaction);
+  Q_INVOKABLE bool loadMessageReactions(const QString &workspaceId,
+                                        const QString &channelId,
+                                        const QString &messageId, int offset,
+                                        int requestId);
   Q_INVOKABLE bool markChannelRead(const QString &channelId);
   Q_INVOKABLE bool inviteMember(const QString &deviceId, const QString &role);
   Q_INVOKABLE bool recordWorkspaceJoinRequest(const QString &requestId,
@@ -602,6 +606,7 @@ signals:
   void timelineMessageContextFinished(int requestId, bool found);
   void roomFilesFinished(int requestId, const QVariantMap &page,
                          const QString &error);
+  void messageReactionPageFinished(int requestId, const QVariantMap &page);
   void messageSendFinished(const QString &workspaceId,
                            const QString &channelId,
                            const QString &replyToMessageId, bool success,
@@ -1097,6 +1102,7 @@ private:
   RuntimeDeleteMessageResultJsonFn m_deleteMessageJson = nullptr;
   RuntimeAddReactionResultJsonFn m_addReactionJson = nullptr;
   RuntimeRemoveReactionResultJsonFn m_removeReactionJson = nullptr;
+  RuntimeWorkspaceMessageReactionsResultJsonFn m_workspaceMessageReactionsJson = nullptr;
   RuntimeMarkChannelReadResultJsonFn m_markChannelReadJson = nullptr;
   RuntimeInviteMemberResultJsonFn m_inviteMemberJson = nullptr;
   RuntimeCreateWorkspaceInviteResultJsonFn m_createWorkspaceInviteJson = nullptr;

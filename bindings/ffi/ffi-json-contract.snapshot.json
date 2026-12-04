@@ -990,6 +990,26 @@
       "workspaceId": "string"
     }
   },
+  "chaft_runtime_workspace_message_reactions_result_json": {
+    "error": "null",
+    "ok": "bool",
+    "value": {
+      "groups": {
+        "arrayOf": {
+          "count": "number",
+          "mine": "bool",
+          "names": {
+            "arrayOf": "string"
+          },
+          "reaction": "string",
+          "unlistedCount": "number"
+        }
+      },
+      "nextOffset": "null",
+      "totalGroups": "number",
+      "totalReactions": "number"
+    }
+  },
   "chaft_runtime_workspace_publish_queue_result_json": {
     "error": "null",
     "ok": "bool",

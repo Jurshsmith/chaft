@@ -99,6 +99,16 @@ ColumnLayout {
                 }
             }
 
+            Button {
+                id: inspectorReactionDetailsButton
+                objectName: "inspectorReactionDetailsButton"
+                visible: panel.root.reactionDistinctCountForItem(panel.root.inspectorItem) > 0
+                    && !panel.root.inspectorItem.deleted
+                text: "See reactions"
+                onClicked: panel.root.openMessageReactionDetails(
+                    panel.root.inspectorItem, "", inspectorReactionDetailsButton)
+            }
+
             GridLayout {
                 Layout.fillWidth: true
                 visible: panel.root.inspectorDetailsOpen
@@ -152,7 +162,7 @@ ColumnLayout {
                 }
 
                 Text {
-                    text: "Reactions"
+                    text: "Reaction kinds"
                     color: Tokens.textMuted
                     font.pixelSize: Tokens.fontSizeXs
                 }

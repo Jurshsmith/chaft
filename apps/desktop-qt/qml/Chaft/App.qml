@@ -14,6 +14,7 @@ ApplicationWindow {
     property alias commandPalette: commandPalette
     property alias composerDraftPersistTimer: composerDraftPersistTimer
     property alias confirmDialog: confirmDialog
+    property alias reactionDetailsDialog: reactionDetailsDialog
     property alias hostedPeerHintRefreshTimer: syncTimers.hostedPeerHintRefreshTimer
     property alias hostedRuntimeReconcileTimer: syncTimers.hostedRuntimeReconcileTimer
     property alias immediateSyncDebounce: syncTimers.immediateSyncDebounce
@@ -1173,6 +1174,7 @@ ApplicationWindow {
     function countLockedMessages(items) { return projectionLogic.countLockedMessages(items) }
     function attachmentsFromTimeline(items, limit) { return projectionLogic.attachmentsFromTimeline(items, limit) }
     function reactionTotal(reactions) { return projectionLogic.reactionTotal(reactions) }
+    function openMessageReactionDetails(item, reaction, source) { return reactionDetailsDialog.present(item, reaction, source) }
     function reactionKeyCount(reactions) { return identityLogic.reactionKeyCount(reactions) }
     function reactionDistinctCountForItem(item) { return identityLogic.reactionDistinctCountForItem(item) }
     function itemAuthorLabel(item) { return identityLogic.itemAuthorLabel(item) }
@@ -1546,6 +1548,24 @@ ApplicationWindow {
         app: root
     }
 
+
+    ReactionDetailsDialog {
+        id: reactionDetailsDialog
+        activeWorkspaceId: root.currentWorkspaceId()
+        activeChannelId: root.selectedChannelKey
+        roomAccessible: root.runtimeWorkReady && root.conversationDestination
+            && !root.selectedChannelKeyPending && !root.searchHasTerms
+        requestPage: function(workspaceId, channelId, messageId, offset, revision) {
+            return chaftController.loadMessageReactions(workspaceId, channelId, messageId, offset, revision)
+        }
+
+        Connections {
+            target: chaftController
+            function onMessageReactionPageFinished(revision, page) {
+                reactionDetailsDialog.finishPage(revision, page)
+            }
+        }
+    }
 
     AppDialogs {
         id: appDialogs
