@@ -52,6 +52,20 @@ Item {
     property var quickReactions: ["👍", "🚀", "👀", "✅"]
     property var expandedMessageIds: ({})
     readonly property real readingWidth: Math.min(800, Math.max(0, root.width - 36))
+    readonly property real authorGutterWidth: Math.max(36, Math.ceil(
+        Math.max(morningStamp.advanceWidth, eveningStamp.advanceWidth)) + 4)
+
+    TextMetrics {
+        id: morningStamp
+        text: root.shortTimeLabel(new Date(2000, 0, 1, 10, 58).getTime())
+        font.pixelSize: Tokens.fontSizeXs
+    }
+
+    TextMetrics {
+        id: eveningStamp
+        text: root.shortTimeLabel(new Date(2000, 0, 1, 22, 58).getTime())
+        font: morningStamp.font
+    }
     property var reactionChoices: [
         { emoji: "👍", label: "Thumbs up", keywords: "yes agree approve like" },
         { emoji: "👎", label: "Thumbs down", keywords: "no disagree dislike" },
@@ -230,6 +244,13 @@ Item {
             return ""
         }
         return Qt.formatTime(date, Qt.locale().timeFormat(Locale.ShortFormat))
+    }
+
+    function fullTimeLabel(physicalMs) {
+        const milliseconds = Number(physicalMs || 0)
+        const date = new Date(milliseconds)
+        return milliseconds > 0 && !isNaN(date.getTime())
+            ? Qt.formatDateTime(date, Qt.locale().dateTimeFormat(Locale.LongFormat)) : ""
     }
 
     function channelLabel(channelName, channelId) {
@@ -748,8 +769,8 @@ Item {
                 ? String(row.modelData.deliveryState || "Saving on this device")
                 : (root.messageSharingLabel(row.modelData).length > 0
                     ? root.messageSharingLabel(row.modelData) + ". " : "")
-                    + (row.grouped && root.timeLabel(row.modelData.physicalMs).length > 0
-                        ? root.timeLabel(row.modelData.physicalMs) + ". " : "")
+                    + (row.grouped && root.fullTimeLabel(row.modelData.physicalMs).length > 0
+                        ? root.fullTimeLabel(row.modelData.physicalMs) + ". " : "")
                     + (row.hasMessageActions
                         ? "Enter for message details. Tab to select text. Shift+F10 for message actions."
                         : "Enter opens message details.")
@@ -945,12 +966,15 @@ Item {
             spacing: Tokens.space3
 
             Item {
-                Layout.preferredWidth: 36
+                Layout.preferredWidth: root.authorGutterWidth
                 Layout.preferredHeight: row.grouped ? 18 : 36
                 Layout.alignment: Qt.AlignTop
 
                 TimelineAuthorMark {
-                    anchors.fill: parent
+                    anchors.left: parent.left
+                    anchors.top: parent.top
+                    width: 36
+                    height: 36
                     visible: !row.grouped
                     Accessible.ignored: true
                     warning: row.warningRow
@@ -964,16 +988,19 @@ Item {
                 }
 
                 Text {
+                    id: groupedStamp
+                    objectName: "timelineGroupedTimestamp"
                     width: parent.width
                     anchors.verticalCenter: parent.verticalCenter
                     visible: row.grouped && (row.rowHovered || row.activeFocus || bodyText.activeFocus)
                     text: root.shortTimeLabel(row.modelData.physicalMs)
                     color: Tokens.textMuted
                     font.pixelSize: Tokens.fontSizeXs
-                    horizontalAlignment: Text.AlignHCenter
+                    horizontalAlignment: Text.AlignRight
                     elide: Text.ElideRight
-                    ToolTip.visible: row.grouped && row.rowHovered
-                    ToolTip.text: root.timeLabel(row.modelData.physicalMs)
+                    ToolTip.visible: stampHover.hovered && groupedStamp.text.length > 0
+                    ToolTip.text: root.fullTimeLabel(row.modelData.physicalMs)
+                    HoverHandler { id: stampHover }
                 }
             }
 
@@ -993,7 +1020,7 @@ Item {
                     channelLabel: root.channelLabel(row.modelData.channelName, row.modelData.channelId)
                     timeLabel: root.showChannelLabels ? root.timeLabel(row.modelData.physicalMs)
                         : root.shortTimeLabel(row.modelData.physicalMs)
-                    timeDescription: root.timeLabel(row.modelData.physicalMs)
+                    timeDescription: root.fullTimeLabel(row.modelData.physicalMs)
                 }
 
                 Item {
@@ -1155,6 +1182,7 @@ Item {
                         accessibleLabel: "Message actions"
                         tooltip: "Open actions for this message"
                         minimumWidth: 30
+                        quiet: true
                         onActivated: row.openMessageActions()
                     }
                 }
@@ -1296,13 +1324,14 @@ Item {
         FocusScope {
             id: hoverActions
             anchors.right: contentRow.right
+            anchors.rightMargin: messageActionsButton.visible ? messageActionsButton.width + 6 : 0
             y: Math.max(2, row.unreadOffset - 10)
             width: hoverActionsRow.implicitWidth + 12
             height: 32
             readonly property bool shown: !row.warningRow && !row.pendingLocal
                 && root.actionsEnabled && !row.pendingDelete
                 && (row.rowHovered || row.activeFocus || hoverActions.activeFocus
-                    || reactionPicker.visible || rowMenu.visible)
+                    || reactionPicker.visible) && !rowMenu.visible
             opacity: shown ? 1 : 0
             visible: opacity > 0.01
 

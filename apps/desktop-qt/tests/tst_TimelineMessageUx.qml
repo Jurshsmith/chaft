@@ -164,6 +164,38 @@ TestCase {
                 Qt.formatTime(spring, Qt.locale().timeFormat(Locale.ShortFormat)))
     }
 
+    function test_grouped_time_fits_and_quiet_actions_remain_keyboard_reachable() {
+        const previousScale = Tokens.textScale
+        try {
+            Tokens.textScale = 1.25
+            timelineView.width = 420
+            const first = message("First in this group", null)
+            const second = message("Next in this group", null)
+            second.messageId = "message-2"
+            second.groupedWithPrevious = true
+            second.physicalMs = new Date(2026, 1, 4, 23, 45).getTime()
+            timelineView.timelineModel = [first, second]
+            timelineView.forceLayout()
+            wait(0)
+            const row = timelineView.itemAtIndex(1)
+            verify(row)
+            row.forceActiveFocus()
+            const timestamp = findChild(row, "timelineGroupedTimestamp")
+            const actions = findChild(row, "timelineMessageActionsButton")
+            tryCompare(timestamp, "visible", true)
+            verify(timestamp.width >= timestamp.implicitWidth)
+            compare(timestamp.truncated, false)
+            verify(row.Accessible.description.includes(timelineView.fullTimeLabel(second.physicalMs)))
+            compare(actions.border.width, 0)
+            compare(actions.Accessible.name, "Message actions")
+            actions.forceActiveFocus()
+            tryCompare(actions, "activeFocus", true)
+            compare(actions.border.width, 2)
+        } finally {
+            Tokens.textScale = previousScale
+        }
+    }
+
     function test_untrusted_resource_markup_falls_back_to_plain_text() {
         var source = "**Bold** ![tracker](https://tracker.invalid/pixel.png)"
             + " <img src=\"file:///tmp/private.png\"> [link](https://example.com)"

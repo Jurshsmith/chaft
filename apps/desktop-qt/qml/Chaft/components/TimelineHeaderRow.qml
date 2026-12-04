@@ -44,7 +44,7 @@ Item {
                 - (channelText.visible ? channelText.width + labels.spacing : 0)))
             text: root.primaryLabel
             color: Tokens.textStrong
-            font.pixelSize: Tokens.fontSizeMd
+            font.pixelSize: Tokens.fontSizeLg
             font.weight: Font.DemiBold
             elide: Text.ElideRight
         }
@@ -58,7 +58,7 @@ Item {
             color: Tokens.textMuted
             font.pixelSize: Tokens.fontSizeXs
             elide: Text.ElideRight
-            ToolTip.visible: timeHover.hovered && root.timeDescription !== root.timeLabel
+            ToolTip.visible: timeHover.hovered && root.timeDescription.length > 0
             ToolTip.text: root.timeDescription
             HoverHandler { id: timeHover }
         }
