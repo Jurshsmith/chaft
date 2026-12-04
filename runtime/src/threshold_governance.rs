@@ -14,7 +14,7 @@ use chaft_types::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{LocalRuntime, RuntimeError, validate_workspace_id_reference};
+use crate::{LocalRuntime, RuntimeError, WorkspaceWriteContext, validate_workspace_id_reference};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -181,6 +181,14 @@ impl LocalRuntime {
     ) -> Result<Vec<u8>, RuntimeError> {
         validate_workspace_id_reference(&workspace_id)?;
         let context = self.workspace_write_context(&workspace_id)?;
+        Self::aggregate_threshold_governance_shares_in_context(&workspace_id, &context, proposal_id)
+    }
+
+    pub(crate) fn aggregate_threshold_governance_shares_in_context(
+        workspace_id: &WorkspaceId,
+        context: &WorkspaceWriteContext,
+        proposal_id: &str,
+    ) -> Result<Vec<u8>, RuntimeError> {
         let policy = context
             .state
             .threshold_governance_policy
@@ -195,7 +203,7 @@ impl LocalRuntime {
             })?;
 
         let message = threshold_governance_proposal_signing_bytes(
-            &workspace_id,
+            workspace_id,
             proposal_id,
             proposal.governance_epoch,
             &proposal.action,

@@ -275,8 +275,10 @@ bool ChaftController::runWorkspaceOwnership(const QString &workspaceId,
             }
             emit guard->workspaceOwnershipFinished(workspaceId, requestId,
                                                    value.toVariantMap(), error);
+            const auto action = value.value(QStringLiteral("action")).toString();
             guard->queueRuntimeSnapshotRefreshIfCurrent(
-                value.value(QStringLiteral("action")).toString() == QStringLiteral("grant"),
+                action == QStringLiteral("grant") ||
+                    action == QStringLiteral("finalizePrimaryTransfer"),
                 workspaceId);
           },
           Qt::QueuedConnection);

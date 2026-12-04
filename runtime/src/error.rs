@@ -66,6 +66,16 @@ pub enum RuntimeError {
         "This acknowledgement does not match the selected workspace and device. Ask the recipient to copy it again."
     )]
     WorkspaceOwnerReceiptInvalid,
+    #[error("Only the current primary owner can complete this transfer.")]
+    WorkspacePrimaryOwnerRequired,
+    #[error(
+        "Review the recipient’s signed co-owner acknowledgement before completing this transfer."
+    )]
+    WorkspacePrimaryTransferReceiptRequired,
+    #[error(
+        "This primary ownership proposal changed, expired, or no longer matches the selected device. Sync and review the current proposal."
+    )]
+    WorkspacePrimaryTransferProposalUnavailable,
     #[error("message {message_id:?} was not found in workspace {workspace_id:?}")]
     MessageNotFound {
         workspace_id: WorkspaceId,

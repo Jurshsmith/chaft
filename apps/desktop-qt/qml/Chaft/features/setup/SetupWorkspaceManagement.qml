@@ -29,12 +29,17 @@ SetupSection {
             membershipEventId: String(member.membershipEventId)
         }
     })
+    readonly property var candidateMenu: [
+        { label: "Choose a teammate’s device", deviceId: "" }
+    ].concat(candidates)
     readonly property string membershipRevision: !ready ? "" : app.members.map(function (member) {
         return String(member.membershipEventId || "")
     }).join(",")
     property var ownership: ({})
+    property string selectedCandidateDeviceId: ""
     property var review: null
     property var verification: null
+    property var primaryTransferReview: null
     property int requestSequence: 0
     property string pendingRequest: ""
     property string statusMessage: ""
@@ -74,8 +79,11 @@ SetupSection {
     }
 
     function beginReview() {
-        if (isOwner && candidatePicker.currentIndex >= 0) {
-            management.review = candidates[candidatePicker.currentIndex]
+        var candidate = candidates.find(function (entry) {
+            return entry.deviceId === selectedCandidateDeviceId
+        })
+        if (isOwner && candidate) {
+            management.review = candidate
             management.statusMessage = ""
             management.errorMessage = ""
             Qt.callLater(function () { confirmOwner.forceActiveFocus() })
@@ -119,6 +127,36 @@ SetupSection {
             : "Could not copy the request. Try again."
     }
 
+    function reviewPrimaryTransfer(proposal) {
+        if (!ready || !isPrimaryOwner || !proposal.approved) {
+            return
+        }
+        primaryTransferReview = proposal
+        primaryTransferConfirm.ask(
+            "Transfer primary ownership of " + workspaceName + "?",
+            labelFor(proposal.deviceId) + " will become the primary owner. You’ll retain your Owner role. "
+                + "Confirm that the recipient is ready to hold primary ownership.\n\n"
+                + "Recipient device support code\n" + proposal.deviceId,
+            "Transfer primary ownership",
+            proposal.proposalEventId,
+            false)
+    }
+
+    function finalizePrimaryTransfer(proposalEventId) {
+        var proposal = primaryTransferReview
+        primaryTransferReview = null
+        if (!ready || !isPrimaryOwner || !proposal || proposal.proposalEventId !== proposalEventId) {
+            return
+        }
+        submit({
+            action: "finalizePrimaryTransfer",
+            deviceId: proposal.deviceId,
+            grantEventId: proposal.grantEventId,
+            proposalId: proposal.proposalId,
+            proposalEventId: proposal.proposalEventId
+        })
+    }
+
     function setVisibility(targetWorkspaceId, hidden) {
         if (!ready || targetWorkspaceId !== workspaceId || hidden === workspaceHidden) {
             return
@@ -132,8 +170,10 @@ SetupSection {
 
     onSessionKeyChanged: {
         ownership = ({})
+        selectedCandidateDeviceId = ""
         review = null
         verification = null
+        primaryTransferReview = null
         pendingRequest = ""
         statusMessage = ""
         errorMessage = ""
@@ -142,6 +182,9 @@ SetupSection {
         departureStatus = ""
         if (workspaceVisibilityConfirm) {
             workspaceVisibilityConfirm.close()
+        }
+        if (primaryTransferConfirm) {
+            primaryTransferConfirm.close()
         }
         if (acknowledgementField) {
             acknowledgementField.text = ""
@@ -165,6 +208,11 @@ SetupSection {
 
     Connections {
         target: chaftController
+        function onSyncInFlightChanged() {
+            if (!chaftController.syncInFlight) {
+                management.refresh()
+            }
+        }
         function onWorkspaceOwnershipFinished(workspaceId, requestId, result, error) {
             if (workspaceId !== management.workspaceId || requestId !== management.pendingRequest) {
                 return
@@ -180,6 +228,7 @@ SetupSection {
                 break
             case "grant":
                 management.review = null
+                management.selectedCandidateDeviceId = ""
                 management.statusMessage = "Co-owner role saved for " + management.labelFor(result.grant.deviceId)
                     + ". Ask them to sync and send an acknowledgement from Workspace settings."
                 management.refresh()
@@ -197,6 +246,14 @@ SetupSection {
                     + " · " + management.app.shortDeviceId(result.grant.deviceId) + "."
                 management.verification = null
                 acknowledgementField.text = ""
+                management.refresh()
+                break
+            case "finalizePrimaryTransfer":
+                management.ownership = ({
+                    primaryOwnerDeviceId: result.primaryOwnerDeviceId
+                })
+                management.statusMessage = management.labelFor(result.primaryOwnerDeviceId)
+                    + " is now the primary owner on this Mac. Teammates receive the change when they sync."
                 management.refresh()
                 break
             }
@@ -239,17 +296,22 @@ SetupSection {
             id: candidatePicker
             objectName: "coOwnerDevicePicker"
             Layout.fillWidth: true
-            model: management.candidates
+            model: management.candidateMenu
             textRole: "label"
-            currentIndex: -1
-            displayText: currentIndex >= 0 ? currentText : "Choose a teammate’s device"
+            valueRole: "deviceId"
+            currentIndex: Math.max(0, management.candidateMenu.findIndex(function (entry) {
+                return entry.deviceId === management.selectedCandidateDeviceId
+            }))
             Accessible.name: "Choose a device to grant co-ownership"
+            onActivated: management.selectedCandidateDeviceId = String(currentValue || "")
         }
         Button {
             id: reviewOwner
             objectName: "reviewCoOwner"
             text: "Review"
-            enabled: !management.busy && candidatePicker.currentIndex >= 0
+            enabled: !management.busy && management.candidates.some(function (candidate) {
+                return candidate.deviceId === management.selectedCandidateDeviceId
+            })
             onClicked: management.beginReview()
         }
     }
@@ -418,6 +480,80 @@ SetupSection {
     }
 
     ConfirmDialog {
+        id: primaryTransferConfirm
+        objectName: "primaryOwnershipTransferConfirmation"
+        cancelFirst: true
+        onConfirmed: function (proposalEventId) {
+            management.finalizePrimaryTransfer(proposalEventId)
+        }
+    }
+
+    SetupSection {
+        id: primaryTransferSection
+        objectName: "primaryOwnershipTransferSection"
+        Layout.fillWidth: true
+        visible: management.isPrimaryOwner && Boolean(management.ownership.primaryTransfer)
+        title: "Primary ownership transfer"
+        readonly property var transfer: management.ownership.primaryTransfer || ({})
+        readonly property var proposals: transfer.proposals || []
+
+        Text {
+            Layout.fillWidth: true
+            text: !primaryTransferSection.transfer.guardianPolicyConfigured
+                ? "A guardian policy must already be configured to transfer primary ownership."
+                : (primaryTransferSection.proposals.length > 0
+                    ? "Guardian approval is required before primary ownership changes."
+                    : "Sync the signed transfer proposal from your guardians after verifying the recipient’s co-owner acknowledgement.")
+            color: Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeSm
+            wrapMode: Text.WordWrap
+        }
+        Repeater {
+            model: primaryTransferSection.proposals
+            delegate: ColumnLayout {
+                id: primaryProposal
+                required property var modelData
+                Layout.fillWidth: true
+                Text {
+                    Layout.fillWidth: true
+                    text: management.labelFor(primaryProposal.modelData.deviceId) + " · "
+                        + management.app.shortDeviceId(primaryProposal.modelData.deviceId)
+                    textFormat: Text.PlainText
+                    color: Tokens.textStrong
+                    font.pixelSize: Tokens.fontSizeSm
+                    font.weight: Font.DemiBold
+                    wrapMode: Text.WordWrap
+                }
+                Text {
+                    Layout.fillWidth: true
+                    text: primaryProposal.modelData.approved
+                        ? "Guardian quorum verified"
+                        : (primaryProposal.modelData.verifiedGuardianCount === null
+                            ? "Guardian approvals could not be verified"
+                            : primaryProposal.modelData.verifiedGuardianCount + " of "
+                                + primaryProposal.modelData.requiredGuardianCount
+                                + " guardian approvals verified in the same signing round")
+                    color: Tokens.textMuted
+                    font.pixelSize: Tokens.fontSizeXs
+                    wrapMode: Text.WordWrap
+                }
+                Button {
+                    objectName: "reviewPrimaryOwnershipTransfer"
+                    text: "Review primary transfer…"
+                    enabled: !management.busy && primaryProposal.modelData.approved
+                    onClicked: management.reviewPrimaryTransfer(primaryProposal.modelData)
+                }
+            }
+        }
+        Button {
+            visible: primaryTransferSection.transfer.guardianPolicyConfigured === true
+            text: "Check synced approvals"
+            enabled: !management.busy
+            onClicked: management.submit({ action: "status" })
+        }
+    }
+
+    ConfirmDialog {
         id: workspaceVisibilityConfirm
         objectName: "hideWorkspaceConfirmation"
         cancelFirst: true
@@ -497,7 +633,7 @@ SetupSection {
         }
         Text {
             Layout.fillWidth: true
-            text: "Primary ownership transfer, workspace rename and archive, and removal of an individual local workspace copy are unavailable on desktop."
+            text: "Shared workspace rename and archive, and removal of an individual local workspace copy, are unavailable on desktop."
             color: Tokens.textMuted
             font.pixelSize: Tokens.fontSizeSm
             wrapMode: Text.WordWrap

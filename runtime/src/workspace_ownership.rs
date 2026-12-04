@@ -13,6 +13,9 @@ use crate::{
     verified_local_events_for_runtime,
 };
 
+mod root_transfer;
+pub use root_transfer::{WorkspaceRootTransfer, WorkspaceRootTransferStatus};
+
 const RECEIPT_DOMAIN: &str = "workspace.co-owner-acknowledgement";
 const RECEIPT_NAMESPACE: &str = "workspace-co-owner-acknowledgements";
 const RECEIPT_VERSION: u32 = 1;
@@ -38,6 +41,12 @@ pub enum WorkspaceOwnershipCommand {
         grant_event_id: EventId,
         receipt: String,
     },
+    FinalizePrimaryTransfer {
+        device_id: DeviceId,
+        grant_event_id: EventId,
+        proposal_id: String,
+        proposal_event_id: EventId,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -51,6 +60,7 @@ pub enum WorkspaceOwnershipResult {
         primary_owner_device_id: Option<DeviceId>,
         incoming: Option<WorkspaceOwnerGrant>,
         outgoing: Vec<WorkspaceOwnerGrant>,
+        primary_transfer: Option<WorkspaceRootTransferStatus>,
     },
     Grant {
         grant: WorkspaceOwnerGrant,
@@ -61,6 +71,10 @@ pub enum WorkspaceOwnershipResult {
     },
     Verify {
         grant: WorkspaceOwnerGrant,
+    },
+    FinalizePrimaryTransfer {
+        primary_owner_device_id: DeviceId,
+        event_id: EventId,
     },
 }
 
@@ -133,10 +147,22 @@ impl LocalRuntime {
                         }
                     }
                 }
+                let primary_owner_device_id = access.effective_root_owner_device_id().cloned();
+                let primary_transfer = if primary_owner_device_id.as_ref() == Some(local_device_id)
+                {
+                    Some(Self::workspace_root_transfer_status(
+                        &workspace_id,
+                        &context,
+                        &outgoing,
+                    ))
+                } else {
+                    None
+                };
                 Ok(WorkspaceOwnershipResult::Status {
-                    primary_owner_device_id: access.effective_root_owner_device_id().cloned(),
+                    primary_owner_device_id,
                     incoming,
                     outgoing,
+                    primary_transfer,
                 })
             }
             WorkspaceOwnershipCommand::Grant {
@@ -229,6 +255,22 @@ impl LocalRuntime {
                 grant.acknowledgement_verified = true;
                 Ok(WorkspaceOwnershipResult::Verify { grant })
             }
+            WorkspaceOwnershipCommand::FinalizePrimaryTransfer {
+                device_id,
+                grant_event_id,
+                proposal_id,
+                proposal_event_id,
+            } => self.complete_workspace_root_transfer(
+                workspace_id,
+                &context,
+                &expected_history,
+                root_transfer::ExpectedPrimaryTransfer {
+                    device_id,
+                    grant_event_id,
+                    proposal_id,
+                    proposal_event_id,
+                },
+            ),
         }
     }
 

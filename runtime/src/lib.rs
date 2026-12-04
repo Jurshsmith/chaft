@@ -220,6 +220,7 @@ pub use workspace_listing::{
 };
 pub use workspace_ownership::{
     WorkspaceOwnerGrant, WorkspaceOwnershipCommand, WorkspaceOwnershipResult,
+    WorkspaceRootTransfer, WorkspaceRootTransferStatus,
 };
 
 #[cfg(test)]
