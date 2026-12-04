@@ -137,6 +137,7 @@ Dialog {
     property string joinRequestPreparedRequestId: ""
     property string joinRequestDirectSubmitError: ""
     property string joinRequestSaveOperationToken: ""
+    property string joinRequestSavedPath: ""
     property bool joinRequestNoteExpanded: false
     property bool connectionOptionsExpanded: false
     property bool createOptionsExpanded: false
@@ -163,7 +164,6 @@ Dialog {
 
     property alias displayNameField: displayNameField
     property alias joinRequestNoteArea: joinRequestColumn.joinRequestNoteArea
-    property alias preparedRequestActionsMenu: joinRequestColumn.preparedRequestActionsMenu
 
     WorkspaceEntryLogic {
         id: entryLogic
@@ -270,6 +270,7 @@ Dialog {
         root.joinRequestPreparedRequestId = ""
         root.joinRequestDirectSubmitError = ""
         root.joinRequestSaveOperationToken = ""
+        root.joinRequestSavedPath = ""
         root.joinRequestNoteExpanded = false
         root.connectionOptionsExpanded = false
         root.recoveryPassphraseVisible = false
@@ -342,6 +343,7 @@ Dialog {
         root.joinRequestPreparedRequestId = ""
         root.joinRequestDirectSubmitError = ""
         root.joinRequestSaveOperationToken = ""
+        root.joinRequestSavedPath = ""
         root.joinRequestNoteExpanded = false
         root.connectionOptionsExpanded = false
         root.createOptionsExpanded = false
@@ -368,6 +370,7 @@ Dialog {
         root.joinRequestPreparedRequestId = String(requestId || "").trim()
         root.joinRequestDirectSubmitError = ""
         root.joinRequestSaveOperationToken = ""
+        root.joinRequestSavedPath = ""
         root.joinRequestNoteExpanded = false
         root.connectionOptionsExpanded = false
         root.recoveryPassphraseVisible = false
@@ -461,12 +464,9 @@ Dialog {
     function joinRequestSourceDisplayName() { return entryLogic.joinRequestSourceDisplayName() }
     function joinRequestSourceApprovalPolicy() { return entryLogic.joinRequestSourceApprovalPolicy() }
     function joinRequestDeliveryLabel() { return entryLogic.joinRequestDeliveryLabel() }
-    function joinRequestNextStepLabel() { return entryLogic.joinRequestNextStepLabel() }
     function joinRequestDisplayNameLabel() { return entryLogic.joinRequestDisplayNameLabel() }
     function joinRequestPreparedMessage() { return entryLogic.joinRequestPreparedMessage() }
-    function joinRequestPreparedBadgeLabel() { return entryLogic.joinRequestPreparedBadgeLabel() }
     function joinRequestPreparedTitle() { return entryLogic.joinRequestPreparedTitle() }
-    function joinRequestPreparedSourceLabel() { return entryLogic.joinRequestPreparedSourceLabel() }
     function prepareJoinRequest(action) { return entryLogic.prepareJoinRequest(action) }
     function joinRequestCanSendDirect() { return entryLogic.joinRequestCanSendDirect() }
     function startWorkspaceAccess() { return entryLogic.startWorkspaceAccess() }
@@ -492,8 +492,6 @@ Dialog {
                 if (!root.app.recordPendingAccessRequestFromCurrentJoinRequest("sent")) {
                     root.joinRequestDirectSubmitError =
                         "Request sent, but Chaft could not save its pending response details. Keep this dialog open and restore disk access."
-                    root.joinRequestPreparedAction = "send-failed"
-                    return
                 }
                 root.joinRequestPreparedAction = "sent"
                 return
@@ -508,7 +506,7 @@ Dialog {
         target: root.app
 
         function onKeyTransferFileSaveFinished(success, label, artifactKind,
-                                               operationToken) {
+                                               operationToken, writtenPath) {
             if (!root.visible || !root.joinRequestPrepared) {
                 return
             }
@@ -525,7 +523,8 @@ Dialog {
                 return
             }
             root.joinRequestSaveOperationToken = ""
-            if (!success) {
+            root.joinRequestSavedPath = String(writtenPath || "")
+            if (root.joinRequestSavedPath.length === 0) {
                 root.joinRequestDirectSubmitError = String(
                     chaftController.syncStatus
                         || (root.secureInviteClaim
@@ -534,7 +533,8 @@ Dialog {
                 root.joinRequestPreparedAction = "save-failed"
                 return
             }
-            root.joinRequestDirectSubmitError = ""
+            root.joinRequestDirectSubmitError = success ? ""
+                : "The file is saved. Chaft couldn’t save its response tracking. Restore disk access before closing."
             root.joinRequestPreparedAction = "save"
         }
     }

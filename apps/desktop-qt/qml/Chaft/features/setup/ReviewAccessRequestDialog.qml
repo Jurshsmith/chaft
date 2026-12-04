@@ -10,8 +10,11 @@ Dialog {
     property var request: ({})
     property var roleOptions: []
     property string actionError: ""
+    property string pendingRequestId: ""
+    property bool verificationCodeCopied: false
     readonly property var expiryDays: [1, 7, 30, 0]
-    readonly property bool actionPending: chaftController.keyTransferInFlight
+    readonly property bool actionPending: root.pendingRequestId.length > 0
+        || chaftController.keyTransferInFlight
     readonly property bool canManageAccess: root.app
         && root.app.runtimeWorkReady
         && root.app.canManageWorkspaceAccess()
@@ -24,6 +27,7 @@ Dialog {
 
     parent: Overlay.overlay
     modal: true
+    focus: true
     width: Math.min(480, Math.max(0, (parent ? parent.width : 528) - 32))
     height: Math.min(implicitHeight, parent ? Math.max(280, parent.height - 32) : implicitHeight)
     x: parent ? Math.round((parent.width - width) / 2) : 0
@@ -40,16 +44,6 @@ Dialog {
     function requesterDeviceId() {
         return String(root.request.deviceId
             || root.request.requesterDeviceId || "").trim()
-    }
-
-    function requesterDeviceLabel() {
-        var deviceId = root.requesterDeviceId()
-        if (deviceId.length === 0) {
-            return "Device code unavailable"
-        }
-        return "Device " + (root.app
-            ? root.app.shortDeviceId(deviceId)
-            : deviceId)
     }
 
     function requestWorkspaceLabel() {
@@ -81,9 +75,41 @@ Dialog {
         expiryBox.currentIndex = 1
         highRiskConfirmation.checked = false
         root.actionError = ""
+        root.pendingRequestId = ""
+        root.verificationCodeCopied = false
         Qt.callLater(function() {
-            roleBox.forceActiveFocus()
+            if (copyVerificationCodeButton.enabled) {
+                copyVerificationCodeButton.forceActiveFocus()
+            } else {
+                roleBox.forceActiveFocus()
+            }
         })
+    }
+
+    function finishApprovalIfReady() {
+        if (root.pendingRequestId.length === 0 || chaftController.keyTransferInFlight) {
+            return
+        }
+        var requestId = root.pendingRequestId
+        root.pendingRequestId = ""
+        var approval = root.app.keyTransferObject()
+        if (approval && approval.kind === "chaft.workspace-invite.v1"
+                && String(approval.requestId || "") === requestId) {
+            root.close()
+            return
+        }
+        root.actionError = String(chaftController.syncStatus
+            || "Could not prepare this approval. Try again.")
+    }
+
+    Connections {
+        target: chaftController
+
+        function onKeyTransferInFlightChanged() {
+            if (root.pendingRequestId.length > 0 && !chaftController.keyTransferInFlight) {
+                Qt.callLater(root.finishApprovalIfReady)
+            }
+        }
     }
 
     contentItem: ColumnLayout {
@@ -131,26 +157,26 @@ Dialog {
                 Text {
                     Layout.fillWidth: true
                     text: root.requesterName()
+                    textFormat: Text.PlainText
                     color: Tokens.textStrong
                     font.pixelSize: Tokens.fontSizeSm
                     font.weight: Font.DemiBold
-                    elide: Text.ElideRight
+                    wrapMode: Text.Wrap
                 }
 
                 Text {
                     Layout.fillWidth: true
-                    text: root.requesterDeviceLabel()
-                        + (root.requestWorkspaceLabel().length > 0
-                            ? " · " + root.requestWorkspaceLabel()
-                            : "")
+                    visible: text.length > 0
+                    text: root.requestWorkspaceLabel()
+                    textFormat: Text.PlainText
                     color: Tokens.textMuted
                     font.pixelSize: Tokens.fontSizeXs
-                    elide: Text.ElideRight
+                    wrapMode: Text.Wrap
                 }
 
                 Text {
                     Layout.fillWidth: true
-                    text: "The requester entered this name; verify it matches who you expect."
+                    text: "Compare the verification code with the requester in a conversation you already trust. They can copy their support code from their Chaft profile."
                     color: Tokens.textMuted
                     font.pixelSize: Tokens.fontSizeXs
                     wrapMode: Text.WordWrap
@@ -158,8 +184,46 @@ Dialog {
 
                 Text {
                     Layout.fillWidth: true
+                    text: root.requesterDeviceId().length > 0
+                        ? "Verification code" : "Verification code unavailable"
+                    color: Tokens.textMuted
+                    font.pixelSize: Tokens.fontSizeXs
+                    font.weight: Font.DemiBold
+                    wrapMode: Text.WordWrap
+                }
+
+                TextEdit {
+                    objectName: "requestVerificationCode"
+                    Layout.fillWidth: true
+                    visible: text.length > 0
+                    readOnly: true
+                    selectByMouse: true
+                    text: root.requesterDeviceId()
+                    textFormat: TextEdit.PlainText
+                    color: Tokens.textStrong
+                    font.family: Tokens.fontMono
+                    font.pixelSize: Tokens.fontSizeXs
+                    wrapMode: TextEdit.WrapAnywhere
+                    Accessible.name: "Requester verification code"
+                }
+
+                Button {
+                    id: copyVerificationCodeButton
+                    objectName: "copyRequestVerificationCode"
+                    Layout.alignment: Qt.AlignLeft
+                    visible: root.requesterDeviceId().length > 0
+                    enabled: visible && root.app && !root.actionPending
+                    text: root.verificationCodeCopied ? "Code copied" : "Copy code"
+                    Accessible.name: "Copy requester verification code"
+                    onClicked: root.verificationCodeCopied = root.app.copyTextToClipboard(
+                        root.requesterDeviceId(), "verification code")
+                }
+
+                Text {
+                    Layout.fillWidth: true
                     visible: String(root.request.note || "").trim().length > 0
-                    text: "Note: " + String(root.request.note || "")
+                    text: "Note · " + String(root.request.note || "")
+                    textFormat: Text.PlainText
                     color: Tokens.textStrong
                     font.pixelSize: Tokens.fontSizeSm
                     wrapMode: Text.WordWrap
@@ -219,7 +283,7 @@ Dialog {
 
         Text {
             Layout.fillWidth: true
-            text: "This controls how long the encrypted approval can be opened. Membership does not expire after joining."
+            text: "When the approval is ready, you can copy the link or save a file for this device. The expiry applies to opening the approval."
             color: Tokens.textMuted
             font.pixelSize: Tokens.fontSizeXs
             wrapMode: Text.WordWrap
@@ -293,8 +357,8 @@ Dialog {
 
             Button {
                 highlighted: true
-                text: root.actionPending ? "Approving..." : "Approve"
-                enabled: root.formEditable
+                text: root.pendingRequestId.length > 0 ? "Preparing…" : "Approve"
+                enabled: root.formEditable && root.requesterDeviceId().length > 0
                     && (!root.highRiskApproval || highRiskConfirmation.checked)
                 onClicked: {
                     root.actionError = ""

@@ -367,7 +367,7 @@ SetupSection {
 
                 Text {
                     Layout.fillWidth: true
-                    text: "Encrypted access ready"
+                    text: "Approval ready to send"
                     color: Tokens.textStrong
                     font.pixelSize: Tokens.fontSizeSm
                     font.weight: Font.DemiBold
@@ -384,7 +384,7 @@ SetupSection {
 
             Text {
                 Layout.fillWidth: true
-                text: "Return this access file to the requester. Copy or save it before clearing this handoff."
+                text: "Send the encrypted response to the requester. Copy it or save a file before clearing this handoff."
                 color: Tokens.textMuted
                 font.pixelSize: Tokens.fontSizeXs
                 wrapMode: Text.WordWrap
@@ -677,6 +677,8 @@ SetupSection {
                                 Layout.fillWidth: true
                                 visible: accessRequestRow.requestStatus === "approved"
                                     && !setupScroll.canShareCurrentInviteForJoinRequest(modelData)
+                                    && (setupScroll.hasLostInviteForJoinRequest(modelData)
+                                        || setupScroll.canCreateReplacementInviteForJoinRequest(modelData))
                                 text: setupScroll.joinRequestInviteRecoveryLabel(modelData)
                                 color: Tokens.textMuted
                                 font.pixelSize: Tokens.fontSizeXs

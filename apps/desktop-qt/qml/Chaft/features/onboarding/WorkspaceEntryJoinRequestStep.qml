@@ -7,7 +7,6 @@ ColumnLayout {
     id: joinRequestColumn
     required property var root
     property alias joinRequestNoteArea: joinRequestNoteArea
-    property alias preparedRequestActionsMenu: preparedRequestActionsMenu
 
     anchors.left: parent.left
     anchors.right: parent.right
@@ -151,55 +150,30 @@ ColumnLayout {
         visible: root.joinRequestPrepared
         spacing: Tokens.space2
 
-        RowLayout {
+        Text {
+            objectName: "joinRequestPreparedTitle"
             Layout.fillWidth: true
-            spacing: Tokens.space2
+            text: root.joinRequestPreparedTitle()
+            textFormat: Text.PlainText
+            color: Tokens.textStrong
+            font.pixelSize: Tokens.fontSizeSm
+            font.weight: Font.DemiBold
+            wrapMode: Text.Wrap
+        }
 
-            Rectangle {
-                Layout.preferredWidth: 64
-                Layout.preferredHeight: 26
-                radius: Tokens.radiusSm
-                color: Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.18)
-                border.width: 1
-                border.color: Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.5)
-
-                Text {
-                    anchors.centerIn: parent
-                    text: root.joinRequestPreparedBadgeLabel()
-                    color: Tokens.textStrong
-                    font.pixelSize: Tokens.fontSizeXs
-                    font.weight: Font.DemiBold
-                }
-            }
-
-            ColumnLayout {
-                Layout.fillWidth: true
-                spacing: 1
-
-                Text {
-                    Layout.fillWidth: true
-                    text: root.joinRequestPreparedTitle()
-                    color: Tokens.textStrong
-                    font.pixelSize: Tokens.fontSizeSm
-                    font.weight: Font.DemiBold
-                    elide: Text.ElideRight
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    text: root.joinRequestPreparedMessage()
-                    color: Tokens.textMuted
-                    font.pixelSize: Tokens.fontSizeXs
-                    wrapMode: Text.WordWrap
-                }
-            }
+        Text {
+            objectName: "joinRequestPreparedMessage"
+            Layout.fillWidth: true
+            text: root.joinRequestPreparedMessage()
+            textFormat: Text.PlainText
+            color: Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeXs
+            wrapMode: Text.Wrap
         }
 
         Text {
             Layout.fillWidth: true
-            visible: (root.joinRequestPreparedAction === "send-failed"
-                || root.joinRequestPreparedAction === "save-failed")
-                && root.joinRequestDirectSubmitError.length > 0
+            visible: root.joinRequestDirectSubmitError.length > 0
             text: root.joinRequestDirectSubmitError
             color: Tokens.warningText
             font.pixelSize: Tokens.fontSizeXs
@@ -210,14 +184,12 @@ ColumnLayout {
 
         RowLayout {
             Layout.fillWidth: true
-            visible: root.joinRequestPreparedAction !== "sending"
-                && root.joinRequestPreparedAction !== "sent"
-                && (!root.joinRequestCanSendDirect()
-                    || root.joinRequestPreparedAction === "send-failed")
             spacing: Tokens.space2
 
             Button {
                 text: "Copy request"
+                visible: root.joinRequestPreparedAction === "send-failed"
+                    || root.joinRequestPreparedAction === "save-failed"
                 enabled: root.app.runtimeAccessReady
                     && !chaftController.joinRequestSubmitInFlight
                     && !chaftController.keyTransferInFlight
@@ -225,39 +197,31 @@ ColumnLayout {
             }
 
             Button {
-                text: "Save file"
+                text: "Save request file"
+                visible: root.joinRequestPreparedAction === "send-failed"
+                    || root.joinRequestPreparedAction === "copied"
+                    || (root.joinRequestPreparedAction === "prepared"
+                        && !root.joinRequestCanSendDirect())
                 enabled: root.app.runtimeAccessReady
                     && !chaftController.joinRequestSubmitInFlight
                     && !chaftController.keyTransferInFlight
                 onClicked: root.savePreparedJoinRequest()
             }
 
+            Button {
+                objectName: "revealSavedJoinRequest"
+                text: Qt.platform.os === "osx" ? "Reveal in Finder" : "Open containing folder"
+                visible: root.joinRequestPreparedAction === "save"
+                    && root.joinRequestSavedPath.length > 0
+                onClicked: {
+                    if (!chaftController.revealSavedAttachment(root.joinRequestSavedPath)) {
+                        root.app.toastHost.show("warning", chaftController.syncStatus)
+                    }
+                }
+            }
+
             Item {
                 Layout.fillWidth: true
-            }
-        }
-
-        Menu {
-            id: preparedRequestActionsMenu
-
-            MenuItem {
-                text: root.secureInviteClaim
-                    ? "Copy join request"
-                    : "Copy request link"
-                enabled: root.app.runtimeAccessReady
-                    && !chaftController.keyTransferInFlight
-                    && !chaftController.joinRequestSubmitInFlight
-                onTriggered: root.copyPreparedJoinRequest()
-            }
-
-            MenuItem {
-                text: root.secureInviteClaim
-                    ? "Save join request"
-                    : "Save request file"
-                enabled: root.app.runtimeAccessReady
-                    && !chaftController.keyTransferInFlight
-                    && !chaftController.joinRequestSubmitInFlight
-                onTriggered: root.savePreparedJoinRequest()
             }
         }
     }

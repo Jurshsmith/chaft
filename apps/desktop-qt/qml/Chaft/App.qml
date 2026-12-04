@@ -71,7 +71,8 @@ ApplicationWindow {
     AppLifecycleLogic { id: lifecycleLogic; root: root }
 
     signal keyTransferFileSaveFinished(bool success, string label,
-                                       string artifactKind, string operationToken)
+                                       string artifactKind, string operationToken,
+                                       string writtenPath)
     signal threadReplyFinished(string workspaceId, string messageId, string text,
                                bool success, string status)
     property int keyTransferFileSaveSequence: 0

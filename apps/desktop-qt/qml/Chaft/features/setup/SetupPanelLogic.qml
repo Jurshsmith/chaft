@@ -995,9 +995,13 @@ QtObject {
     function joinRequestStatusDetail(request) {
         var normalized = String((request && request.status) || "").trim().toLowerCase()
         if (normalized === "approved") {
+            var invite = setupScroll.workspaceInviteForJoinRequest(request)
+            if (invite !== null && setupScroll.workspaceInviteStatus(invite) === "accepted") {
+                return "Access received. " + setupScroll.joinRequestLabel(request)
+                    + " opened Chaft and received workspace updates."
+            }
             if (setupScroll.canShareCurrentInviteForJoinRequest(request)) {
-                return "Approved by " + setupScroll.joinRequestResolvedByLabel(request)
-                    + ". The invite is ready to send from this row."
+                return "Approval ready to send."
             }
             if (setupScroll.hasLostInviteForJoinRequest(request)) {
                 return "Approved by " + setupScroll.joinRequestResolvedByLabel(request)
@@ -1025,8 +1029,12 @@ QtObject {
         var normalized = String((request && request.status) || "").trim().toLowerCase()
         var label = setupScroll.joinRequestLabel(request)
         if (normalized === "approved") {
+            var invite = setupScroll.workspaceInviteForJoinRequest(request)
+            if (invite !== null && setupScroll.workspaceInviteStatus(invite) === "accepted") {
+                return ""
+            }
             if (setupScroll.canShareCurrentInviteForJoinRequest(request)) {
-                return "Send the invite link or file to " + label + "."
+                return "Send the link or file to " + label + "."
             }
             if (setupScroll.hasLostInviteForJoinRequest(request)) {
                 return "Replace the missing invite, then send the new link or file to " + label + "."

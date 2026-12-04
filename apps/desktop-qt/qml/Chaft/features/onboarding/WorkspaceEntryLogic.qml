@@ -143,40 +143,6 @@ QtObject {
         return "an owner or admin"
     }
 
-    function joinRequestNextStepLabel() {
-        if (root.joinRequestPreparedAction === "sending") {
-            return (root.secureInviteClaim ? "Contacting " : "Sending to ")
-                + root.joinRequestDeliveryLabel()
-        }
-        if (root.joinRequestPreparedAction === "sent") {
-            return root.secureInviteClaim
-                ? "Wait for encrypted access from " + root.joinRequestDeliveryLabel()
-                : "Wait for an invite from " + root.joinRequestDeliveryLabel()
-        }
-        if (root.joinRequestPreparedAction === "send-failed") {
-            return root.secureInviteClaim
-                ? "Try again or transfer the join request"
-                : "Try again or copy the request"
-        }
-        if (root.joinRequestPreparedAction === "save-failed") {
-            return root.secureInviteClaim
-                ? "Try saving again or copy the join request"
-                : "Try saving again or copy the request"
-        }
-        if (root.joinRequestPreparedAction === "copied") {
-            return (root.secureInviteClaim
-                ? "Send copied join request to "
-                : "Send copied link to ") + root.joinRequestDeliveryLabel()
-        }
-        if (root.joinRequestPreparedAction === "save") {
-            return root.secureInviteClaim
-                ? "Send the saved join request"
-                : "Save or send the request file"
-        }
-        return (root.secureInviteClaim ? "Send join request to " : "Send request to ")
-            + root.joinRequestDeliveryLabel()
-    }
-
     function joinRequestDisplayNameLabel() {
         var displayName = root.displayNameField.text.trim()
         if (displayName.length > 0) {
@@ -193,9 +159,12 @@ QtObject {
                 + target + ". Keep this window open until delivery finishes."
         }
         if (root.joinRequestPreparedAction === "sent") {
-            return root.secureInviteClaim
-                ? "Request sent to " + target + ". Chaft will check for encrypted access."
-                : "Request sent to " + target + ". Wait for their invite, then open it here."
+            var row = root.app.pendingAccessRequestRowByRequestId(root.joinRequestPreparedRequestId)
+            var sentAt = root.app.backupPeerTimeLabel((row && row.sentAt) || "")
+            var time = sentAt.length > 0 ? "Sent " + sentAt + ". " : ""
+            return time + (root.secureInviteClaim
+                ? "Chaft will check for encrypted access."
+                : "Open the invite here when they send it.")
         }
         if (root.joinRequestPreparedAction === "send-failed") {
             return root.secureInviteClaim
@@ -213,35 +182,13 @@ QtObject {
                 : "Request link copied. Send it to " + target + ", then open the invite here after approval."
         }
         if (root.joinRequestPreparedAction === "save") {
-            return root.secureInviteClaim
-                ? "Send the saved join request to " + target + ", then open the encrypted access response here."
-                : "Send the saved request file to " + target + ", then open the invite here after approval."
+            return "Send the file to " + target + (root.secureInviteClaim
+                ? ", then open their encrypted access response here."
+                : ", then open their invite here.")
         }
         return root.secureInviteClaim
-            ? "Send this join request to " + target + ". Chaft keeps it on the start screen while you wait."
-            : "Copy the request link or save the file, then send it to " + target + ". Chaft keeps the request on the start screen while you wait."
-    }
-
-    function joinRequestPreparedBadgeLabel() {
-        if (root.joinRequestPreparedAction === "sending") {
-            return "Sending"
-        }
-        if (root.joinRequestPreparedAction === "sent") {
-            return "Waiting"
-        }
-        if (root.joinRequestPreparedAction === "send-failed") {
-            return "Not sent"
-        }
-        if (root.joinRequestPreparedAction === "save-failed") {
-            return "Not saved"
-        }
-        if (root.joinRequestPreparedAction === "copied") {
-            return "Copied"
-        }
-        if (root.joinRequestPreparedAction === "save") {
-            return "File ready"
-        }
-        return "Ready"
+            ? "Send this join request to " + target + ". You can return to it in Workspace requests."
+            : "Copy the request link or save the file, then send it to " + target + ". You can return to it in Workspace requests."
     }
 
     function joinRequestPreparedTitle() {
@@ -249,7 +196,7 @@ QtObject {
             return root.secureInviteClaim ? "Joining workspace" : "Sending request"
         }
         if (root.joinRequestPreparedAction === "sent") {
-            return root.secureInviteClaim ? "Waiting for access" : "Waiting for approval"
+            return "Waiting for " + root.joinRequestDeliveryLabel()
         }
         if (root.joinRequestPreparedAction === "send-failed") {
             return root.secureInviteClaim ? "Couldn't contact workspace" : "Request not sent"
@@ -261,13 +208,9 @@ QtObject {
             return root.secureInviteClaim ? "Join request copied" : "Request link copied"
         }
         if (root.joinRequestPreparedAction === "save") {
-            return root.secureInviteClaim ? "Join request ready" : "Request file ready"
+            return "Request saved"
         }
         return root.secureInviteClaim ? "Manual transfer needed" : "Request ready"
-    }
-
-    function joinRequestPreparedSourceLabel() {
-        return root.app ? root.app.joinRequestSourceLabel(root.app.keyTransferObject()) : ""
     }
 
     function prepareJoinRequest(action) {
@@ -410,6 +353,7 @@ QtObject {
         root.joinRequestPreparedRequestId = ""
         root.joinRequestDirectSubmitError = ""
         root.joinRequestSaveOperationToken = ""
+        root.joinRequestSavedPath = ""
         root.joinRequestNoteExpanded = root.joinRequestNoteArea.text.trim().length > 0
         root.joinRequestNoteArea.forceActiveFocus()
     }

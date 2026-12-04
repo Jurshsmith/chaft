@@ -829,14 +829,15 @@ Item {
                 || (root.keyTransferIsRecoveryBundle()
                     && root.keyTransferFileText() === savedText
                     && root.credentialWorkspaceId(savedText) === root.currentWorkspaceId())
-            var saved = recoveryBundleMatches && chaftController.saveTextFile(
+            var fileWritten = recoveryBundleMatches && chaftController.saveTextFile(
                 outputPath, savedText, transferIsRecoveryBundle ? "message key backup" : savedLabel)
+            var saved = fileWritten
             if (saved && trackPendingAccessRequest) {
                 saved = root.recordPendingAccessRequestFromArtifact(
                     "file_ready", savedText)
             }
             root.keyTransferFileSaveFinished(
-                saved, savedLabel, savedKind, savedToken)
+                saved, savedLabel, savedKind, savedToken, fileWritten ? outputPath.trim() : "")
             if (saved) {
                 if (transferIsRecoveryBundle) {
                     root.setKeyKitReminder(root.currentWorkspaceId(), false)

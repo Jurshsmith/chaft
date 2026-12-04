@@ -540,12 +540,15 @@ ScrollView {
         request: setupScroll.reviewAccessRequest
         roleOptions: setupScroll.inviteRoleOptions()
         onApproveRequested: function(role, days) {
-            if (!setupScroll.approveJoinRequestWithOptions(
-                        setupScroll.reviewAccessRequest, role, days)) {
+            var request = setupScroll.reviewAccessRequest
+            if (!setupScroll.approveJoinRequestWithOptions(request, role, days)) {
                 reviewAccessRequestDialog.actionError = String(
                     chaftController.syncStatus
-                        || "Could not approve this request. Try again.")
+                        || "Could not prepare this approval. Try again.")
+                return
             }
+            reviewAccessRequestDialog.pendingRequestId = setupScroll.joinRequestId(request)
+            reviewAccessRequestDialog.finishApprovalIfReady()
         }
         onDeclineRequested: {
             reviewAccessRequestDialog.close()

@@ -10,6 +10,8 @@ Item {
     property string destination: "settings"
     property string category: "profile"
     property alias approvalInviteModeEnabled: setupPanel.approvalInviteModeEnabled
+    property alias invitePeopleDialog: setupPanel.invitePeopleDialog
+    property alias reviewAccessRequestDialog: setupPanel.reviewAccessRequestDialog
     readonly property bool settingsDestination: destination === "settings"
     readonly property bool wideNavigation: width >= 860
     readonly property bool hasDevice: chaftController.deviceId.length > 0
