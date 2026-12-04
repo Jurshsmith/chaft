@@ -322,6 +322,8 @@ pub enum TimelineItemKind {
 pub struct TimelineItem {
     pub kind: TimelineItemKind,
     pub event_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit_event_id: Option<String>,
     pub message_id: Option<String>,
     pub reply_to_message_id: Option<String>,
     pub reply_preview: Option<ReplyPreviewSnapshot>,

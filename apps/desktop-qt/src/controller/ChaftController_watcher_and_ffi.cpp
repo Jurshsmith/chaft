@@ -227,8 +227,11 @@ void ChaftController::finishLocalMutation() {
     if (wasInFlight != workspaceOperationInFlight()) {
       emit workspaceOperationInFlightChanged();
     }
-    if (m_localMutationInFlightCount == 0 && m_hostedStoreRefreshPending) {
-      scheduleHostedStoreRefresh(120);
+    if (m_localMutationInFlightCount == 0) {
+      m_sharingAcknowledgementsBeforeSave.clear();
+      if (m_hostedStoreRefreshPending) {
+        scheduleHostedStoreRefresh(120);
+      }
     }
   }
 

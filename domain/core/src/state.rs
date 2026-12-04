@@ -895,6 +895,7 @@ impl WorkspaceState {
                 if let Some(message) = self.messages.get_mut(message_id) {
                     message.markdown = markdown.clone();
                     message.sealed_markdown = None;
+                    message.edit_event_id = Some(signed.event_id.clone());
                 }
             }
             EventBody::MessageEditedEncrypted {
@@ -904,6 +905,7 @@ impl WorkspaceState {
                 if let Some(message) = self.messages.get_mut(message_id) {
                     message.markdown.clear();
                     message.sealed_markdown = Some(sealed_markdown.clone());
+                    message.edit_event_id = Some(signed.event_id.clone());
                 }
             }
             EventBody::MessageDeleted { message_id } => {

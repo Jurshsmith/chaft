@@ -315,7 +315,19 @@ fn runtime_edits_encrypted_message_and_rebuilds_search() {
     let sent = runtime
         .send_message(workspace_id.clone(), channel_id.clone(), "original needle")
         .unwrap();
+    let original = runtime
+        .decrypted_workspace_snapshot(workspace_id.clone())
+        .unwrap();
+    assert_eq!(original.timeline[0].event_id, sent.event_id);
+    assert!(original.timeline[0].edit_event_id.is_none());
 
+    let first_edit = runtime
+        .edit_message(
+            workspace_id.clone(),
+            MessageId(sent.message_id.clone()),
+            "intermediate edit",
+        )
+        .unwrap();
     let edited = runtime
         .edit_message(
             workspace_id.clone(),
@@ -323,6 +335,9 @@ fn runtime_edits_encrypted_message_and_rebuilds_search() {
             "edited needle",
         )
         .unwrap();
+    assert_ne!(first_edit.event_id, edited.event_id);
+    drop(runtime);
+    let runtime = LocalRuntime::open(tempdir.path(), None).unwrap();
     let decrypted = runtime
         .decrypted_workspace_snapshot(workspace_id.clone())
         .unwrap();
@@ -338,6 +353,11 @@ fn runtime_edits_encrypted_message_and_rebuilds_search() {
     assert_eq!(edited.channel_id, created.channel_id);
     assert_eq!(edited.message_id, sent.message_id);
     assert!(edited.encrypted);
+    assert_eq!(decrypted.timeline[0].event_id, sent.event_id);
+    assert_eq!(
+        decrypted.timeline[0].edit_event_id.as_deref(),
+        Some(edited.event_id.as_str())
+    );
     assert_eq!(decrypted.timeline[0].body, "edited needle");
     assert_eq!(original_hits.hits.len(), 0);
     assert_eq!(edited_hits.hits.len(), 1);
@@ -345,6 +365,7 @@ fn runtime_edits_encrypted_message_and_rebuilds_search() {
     assert_eq!(edited_hits.hits[0].event_id, sent.event_id);
     assert_eq!(edited_hits.hits[0].message_id, sent.message_id);
     assert!(!events_json.contains("original needle"));
+    assert!(!events_json.contains("intermediate edit"));
     assert!(!events_json.contains("edited needle"));
 }
 
