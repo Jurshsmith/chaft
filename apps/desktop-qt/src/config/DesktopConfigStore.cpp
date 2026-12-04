@@ -703,7 +703,9 @@ bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId,
                        const QVariantMap &keyKitReminders,
                        const QVariantMap &pendingJoinRequests,
                        const QVariantMap &windowGeometry,
-                       const QVariantMap &pendingFirstHistory) {
+                       const QVariantMap &pendingFirstHistory,
+                       bool automaticSyncEnabled,
+                       bool incomingPeerConnectionsAllowed) {
   const auto configPath = desktopConfigPath(runtimeDir);
   if (configPath.isEmpty()) {
     return false;
@@ -723,6 +725,8 @@ bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId,
       QStringLiteral("backupPeerEndpoints"),
       QStringLiteral("backupPeerStatuses"),
       QStringLiteral("autoBackupEnabled"),
+      QStringLiteral("automaticSyncEnabled"),
+      QStringLiteral("incomingPeerConnectionsAllowed"),
       QStringLiteral("themeId"),
       QStringLiteral("themeMode"),
       QStringLiteral("darkThemeId"),
@@ -750,6 +754,12 @@ bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId,
   }
   if (!defaultPeerEndpoint.isEmpty()) {
     config.insert(QStringLiteral("defaultPeerEndpoint"), defaultPeerEndpoint);
+  }
+  if (!automaticSyncEnabled) {
+    config.insert(QStringLiteral("automaticSyncEnabled"), false);
+  }
+  if (!incomingPeerConnectionsAllowed) {
+    config.insert(QStringLiteral("incomingPeerConnectionsAllowed"), false);
   }
   const auto sanitizedWorkspaceEndpoints =
       sanitizedDefaultPeerEndpointsByWorkspace(defaultPeerEndpointsByWorkspace);
@@ -904,6 +914,10 @@ DesktopConfigSnapshot loadDesktopConfigSnapshot(const QString &runtimeDir) {
 
   snapshot.autoBackupEnabled =
       config.value(QStringLiteral("autoBackupEnabled")).toBool(false);
+  snapshot.automaticSyncEnabled =
+      config.value(QStringLiteral("automaticSyncEnabled")).toBool(true);
+  snapshot.incomingPeerConnectionsAllowed =
+      config.value(QStringLiteral("incomingPeerConnectionsAllowed")).toBool(true);
   snapshot.themeId =
       normalizedThemeId(config.value(QStringLiteral("themeId")).toString());
   snapshot.themeMode =

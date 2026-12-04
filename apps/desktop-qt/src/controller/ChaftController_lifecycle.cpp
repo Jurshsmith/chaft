@@ -119,6 +119,8 @@ ChaftController::ChaftController(QVariantMap fallbackSnapshot,
       m_backupPeerStatuses = loadedConfig.backupPeerStatuses;
     }
     m_autoBackupEnabled = loadedConfig.autoBackupEnabled;
+    m_automaticSyncEnabled = loadedConfig.automaticSyncEnabled;
+    m_incomingPeerConnectionsAllowed = loadedConfig.incomingPeerConnectionsAllowed;
     m_inspectorPinned = loadedConfig.inspectorPinned;
     m_reducedMotionEnabled = loadedConfig.reducedMotionEnabled;
     m_notificationsEnabled = loadedConfig.notificationsEnabled;

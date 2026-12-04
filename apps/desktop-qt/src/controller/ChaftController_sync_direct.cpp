@@ -90,7 +90,8 @@ bool ChaftController::persistDesktopConfig() {
         m_notificationSoundEnabled, m_notificationPreviewEnabled,
         m_externalLinkConfirmationEnabled, m_mutedChannels, m_composerDrafts,
         m_keyKitReminders, m_pendingJoinRequests, m_windowGeometry,
-        m_pendingFirstHistory);
+        m_pendingFirstHistory, m_automaticSyncEnabled,
+        m_incomingPeerConnectionsAllowed);
   }
 
 bool ChaftController::rememberFirstHistory(const QString &workspaceId,

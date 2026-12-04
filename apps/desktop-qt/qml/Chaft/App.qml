@@ -289,7 +289,7 @@ ApplicationWindow {
     readonly property bool conversationDestination: mainDestination === "conversation"
     readonly property bool settingsDestination: mainDestination === "settings"
     readonly property bool peopleAccessDestination: mainDestination === "peopleAccess"
-    property bool autoSyncEnabled: true
+    readonly property bool autoSyncEnabled: chaftController.automaticSyncEnabled
     property bool immediateSyncPending: false
     property bool autoBackupEnabled: chaftController.autoBackupEnabled
     property bool runtimeUnlockDismissed: false
@@ -1262,7 +1262,7 @@ ApplicationWindow {
     function flushImmediatePeerSync() { return lifecycleLogic.flushImmediatePeerSync() }
     function reconcileHostedRuntimeIfReady() { return lifecycleLogic.reconcileHostedRuntimeIfReady() }
     function rememberJoinWaitingForPeer(workspaceId, notify, source, privateRoomCount) { return lifecycleLogic.rememberJoinWaitingForPeer(workspaceId, notify, source, privateRoomCount) }
-    function clearJoinWaitingForPeer() { return lifecycleLogic.clearJoinWaitingForPeer() }
+    function clearJoinWaitingForPeer(workspaceId) { return lifecycleLogic.clearJoinWaitingForPeer(workspaceId) }
     function historySyncStatusSucceeded(status) { return lifecycleLogic.historySyncStatusSucceeded(status) }
     function firstSyncWaitingTitleText() { return lifecycleLogic.firstSyncWaitingTitleText() }
     function recoveryPrivateRoomRestoreText() { return lifecycleLogic.recoveryPrivateRoomRestoreText() }
@@ -1353,6 +1353,12 @@ ApplicationWindow {
             root.backupConfiguredPeerIfReady()
         }
     }
+            root.scheduleControllerIdleWork()
+        } else {
+            if (root.immediateSyncDebounce) {
+                root.immediateSyncDebounce.stop()
+            }
+            root.immediateSyncPending = false
     onHasAutoBackupTargetsChanged: {
         if (!root.hasAutoBackupTargets) {
             root.autoBackupEnabled = false

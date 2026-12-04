@@ -583,9 +583,50 @@ bool ChaftController::searchWorkspaceChannels(const QString &query) {
     return true;
   }
 
+bool ChaftController::setAutomaticSyncEnabled(bool enabled) {
+    if (m_automaticSyncEnabled == enabled) {
+      return true;
+    }
+    const auto previous = m_automaticSyncEnabled;
+    m_automaticSyncEnabled = enabled;
+    if (!persistDesktopConfig()) {
+      m_automaticSyncEnabled = previous;
+      setSyncStatus(QStringLiteral("Could not save the automatic sync setting."));
+      return false;
+    }
+    emit automaticSyncEnabledChanged();
+    return true;
+  }
+
+bool ChaftController::storeIncomingPeerConnectionsAllowed(bool allowed) {
+    if (m_incomingPeerConnectionsAllowed == allowed) {
+      return true;
+    }
+    const auto previous = m_incomingPeerConnectionsAllowed;
+    m_incomingPeerConnectionsAllowed = allowed;
+    if (!persistDesktopConfig()) {
+      m_incomingPeerConnectionsAllowed = previous;
+      setSyncStatus(QStringLiteral("Could not save the incoming connections setting."));
+      return false;
+    }
+    emit incomingPeerConnectionsAllowedChanged();
+    return true;
+  }
+
+bool ChaftController::setIncomingPeerConnectionsAllowed(bool allowed) {
+    if (!allowed) {
+      return stopLocalPeer();
+    }
+    if (!storeIncomingPeerConnectionsAllowed(true)) {
+      return false;
+    }
+    startBackgroundReachability();
+    return true;
+  }
+
 void ChaftController::startBackgroundReachability() {
     if (!m_ffiReady || m_rawEventStoreMode || m_peerHostingInFlight ||
-        peerHosting() || m_backgroundReachabilityStoppedByUser ||
+        peerHosting() || !m_incomingPeerConnectionsAllowed ||
         !backgroundReachabilityEnabled()) {
       return;
     }
@@ -615,7 +656,7 @@ void ChaftController::startBackgroundReachability() {
 void ChaftController::scheduleBackgroundReachabilityRetry(const QString &error) {
     m_backgroundReachabilityFallbackPending = false;
     if (!backgroundReachabilityEnabled() ||
-        m_backgroundReachabilityStoppedByUser ||
+        !m_incomingPeerConnectionsAllowed ||
         m_backgroundReachabilityRetryScheduled || peerHosting()) {
       if (!error.trimmed().isEmpty()) {
         setSyncStatus(error);
@@ -666,7 +707,9 @@ bool ChaftController::startLocalPeer(const QString &listenEndpoint) {
       setSyncStatus(metadataError);
       return false;
     }
-    m_backgroundReachabilityStoppedByUser = false;
+    if (!storeIncomingPeerConnectionsAllowed(true)) {
+      return false;
+    }
     m_backgroundReachabilityFallbackPending = false;
     setSyncStatus(QStringLiteral("creating sharing address..."));
     runDirectPeerStart(listen);
@@ -707,7 +750,9 @@ bool ChaftController::startLocalIrohPeer() {
       return false;
     }
 
-    m_backgroundReachabilityStoppedByUser = false;
+    if (!storeIncomingPeerConnectionsAllowed(true)) {
+      return false;
+    }
     m_backgroundReachabilityFallbackPending = false;
     setSyncStatus(QStringLiteral("creating relay address..."));
     runIrohPeerStart(allowPublicRelays, allowPublicDiscovery, true);
@@ -715,19 +760,21 @@ bool ChaftController::startLocalIrohPeer() {
   }
 
 bool ChaftController::stopLocalPeer() {
-    m_backgroundReachabilityStoppedByUser = true;
-    m_backgroundReachabilityFallbackPending = false;
-    m_backgroundReachabilityRetryScheduled = false;
-    if (m_hostedPeerId.isEmpty()) {
-      return true;
-    }
-    if (m_peerHostingInFlight) {
-      setSyncStatus(QStringLiteral("address sharing already updating"));
-      return false;
-    }
-    if (m_stopDirectPeerJson == nullptr) {
+    if (!m_hostedPeerId.isEmpty() && m_stopDirectPeerJson == nullptr) {
       setSyncStatus(QStringLiteral("address sharing controls unavailable"));
       return false;
+    }
+    if (!storeIncomingPeerConnectionsAllowed(false)) {
+      return false;
+    }
+    m_backgroundReachabilityFallbackPending = false;
+    m_backgroundReachabilityRetryScheduled = false;
+    if (m_peerHostingInFlight) {
+      return true;
+    }
+    if (m_hostedPeerId.isEmpty()) {
+      setSyncStatus(QStringLiteral("Incoming peer connections are off."));
+      return true;
     }
 
     setSyncStatus(QStringLiteral("stopping address sharing..."));
@@ -912,7 +959,7 @@ bool ChaftController::syncWorkspace(const QString &peerEndpoint) {
   }
 
 bool ChaftController::syncWorkspaceIfIdle(const QString &peerEndpoint) {
-    if (workspaceOperationInFlight()) {
+    if (!m_automaticSyncEnabled || workspaceOperationInFlight()) {
       return false;
     }
     return syncWorkspace(peerEndpoint);

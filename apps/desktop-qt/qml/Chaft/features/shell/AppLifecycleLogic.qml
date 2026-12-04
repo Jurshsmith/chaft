@@ -702,19 +702,18 @@ QtObject {
             return "Earlier messages are still catching up."
         }
         if (root.pendingFirstHistory.source === "recovery") {
-            return root.preferredSyncPeerEndpoint().length > 0
+            return firstHistoryPeerEndpoint().length > 0
                 ? root.recoveryPrivateRoomRestoreText()
                     + " Fetch history from a teammate who has access."
                 : root.recoveryPrivateRoomRestoreText()
                     + " Add a teammate address to fetch history."
         }
-        return root.preferredSyncPeerEndpoint().length > 0
+        return firstHistoryPeerEndpoint().length > 0
             ? "Fetch earlier messages when your teammate has Chaft open."
             : "Add the address of a teammate who has earlier messages."
     }
 
     function firstSyncWaitingActionLabel() {
-        return root.preferredSyncPeerEndpoint().length > 0 ? "Fetch history" : "Add address"
         if (root.pendingJoinPullWorkspaceId === root.currentWorkspaceId()) {
             return "Checking…"
         }
@@ -724,8 +723,8 @@ QtObject {
     }
 
     function firstSyncWaitingHelpNeedText() {
-        if (root.preferredSyncPeerEndpoint().length > 0) {
-            return "Please keep Chaft open while I fetch history from your saved address."
+        if (firstHistoryPeerEndpoint().length > 0) {
+            return "Please keep Chaft open while I fetch history from your address."
         }
         return "Please open Chaft, send me your address, and keep Chaft open while I fetch history."
     }
@@ -741,7 +740,7 @@ QtObject {
         ]
         var endpoint = root.preferredSyncPeerEndpoint()
         if (endpoint.length > 0) {
-            lines.push("Saved teammate address: " + endpoint)
+            lines.push("Teammate address: " + endpoint)
         }
         return lines.join("\n")
     }
@@ -796,14 +795,18 @@ QtObject {
     }
 
     function handleFirstSyncWaitingAction() {
-        if (root.preferredSyncPeerEndpoint().length === 0
+        var endpoint = firstHistoryPeerEndpoint()
+        if (endpoint.length === 0
                 || chaftController.peerUpdateState === "history_unavailable") {
             return root.focusPeerAddressField()
         }
-        if (!root.pullWorkspaceFromPreferredPeer()) {
+        if (!root.runtimeWorkReady || root.workspaceOperationInFlight
+                || !chaftController.pullWorkspace(endpoint)) {
             return false
         }
-        root.pendingJoinPullWorkspaceId = root.currentWorkspaceId()
+        var workspaceId = root.currentWorkspaceId()
+        forgetPendingJoinPeerEndpoint(workspaceId)
+        root.pendingJoinPullWorkspaceId = workspaceId
         return true
     }
 
@@ -826,6 +829,7 @@ QtObject {
         if (!chaftController.pullWorkspace(endpoint)) {
             return false
         }
+        return firstHistoryPeerEndpoint().length > 0 ? "Fetch history" : "Add address"
         root.pendingJoinPullWorkspaceId = workspaceId
         return true
     }
@@ -852,7 +856,7 @@ QtObject {
         if (!root.runtimeWorkReady || root.workspaceOperationInFlight) {
             return false
         }
-        var endpoint = root.preferredSyncPeerEndpoint()
+        var endpoint = firstHistoryPeerEndpoint()
         if (endpoint.length === 0) {
             return false
         }
@@ -912,6 +916,17 @@ QtObject {
     }
 
     function retryBlobTransfersWithPreferredPeers() {
+    function firstHistoryPeerEndpoint() {
+        return root.preferredSyncPeerEndpoint()
+            || String(root.pendingJoinPeerEndpoints[root.currentWorkspaceId()] || "").trim()
+    }
+
+    function forgetPendingJoinPeerEndpoint(workspaceId) {
+        var endpoints = Object.assign({}, root.pendingJoinPeerEndpoints)
+        delete endpoints[workspaceId]
+        root.pendingJoinPeerEndpoints = endpoints
+    }
+
         var endpoint = root.preferredRetryPeerEndpoint()
         return root.runtimeWorkReady
             && !root.workspaceOperationInFlight

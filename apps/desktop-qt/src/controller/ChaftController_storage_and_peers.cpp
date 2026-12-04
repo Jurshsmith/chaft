@@ -1029,6 +1029,13 @@ void ChaftController::runDirectPeerStart(const QString &listenEndpoint) {
               return;
             }
             guard->setPeerHostingInFlight(false);
+            if (!guard->m_incomingPeerConnectionsAllowed) {
+              if (registeredPendingPeer && guard->takePendingStartedPeer(peerId)) {
+                stopWorkerPeer(stopFn, freeString, peerId);
+              }
+              guard->setSyncStatus(QStringLiteral("Incoming peer connections are off."));
+              return;
+            }
             if (value.isEmpty()) {
               if (guard->m_backgroundReachabilityFallbackPending) {
                 guard->scheduleBackgroundReachabilityRetry(error);
@@ -1162,6 +1169,13 @@ void ChaftController::runIrohPeerStart(bool allowPublicRelays,
               return;
             }
             guard->setPeerHostingInFlight(false);
+            if (!guard->m_incomingPeerConnectionsAllowed) {
+              if (registeredPendingPeer && guard->takePendingStartedPeer(peerId)) {
+                stopWorkerPeer(stopFn, freeString, peerId);
+              }
+              guard->setSyncStatus(QStringLiteral("Incoming peer connections are off."));
+              return;
+            }
             if (value.isEmpty()) {
               if (guard->m_backgroundReachabilityFallbackPending &&
                   developmentLoopbackFallbackEnabled() &&
@@ -1269,6 +1283,9 @@ void ChaftController::runPeerStop(const QString &peerId, const QString &endpoint
                 endpoint.isEmpty()
                     ? QStringLiteral("device no longer reachable")
                     : QStringLiteral("stopped sharing %1").arg(endpoint));
+            if (guard->m_incomingPeerConnectionsAllowed) {
+              guard->startBackgroundReachability();
+            }
           },
           Qt::QueuedConnection);
     });

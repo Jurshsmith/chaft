@@ -117,6 +117,36 @@ private slots:
              QStringLiteral("failed"));
   }
 
+  void networkingPreferencesPersistIndependently() {
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    const auto saveNetworking = [&](bool automatic, bool incoming) {
+      return saveDesktopConfig(
+          tempDir.path(), QStringLiteral("wrk_network"), {}, {}, {}, {}, false,
+          {}, {}, {}, {}, false, false, true, true, false, true, {}, {}, {}, {},
+          {}, {}, automatic, incoming);
+    };
+
+    auto config = loadDesktopConfigSnapshot(tempDir.path());
+    QVERIFY(config.automaticSyncEnabled);
+    QVERIFY(config.incomingPeerConnectionsAllowed);
+
+    QVERIFY(saveNetworking(false, true));
+    config = loadDesktopConfigSnapshot(tempDir.path());
+    QVERIFY(!config.automaticSyncEnabled);
+    QVERIFY(config.incomingPeerConnectionsAllowed);
+
+    QVERIFY(saveNetworking(true, false));
+    config = loadDesktopConfigSnapshot(tempDir.path());
+    QVERIFY(config.automaticSyncEnabled);
+    QVERIFY(!config.incomingPeerConnectionsAllowed);
+
+    QVERIFY(saveNetworking(true, true));
+    config = loadDesktopConfigSnapshot(tempDir.path());
+    QVERIFY(config.automaticSyncEnabled);
+    QVERIFY(config.incomingPeerConnectionsAllowed);
+  }
+
   void runtimeExecutorRunsJobsAndDrainsOnShutdown() {
     RuntimeExecutor executor(2);
     std::atomic<int> completed{0};

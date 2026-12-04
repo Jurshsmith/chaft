@@ -1250,14 +1250,15 @@ QtObject {
         },
         {
             id: "toggle-live-sync",
-            label: "Toggle automatic updates",
+            label: "Toggle automatic sync",
             keywords: "sync auto peer",
             shortcut: "",
-            enabled: function () {
-                return root.runtimeWorkReady
-                    && root.preferredSyncPeerEndpoint().length > 0
-            },
-            run: function () { root.autoSyncEnabled = !root.autoSyncEnabled }
+            enabled: function () { return root.runtimeWorkReady },
+            run: function () {
+                if (!chaftController.setAutomaticSyncEnabled(!root.autoSyncEnabled)) {
+                    root.toastHost.show("warning", "Could not save the automatic sync setting.", "", "", 5000)
+                }
+            }
         },
         {
             id: "sync-now",

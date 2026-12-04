@@ -123,16 +123,18 @@ Rectangle {
 
             CheckBox {
                 id: liveUpdatesCheckBox
-                enabled: panel.root.autoSyncEnabled
-                    || (panel.root.runtimeWorkReady
-                        && panel.root.preferredSyncPeerEndpoint().length > 0)
+                objectName: "automaticSyncCheckBox"
+                enabled: panel.root.runtimeWorkReady
                 text: "Automatic sync"
                 checked: panel.root.autoSyncEnabled
-                onToggled: panel.root.autoSyncEnabled = checked
+                onToggled: {
+                    if (!chaftController.setAutomaticSyncEnabled(checked)) {
+                        checked = Qt.binding(function() { return panel.root.autoSyncEnabled })
+                        panel.root.toastHost.show("warning", chaftController.syncStatus, "", "", 5000)
+                    }
+                }
                 ToolTip.visible: hovered
-                ToolTip.text: panel.root.preferredSyncPeerEndpoint().length > 0
-                    ? "Sync using your saved address or known teammates"
-                    : "Save a teammate address to sync automatically"
+                ToolTip.text: "Applies to workspaces on this device. You can still sync manually when paused."
             }
 
             Button {
@@ -193,6 +195,47 @@ Rectangle {
             wrapMode: Text.WordWrap
         }
 
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Tokens.space2
+
+            CheckBox {
+                objectName: "incomingPeerConnectionsCheckBox"
+                text: "Allow incoming peer connections"
+                checked: chaftController.incomingPeerConnectionsAllowed
+                enabled: panel.root.runtimeWorkReady || chaftController.peerHosting
+                onToggled: {
+                    if (!chaftController.setIncomingPeerConnectionsAllowed(checked)) {
+                        checked = Qt.binding(function() { return chaftController.incomingPeerConnectionsAllowed })
+                        panel.root.toastHost.show("warning", chaftController.syncStatus, "", "", 5000)
+                    }
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: {
+                    if (!chaftController.incomingPeerConnectionsAllowed) {
+                        if (chaftController.peerHostingInFlight) {
+                            return "Stopping incoming connections…"
+                        }
+                        return chaftController.peerHosting
+                            ? "Still sharing. Try Stop sharing again in More options."
+                            : "Outgoing and manual sync are still available."
+                    }
+                    if (chaftController.hostedPeerLoopbackOnly) {
+                        return "The current address works on this device only."
+                    }
+                    return chaftController.peerHosting
+                        ? "Teammates can connect while Chaft is open."
+                        : "No incoming address is ready yet."
+                }
+                color: Tokens.textMuted
+                font.pixelSize: Tokens.fontSizeXs
+                wrapMode: Text.WordWrap
+            }
+        }
+
         Flow {
             Layout.fillWidth: true
             visible: panel.root.syncAdvancedToolsOpen
@@ -231,15 +274,19 @@ Rectangle {
             }
 
             Button {
+                objectName: "sharePeerAddressButton"
                 visible: panel.root.syncAdvancedToolsOpen
                 enabled: !chaftController.peerHostingInFlight
                     && (chaftController.peerHosting || panel.root.runtimeWorkReady)
                 text: chaftController.peerHosting
-                    ? (chaftController.hostedPeerLoopbackOnly ? "Stop local host" : "Stop sharing")
+                    ? "Stop sharing"
                     : localPeerListenField.text.trim().length > 0 ? "Host direct address" : "Host locally"
-                ToolTip.visible: hovered && !chaftController.peerHosting
-                    && localPeerListenField.text.trim().length === 0
-                ToolTip.text: "Host a connection on this computer only"
+                ToolTip.visible: hovered
+                ToolTip.text: chaftController.peerHosting
+                    ? "Turn off incoming connections on this device, including after relaunch."
+                    : (localPeerListenField.text.trim().length > 0
+                        ? "Turn on incoming connections and host the address you entered."
+                        : "Turn on incoming connections and host an address for this device only.")
                 onClicked: {
                     if (chaftController.peerHosting) {
                         chaftController.stopLocalPeer()
@@ -255,6 +302,8 @@ Rectangle {
                 visible: panel.root.syncAdvancedToolsOpen && !chaftController.peerHosting
                 text: "Use public relay"
                 enabled: panel.root.runtimeWorkReady && !chaftController.peerHostingInFlight
+                ToolTip.visible: hovered
+                ToolTip.text: "Allow incoming connections through a public relay. Discovery can share this address when enabled."
                 onClicked: chaftController.startLocalIrohPeer()
             }
 

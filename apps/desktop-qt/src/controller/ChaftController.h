@@ -95,6 +95,10 @@ class ChaftController : public QObject {
                  setPendingJoinRequests NOTIFY pendingJoinRequestsChanged)
   Q_PROPERTY(QVariantMap pendingFirstHistory READ pendingFirstHistory NOTIFY
                  pendingFirstHistoryChanged)
+  Q_PROPERTY(bool automaticSyncEnabled READ automaticSyncEnabled NOTIFY
+                 automaticSyncEnabledChanged)
+  Q_PROPERTY(bool incomingPeerConnectionsAllowed READ incomingPeerConnectionsAllowed NOTIFY
+                 incomingPeerConnectionsAllowedChanged)
   Q_PROPERTY(QVariantMap windowGeometry READ windowGeometry WRITE
                  setWindowGeometry NOTIFY windowGeometryChanged)
   Q_PROPERTY(QString lastCreatedChannelId READ lastCreatedChannelId NOTIFY
@@ -192,6 +196,8 @@ public:
   QVariantMap keyKitReminders() const;
   QVariantMap pendingJoinRequests() const;
   QVariantMap pendingFirstHistory() const { return m_pendingFirstHistory; }
+  bool automaticSyncEnabled() const { return m_automaticSyncEnabled; }
+  bool incomingPeerConnectionsAllowed() const { return m_incomingPeerConnectionsAllowed; }
   QVariantMap windowGeometry() const;
   QString lastCreatedChannelId() const;
   QString themeId() const;
@@ -332,6 +338,8 @@ public:
                                         const QString &source,
                                         int privateRoomCount);
   Q_INVOKABLE bool dismissFirstHistory(const QString &workspaceId);
+  Q_INVOKABLE bool setAutomaticSyncEnabled(bool enabled);
+  Q_INVOKABLE bool setIncomingPeerConnectionsAllowed(bool allowed);
   bool rememberWorkspaceInviteArtifact(const QString &artifactText);
   void pruneWorkspaceInviteArtifacts(const QVariantMap &snapshot);
   bool applyPendingJoinRequestResponse(const QString &requestId,
@@ -508,6 +516,8 @@ signals:
   void keyKitRemindersChanged();
   void pendingJoinRequestsChanged();
   void pendingFirstHistoryChanged();
+  void automaticSyncEnabledChanged();
+  void incomingPeerConnectionsAllowedChanged();
   void workspaceHistoryCheckFinished(const QString &workspaceId,
                                      const QString &outcome);
   void windowGeometryChanged();
@@ -679,6 +689,7 @@ private:
   void scheduleJoinResponseOutboxPoll();
   void queueStoreSnapshotHydration();
   bool persistDesktopConfig();
+  bool storeIncomingPeerConnectionsAllowed(bool allowed);
   bool backupPeerInCooldown(const QString &peerEndpoint,
                             const QDateTime &now) const;
   void recordBackupAttempt(const QString &peerEndpoint);
@@ -1140,7 +1151,8 @@ private:
   bool m_peerHostingInFlight = false;
   bool m_backgroundReachabilityFallbackPending = false;
   bool m_backgroundReachabilityRetryScheduled = false;
-  bool m_backgroundReachabilityStoppedByUser = false;
+  bool m_incomingPeerConnectionsAllowed = true;
+  bool m_automaticSyncEnabled = true;
   bool m_runtimeBackgroundServicesStarted = false;
   int m_backgroundReachabilityRetryAttempt = 0;
   bool m_joinRequestInboxInFlight = false;
