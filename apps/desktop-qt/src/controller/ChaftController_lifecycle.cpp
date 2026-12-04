@@ -837,30 +837,110 @@ static QJsonObject selectionForRuntimeProfile(const QString &runtimeDir) {
     return selection;
 }
 
+struct RuntimeProfileLocation {
+  QString directory;
+  QString identityFile;
+  bool requiresEventStore = false;
+};
+
+static bool sameRuntimeProfile(const QString &left, const QString &right) {
+    const auto canonicalLeft = QFileInfo(left).canonicalFilePath();
+    return !canonicalLeft.isEmpty() && canonicalLeft == QFileInfo(right).canonicalFilePath();
+}
+
+static RuntimeProfileLocation savedRuntimeProfile(
+    const QJsonObject &selection, QStringView directoryKey,
+    QStringView identityKey, QStringView requiresStoreKey) {
+    auto directory = normalizedDesktopPath(selection.value(directoryKey).toString());
+    if (!QFileInfo(directory).isAbsolute()) {
+      return {};
+    }
+    const auto historyMarker = selection.value(requiresStoreKey);
+    const bool requiresStore = !loadSelectedWorkspaceId(directory).isEmpty() ||
+        (historyMarker.isBool() ? historyMarker.toBool()
+                               : QFileInfo(QDir(directory).filePath(QStringLiteral("events.db"))).isFile());
+    return {std::move(directory), selection.value(identityKey).toString(),
+            requiresStore};
+}
+
+static RuntimeProfileLocation originalRuntimeProfile(const QJsonObject &selection) {
+    auto profile = savedRuntimeProfile(selection, u"defaultRuntimeDir",
+                                       u"defaultIdentityFile",
+                                       u"defaultRequiresEventStore");
+    if (!profile.directory.isEmpty()) {
+      return profile;
+    }
+    // Selections written before the default profile was retained can only
+    // recover the installation default independently of the previous profile.
+    const auto installationDefault = installedDefaultRuntimeDir();
+    const auto previous = savedRuntimeProfile(selection, u"previousRuntimeDir",
+                                              u"previousIdentityFile",
+                                              u"previousRequiresEventStore");
+    if (sameRuntimeProfile(previous.directory, installationDefault)) {
+      return previous;
+    }
+    if (sameRuntimeProfile(selection.value(QStringLiteral("runtimeDir")).toString(),
+                           installationDefault)) {
+      profile.identityFile = selection.value(QStringLiteral("identityFile")).toString();
+    }
+    profile.directory = installationDefault;
+    profile.requiresEventStore = !loadSelectedWorkspaceId(profile.directory).isEmpty() ||
+        QFileInfo(QDir(profile.directory).filePath(QStringLiteral("events.db"))).isFile();
+    return profile;
+}
+
 QString ChaftController::previousRuntimeProfileDir() const {
     const auto selection = selectionForRuntimeProfile(m_runtimeDir);
-    const auto previous = normalizedDesktopPath(
-        selection.value(QStringLiteral("previousRuntimeDir")).toString());
-    return QFileInfo(previous).isAbsolute() ? previous : QString();
+    return savedRuntimeProfile(selection, u"previousRuntimeDir",
+                               u"previousIdentityFile", u"previousRequiresEventStore").directory;
+}
+
+QString ChaftController::defaultRuntimeProfileDir() const {
+    const auto selection = selectionForRuntimeProfile(m_runtimeDir);
+    if (selection.isEmpty()) {
+      return {};
+    }
+    const auto profile = originalRuntimeProfile(selection);
+    return sameRuntimeProfile(profile.directory, m_runtimeDir) ? QString() : profile.directory;
 }
 
 bool ChaftController::restartWithPreviousRuntimeProfile() {
-    const auto selected = selectionForRuntimeProfile(m_runtimeDir);
-    const auto previous = normalizedDesktopPath(
-        selected.value(QStringLiteral("previousRuntimeDir")).toString());
-    const auto identityFile = normalizedDesktopPath(
-        selected.value(QStringLiteral("previousIdentityFile")).toString());
-    const auto deviceFile = identityFile.isEmpty()
-                                ? QDir(previous).filePath(QStringLiteral("device.json"))
-                                : identityFile;
-    if (!QFileInfo(previous).isAbsolute() ||
-        !QFileInfo(QDir(previous).filePath(QStringLiteral("events.db"))).isFile() ||
-        !QFileInfo(deviceFile).isFile()) {
-      setSyncStatus(QStringLiteral(
-          "The previous profile is unavailable. Reconnect its disk or return its folder to the location shown."));
+    const auto profile = savedRuntimeProfile(selectionForRuntimeProfile(m_runtimeDir),
+        u"previousRuntimeDir", u"previousIdentityFile", u"previousRequiresEventStore");
+    return restartWithSavedRuntimeProfile(
+        profile.directory, profile.identityFile, profile.requiresEventStore);
+}
+
+bool ChaftController::restartWithDefaultRuntimeProfile() {
+    const auto selection = selectionForRuntimeProfile(m_runtimeDir);
+    const auto profile = selection.isEmpty() ? RuntimeProfileLocation()
+                                              : originalRuntimeProfile(selection);
+    return restartWithSavedRuntimeProfile(
+        profile.directory, profile.identityFile, profile.requiresEventStore);
+}
+
+bool ChaftController::restartWithSavedRuntimeProfile(const QString &targetDir,
+                                                     const QString &identityFile,
+                                                     bool requiresEventStore) {
+    const QFileInfo folder(targetDir);
+    if (!folder.isAbsolute() || !folder.isDir()) {
+      setSyncStatus(QStringLiteral("This profile folder is no longer available."));
       return false;
     }
-    return restartWithRuntimeProfile(previous, identityFile);
+    const QDir directory(targetDir);
+    const QFileInfo events(directory.filePath(QStringLiteral("events.db")));
+    const QFileInfo identity(identityFile.isEmpty()
+        ? directory.filePath(QStringLiteral("device.json")) : identityFile);
+    if ((requiresEventStore || events.exists() || events.isSymLink()) && !events.isFile()) {
+      setSyncStatus(QStringLiteral("The saved workspace history is missing from this profile."));
+      return false;
+    }
+    if ((!identityFile.isEmpty() || requiresEventStore || identity.exists() || identity.isSymLink())
+        && !identity.isFile()) {
+      setSyncStatus(QStringLiteral("The device identity file for this profile is unavailable."));
+      return false;
+    }
+    return restartWithRuntimeProfile(targetDir, identityFile);
 }
 
 bool ChaftController::switchRuntimeDirAndRestart(const QString &targetDir) {
@@ -918,15 +998,37 @@ bool ChaftController::restartWithRuntimeProfile(const QString &targetDir,
              file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner) &&
              file.write(bytes) == static_cast<qint64>(bytes.size()) && file.commit();
     };
-    QJsonObject selection{{QStringLiteral("runtimeDir"), canonicalTarget}};
+    QJsonObject selection = originalSelection;
+    for (const auto &key : {"identityFile", "previousRuntimeDir", "previousIdentityFile",
+                           "previousRequiresEventStore", "defaultIdentityFile"}) {
+      selection.remove(QString::fromLatin1(key));
+    }
+    selection.insert(QStringLiteral("runtimeDir"), canonicalTarget);
     if (!identityFile.isEmpty()) {
       selection.insert(QStringLiteral("identityFile"), identityFile);
     }
+    const auto currentIdentity = m_identityFile.isEmpty()
+        ? QString() : QFileInfo(m_identityFile).absoluteFilePath();
+    const auto currentRequiresStore = !m_workspaceId.isEmpty() || !m_workspaceSummaries.isEmpty();
+    const RuntimeProfileLocation currentProfile{
+        m_rawEventStoreMode ? QString() : canonicalCurrent, currentIdentity, currentRequiresStore};
+    const auto hadSelectedProfile = QFileInfo(
+        originalSelection.value(QStringLiteral("runtimeDir")).toString()).isAbsolute();
+    auto defaultProfile = !hadSelectedProfile && !currentProfile.directory.isEmpty()
+        ? currentProfile : originalRuntimeProfile(originalSelection);
+    if (sameRuntimeProfile(currentProfile.directory, defaultProfile.directory)) {
+      defaultProfile = currentProfile;
+    }
+    selection.insert(QStringLiteral("defaultRuntimeDir"), defaultProfile.directory);
+    selection.insert(QStringLiteral("defaultRequiresEventStore"), defaultProfile.requiresEventStore);
+    if (!defaultProfile.identityFile.isEmpty()) {
+      selection.insert(QStringLiteral("defaultIdentityFile"), defaultProfile.identityFile);
+    }
     if (!m_rawEventStoreMode && !canonicalCurrent.isEmpty()) {
       selection.insert(QStringLiteral("previousRuntimeDir"), canonicalCurrent);
-      if (!m_identityFile.isEmpty()) {
-        selection.insert(QStringLiteral("previousIdentityFile"),
-                         QFileInfo(m_identityFile).absoluteFilePath());
+      selection.insert(QStringLiteral("previousRequiresEventStore"), currentRequiresStore);
+      if (!currentIdentity.isEmpty()) {
+        selection.insert(QStringLiteral("previousIdentityFile"), currentIdentity);
       }
     }
     if (!saveSelection(selection)) {

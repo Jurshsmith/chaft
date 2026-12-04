@@ -893,6 +893,10 @@ QString defaultRuntimeDir() {
     return pointedDir;
   }
 
+  return installedDefaultRuntimeDir();
+}
+
+QString installedDefaultRuntimeDir() {
   const auto appDataDir =
       QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
   if (desktopPathWithinLimit(appDataDir)) {

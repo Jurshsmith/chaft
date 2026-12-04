@@ -14,16 +14,14 @@ ColumnLayout {
     Layout.fillWidth: true
     spacing: Tokens.space4
 
-    function restartProfile(targetDir, previous) {
+    function restartProfile(restartAction) {
         if (app.editingMessageId.length > 0) {
             return "Save or cancel your message edit before restarting."
         }
         if (app.persistComposerDrafts() === false) {
             return "Chaft couldn’t save your drafts. Try saving them again before restarting."
         }
-        var accepted = previous ? chaftController.restartWithPreviousRuntimeProfile()
-                                : chaftController.switchRuntimeDirAndRestart(targetDir)
-        return accepted ? "" : String(chaftController.syncStatus)
+        return restartAction() ? "" : String(chaftController.syncStatus)
     }
 
     SetupSection {
@@ -31,9 +29,13 @@ ColumnLayout {
         objectName: "localProfilesSection"
         Layout.fillWidth: true
         visible: setupScroll.category === "backup"
-            && chaftController.previousRuntimeProfileDir.length > 0
+            && (hasPrevious || hasDefault)
         title: "Local profiles"
         collapsible: false
+        readonly property string defaultDir: String(chaftController.defaultRuntimeProfileDir || "")
+        readonly property string previousDir: String(chaftController.previousRuntimeProfileDir || "")
+        readonly property bool hasDefault: defaultDir.length > 0
+        readonly property bool hasPrevious: previousDir.length > 0 && previousDir !== defaultDir
         property string restartError: ""
         property bool restarting: false
 
@@ -46,18 +48,44 @@ ColumnLayout {
 
         LabeledField {
             Layout.fillWidth: true
+            visible: localProfilesSection.hasPrevious
             label: "Previous profile"
-            text: chaftController.previousRuntimeProfileDir
+            text: localProfilesSection.previousDir
+            readOnly: true
+        }
+
+        LabeledField {
+            Layout.fillWidth: true
+            visible: localProfilesSection.hasDefault
+            label: "Default profile"
+            text: localProfilesSection.defaultDir
             readOnly: true
         }
 
         Button {
             objectName: "restartWithPreviousProfileButton"
+            visible: localProfilesSection.hasPrevious
             text: localProfilesSection.restarting ? "Restarting Chaft…" : "Restart with previous profile"
             enabled: !localProfilesSection.restarting && !app.workspaceOperationInFlight
                 && !chaftController.encryptedBackupInFlight
             onClicked: {
-                localProfilesSection.restartError = backupSafetyRoot.restartProfile("", true)
+                localProfilesSection.restartError = backupSafetyRoot.restartProfile(function () {
+                    return chaftController.restartWithPreviousRuntimeProfile()
+                })
+                localProfilesSection.restarting = localProfilesSection.restartError.length === 0
+            }
+        }
+
+        Button {
+            objectName: "restartWithDefaultProfileButton"
+            visible: localProfilesSection.hasDefault
+            text: localProfilesSection.restarting ? "Restarting Chaft…" : "Restart with default profile"
+            enabled: !localProfilesSection.restarting && !app.workspaceOperationInFlight
+                && !chaftController.encryptedBackupInFlight
+            onClicked: {
+                localProfilesSection.restartError = backupSafetyRoot.restartProfile(function () {
+                    return chaftController.restartWithDefaultRuntimeProfile()
+                })
                 localProfilesSection.restarting = localProfilesSection.restartError.length === 0
             }
         }
@@ -704,7 +732,7 @@ ColumnLayout {
                 Text {
                     Layout.fillWidth: true
                     text: restoreEncryptedBackupSection.restoreReceipt
-                        + " Return to your previous profile from Settings → Backup → Local profiles."
+                        + " Switch to your previous or default profile in Settings → Backup → Local profiles."
                     color: Tokens.textMuted
                     font.pixelSize: Tokens.fontSizeXs
                     wrapMode: Text.WordWrap
@@ -731,8 +759,10 @@ ColumnLayout {
                         enabled: !restoreEncryptedBackupSection.restarting
                             && !app.workspaceOperationInFlight && !chaftController.encryptedBackupInFlight
                         onClicked: {
-                            var error = backupSafetyRoot.restartProfile(
-                                restoreEncryptedBackupSection.restoredTargetDir, false)
+                            var error = backupSafetyRoot.restartProfile(function () {
+                                return chaftController.switchRuntimeDirAndRestart(
+                                    restoreEncryptedBackupSection.restoredTargetDir)
+                            })
                             restoreEncryptedBackupSection.restoreStatusError = error.length > 0
                             restoreEncryptedBackupSection.restoreStatusMessage = error
                             restoreEncryptedBackupSection.restarting = error.length === 0

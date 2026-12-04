@@ -192,6 +192,7 @@ class ChaftController : public QObject {
                  encryptedBackupInFlightChanged)
   Q_PROPERTY(QString currentRuntimeProfileDir READ currentRuntimeProfileDir CONSTANT)
   Q_PROPERTY(QString previousRuntimeProfileDir READ previousRuntimeProfileDir CONSTANT)
+  Q_PROPERTY(QString defaultRuntimeProfileDir READ defaultRuntimeProfileDir CONSTANT)
 
 public:
   explicit ChaftController(QVariantMap fallbackSnapshot,
@@ -300,8 +301,10 @@ public:
                                      int requestId);
   QString currentRuntimeProfileDir() const;
   QString previousRuntimeProfileDir() const;
+  QString defaultRuntimeProfileDir() const;
   Q_INVOKABLE bool switchRuntimeDirAndRestart(const QString &targetDir);
   Q_INVOKABLE bool restartWithPreviousRuntimeProfile();
+  Q_INVOKABLE bool restartWithDefaultRuntimeProfile();
   Q_INVOKABLE bool updateWorkspaceInvitePeerEndpoint(
       const QString &peerEndpoint);
   Q_INVOKABLE void clearKeyTransferJson();
@@ -815,6 +818,9 @@ private:
   bool persistDesktopConfig();
   bool restartWithRuntimeProfile(const QString &targetDir,
                                  const QString &identityFile);
+  bool restartWithSavedRuntimeProfile(const QString &targetDir,
+                                      const QString &identityFile,
+                                      bool requiresEventStore);
   void rememberSavedMessageEvents(const QString &workspaceId,
                                   const QString &channelId,
                                   const QString &authorDeviceId,
