@@ -902,7 +902,6 @@ ApplicationWindow {
     function pendingAccessRequestReceiptLabel(row) { return peerLogic.pendingAccessRequestReceiptLabel(row) }
     function pendingAccessRequestStatusMessage(row) { return peerLogic.pendingAccessRequestStatusMessage(row) }
     function backupPeerSuspectScore(status) { return peerLogic.backupPeerSuspectScore(status) }
-    function backupPeerSuspectSuffix(status) { return peerLogic.backupPeerSuspectSuffix(status) }
     function backupPeerStatusText(peerEndpoint) { return peerLogic.backupPeerStatusText(peerEndpoint) }
     function backupPeerStateLabel(peerEndpoint) { return peerLogic.backupPeerStateLabel(peerEndpoint) }
     function backupPeerStateColor(peerEndpoint) { return peerLogic.backupPeerStateColor(peerEndpoint) }

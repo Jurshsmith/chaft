@@ -174,14 +174,21 @@ void ChaftController::recordBackupAttempt(const QString &peerEndpoint) {
     }
 
     auto status = m_backupPeerStatuses.value(peerEndpoint).toMap();
-    status.insert(QStringLiteral("lastAttemptAt"), currentUtcTimestamp());
+    const auto now = currentUtcTimestamp();
+    status.insert(QStringLiteral("lastAttemptAt"), now);
     status.remove(QStringLiteral("nextAttemptAfter"));
+    auto evidence = status.value(QStringLiteral("workspaceEvidence")).toMap();
+    auto workspace = evidence.value(m_workspaceId).toMap();
+    workspace.insert(QStringLiteral("lastAttemptAt"), now);
+    evidence.insert(m_workspaceId, workspace);
+    status.insert(QStringLiteral("workspaceEvidence"), evidence);
     setBackupPeerStatus(peerEndpoint, status);
   }
 
 void ChaftController::recordBackupResult(const QString &peerEndpoint, bool success,
                           const QString &message, int missingBlobCount,
-                          int skippedGapCount, bool suspectPeer) {
+                          int skippedGapCount, bool suspectPeer,
+                          const QString &workspaceId) {
     if (!m_backupPeerEndpoints.contains(peerEndpoint)) {
       return;
     }
@@ -189,15 +196,35 @@ void ChaftController::recordBackupResult(const QString &peerEndpoint, bool succe
     auto status = m_backupPeerStatuses.value(peerEndpoint).toMap();
     const auto now = QDateTime::currentDateTimeUtc();
     const auto nowTimestamp = now.toString(Qt::ISODateWithMs);
+    const bool partial = missingBlobCount > 0 || skippedGapCount > 0;
     status.insert(QStringLiteral("lastMessage"),
                   friendlyRuntimeStatusText(message));
+    if (!workspaceId.isEmpty()) {
+      auto evidence = status.value(QStringLiteral("workspaceEvidence")).toMap();
+      auto workspace = evidence.value(workspaceId).toMap();
+      workspace.insert(QStringLiteral("lastCheckedAt"), nowTimestamp);
+      if (success) {
+        workspace.remove(QStringLiteral("failureCount"));
+        workspace.insert(QStringLiteral("lastPartial"), partial);
+        workspace.insert(QStringLiteral("lastMissingBlobCount"), missingBlobCount);
+        workspace.insert(QStringLiteral("lastSkippedGapCount"), skippedGapCount);
+        if (!partial) {
+          workspace.insert(QStringLiteral("lastSuccessAt"), nowTimestamp);
+        }
+      } else {
+        workspace.insert(QStringLiteral("failureCount"), 1);
+      }
+      evidence.insert(workspaceId, workspace);
+      status.insert(QStringLiteral("workspaceEvidence"), evidence);
+    }
     if (success) {
       const auto remainingSuspectScore =
           qMax(0, backupPeerSuspectScore(status) - 1);
       status.insert(QStringLiteral("failureCount"), 0);
-      status.insert(QStringLiteral("lastSuccessAt"), nowTimestamp);
-      status.insert(QStringLiteral("lastPartial"),
-                    missingBlobCount > 0 || skippedGapCount > 0);
+      if (!partial) {
+        status.insert(QStringLiteral("lastSuccessAt"), nowTimestamp);
+      }
+      status.insert(QStringLiteral("lastPartial"), partial);
       if (remainingSuspectScore > 0) {
         status.insert(QStringLiteral("suspectScore"), remainingSuspectScore);
         status.insert(QStringLiteral("lastSuspectPeer"), true);
@@ -236,90 +263,6 @@ void ChaftController::recordBackupResult(const QString &peerEndpoint, bool succe
                         .toString(Qt::ISODateWithMs));
     }
     setBackupPeerStatus(peerEndpoint, status);
-  }
-
-void ChaftController::reconcileBackupPeerPartialStateFromRetry(const QJsonObject &value) {
-    auto statuses = m_backupPeerStatuses;
-    QStringList seenBlobPeerPairs;
-    auto changed = false;
-    const auto repairedAt = currentUtcTimestamp();
-    const auto attempts =
-        value.value(QStringLiteral("blobTransferAttempts")).toArray();
-
-    for (const auto &attemptValue : attempts) {
-      const auto attempt = attemptValue.toObject();
-      if (attempt.value(QStringLiteral("status")).toString() !=
-          QStringLiteral("succeeded")) {
-        continue;
-      }
-
-      const auto peerEndpoint =
-          attempt.value(QStringLiteral("peerEndpoint")).toString();
-      if (!m_backupPeerEndpoints.contains(peerEndpoint)) {
-        continue;
-      }
-
-      const auto blobHash =
-          attempt.value(QStringLiteral("blobHash")).toString();
-      if (blobHash.isEmpty()) {
-        continue;
-      }
-
-      const auto seenKey = peerEndpoint + QLatin1Char('\n') + blobHash;
-      if (seenBlobPeerPairs.contains(seenKey)) {
-        continue;
-      }
-      seenBlobPeerPairs.append(seenKey);
-
-      auto status = statuses.value(peerEndpoint).toMap();
-      if (!variantBoolValue(status.value(QStringLiteral("lastPartial")))) {
-        continue;
-      }
-
-      auto remaining = qMax(
-          1, status.value(QStringLiteral("lastMissingBlobCount")).toInt(0));
-      const auto skippedGapCount =
-          status.value(QStringLiteral("lastSkippedGapCount")).toInt(0);
-      remaining = qMax(0, remaining - 1);
-      if (remaining == 0) {
-        status.remove(QStringLiteral("lastMissingBlobCount"));
-        status.insert(QStringLiteral("lastRepairAt"), repairedAt);
-        if (skippedGapCount > 0) {
-          status.insert(QStringLiteral("lastPartial"), true);
-          status.insert(QStringLiteral("lastMessage"),
-                        QStringLiteral(
-                            "backup partial, %1 history item(s) to fetch")
-                            .arg(skippedGapCount));
-        } else {
-          status.insert(QStringLiteral("lastPartial"), false);
-          status.insert(QStringLiteral("lastMessage"),
-                        QStringLiteral("backup files repaired"));
-        }
-      } else {
-        status.insert(QStringLiteral("lastMissingBlobCount"), remaining);
-        const auto message =
-            skippedGapCount > 0
-                ? QStringLiteral(
-                      "backup partial, %1 file(s) to retry, %2 history "
-                      "item(s) to fetch")
-                      .arg(remaining)
-                      .arg(skippedGapCount)
-                : QStringLiteral("backup partial, %1 file(s) to retry")
-                      .arg(remaining);
-        status.insert(QStringLiteral("lastMessage"), message);
-      }
-      statuses.insert(peerEndpoint, status);
-      changed = true;
-    }
-
-    if (!changed) {
-      return;
-    }
-
-    m_backupPeerStatuses =
-        pruneBackupPeerStatuses(statuses, m_backupPeerEndpoints);
-    persistDesktopConfig();
-    emit backupPeerStatusesChanged();
   }
 
 void ChaftController::recordBackupPeerErrorsFromRetry(const QJsonObject &value) {
@@ -395,11 +338,10 @@ bool ChaftController::startBackupWorkspace(const QString &peerEndpoint) {
 
     recordBackupAttempt(endpoint);
     setSyncStatus(QStringLiteral("backing up..."));
-    runDirectSync(m_backupWorkspaceJson, endpoint, DirectSyncMode::Backup);
-    return true;
+    return runDirectSync(m_backupWorkspaceJson, endpoint, DirectSyncMode::Backup);
   }
 
-void ChaftController::runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
+bool ChaftController::runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
                      const QString &peerEndpoint, DirectSyncMode mode) {
     if (mode != DirectSyncMode::Backup) {
       setPeerUpdateState(
@@ -424,13 +366,19 @@ void ChaftController::runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
     const auto runtimeDir = m_runtimeDir;
     const auto identityFile = m_identityFile;
     const auto workspaceId = m_workspaceId;
+    if (mode == DirectSyncMode::Backup) {
+      m_backupOperation = {
+          {QStringLiteral("workspaceId"), workspaceId},
+          {QStringLiteral("peerEndpoint"), peerEndpoint}};
+      emit backupOperationChanged();
+    }
     const auto savedEndpoint = m_defaultPeerEndpoint;
     const auto timelineChannelId =
         m_workspaceSnapshot.value(QStringLiteral("timelineChannelId"))
             .toString()
             .trimmed();
     const auto timelineLimit = configuredTimelineLimit();
-    m_executor.submit([guard, syncFn, freeString, snapshotFn,
+    const bool submitted = m_executor.submit([guard, syncFn, freeString, snapshotFn,
                                     snapshotLatestFn, channelSnapshotLatestFn,
                                     runtimeDir, identityFile, workspaceId,
                                     timelineChannelId, peerEndpoint, savedEndpoint, mode,
@@ -515,8 +463,12 @@ void ChaftController::runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
               return;
             }
             [[maybe_unused]] const auto operationCompletion =
-                qScopeGuard([guard, operationId]() {
+                qScopeGuard([guard, operationId, mode]() {
                   if (!guard.isNull()) {
+                    if (mode == DirectSyncMode::Backup) {
+                      guard->m_backupOperation.clear();
+                      emit guard->backupOperationChanged();
+                    }
                     guard->finishSyncOperation(operationId);
                   }
                 });
@@ -533,36 +485,55 @@ void ChaftController::runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
                   emit guard->workspaceHistoryCheckFinished(workspaceId,
                                                             historyOutcome);
                 });
+            if (mode == DirectSyncMode::Backup) {
+              const bool checked =
+                  publishedValue.value(QStringLiteral("workspaceId")).toString() ==
+                      workspaceId &&
+                  publishedValue.value(QStringLiteral("missingBlobCount"))
+                          .toInteger(-1) >= 0 &&
+                  publishedValue.value(QStringLiteral("skippedGapCount"))
+                          .toInteger(-1) >= 0;
+              const auto message =
+                  checked ? (publishedMissingBlobCount > 0 || publishedSkippedGapCount > 0
+                                 ? QStringLiteral("Peer backup is incomplete")
+                                 : QStringLiteral("Encrypted peer copy confirmed"))
+                          : (error.isEmpty()
+                                 ? QStringLiteral("Could not confirm the peer copy")
+                                 : error);
+              guard->recordBackupResult(
+                  peerEndpoint, checked, message,
+                  static_cast<int>(publishedMissingBlobCount),
+                  static_cast<int>(publishedSkippedGapCount),
+                  isPeerProtocolFailureCode(errorCode), workspaceId);
+              if (guard->m_workspaceId == workspaceId) {
+                guard->queuePublishQueueRefresh();
+                guard->setSyncStatus(message);
+              }
+              return;
+            }
             if (mode == DirectSyncMode::Publish || mode == DirectSyncMode::Sync) {
               guard->rememberSharedMessageEvents(workspaceId, publishedValue);
             }
             if (guard->m_workspaceId != workspaceId) {
               return;
             }
-            if (mode != DirectSyncMode::Backup &&
-                guard->m_defaultPeerEndpoint != savedEndpoint) {
+            if (guard->m_defaultPeerEndpoint != savedEndpoint) {
               guard->queueRuntimeSnapshotRefreshIfCurrent(updatesRuntime,
                                                             workspaceId);
               return;
             }
             if (value.isEmpty()) {
-              if (mode == DirectSyncMode::Backup) {
-                guard->recordBackupResult(peerEndpoint, false, error, 0, 0,
-                                          isPeerProtocolFailureCode(errorCode));
-              }
               guard->queueRuntimeSnapshotRefreshIfCurrent(updatesRuntime,
                                                           workspaceId);
               guard->setSyncStatus(error);
-              if (mode != DirectSyncMode::Backup) {
-                guard->setPeerUpdateState(
-                    QStringLiteral("failed"),
-                    error.trimmed().isEmpty()
-                        ? QStringLiteral(
-                              "Could not reach the teammate address. Changes "
-                              "remain saved on this device and will retry.")
-                        : error,
-                    true);
-              }
+              guard->setPeerUpdateState(
+                  QStringLiteral("failed"),
+                  error.trimmed().isEmpty()
+                      ? QStringLiteral(
+                            "Could not reach the teammate address. Changes "
+                            "remain saved on this device and will retry.")
+                      : error,
+                  true);
               return;
             }
 
@@ -626,35 +597,6 @@ void ChaftController::runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
                       ? QStringLiteral("Everything is already shared")
                       : QStringLiteral("Shared %1").arg(
                             parts.join(QStringLiteral(" · "))));
-            } else if (mode == DirectSyncMode::Backup) {
-              QStringList parts;
-              appendPositive(
-                  parts, publishedCount,
-                  countPhrase(publishedCount, QStringLiteral("update"),
-                              QStringLiteral("updates")));
-              appendPositive(parts, publishedBlobCount,
-                             countPhrase(publishedBlobCount,
-                                         QStringLiteral("file"),
-                                         QStringLiteral("files")));
-              appendPositive(parts, publishedMissingBlobCount,
-                             QStringLiteral("%1 retrying")
-                                 .arg(publishedMissingBlobCount));
-              appendPositive(parts, publishedSkippedGapCount,
-                             QStringLiteral("%1 history item%2 pending")
-                                 .arg(publishedSkippedGapCount)
-                                 .arg(publishedSkippedGapCount == 1
-                                          ? QString()
-                                          : QStringLiteral("s")));
-              const auto message =
-                  parts.isEmpty()
-                      ? QStringLiteral("Backup is up to date")
-                      : QStringLiteral("Backed up %1").arg(
-                            parts.join(QStringLiteral(" · ")));
-              guard->recordBackupResult(
-                  peerEndpoint, true, message,
-                  static_cast<int>(publishedMissingBlobCount),
-                  static_cast<int>(publishedSkippedGapCount));
-              guard->setSyncStatus(message);
             } else if (mode == DirectSyncMode::Pull) {
               QStringList parts;
               appendPositive(
@@ -752,6 +694,20 @@ void ChaftController::runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
           },
           Qt::QueuedConnection);
     });
+    if (!submitted) {
+      finishSyncOperation(operationId);
+      const auto message = QStringLiteral("Could not start the workspace operation");
+      if (mode == DirectSyncMode::Backup) {
+        m_backupOperation.clear();
+        emit backupOperationChanged();
+        recordBackupResult(peerEndpoint, false, message, 0, 0, false,
+                           workspaceId);
+      } else {
+        setPeerUpdateState(QStringLiteral("failed"), message, true);
+      }
+      setSyncStatus(message);
+    }
+    return submitted;
   }
 
 void ChaftController::runBlobTransferRetry(const QStringList &peerEndpoints) {
@@ -821,7 +777,6 @@ void ChaftController::runBlobTransferRetry(const QStringList &peerEndpoints) {
             }
 
             guard->recordBackupPeerErrorsFromRetry(value);
-            guard->reconcileBackupPeerPartialStateFromRetry(value);
             guard->setSyncStatus(
                 QStringLiteral("retried %1 file(s), repaired %2, missing %3, "
                                "%4 device error(s)")

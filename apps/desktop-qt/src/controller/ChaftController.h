@@ -55,6 +55,8 @@ class ChaftController : public QObject {
                  backupPeerEndpointsChanged)
   Q_PROPERTY(QVariantMap backupPeerStatuses READ backupPeerStatuses NOTIFY
                  backupPeerStatusesChanged)
+  Q_PROPERTY(QVariantMap backupOperation READ backupOperation NOTIFY
+                 backupOperationChanged)
   Q_PROPERTY(
       QVariantMap publishQueue READ publishQueue NOTIFY publishQueueChanged)
   Q_PROPERTY(QVariantMap workspaceStorageHealth READ workspaceStorageHealth
@@ -184,6 +186,7 @@ public:
   QString defaultPeerEndpoint() const;
   QStringList backupPeerEndpoints() const;
   QVariantMap backupPeerStatuses() const;
+  QVariantMap backupOperation() const { return m_backupOperation; }
   QVariantMap publishQueue() const;
   QVariantMap workspaceStorageHealth() const;
   bool autoBackupEnabled() const;
@@ -509,6 +512,7 @@ signals:
   void defaultPeerEndpointChanged();
   void backupPeerEndpointsChanged();
   void backupPeerStatusesChanged();
+  void backupOperationChanged();
   void publishQueueChanged();
   void workspaceStorageHealthChanged();
   void autoBackupEnabledChanged();
@@ -708,13 +712,13 @@ private:
   void recordBackupAttempt(const QString &peerEndpoint);
   void recordBackupResult(const QString &peerEndpoint, bool success,
                           const QString &message, int missingBlobCount = 0,
-                          int skippedGapCount = 0, bool suspectPeer = false);
-  void reconcileBackupPeerPartialStateFromRetry(const QJsonObject &value);
+                          int skippedGapCount = 0, bool suspectPeer = false,
+                          const QString &workspaceId = {});
   void recordBackupPeerErrorsFromRetry(const QJsonObject &value);
   void setBackupPeerStatus(const QString &peerEndpoint,
                            const QVariantMap &status);
   bool startBackupWorkspace(const QString &peerEndpoint);
-  void runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
+  bool runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
                      const QString &peerEndpoint, DirectSyncMode mode);
   void runBlobTransferRetry(const QStringList &peerEndpoints);
   void runBlobPrune();
@@ -1214,6 +1218,7 @@ private:
   QVariantMap m_defaultPeerEndpointsByWorkspace;
   QStringList m_backupPeerEndpoints;
   QVariantMap m_backupPeerStatuses;
+  QVariantMap m_backupOperation;
   QString m_deviceId;
   QString m_hostedPeerId;
   QString m_hostedPeerEndpoint;

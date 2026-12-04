@@ -25,6 +25,14 @@ ColumnLayout {
             ? String((chaftController.backupPeerEndpoints || []).length)
             : ""
 
+        Text {
+            Layout.fillWidth: true
+            text: "Check a teammate’s copy of the encrypted history and files this workspace can share."
+            color: Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeSm
+            wrapMode: Text.WordWrap
+        }
+
         RowLayout {
             Layout.fillWidth: true
             spacing: Tokens.space2
@@ -73,10 +81,19 @@ ColumnLayout {
 
                 delegate: SavedBackupPeerRow {
                     id: savedBackupPeerDelegate
+                    objectName: "savedBackupPeerRow"
                     required property string modelData
 
                     endpoint: savedBackupPeerDelegate.modelData
+                    stateLabel: app.backupPeerStateLabel(savedBackupPeerDelegate.modelData)
+                    stateColor: app.backupPeerStateColor(savedBackupPeerDelegate.modelData)
                     statusText: app.backupPeerStatusText(savedBackupPeerDelegate.modelData)
+                    canBackUp: app.runtimeWorkReady && !app.workspaceOperationInFlight
+                    onBackupRequested: function (endpoint) {
+                        if (!chaftController.backupWorkspace(endpoint)) {
+                            app.toastHost.show("info", chaftController.syncStatus)
+                        }
+                    }
                     onCopyRequested: function (endpoint) {
                         app.copyTextToClipboard(endpoint, "backup address")
                     }

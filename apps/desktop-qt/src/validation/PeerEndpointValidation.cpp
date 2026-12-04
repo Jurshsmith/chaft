@@ -9,6 +9,7 @@
 #include <QUuid>
 
 #include <algorithm>
+#include <functional>
 
 namespace chaft::desktop {
 
@@ -577,7 +578,7 @@ QString variantStringValue(const QVariant &value,
   return value.toString();
 }
 
-QVariantMap sanitizeBackupPeerStatus(const QVariantMap &status) {
+static QVariantMap sanitizeBackupPeerObservation(const QVariantMap &status) {
   QVariantMap sanitized;
 
   const auto lastMessage =
@@ -601,6 +602,11 @@ QVariantMap sanitizeBackupPeerStatus(const QVariantMap &status) {
       status.value(QStringLiteral("lastFailureAt")));
   if (!lastFailureAt.isEmpty()) {
     sanitized.insert(QStringLiteral("lastFailureAt"), lastFailureAt);
+  }
+  const auto lastCheckedAt = normalizedBackupPeerStatusTimestamp(
+      status.value(QStringLiteral("lastCheckedAt")));
+  if (!lastCheckedAt.isEmpty()) {
+    sanitized.insert(QStringLiteral("lastCheckedAt"), lastCheckedAt);
   }
   const auto nextAttemptAfter = normalizedBackupPeerStatusTimestamp(
       status.value(QStringLiteral("nextAttemptAfter")));
@@ -652,6 +658,35 @@ QVariantMap sanitizeBackupPeerStatus(const QVariantMap &status) {
     sanitized.insert(QStringLiteral("lastSuspectPeer"), true);
   }
 
+  return sanitized;
+}
+
+QVariantMap sanitizeBackupPeerStatus(const QVariantMap &status) {
+  auto sanitized = sanitizeBackupPeerObservation(status);
+  const auto evidence = status.value(QStringLiteral("workspaceEvidence")).toMap();
+  QList<QPair<QString, QString>> latest;
+  QVariantMap scoped;
+  for (auto it = evidence.cbegin(); it != evidence.cend(); ++it) {
+    if (it.key().isEmpty() || it.key().toUtf8().size() > kMaxWorkspaceIdBytes) {
+      continue;
+    }
+    const auto row = sanitizeBackupPeerObservation(it.value().toMap());
+    const auto attempt = row.value(QStringLiteral("lastAttemptAt")).toString();
+    if (!attempt.isEmpty()) {
+      scoped.insert(it.key(), row);
+      latest.append({attempt, it.key()});
+    }
+  }
+  constexpr qsizetype maxWorkspaceEvidencePerPeer = 32;
+  if (latest.size() > maxWorkspaceEvidencePerPeer) {
+    std::sort(latest.begin(), latest.end(), std::greater<>());
+    for (qsizetype i = maxWorkspaceEvidencePerPeer; i < latest.size(); ++i) {
+      scoped.remove(latest.at(i).second);
+    }
+  }
+  if (!scoped.isEmpty()) {
+    sanitized.insert(QStringLiteral("workspaceEvidence"), scoped);
+  }
   return sanitized;
 }
 

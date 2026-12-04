@@ -325,75 +325,84 @@ QtObject {
         return Boolean((status || {}).lastSuspectPeer) ? 1 : 0
     }
 
-    function backupPeerSuspectSuffix(status) {
-        var score = root.backupPeerSuspectScore(status)
-        return score > 0 ? " | needs review" : ""
+    function backupPeerWorkspaceEvidence(peerEndpoint) {
+        var statuses = chaftController.backupPeerStatuses || {}
+        var status = statuses[peerEndpoint] || {}
+        return (status.workspaceEvidence || {})[root.currentWorkspaceId()] || {}
+    }
+
+    function backupPeerIsChecking(peerEndpoint) {
+        var operation = chaftController.backupOperation || {}
+        return operation.workspaceId === root.currentWorkspaceId()
+            && operation.peerEndpoint === peerEndpoint
+    }
+
+    function backupEvidenceTimeLabel(timestamp) {
+        var date = new Date(String(timestamp || ""))
+        return isNaN(date.getTime()) ? "" : Qt.formatDateTime(date, "MMM d, yyyy HH:mm")
     }
 
     function backupPeerStatusText(peerEndpoint) {
+        var evidence = backupPeerWorkspaceEvidence(peerEndpoint)
+        var confirmed = backupEvidenceTimeLabel(evidence.lastSuccessAt)
+        var checked = backupEvidenceTimeLabel(evidence.lastCheckedAt)
+        var details = []
+        var state = backupPeerStateLabel(peerEndpoint)
+        if (state === "Incomplete copy") {
+            var files = Number(evidence.lastMissingBlobCount || 0)
+            var gaps = Number(evidence.lastSkippedGapCount || 0)
+            if (files > 0) {
+                details.push(files + (files === 1 ? " file still needed." : " files still needed."))
+            }
+            if (gaps > 0) {
+                details.push(gaps + (gaps === 1 ? " history item still needed." : " history items still needed."))
+            }
+        }
+        if ((state === "Incomplete copy" || state === "Check failed") && checked.length > 0) {
+            details.push("Checked " + checked + ".")
+        }
+        if (confirmed.length > 0) {
+            details.push("Last confirmed " + confirmed + ".")
+        }
+        if (state === "Check failed") {
+            details.push("Check that the teammate is online, then try again.")
+        } else if (state === "No confirmed copy" || state === "Check interrupted") {
+            details.push("Run a backup to confirm this workspace’s copy.")
+        }
         var statuses = chaftController.backupPeerStatuses || {}
-        var status = statuses[peerEndpoint] || {}
-        var suspectSuffix = root.backupPeerSuspectSuffix(status)
-        var failureCount = Number(status.failureCount || 0)
-        if (failureCount > 0) {
-            var message = String(status.lastMessage || "backup failed")
-            var retryAt = root.backupPeerTimeLabel(status.nextAttemptAfter || "")
-            var failureSuffix = failureCount > 1 ? " (" + failureCount + " failures)" : ""
-            return retryAt.length > 0
-                ? message + failureSuffix + suspectSuffix + " | retry " + retryAt
-                : message + failureSuffix + suspectSuffix
+        if (root.backupPeerSuspectScore(statuses[peerEndpoint]) > 0) {
+            details.push("Review this address in Safety tools.")
         }
-
-        var partial = Boolean(status.lastPartial || false)
-        var successAt = root.backupPeerTimeLabel(status.lastSuccessAt || "")
-        if (partial) {
-            var partialMessage = String(status.lastMessage || "backup partial")
-            return successAt.length > 0
-                ? partialMessage + " | last backup " + successAt + suspectSuffix
-                : partialMessage + suspectSuffix
-        }
-
-        if (successAt.length > 0) {
-            return "last backup " + successAt + suspectSuffix
-        }
-
-        var attemptAt = root.backupPeerTimeLabel(status.lastAttemptAt || "")
-        return attemptAt.length > 0
-            ? "last attempted " + attemptAt + suspectSuffix
-            : "ready" + suspectSuffix
+        return details.join(" ")
     }
 
     function backupPeerStateLabel(peerEndpoint) {
-        var statuses = chaftController.backupPeerStatuses || {}
-        var status = statuses[peerEndpoint] || {}
-        if (Number(status.failureCount || 0) > 0) {
-            return "Failed"
+        if (backupPeerIsChecking(peerEndpoint)) {
+            return "Backing up…"
         }
-        if (root.backupPeerSuspectScore(status) > 0) {
-            return "Needs review"
+        var evidence = backupPeerWorkspaceEvidence(peerEndpoint)
+        var attemptAt = new Date(String(evidence.lastAttemptAt || "")).getTime()
+        var checkedAt = new Date(String(evidence.lastCheckedAt || "")).getTime()
+        if (!isNaN(attemptAt) && (isNaN(checkedAt) || attemptAt > checkedAt)) {
+            return "Check interrupted"
         }
-        if (Boolean(status.lastPartial || false)) {
-            return "Partial"
+        if (Number(evidence.failureCount || 0) > 0) {
+            return "Check failed"
         }
-        if (String(status.lastSuccessAt || "").length > 0) {
-            return "Backed up"
+        if (evidence.lastPartial === true) {
+            return "Incomplete copy"
         }
-        if (String(status.lastAttemptAt || "").length > 0) {
-            return "Attempted"
-        }
-        return "Ready"
+        return backupEvidenceTimeLabel(evidence.lastSuccessAt).length > 0
+            ? "Copy confirmed" : "No confirmed copy"
     }
 
     function backupPeerStateColor(peerEndpoint) {
-        var statuses = chaftController.backupPeerStatuses || {}
-        var status = statuses[peerEndpoint] || {}
-        return (Number(status.failureCount || 0) > 0
-                || Boolean(status.lastPartial || false)
-                || root.backupPeerSuspectScore(status) > 0)
-            ? Tokens.warningText
-            : (String(status.lastSuccessAt || "").length > 0
-                ? Tokens.success
-                : Tokens.textMuted)
+        var state = backupPeerStateLabel(peerEndpoint)
+        if (state === "Copy confirmed") {
+            return Tokens.success
+        }
+        return state === "Incomplete copy" || state === "Check failed"
+            || state === "Check interrupted" ? Tokens.warningText : Tokens.textMuted
     }
 
     function normalizedPeerEndpointHints() {
