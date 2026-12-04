@@ -8,6 +8,10 @@ Popup {
     required property var root
     property Item anchorTarget: null
     property string viewMode: "details"
+    property string savingWorkspaceId: ""
+    property string savingChannelId: ""
+    property string saveError: ""
+    readonly property bool saving: savingChannelId.length > 0
 
     parent: popup.anchorTarget ? popup.anchorTarget : Overlay.overlay
     y: popup.anchorTarget ? popup.anchorTarget.height + 4 : Math.max(16, Math.round((parent.height - height) / 2))
@@ -19,7 +23,7 @@ Popup {
     padding: Tokens.space3
     modal: true
     focus: true
-    closePolicy: Popup.CloseOnEscape
+    closePolicy: saving ? Popup.NoAutoClose : Popup.CloseOnEscape
 
     onOpened: {
         popup.viewMode = popup.root.selectedChannelPrivate
@@ -36,6 +40,9 @@ Popup {
     }
 
     onClosed: {
+        savingWorkspaceId = ""
+        savingChannelId = ""
+        saveError = ""
         channelDetailsNameField.text = ""
         channelDetailsTopicField.text = ""
         popup.root.channelAccessToolsOpen = false
@@ -43,6 +50,9 @@ Popup {
     }
 
     function saveFromForm() {
+        if (popup.saving || !popup.root.runtimeWorkReady) {
+            return
+        }
         var nextName = channelDetailsNameField.text.trim()
         var nextTopic = channelDetailsTopicField.text.trim()
         if (nextName.length === 0) {
@@ -53,10 +63,30 @@ Popup {
             popup.close()
             return
         }
-        if (popup.root.runtimeWorkReady
-                && chaftController.updateChannelDetails(
-                    popup.root.selectedChannelKey, nextName, nextTopic)) {
-            popup.close()
+        var channelId = popup.root.selectedChannelKey
+        popup.saveError = ""
+        if (chaftController.updateChannelDetails(channelId, nextName, nextTopic)) {
+            popup.savingWorkspaceId = popup.root.currentWorkspaceId()
+            popup.savingChannelId = channelId
+        } else {
+            popup.saveError = String(chaftController.syncStatus || "Could not save room details. Try again.")
+        }
+    }
+
+    Connections {
+        target: chaftController
+        function onChannelWriteFinished(operation, workspaceId, channelId, success, message) {
+            if (operation !== "details" || workspaceId !== popup.savingWorkspaceId
+                    || channelId !== popup.savingChannelId) {
+                return
+            }
+            popup.savingWorkspaceId = ""
+            popup.savingChannelId = ""
+            if (success) {
+                popup.close()
+            } else {
+                popup.saveError = String(message || "Could not save room details. Try again.")
+            }
         }
     }
 
@@ -127,7 +157,9 @@ Popup {
 
                 TextField {
                     id: channelDetailsNameField
+                    objectName: "roomDetailsNameField"
                     Layout.fillWidth: true
+                    enabled: !popup.saving
                     placeholderText: "Room name"
                     placeholderTextColor: Tokens.textMuted
                     color: Tokens.textStrong
@@ -153,7 +185,9 @@ Popup {
 
                 TextArea {
                     id: channelDetailsTopicField
+                    objectName: "roomDetailsTopicField"
                     Layout.fillWidth: true
+                    enabled: !popup.saving
                     Layout.preferredHeight: 82
                     placeholderText: "Add a topic"
                     placeholderTextColor: Tokens.textMuted
@@ -543,6 +577,17 @@ Popup {
                 }
             }
 
+            Text {
+                Layout.fillWidth: true
+                visible: popup.saveError.length > 0
+                text: popup.saveError
+                textFormat: Text.PlainText
+                color: Tokens.dangerText
+                font.pixelSize: Tokens.fontSizeSm
+                wrapMode: Text.WordWrap
+                Accessible.role: Accessible.AlertMessage
+            }
+
             RowLayout {
                 Layout.fillWidth: true
                 spacing: Tokens.space2
@@ -554,15 +599,16 @@ Popup {
                 Button {
                     text: popup.viewMode === "details" ? "Cancel" : "Close"
                     Layout.preferredWidth: 72
+                    enabled: !popup.saving
                     onClicked: popup.close()
                 }
 
                 Button {
                     visible: popup.viewMode === "details"
                     highlighted: true
-                    text: "Save"
+                    text: popup.saving ? "Saving…" : "Save"
                     Layout.preferredWidth: 72
-                    enabled: channelDetailsNameField.text.trim().length > 0
+                    enabled: !popup.saving && channelDetailsNameField.text.trim().length > 0
                     onClicked: popup.saveFromForm()
                 }
             }

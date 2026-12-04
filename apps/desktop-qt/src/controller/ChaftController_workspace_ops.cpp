@@ -81,10 +81,15 @@ void ChaftController::runChannelCreate(const QString &channelName, bool isPrivat
             if (guard.isNull()) {
               return;
             }
+            const auto createdChannelId = value.value(QStringLiteral("channelId")).toString();
+            const bool saved = !createdChannelId.isEmpty();
             [[maybe_unused]] const auto operationCompletion =
-                qScopeGuard([guard]() {
+                qScopeGuard([guard, saved, workspaceId, createdChannelId, error]() {
                   if (!guard.isNull()) {
                     guard->finishLocalMutation();
+                    emit guard->channelWriteFinished(
+                        QStringLiteral("create"), workspaceId, createdChannelId, saved,
+                        saved ? QString() : friendlyRuntimeStatusText(error));
                   }
                 });
             if (!value.isEmpty()) {
@@ -100,6 +105,7 @@ void ChaftController::runChannelCreate(const QString &channelName, bool isPrivat
               return;
             }
             if (snapshotValue.isEmpty()) {
+              guard->queueRuntimeSnapshotRefreshIfCurrent(true, workspaceId);
               guard->setSyncStatus(snapshotError);
               return;
             }
@@ -112,8 +118,7 @@ void ChaftController::runChannelCreate(const QString &channelName, bool isPrivat
 
             guard->applyRuntimeSnapshot(snapshotValue, false);
             guard->m_lastAppliedRuntimeWriteGeneration = generation;
-            guard->setLastCreatedChannelId(
-                value.value(QStringLiteral("channelId")).toString());
+            guard->setLastCreatedChannelId(createdChannelId);
             if (!isPrivate || provisioningState.isEmpty() ||
                 provisioningState == QStringLiteral("ready") ||
                 provisioningState == QStringLiteral("mls_welcome_published")) {
@@ -189,14 +194,28 @@ void ChaftController::runChannelDetailsUpdate(const QString &channelId,
           }
           QMetaObject::invokeMethod(
               guard.data(),
-              [guard, value, snapshotValue, error, snapshotError, workspaceId,
+              [guard, value, snapshotValue, error, snapshotError, workspaceId, channelId,
                generation]() {
                 if (guard.isNull()) {
                   return;
                 }
 
+                const bool saved = !value.isEmpty();
+                [[maybe_unused]] const auto operationCompletion =
+                    qScopeGuard([guard, saved, workspaceId, channelId, error]() {
+                      if (!guard.isNull()) {
+                        guard->finishLocalMutation();
+                        emit guard->channelWriteFinished(
+                            QStringLiteral("details"), workspaceId, channelId, saved,
+                            saved ? QString() : friendlyRuntimeStatusText(error));
+                      }
+                    });
+                if (saved) {
+                  guard->noteLocalWorkspaceMutationCommitted();
+                }
                 if (workspaceId != guard->m_workspaceId ||
                     generation < guard->m_lastAppliedRuntimeWriteGeneration) {
+                  guard->queueRuntimeSnapshotRefreshIfCurrent(saved, workspaceId);
                   return;
                 }
                 if (value.isEmpty()) {
@@ -204,6 +223,7 @@ void ChaftController::runChannelDetailsUpdate(const QString &channelId,
                   return;
                 }
                 if (snapshotValue.isEmpty()) {
+                  guard->queueRuntimeSnapshotRefreshIfCurrent(true, workspaceId);
                   guard->setSyncStatus(snapshotError);
                   return;
                 }

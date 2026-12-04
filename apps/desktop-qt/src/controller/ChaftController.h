@@ -544,6 +544,9 @@ signals:
                               const QString &replyToMessageId,
                               const QStringList &sentPaths,
                               const QString &message);
+  void channelWriteFinished(const QString &operation, const QString &workspaceId,
+                            const QString &channelId, bool success,
+                            const QString &message);
   void deviceProfileUpdateFinished(const QString &workspaceId,
                                    const QString &displayName, bool success,
                                    const QString &message);

@@ -133,6 +133,10 @@ bool ChaftController::createChannel(const QString &name, bool isPrivate) {
     if (!ensureRuntimeWorkspace()) {
       return false;
     }
+    if (workspaceOperationInFlight() || m_createChannelJson == nullptr) {
+      setSyncStatus(QStringLiteral("Room creation is unavailable right now. Try again shortly."));
+      return false;
+    }
 
     const auto channelName = name.trimmed();
     if (channelName.isEmpty()) {
@@ -158,6 +162,10 @@ bool ChaftController::updateChannelDetails(const QString &channelId,
                                         const QString &name,
                                         const QString &topic) {
     if (!ensureRuntimeWorkspace()) {
+      return false;
+    }
+    if (workspaceOperationInFlight()) {
+      setSyncStatus(QStringLiteral("Wait for the current workspace update and try again."));
       return false;
     }
 
@@ -192,6 +200,7 @@ bool ChaftController::updateChannelDetails(const QString &channelId,
 
     const auto generation = ++m_runtimeWriteGeneration;
     setSyncStatus(QStringLiteral("saving room details..."));
+    beginLocalMutation();
     runChannelDetailsUpdate(normalizedChannelId, channelName, channelTopic,
                             generation);
     return true;

@@ -286,6 +286,8 @@ Rectangle {
             Popup {
                 id: newChannelPopup
                 property string validationError: ""
+                property string savingWorkspaceId: ""
+                readonly property bool saving: savingWorkspaceId.length > 0
                 parent: newChannelButton
                 y: newChannelButton.height + 4
                 x: newChannelButton.width - width
@@ -293,12 +295,14 @@ Rectangle {
                 padding: Tokens.space3
                 modal: true
                 focus: true
-                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+                closePolicy: saving ? Popup.NoAutoClose
+                    : Popup.CloseOnEscape | Popup.CloseOnPressOutside
                 onOpened: {
                     newChannelPopup.validationError = ""
                     channelNameField.forceActiveFocus()
                 }
                 onClosed: {
+                    newChannelPopup.savingWorkspaceId = ""
                     channelNameField.text = ""
                     privateChannelCheck.checked = false
                     newChannelPopup.validationError = ""
@@ -311,13 +315,31 @@ Rectangle {
                         channelNameField.forceActiveFocus()
                         return
                     }
-                    if (!root.runtimeWorkReady) {
+                    if (!root.runtimeWorkReady || newChannelPopup.saving) {
                         return
                     }
+                    newChannelPopup.validationError = ""
+                    var workspaceId = root.currentWorkspaceId()
                     if (chaftController.createChannel(trimmed, privateChannelCheck.checked)) {
-                        newChannelPopup.close()
+                        newChannelPopup.savingWorkspaceId = workspaceId
                     } else {
-                        newChannelPopup.validationError = "Couldn't create room right now. Check the name and try again."
+                        newChannelPopup.validationError = String(chaftController.syncStatus || "Could not create room. Try again.")
+                    }
+                }
+
+                Connections {
+                    target: chaftController
+                    function onChannelWriteFinished(operation, workspaceId, _channelId, success, message) {
+                        if (operation !== "create" || workspaceId !== newChannelPopup.savingWorkspaceId) {
+                            return
+                        }
+                        newChannelPopup.savingWorkspaceId = ""
+                        if (success) {
+                            newChannelPopup.close()
+                        } else {
+                            newChannelPopup.validationError = String(message || "Could not create room. Try again.")
+                            channelNameField.forceActiveFocus()
+                        }
                     }
                 }
 
@@ -347,7 +369,9 @@ Rectangle {
 
                     TextField {
                         id: channelNameField
+                        objectName: "newRoomNameField"
                         Layout.fillWidth: true
+                        enabled: !newChannelPopup.saving
                         placeholderText: "e.g. launch-plan"
                         Accessible.name: "Room name"
                         onTextEdited: newChannelPopup.validationError = ""
@@ -356,6 +380,7 @@ Rectangle {
 
                     CheckBox {
                         id: privateChannelCheck
+                        enabled: !newChannelPopup.saving
                         text: "Private room"
                         Accessible.name: "Private room"
                         Accessible.description: checked
@@ -391,14 +416,16 @@ Rectangle {
                         Button {
                             Layout.fillWidth: true
                             text: "Cancel"
+                            enabled: !newChannelPopup.saving
                             onClicked: newChannelPopup.close()
                         }
 
                         Button {
                             Layout.fillWidth: true
                             highlighted: true
-                            text: privateChannelCheck.checked ? "Create private" : "Create room"
-                            enabled: root.runtimeWorkReady
+                            text: newChannelPopup.saving ? "Creating…"
+                                : (privateChannelCheck.checked ? "Create private" : "Create room")
+                            enabled: root.runtimeWorkReady && !newChannelPopup.saving
                                 && channelNameField.text.trim().length > 0
                             onClicked: newChannelPopup.createFromForm()
                         }
