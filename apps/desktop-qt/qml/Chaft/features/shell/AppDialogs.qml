@@ -439,7 +439,7 @@ Item {
         anchors.centerIn: parent
         modal: true
         title: "Software updates"
-        width: Math.min(440, parent.width - Tokens.space4 * 2)
+        width: Math.min(468, parent.width - Tokens.space4 * 2)
         closePolicy: Popup.CloseOnEscape
         onOpened: {
             handoffError = ""
@@ -471,9 +471,11 @@ Item {
             Text {
                 Layout.fillWidth: true
                 text: softwareUpdatesDialog.downloadOpened
-                    ? "Opened the download in your browser."
+                    ? (updateController.updateImageVerificationAvailable
+                        ? "When the download finishes, choose the disk image to verify it."
+                        : "Opened the download in your browser.")
                     : "Download opens in your browser."
-                visible: updateController.updateAvailable
+                visible: updateController.updateAvailable && updateController.updateImageStatus.length === 0
                 color: Tokens.textMuted
                 font.pixelSize: Tokens.fontSizeSm
                 wrapMode: Text.WordWrap
@@ -482,7 +484,8 @@ Item {
             Text {
                 Layout.fillWidth: true
                 visible: updateController.updateAvailable && Qt.platform.os === "osx"
-                text: "After the download, quit Chaft. Open the disk image, replace Chaft in Applications, then reopen it."
+                    && !updateController.updateImageVerificationAvailable && !updateController.checking
+                text: "In-app verification is unavailable for this package. See the release notes for installation details."
                 color: Tokens.textMuted
                 font.pixelSize: Tokens.fontSizeSm
                 wrapMode: Text.WordWrap
@@ -491,16 +494,17 @@ Item {
             RowLayout {
                 Layout.fillWidth: true
                 visible: updateController.updateAvailable
-                    && (softwareUpdatesDialog.hasChecksum || updateController.latestSigningStatus === "notarized")
+                    && (softwareUpdatesDialog.hasChecksum || updateController.updateImageVerificationAvailable)
 
-                Text {
-                    Layout.fillWidth: true
-                    visible: updateController.latestSigningStatus === "notarized"
-                    text: "The release lists an Apple-notarized package."
-                    color: Tokens.textMuted
-                    font.pixelSize: Tokens.fontSizeXs
-                    wrapMode: Text.WordWrap
+                Button {
+                    objectName: "chooseUpdateDiskImageButton"
+                    visible: updateController.updateImageVerificationAvailable
+                    enabled: !updateController.verifyingUpdateImage
+                    text: updateController.updateImageVerified ? "Choose another disk image…" : "Verify downloaded disk image…"
+                    onClicked: updateDiskImagePicker.open()
                 }
+
+                Item { Layout.fillWidth: true }
 
                 Button {
                     visible: softwareUpdatesDialog.hasChecksum
@@ -509,6 +513,17 @@ Item {
                     Accessible.name: "Copy download checksum"
                     onClicked: root.copyTextToClipboard(updateController.latestSha256, "download checksum")
                 }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: updateController.updateImageStatus
+                visible: text.length > 0
+                textFormat: Text.PlainText
+                color: updateController.updateImageError ? Tokens.dangerText : Tokens.textMuted
+                font.pixelSize: Tokens.fontSizeSm
+                wrapMode: Text.WordWrap
+                Accessible.role: Accessible.AlertMessage
             }
 
             Text {
@@ -541,13 +556,16 @@ Item {
                 }
 
                 Button {
+                    objectName: "softwareUpdatesPrimaryButton"
                     highlighted: true
-                    text: updateController.updateAvailable
-                        ? "Download " + updateController.latestVersion : "Check for updates"
-                    enabled: !updateController.checking
+                    text: updateController.updateImageVerified ? "Open verified disk image"
+                        : (updateController.updateAvailable ? "Download " + updateController.latestVersion : "Check for updates")
+                    enabled: !updateController.checking && !updateController.verifyingUpdateImage
                     onClicked: {
                         softwareUpdatesDialog.handoffError = ""
-                        if (!updateController.updateAvailable) {
+                        if (updateController.updateImageVerified) {
+                            updateController.openVerifiedUpdateImage()
+                        } else if (!updateController.updateAvailable) {
                             softwareUpdatesDialog.downloadOpened = false
                             updateController.checkForUpdates()
                         } else {
@@ -560,6 +578,14 @@ Item {
                 }
             }
         }
+    }
+
+    FileDialog {
+        id: updateDiskImagePicker
+        title: "Choose the downloaded Chaft disk image"
+        fileMode: FileDialog.OpenFile
+        nameFilters: ["Mac disk images (*.dmg)"]
+        onAccepted: updateController.verifyUpdateImage(selectedFile)
     }
 
     Dialog {

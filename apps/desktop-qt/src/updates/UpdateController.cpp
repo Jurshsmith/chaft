@@ -1,5 +1,9 @@
 #include "updates/UpdateController.h"
 
+#if defined(Q_OS_MACOS)
+#include "updates/MacUpdateImage.h"
+#endif
+
 #include <QDesktopServices>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -146,6 +150,10 @@ UpdateController::UpdateController(QObject *parent)
       m_gitCommit(QStringLiteral(CHAFT_GIT_COMMIT)) {}
 
 UpdateController::~UpdateController() {
+#if defined(Q_OS_MACOS)
+  m_verificationStopping.store(true);
+  m_verificationWorker.waitForDone();
+#endif
   if (!m_activeReply.isNull()) {
     m_activeReply->disconnect(this);
     m_activeReply->abort();
@@ -263,6 +271,7 @@ void UpdateController::checkForUpdates() {
     emit stateChanged();
     return;
   }
+  clearImageVerification();
   m_checking = true;
   m_responseBuffer.clear();
   m_responseTooLarge = false;
@@ -398,12 +407,22 @@ void UpdateController::checkForUpdates() {
 }
 
 void UpdateController::clearLatestReleaseMetadata() {
+  clearImageVerification();
   m_updateAvailable = false;
   m_latestVersion.clear();
   m_latestSigningStatus.clear();
   m_latestDownloadUrl.clear();
   m_latestReleasePageUrl.clear();
   m_latestSha256.clear();
+  m_latestSizeBytes = 0;
+}
+
+void UpdateController::clearImageVerification() {
+  ++m_releaseRevision;
+  m_verifiedUpdatePath.clear();
+  m_verifiedUpdateStaging.reset();
+  m_updateImageStatus.clear();
+  m_updateImageError = false;
 }
 
 bool UpdateController::applyUpdateFeedPayload(const QByteArray &jsonBytes,
@@ -432,12 +451,7 @@ bool UpdateController::applyUpdateFeedPayload(const QByteArray &jsonBytes,
   const auto targets = root.value(QStringLiteral("targets")).toObject();
   const auto entryVal = targets.value(m_releaseTarget);
   if (!entryVal.isObject()) {
-    m_updateAvailable = false;
-    m_latestVersion.clear();
-    m_latestSigningStatus.clear();
-    m_latestDownloadUrl.clear();
-    m_latestReleasePageUrl.clear();
-    m_latestSha256.clear();
+    clearLatestReleaseMetadata();
     m_statusMessage = QStringLiteral("No published package found for %1.")
                           .arg(m_releaseTarget);
     emit stateChanged();
@@ -489,6 +503,7 @@ bool UpdateController::applyUpdateFeedPayload(const QByteArray &jsonBytes,
     return false;
   }
 
+  clearImageVerification();
   m_latestVersion = version;
   m_latestSigningStatus =
       entry.value(QStringLiteral("signingStatus")).toString().trimmed();
@@ -496,10 +511,14 @@ bool UpdateController::applyUpdateFeedPayload(const QByteArray &jsonBytes,
   m_latestReleasePageUrl = releasePageUrl;
   m_latestSha256 =
       entry.value(QStringLiteral("sha256")).toString().trimmed();
+  m_latestSizeBytes = entry.value(QStringLiteral("sizeBytes")).toInteger();
 
   m_updateAvailable = cmp < 0 && hasTrustedDownload;
   if (m_updateAvailable) {
     m_statusMessage = QStringLiteral("Version %1 is available.").arg(m_latestVersion);
+  } else if (cmp > 0) {
+    m_statusMessage = QStringLiteral("Installed version %1 is newer than the published version %2.")
+                          .arg(m_currentVersion, m_latestVersion);
   } else {
     m_statusMessage = QStringLiteral("You are up to date (%1).")
                           .arg(m_currentVersion);
@@ -509,6 +528,9 @@ bool UpdateController::applyUpdateFeedPayload(const QByteArray &jsonBytes,
 }
 
 bool UpdateController::openUpdateDownload() {
+  if (!m_updateAvailable || m_checking) {
+    return false;
+  }
   const QUrl url(m_latestDownloadUrl);
   if (!isTrustedUpdateHost(url)) {
     m_statusMessage =
@@ -523,6 +545,81 @@ bool UpdateController::openUpdateDownload() {
     return false;
   }
   return true;
+}
+
+bool UpdateController::updateImageVerificationAvailable() const {
+#if defined(Q_OS_MACOS)
+  static const QRegularExpression checksum(QStringLiteral("^[0-9a-fA-F]{64}$"));
+  const QUrl download(m_latestDownloadUrl);
+  return m_updateAvailable && !m_checking &&
+         (m_releaseTarget == QStringLiteral("macos-arm64") ||
+          m_releaseTarget == QStringLiteral("macos-x86_64")) &&
+         m_latestSigningStatus == QStringLiteral("notarized") &&
+         m_latestSizeBytes > 0 && m_latestSizeBytes <= kMaxMacUpdateImageBytes &&
+         checksum.match(m_latestSha256).hasMatch() &&
+         download.path().endsWith(QStringLiteral(".dmg"), Qt::CaseInsensitive);
+#else
+  return false;
+#endif
+}
+
+void UpdateController::verifyUpdateImage(const QUrl &file) {
+#if defined(Q_OS_MACOS)
+  if (!updateImageVerificationAvailable() || m_verifyingUpdateImage) {
+    return;
+  }
+  clearImageVerification();
+  if (!file.isLocalFile() || !file.host().isEmpty()) {
+    m_updateImageError = true;
+    m_updateImageStatus = QStringLiteral("Choose a local Chaft disk image (.dmg).");
+    emit stateChanged();
+    return;
+  }
+
+  m_verifyingUpdateImage = true;
+  m_updateImageStatus = QStringLiteral("Verifying the disk image and its Apple signature…");
+  const auto revision = m_releaseRevision;
+  const MacUpdateExpectation expected{
+      m_latestVersion, m_releaseChannel, m_releaseTarget,
+      QByteArray::fromHex(m_latestSha256.toLatin1()), m_latestSizeBytes};
+  m_verificationWorker.start([this, path = file.toLocalFile(), expected, revision]() {
+    const auto result = verifyMacUpdateImage(path, expected, m_verificationStopping);
+    if (m_verificationStopping.load()) {
+      return;
+    }
+    QMetaObject::invokeMethod(this, [this, result, revision]() {
+      m_verifyingUpdateImage = false;
+      if (revision == m_releaseRevision && updateImageVerificationAvailable()) {
+        m_verifiedUpdatePath = result.path;
+        m_verifiedUpdateStaging = result.staging;
+        m_updateImageError = !result.error.isEmpty();
+        m_updateImageStatus = m_updateImageError
+                                  ? result.error
+                                  : QStringLiteral("Chaft %1 verified. The Apple-notarized disk image is ready to open.").arg(m_latestVersion);
+      }
+      emit stateChanged();
+    }, Qt::QueuedConnection);
+  });
+  emit stateChanged();
+#else
+  Q_UNUSED(file);
+#endif
+}
+
+bool UpdateController::openVerifiedUpdateImage() {
+  if (!updateImageVerificationAvailable() || !updateImageVerified()) {
+    return false;
+  }
+  const bool opened = QDesktopServices::openUrl(QUrl::fromLocalFile(m_verifiedUpdatePath));
+  if (opened) {
+    m_openedUpdateStaging = m_verifiedUpdateStaging;
+  }
+  m_updateImageError = !opened;
+  m_updateImageStatus = opened
+                            ? QStringLiteral("Wait for the disk image to appear in Finder. Quit Chaft, replace it in Applications, then reopen it.")
+                            : QStringLiteral("Could not open the verified disk image. Try opening it again.");
+  emit stateChanged();
+  return opened;
 }
 
 bool UpdateController::openReleaseNotes() {

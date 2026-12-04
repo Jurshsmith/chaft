@@ -8,6 +8,7 @@
 #include "validation/PeerEndpointValidation.h"
 
 #include <QByteArray>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileOpenEvent>
@@ -618,6 +619,86 @@ private slots:
     QVERIFY(updater.latestDownloadUrl().isEmpty());
     QVERIFY(updater.latestReleasePageUrl().isEmpty());
     QVERIFY(updater.latestSha256().isEmpty());
+  }
+
+  void macUpdateVerificationRejectsStaleTamperedAndUnsignedImages() {
+#if defined(Q_OS_MACOS)
+    UpdateController updater;
+    const auto feed = [&updater](const QString &version, const QString &signing,
+                                const QByteArray &checksum, qint64 size) {
+      const QJsonObject entry{
+          {QStringLiteral("version"), version},
+          {QStringLiteral("signingStatus"), signing},
+          {QStringLiteral("downloadUrl"), QStringLiteral("https://chaft.ai/Chaft.dmg")},
+          {QStringLiteral("sha256"), QString::fromLatin1(checksum)},
+          {QStringLiteral("sizeBytes"), size},
+      };
+      return QJsonDocument(QJsonObject{
+                               {QStringLiteral("schemaVersion"), 1},
+                               {QStringLiteral("channel"), updater.releaseChannel()},
+                               {QStringLiteral("targets"), QJsonObject{{updater.releaseTarget(), entry}}},
+                           }).toJson(QJsonDocument::Compact);
+    };
+    const auto newer = QStringLiteral("999.99.99");
+    const auto notarized = QStringLiteral("notarized");
+    const QByteArray bytes("disposable fixture, not a signed disk image");
+    const auto digest = QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex();
+    QTemporaryDir fixture;
+    QVERIFY(fixture.isValid());
+    const auto path = fixture.filePath(QStringLiteral("Test Chaft.dmg"));
+    QFile image(path);
+    QVERIFY(image.open(QIODevice::WriteOnly));
+    QCOMPARE(image.write(bytes), bytes.size());
+    image.close();
+    const auto url = QUrl::fromLocalFile(path);
+
+    QVERIFY(updater.applyUpdateFeedPayload(feed(updater.currentVersion(), notarized, digest, bytes.size())));
+    QVERIFY(!updater.openUpdateDownload());
+    QVERIFY(!updater.updateImageVerificationAvailable());
+    QVERIFY(!updater.openVerifiedUpdateImage());
+    QVERIFY(updater.applyUpdateFeedPayload(feed(QStringLiteral("0.0.0"), notarized, digest, bytes.size())));
+    QVERIFY(!updater.openUpdateDownload());
+    QVERIFY(updater.statusMessage().contains(QStringLiteral("newer than")));
+    QVERIFY(updater.applyUpdateFeedPayload(feed(newer, QStringLiteral("unsigned"), digest, bytes.size())));
+    QVERIFY(!updater.updateImageVerificationAvailable());
+    QVERIFY(updater.applyUpdateFeedPayload(feed(newer, notarized, QByteArray("short"), bytes.size())));
+    QVERIFY(!updater.updateImageVerificationAvailable());
+
+    QVERIFY(updater.applyUpdateFeedPayload(feed(newer, notarized, digest, bytes.size() + 1)));
+    QVERIFY(updater.updateImageVerificationAvailable());
+    updater.verifyUpdateImage(url);
+    QTRY_VERIFY(!updater.verifyingUpdateImage());
+    QVERIFY(updater.updateImageError());
+    QVERIFY(updater.updateImageStatus().contains(QStringLiteral("different size")));
+    QVERIFY(!updater.openVerifiedUpdateImage());
+
+    QVERIFY(updater.applyUpdateFeedPayload(feed(newer, notarized, QByteArray(64, '0'), bytes.size())));
+    updater.verifyUpdateImage(url);
+    QTRY_VERIFY(!updater.verifyingUpdateImage());
+    QVERIFY(updater.updateImageError());
+    QVERIFY(updater.updateImageStatus().contains(QStringLiteral("checksum")));
+    QVERIFY(!updater.openVerifiedUpdateImage());
+
+    QVERIFY(updater.applyUpdateFeedPayload(feed(newer, notarized, digest, bytes.size())));
+    updater.verifyUpdateImage(url);
+    QVERIFY(updater.verifyingUpdateImage());
+    QTRY_VERIFY(!updater.verifyingUpdateImage());
+    QVERIFY(updater.updateImageError());
+    QVERIFY(updater.updateImageStatus().contains(QStringLiteral("signature")));
+    QVERIFY(!updater.openVerifiedUpdateImage());
+
+    updater.verifyUpdateImage(url);
+    QVERIFY(updater.verifyingUpdateImage());
+    updater.clearLatestReleaseMetadata();
+    QTRY_VERIFY(!updater.verifyingUpdateImage());
+    QVERIFY(updater.updateImageStatus().isEmpty());
+    QVERIFY(!updater.updateImageVerified());
+    QVERIFY(!updater.openVerifiedUpdateImage());
+    QVERIFY(image.open(QIODevice::ReadOnly));
+    QCOMPARE(image.readAll(), bytes);
+#else
+    QSKIP("macOS disk image verification is not available on this platform");
+#endif
   }
 
   void windowGeometrySanitizerClampsBoundsAndPerWorkspaceEndpointsPersist() {

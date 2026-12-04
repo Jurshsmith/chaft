@@ -180,6 +180,8 @@ if(APPLE)
         src/platform/MacLoginItems.mm
         src/platform/MacNotifications.h
         src/platform/MacNotifications.mm
+        src/updates/MacUpdateImage.cpp
+        src/updates/MacUpdateImage.h
     )
     set_source_files_properties(
         src/platform/MacLoginItems.mm src/platform/MacNotifications.mm
