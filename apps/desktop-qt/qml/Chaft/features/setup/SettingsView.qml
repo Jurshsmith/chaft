@@ -69,6 +69,10 @@ Item {
         setupPanel.openPeopleAccessSection()
     }
 
+    function findWorkspaceDevice(deviceId) {
+        setupPanel.peopleAccessSection.findDevice(deviceId)
+    }
+
     function openAccessRequestsSection() {
         setupPanel.openAccessRequestsSection()
     }

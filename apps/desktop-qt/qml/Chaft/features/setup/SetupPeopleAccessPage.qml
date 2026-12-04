@@ -36,6 +36,12 @@ SetupSection {
 
     onMemberQueryChanged: restartMemberSearch()
 
+    function findDevice(deviceId) {
+        setupScroll.peopleAccessTab = "members"
+        memberSearchField.text = deviceId
+        memberSearchField.forceActiveFocus()
+    }
+
     function restartMemberSearch() {
         memberSearchRequestId += 1
         memberSearchPage = null
