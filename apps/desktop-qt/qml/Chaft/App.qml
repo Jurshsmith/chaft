@@ -71,6 +71,8 @@ ApplicationWindow {
 
     signal keyTransferFileSaveFinished(bool success, string label,
                                        string artifactKind, string operationToken)
+    signal threadReplyFinished(string workspaceId, string messageId, string text,
+                               bool success, string status)
     property int keyTransferFileSaveSequence: 0
     readonly property bool hasSavedWindowPosition: root.hasRestoredWindowPosition()
     width: root.restoredWindowWidth()

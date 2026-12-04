@@ -26,6 +26,7 @@ TestCase {
 
         InspectorThreadPanel {
             width: 320
+            workspaceId: "workspace-1"
             messageId: "parent-msg-1"
             runtimeReady: true
             replyCount: 1
@@ -273,7 +274,7 @@ TestCase {
         var replyField = findChild(inspectorPanel, "inspectorInlineReplyField")
         verify(replyField !== null)
 
-        replyField.text = "Keep my draft"
+        inspectorPanel.setDraft(inspectorPanel.activeDraftKey, "Keep my draft")
         compare(inspectorPanel.submitInlineReply(), false)
         compare(replyField.text, "Keep my draft")
 
@@ -285,6 +286,18 @@ TestCase {
         inspectorPanel.replyBlocked = false
         allowSend = true
         compare(inspectorPanel.submitInlineReply(), true)
+        compare(replyField.text, "Keep my draft")
+        inspectorPanel.completeReply("workspace-1", "parent-msg-2", "Keep my draft",
+                                     false, "Could not save reply")
+        compare(replyField.text, "Keep my draft")
+        compare(inspectorPanel.replyStatus, "Could not save reply")
+
+        inspectorPanel.messageId = "parent-msg-3"
+        compare(replyField.text, "")
+        inspectorPanel.setDraft(inspectorPanel.activeDraftKey, "Different reply")
+        inspectorPanel.completeReply("workspace-1", "parent-msg-2", "Keep my draft", true, "")
+        compare(replyField.text, "Different reply")
+        inspectorPanel.messageId = "parent-msg-2"
         compare(replyField.text, "")
         inspectorPanel.sendThreadReplyHandler = null
     }

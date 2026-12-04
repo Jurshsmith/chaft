@@ -11,15 +11,44 @@ ColumnLayout {
     property var replyPreviews: []
     property bool runtimeReady: false
     property bool operationPending: false
+    property bool replySending: false
     property bool replyBlocked: false
     property var sendThreadReplyHandler: null
     property string workspaceId: ""
     property string messageId: ""
     property bool messageDeleted: false
+    property var threadDrafts: ({})
+    property string replyStatus: ""
+    readonly property string activeDraftKey: root.draftKey(root.workspaceId, root.messageId)
     readonly property bool hasReplies: replyCount > 0
+    onActiveDraftKeyChanged: replyStatus = ""
     signal replySelected(string messageId)
     signal sendThreadReplyRequested(string messageId, string text)
     signal loadOlderRepliesRequested
+
+    function draftKey(workspaceId, messageId) {
+        return JSON.stringify([workspaceId, messageId])
+    }
+
+    function setDraft(key, text) {
+        var next = Object.assign({}, root.threadDrafts)
+        if (text.length > 0) {
+            next[key] = text
+        } else {
+            delete next[key]
+        }
+        root.threadDrafts = next
+    }
+
+    function completeReply(workspaceId, messageId, text, success, status) {
+        var key = root.draftKey(workspaceId, messageId)
+        if (success && root.threadDrafts[key] === text) {
+            root.setDraft(key, "")
+        }
+        if (key === root.activeDraftKey) {
+            root.replyStatus = success ? "" : String(status || "Reply could not be saved. Try again.")
+        }
+    }
 
     function submitInlineReply() {
         var rawText = inlineReplyField.text
@@ -27,15 +56,13 @@ ColumnLayout {
                 || root.replyBlocked || root.messageId.length === 0 || root.messageDeleted) {
             return false
         }
-        root.sendThreadReplyRequested(root.messageId, rawText)
-        if (typeof root.sendThreadReplyHandler === "function") {
-            if (Boolean(root.sendThreadReplyHandler(root.messageId, rawText))) {
-                inlineReplyField.text = ""
-                return true
-            }
+        root.setDraft(root.activeDraftKey, rawText)
+        root.replyStatus = ""
+        if (typeof root.sendThreadReplyHandler !== "function"
+                || !root.sendThreadReplyHandler(root.messageId, rawText)) {
             return false
         }
-        inlineReplyField.text = ""
+        root.sendThreadReplyRequested(root.messageId, rawText)
         return true
     }
 
@@ -227,23 +254,38 @@ ColumnLayout {
             id: inlineReplyField
             objectName: "inspectorInlineReplyField"
             Layout.fillWidth: true
+            text: String(root.threadDrafts[root.activeDraftKey] || "")
             enabled: root.runtimeReady && !root.operationPending && !root.replyBlocked
                 && root.messageId.length > 0 && !root.messageDeleted
             placeholderText: root.replyBlocked
                 ? "Preparing private-room access..."
                 : "Reply in thread..."
             Accessible.name: "Reply in thread"
+            onTextEdited: {
+                root.setDraft(root.activeDraftKey, text)
+                root.replyStatus = ""
+            }
             onAccepted: root.submitInlineReply()
         }
 
         Button {
             highlighted: true
-            text: "Reply"
+            text: root.replySending ? "Saving…" : "Reply"
             enabled: root.runtimeReady && !root.operationPending && !root.replyBlocked
                 && root.messageId.length > 0 && !root.messageDeleted
                 && inlineReplyField.text.trim().length > 0
             Accessible.name: "Send thread reply"
             onClicked: root.submitInlineReply()
         }
+    }
+
+    Text {
+        Layout.fillWidth: true
+        visible: root.replyStatus.length > 0
+        text: root.replyStatus
+        textFormat: Text.PlainText
+        color: Tokens.dangerText
+        font.pixelSize: Tokens.fontSizeSm
+        wrapMode: Text.WordWrap
     }
 }

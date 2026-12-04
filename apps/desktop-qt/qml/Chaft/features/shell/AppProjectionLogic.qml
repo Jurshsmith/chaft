@@ -614,6 +614,19 @@ QtObject {
 
     function completePendingMessageSend(workspaceId, channelId,
                                         replyToMessageId, success, message) {
+        if (root.pendingComposerContextMatches(
+                    "thread-reply", workspaceId, channelId, replyToMessageId,
+                    undefined)) {
+            var threadText = root.pendingComposerOperationText
+            var status = ""
+            if (!success) {
+                root.rememberPrivateRoomKeyPending(workspaceId, channelId, message)
+                status = root.friendlyComposerFailure(message, "Reply could not be saved. Try again.")
+            }
+            root.clearPendingComposerOperation()
+            root.threadReplyFinished(workspaceId, replyToMessageId, threadText, success, status)
+            return
+        }
         if (!root.pendingComposerContextMatches(
                     "message", workspaceId, channelId, replyToMessageId,
                     undefined)) {

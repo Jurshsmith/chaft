@@ -226,12 +226,15 @@ ColumnLayout {
     }
 
     InspectorThreadPanel {
+        id: threadPanel
         Layout.fillWidth: true
         workspaceId: panel.root.currentWorkspaceId()
         replyCount: panel.root.inspectorThreadReplyCount
         replyPreviews: panel.root.inspectorThreadReplyPreviews
         runtimeReady: panel.root.runtimeWorkReady
         operationPending: panel.root.composerOperationPending
+        replySending: panel.root.pendingComposerContextMatches(
+            "thread-reply", workspaceId, undefined, messageId, undefined)
         replyBlocked: panel.root.selectedChannelKeyPending
         messageId: String(panel.root.inspectorItem.messageId || "")
         messageDeleted: Boolean(panel.root.inspectorItem.deleted)
@@ -259,7 +262,7 @@ ColumnLayout {
             }
             if (chaftController.sendMessageReply(channelId, messageId, text)) {
                 panel.root.beginComposerOperation(
-                    "message",
+                    "thread-reply",
                     workspaceId,
                     channelId,
                     messageId,
@@ -269,6 +272,13 @@ ColumnLayout {
                 return true
             }
             return false
+        }
+    }
+
+    Connections {
+        target: panel.root
+        function onThreadReplyFinished(workspaceId, messageId, text, success, status) {
+            threadPanel.completeReply(workspaceId, messageId, text, success, status)
         }
     }
 }
