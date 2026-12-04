@@ -48,6 +48,14 @@ Dialog {
         ? root.app.parsedCredentialObject(credentialsArea.text)
         : null
     readonly property string credentialKind: String((root.credentialObject && root.credentialObject.kind) || "")
+    readonly property bool incomingAccessRequest:
+        root.credentialKind === "chaft.workspace-join-request.v1"
+        || root.credentialKind === "chaft.workspace-invite-claim.v1"
+    readonly property bool canReviewIncomingAccessRequest:
+        root.incomingAccessRequest && root.app.runtimeWorkReady
+        && root.app.canManageWorkspaceAccess()
+        && String(root.credentialObject.workspaceId || "") === root.app.currentWorkspaceId()
+        && String(root.app.workspaceSnapshot.workspaceId || "") === root.app.currentWorkspaceId()
     readonly property var recoveryBundle: root.app
         ? root.app.credentialRecoveryBundleObject(root.credentialObject)
         : null
@@ -91,6 +99,7 @@ Dialog {
             || root.workspaceInvite !== null
             || root.claimableInvite !== null
             || root.workspaceInviteResponse !== null
+            || root.incomingAccessRequest
             || root.app.credentialWorkspaceKeyObject(root.credentialObject) !== null)
     readonly property var workspaceCard: root.app
         ? root.app.workspaceCardObjectFromCredentials(credentialsArea.text)
@@ -1261,9 +1270,11 @@ Dialog {
             }
 
             EntryPrimaryButton {
-                visible: !root.requestAccessContext
-                    || root.workspaceCardAllowsRequests
-                text: root.credentialImportPending
+                objectName: root.incomingAccessRequest ? "reviewIncomingAccessRequest" : "joinWorkspacePrimary"
+                visible: root.incomingAccessRequest ? root.canReviewIncomingAccessRequest
+                    : !root.requestAccessContext || root.workspaceCardAllowsRequests
+                text: root.incomingAccessRequest ? "Review request"
+                    : root.credentialImportPending
                     ? (root.keyKitMode
                         ? "Importing keys..."
                         : "Joining...")
@@ -1290,7 +1301,8 @@ Dialog {
                             : (root.keyKitMode
                                 ? "Import keys"
                                 : "Join workspace")))
-                enabled: root.requestAccessContext
+                enabled: root.incomingAccessRequest ? root.canReviewIncomingAccessRequest
+                    : root.requestAccessContext
                     ? (root.app.runtimeAccessReady
                         && root.displayNameReady
                         && !chaftController.keyTransferInFlight
@@ -1307,7 +1319,12 @@ Dialog {
                                 credentialsArea.text,
                                 recoveryPassphraseField.text)))
                 onClicked: {
-                    if (root.requestAccessContext) {
+                    if (root.incomingAccessRequest) {
+                        if (root.canReviewIncomingAccessRequest
+                                && root.app.setupPanel.reviewIncomingAccessRequest(credentialsArea.text)) {
+                            root.close()
+                        }
+                    } else if (root.requestAccessContext) {
                         root.startWorkspaceAccess()
                     } else if (root.joinRequestPrepared) {
                         if (root.joinRequestPreparedAction === "sent"

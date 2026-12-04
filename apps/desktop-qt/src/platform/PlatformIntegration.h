@@ -27,6 +27,7 @@ public:
   using QObject::QObject;
 
   bool hasPending() const { return !m_pending.isEmpty(); }
+  Q_INVOKABLE QVariantMap peekNext() const;
   Q_INVOKABLE QVariantMap takeNext();
 
 signals:

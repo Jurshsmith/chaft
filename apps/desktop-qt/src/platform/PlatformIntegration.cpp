@@ -135,6 +135,10 @@ QString singleInstanceServerName(const QString &runtimeDir) {
   return QStringLiteral("chaft-desktop-%1").arg(QString::fromLatin1(hash));
 }
 
+QVariantMap WorkspaceOpenRequestQueue::peekNext() const {
+  return m_pending.value(0);
+}
+
 QVariantMap WorkspaceOpenRequestQueue::takeNext() {
   if (!hasPending()) {
     return {};
@@ -167,6 +171,8 @@ bool WorkspaceOpenRequestQueue::eventFilter(QObject *watched, QEvent *event) {
     }
     if (suffix == QStringLiteral("chaftinvite")) {
       format = QStringLiteral("invite");
+    } else if (suffix == QStringLiteral("chaftrequest")) {
+      format = QStringLiteral("request");
     } else if (suffix == QStringLiteral("chaftworkspace")) {
       format = QStringLiteral("workspace");
     } else if (suffix == QStringLiteral("chaftaccess")) {
@@ -175,7 +181,8 @@ bool WorkspaceOpenRequestQueue::eventFilter(QObject *watched, QEvent *event) {
       format = QStringLiteral("recovery");
     }
   } else if (url.scheme() == QStringLiteral("chaft-invite") ||
-             url.scheme() == QStringLiteral("chaft-workspace")) {
+             url.scheme() == QStringLiteral("chaft-workspace") ||
+             url.scheme() == QStringLiteral("chaft-request")) {
     const auto items = QUrlQuery(url).queryItems(QUrl::FullyEncoded);
     const auto encoded = url.toString(QUrl::FullyEncoded);
     constexpr auto kMaxEncodedLinkBytes = kMaxKeyTransferJsonBytes * 3 + 4096;
@@ -185,9 +192,7 @@ bool WorkspaceOpenRequestQueue::eventFilter(QObject *watched, QEvent *event) {
         items.first().second.isEmpty() || encoded.size() > kMaxEncodedLinkBytes) {
       format = QStringLiteral("invalid");
     } else {
-      format = url.scheme() == QStringLiteral("chaft-invite")
-                   ? QStringLiteral("invite")
-                   : QStringLiteral("workspace");
+      format = url.scheme().mid(QStringLiteral("chaft-").size());
       source = encoded;
     }
   }

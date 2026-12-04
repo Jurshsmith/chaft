@@ -34,6 +34,7 @@
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>chaft-invite</string>
+				<string>chaft-request</string>
 				<string>chaft-workspace</string>
 			</array>
 		</dict>
@@ -69,6 +70,7 @@
 				<key>public.filename-extension</key>
 				<array>
 					<string>chaftinvite</string>
+					<string>chaftrequest</string>
 					<string>chaftworkspace</string>
 					<string>chaftaccess</string>
 					<string>chaftrecovery</string>

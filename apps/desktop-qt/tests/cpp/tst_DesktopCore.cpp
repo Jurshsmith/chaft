@@ -82,9 +82,6 @@ private slots:
     QCoreApplication::sendEvent(app, &endpoint);
     QFileOpenEvent arbitraryJson(QStringLiteral("/tmp/ordinary.json"));
     QCoreApplication::sendEvent(app, &arbitraryJson);
-    QFileOpenEvent unsupportedRequestScheme(
-        QUrl(QStringLiteral("chaft-request:?payload=%7B%7D")));
-    QCoreApplication::sendEvent(app, &unsupportedRequestScheme);
     QVERIFY(!queue.hasPending());
 
     const auto link = QStringLiteral("chaft-invite:?payload=%7B%22note%22%3A%22a%26b%22%7D");
@@ -105,6 +102,22 @@ private slots:
     QCOMPARE(recoveryRequest.value(QStringLiteral("source")).toString(),
              QStringLiteral("/tmp/Message keys.CHAFTRECOVERY"));
     QVERIFY(recoveryRequest.value(QStringLiteral("file")).toBool());
+    QVERIFY(!queue.hasPending());
+
+    const auto claimLink = QStringLiteral("chaft-request:?payload=%7B%22claim%22%3Atrue%7D");
+    QFileOpenEvent claim{QUrl(claimLink)};
+    QFileOpenEvent claimFile(QStringLiteral("/tmp/Teammate.CHAFTREQUEST"));
+    QCoreApplication::sendEvent(app, &claim);
+    QCoreApplication::sendEvent(app, &claimFile);
+    const auto claimRequest = queue.peekNext();
+    QCOMPARE(claimRequest.value(QStringLiteral("format")).toString(),
+             QStringLiteral("request"));
+    QCOMPARE(claimRequest.value(QStringLiteral("source")).toString(), claimLink);
+    QCOMPARE(queue.takeNext(), claimRequest);
+    const auto claimFileRequest = queue.takeNext();
+    QCOMPARE(claimFileRequest.value(QStringLiteral("format")).toString(),
+             QStringLiteral("request"));
+    QVERIFY(claimFileRequest.value(QStringLiteral("file")).toBool());
     QVERIFY(!queue.hasPending());
 
     QFileOpenEvent ambiguous(QUrl(QStringLiteral("chaft-workspace://host/?payload=%7B%7D")));

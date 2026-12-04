@@ -12,7 +12,9 @@ QtObject {
         && !root.workspaceRequestsDialog.visible
         && !root.confirmDialog.visible
         && !root.composerContextBusy
-        && (!chaftController.runtimeUnlockRequired || root.runtimeUnlockDismissed))
+        && !chaftController.runtimeLocked
+        && !chaftController.runtimeUnlockRequired
+        && root.canOpenNotificationTarget())
 
     property Connections nativeOpenConnection: Connections {
         target: handoffLogic.nativeOpenQueue
@@ -30,7 +32,7 @@ QtObject {
         if (!nativePreviewAvailable || !nativeOpenQueue || !nativeOpenQueue.hasPending) {
             return
         }
-        var request = nativeOpenQueue.takeNext()
+        var request = nativeOpenQueue.peekNext()
         var source = String(request.source || "")
         var text = request.file ? chaftController.readCredentialFile(source) : source
         var credential = root.parsedCredentialObject(text)
@@ -38,19 +40,24 @@ QtObject {
         var invite = kind === "chaft.workspace-invite.v1"
             || kind === "chaft.workspace-invite.v2"
             || kind === "chaft.workspace-invite-response.v1"
+        var accessRequest = kind === "chaft.workspace-join-request.v1"
+            || kind === "chaft.workspace-invite-claim.v1"
         var recoverKeys = request.format === "recovery"
             && root.credentialRecoveryBundleObject(credential) !== null
         var supported = (request.format === "invite" && invite)
+            || (request.format === "request" && accessRequest)
             || (request.format === "workspace" && kind === "chaft.workspace-card.v1")
             || (request.format === "access" && (invite
                 || root.credentialWorkspaceKeyObject(credential) !== null))
             || recoverKeys
         if (!supported) {
+            nativeOpenQueue.takeNext()
             root.toastHost.show("warning", "Could not open this Chaft link or file.", "", "", 5000)
             return
         }
         if (root.openWorkspaceEntry("join", recoverKeys ? "restore" : "join")) {
             root.loadWorkspaceCredentialText(text)
+            nativeOpenQueue.takeNext()
         }
     }
 
@@ -660,7 +667,7 @@ QtObject {
             })
         }
 
-        if (kind === "chaft.workspace-join-request.v1") {
+        if (kind === "chaft.workspace-join-request.v1" || kind === "chaft.workspace-invite-claim.v1") {
             row = root.credentialSummaryRow("From", parsed.displayName || "Unnamed teammate")
             if (row !== null) {
                 rows.push(row)
@@ -691,7 +698,7 @@ QtObject {
             }
             return ({
                 title: "Access request",
-                message: "Send this to a workspace admin. It is not an invite, so it cannot join the workspace yet.",
+                message: "A workspace admin can review this request before granting access.",
                 rows: rows,
                 canImport: false,
                 warning: true

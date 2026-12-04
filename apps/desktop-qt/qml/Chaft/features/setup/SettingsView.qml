@@ -73,6 +73,14 @@ Item {
         setupPanel.openAccessRequestsSection()
     }
 
+    function reviewIncomingAccessRequest(text) {
+        if (!setupPanel.applyJoinRequestText(text) || !root.app.openPeopleAccess(false)) {
+            return false
+        }
+        Qt.callLater(setupPanel.openAccessRequestsSection)
+        return true
+    }
+
     function openFirstWaitingJoinRequestReview() {
         return setupPanel.openFirstWaitingJoinRequestReview()
     }

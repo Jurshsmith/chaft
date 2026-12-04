@@ -743,6 +743,9 @@ QtObject {
                 || String(parsed.kind || "") === "chaft.workspace-invite.v2") {
             return root.artifactLink("chaft-invite:", root.inviteArtifactObject(parsed))
         }
+        if (String(parsed.kind || "") === "chaft.workspace-invite-response.v1") {
+            return root.artifactLink("chaft-invite:", parsed)
+        }
         if (String(parsed.kind || "") === "chaft.workspace-join-request.v1"
                 || String(parsed.kind || "") === "chaft.workspace-invite-claim.v1") {
             return root.artifactLink("chaft-request:", root.joinRequestArtifactObject(parsed))
