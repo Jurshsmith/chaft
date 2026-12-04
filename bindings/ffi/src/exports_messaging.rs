@@ -2,6 +2,8 @@
 
 use std::ffi::c_char;
 
+use chaft_runtime::PortableWorkspaceExportOptions;
+
 use crate::{
     envelope::into_c_string, portable_export::export_portable_workspace_archive_result,
     runtime_actions::*,
@@ -165,6 +167,35 @@ pub unsafe extern "C" fn chaft_export_portable_workspace_archive(
         identity_file,
         workspace_id,
         output_path,
+        PortableWorkspaceExportOptions::default(),
+    );
+    into_c_string(&result)
+}
+
+/// Writes a readable workspace archive with explicit scope.
+///
+/// # Safety
+/// All non-null arguments must be valid pointers to NUL-terminated UTF-8
+/// strings for the duration of this call. `identity_file` may be null.
+/// The returned string must be released with `chaft_string_free`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn chaft_export_portable_workspace_archive_with_options(
+    data_dir: *const c_char,
+    identity_file: *const c_char,
+    workspace_id: *const c_char,
+    output_path: *const c_char,
+    include_direct_messages: bool,
+    include_attachments: bool,
+) -> *mut c_char {
+    let result = export_portable_workspace_archive_result(
+        data_dir,
+        identity_file,
+        workspace_id,
+        output_path,
+        PortableWorkspaceExportOptions {
+            include_direct_messages,
+            include_attachments,
+        },
     );
     into_c_string(&result)
 }

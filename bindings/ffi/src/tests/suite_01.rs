@@ -104,6 +104,22 @@ fn ffi_json_contract_snapshot_matches_declared_shapes() {
             )
         }),
     );
+    let scoped_path = portable_export_dir.path().join("room-messages.zip");
+    let scoped_path_c = CString::new(scoped_path.to_string_lossy().as_bytes()).unwrap();
+    insert_contract_shape(
+        &mut contract,
+        "chaft_export_portable_workspace_archive_with_options",
+        parse_ffi_json(unsafe {
+            chaft_export_portable_workspace_archive_with_options(
+                data_dir.as_ptr(),
+                std::ptr::null(),
+                runtime_workspace_id.as_ptr(),
+                scoped_path_c.as_ptr(),
+                false,
+                false,
+            )
+        }),
+    );
 
     insert_contract_shape(
         &mut contract,

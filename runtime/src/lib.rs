@@ -141,6 +141,7 @@ pub(crate) use paths::{
 };
 pub use portable_export::{
     PORTABLE_EXPORT_KIND, PORTABLE_EXPORT_SCHEMA_VERSION, PortableWorkspaceExport,
+    PortableWorkspaceExportOptions,
 };
 pub(crate) use publish_queue::{
     MAX_PUBLISH_QUEUE_BLOB_HASH_SAMPLE_ROWS, MAX_PUBLISH_QUEUE_EVENT_ID_SAMPLE_ROWS,

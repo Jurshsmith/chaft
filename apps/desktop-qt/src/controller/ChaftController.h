@@ -251,7 +251,9 @@ public:
   Q_INVOKABLE bool saveKeyTransferJson(const QString &outputPath);
   Q_INVOKABLE bool saveTextFile(const QString &outputPath, const QString &text,
                                 const QString &label = QString());
-  Q_INVOKABLE bool exportWorkspaceArchive(const QString &outputPath);
+  Q_INVOKABLE bool exportWorkspaceArchive(const QString &outputPath,
+                                          bool includeDirectMessages = true,
+                                          bool includeAttachments = true);
   Q_INVOKABLE bool openContainingFolder(const QString &filePath);
   Q_INVOKABLE bool revealSavedAttachment(const QString &filePath);
   Q_INVOKABLE bool switchRuntimeDirAndRestart(const QString &targetDir);
@@ -914,8 +916,10 @@ private:
   void runAttachmentSave(const QString &messageId,
                          const QString &attachmentSelector,
                          const QString &outputPath);
-  void runWorkspaceArchiveExport(const QString &outputPath,
-                                 const QString &workspaceName);
+  bool runWorkspaceArchiveExport(const QString &outputPath,
+                                 const QString &workspaceName,
+                                 bool includeDirectMessages,
+                                 bool includeAttachments);
   void runTimelinePageLoad(qulonglong timelineStart, qulonglong timelineCount,
                            quint64 generation);
   void runChannelTimelineLatestLoad(const QString &channelId,
@@ -1033,8 +1037,8 @@ private:
   RuntimeSendAttachmentResultJsonFn m_sendAttachmentJson = nullptr;
   RuntimeSendAttachmentReplyResultJsonFn m_sendAttachmentReplyJson = nullptr;
   RuntimeSaveAttachmentResultJsonFn m_saveAttachmentJson = nullptr;
-  ExportPortableWorkspaceArchiveResultJsonFn
-      m_exportPortableWorkspaceArchiveJson = nullptr;
+  ExportScopedWorkspaceArchiveResultJsonFn
+      m_exportScopedWorkspaceArchiveJson = nullptr;
   RuntimePruneBlobsResultJsonFn m_pruneBlobsJson = nullptr;
   RuntimeEditMessageResultJsonFn m_editMessageJson = nullptr;
   RuntimeDeleteMessageResultJsonFn m_deleteMessageJson = nullptr;

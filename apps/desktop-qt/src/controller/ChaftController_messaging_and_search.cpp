@@ -731,17 +731,20 @@ bool ChaftController::revealSavedAttachment(const QString &filePath) {
 #endif
   }
 
-void ChaftController::runWorkspaceArchiveExport(const QString &outputPath,
-                                 const QString &workspaceName) {
+bool ChaftController::runWorkspaceArchiveExport(const QString &outputPath,
+                                                const QString &workspaceName,
+                                                bool includeDirectMessages,
+                                                bool includeAttachments) {
     const QPointer<ChaftController> guard(this);
-    const auto exportFn = m_exportPortableWorkspaceArchiveJson;
+    const auto exportFn = m_exportScopedWorkspaceArchiveJson;
     const auto freeString = m_freeString;
     const auto runtimeDir = m_runtimeDir;
     const auto identityFile = m_identityFile;
     const auto workspaceId = m_workspaceId;
-    m_executor.submit(
+    return m_executor.submit(
         [guard, exportFn, freeString, runtimeDir, identityFile, workspaceId,
-         workspaceName, outputPath]() {
+         workspaceName, outputPath, includeDirectMessages,
+         includeAttachments]() {
           const auto runtimeDirBytes = runtimeDir.toUtf8();
           const auto identityFileBytes = identityFile.toUtf8();
           const auto workspaceIdBytes = workspaceId.toUtf8();

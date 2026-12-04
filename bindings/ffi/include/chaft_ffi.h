@@ -359,6 +359,14 @@ char *chaft_export_portable_workspace_archive(
     const char *workspace_id,
     const char *output_path
 );
+char *chaft_export_portable_workspace_archive_with_options(
+    const char *data_dir,
+    const char *identity_file,
+    const char *workspace_id,
+    const char *output_path,
+    bool include_direct_messages,
+    bool include_attachments
+);
 char *chaft_runtime_prune_blobs_result_json(const char *data_dir, const char *identity_file);
 char *chaft_runtime_edit_message_result_json(
     const char *data_dir,

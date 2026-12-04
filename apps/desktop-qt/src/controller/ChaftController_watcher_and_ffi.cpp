@@ -603,9 +603,10 @@ void ChaftController::loadFfi() {
       m_saveAttachmentJson =
           reinterpret_cast<RuntimeSaveAttachmentResultJsonFn>(
               m_library.resolve("chaft_runtime_save_attachment_result_json"));
-      m_exportPortableWorkspaceArchiveJson =
-          reinterpret_cast<ExportPortableWorkspaceArchiveResultJsonFn>(
-              m_library.resolve("chaft_export_portable_workspace_archive"));
+      m_exportScopedWorkspaceArchiveJson =
+          reinterpret_cast<ExportScopedWorkspaceArchiveResultJsonFn>(
+              m_library.resolve(
+                  "chaft_export_portable_workspace_archive_with_options"));
       m_pruneBlobsJson = reinterpret_cast<RuntimePruneBlobsResultJsonFn>(
           m_library.resolve("chaft_runtime_prune_blobs_result_json"));
       m_editMessageJson = reinterpret_cast<RuntimeEditMessageResultJsonFn>(

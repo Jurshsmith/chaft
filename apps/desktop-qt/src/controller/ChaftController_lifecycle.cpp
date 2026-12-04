@@ -368,7 +368,7 @@ bool ChaftController::workspaceOperationInFlight() const {
 
 bool ChaftController::workspaceExportAvailable() const {
     return hasRuntimeWorkspace() && !runtimeLocked() &&
-           m_exportPortableWorkspaceArchiveJson != nullptr &&
+           m_exportScopedWorkspaceArchiveJson != nullptr &&
            m_freeString != nullptr;
   }
 
@@ -650,7 +650,9 @@ bool ChaftController::saveTextFile(const QString &outputPath, const QString &tex
     return true;
   }
 
-bool ChaftController::exportWorkspaceArchive(const QString &outputPath) {
+bool ChaftController::exportWorkspaceArchive(const QString &outputPath,
+                                             bool includeDirectMessages,
+                                             bool includeAttachments) {
     if (m_workspaceExportJob.value(QStringLiteral("state")).toString() ==
         QStringLiteral("running")) {
       setSyncStatus(QStringLiteral("workspace export is already running"));
@@ -707,10 +709,17 @@ bool ChaftController::exportWorkspaceArchive(const QString &outputPath) {
                     {QStringLiteral("workspaceId"), m_workspaceId},
                     {QStringLiteral("workspaceName"), workspaceName},
                     {QStringLiteral("outputPath"), normalizedOutputPath},
+                    {QStringLiteral("includesDirectMessages"),
+                     includeDirectMessages},
+                    {QStringLiteral("includesAttachments"), includeAttachments},
                     {QStringLiteral("startedAtMs"),
                      QDateTime::currentMSecsSinceEpoch()}});
     setSyncStatus(QStringLiteral("exporting workspace..."));
-    runWorkspaceArchiveExport(normalizedOutputPath, workspaceName);
+    if (!runWorkspaceArchiveExport(normalizedOutputPath, workspaceName,
+                                   includeDirectMessages, includeAttachments)) {
+      return failBeforeDispatch(
+          QStringLiteral("Could not start the export. Try again."));
+    }
     return true;
   }
 

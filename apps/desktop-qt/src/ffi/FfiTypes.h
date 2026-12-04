@@ -18,6 +18,10 @@ using RuntimeSetIdentityPassphraseFn =
     decltype(&::chaft_runtime_set_identity_passphrase);
 using RuntimeClearIdentityPassphraseFn =
     decltype(&::chaft_runtime_clear_identity_passphrase);
+using RuntimeLoadDesktopDraftsResultJsonFn =
+    decltype(&::chaft_runtime_load_desktop_drafts_result_json);
+using RuntimeSaveDesktopDraftsResultJsonFn =
+    decltype(&::chaft_runtime_save_desktop_drafts_result_json);
 using FreeStringFn = decltype(&::chaft_string_free);
 
 using StoreSnapshotResultJsonFn =
@@ -94,8 +98,8 @@ using RuntimeSendAttachmentReplyResultJsonFn =
     decltype(&::chaft_runtime_send_attachment_reply_result_json);
 using RuntimeSaveAttachmentResultJsonFn =
     decltype(&::chaft_runtime_save_attachment_result_json);
-using ExportPortableWorkspaceArchiveResultJsonFn =
-    decltype(&::chaft_export_portable_workspace_archive);
+using ExportScopedWorkspaceArchiveResultJsonFn =
+    decltype(&::chaft_export_portable_workspace_archive_with_options);
 using RuntimePruneBlobsResultJsonFn =
     decltype(&::chaft_runtime_prune_blobs_result_json);
 using RuntimeEditMessageResultJsonFn =

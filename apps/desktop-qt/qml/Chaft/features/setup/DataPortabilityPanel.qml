@@ -10,6 +10,8 @@ Item {
 
     property var controller: null
     property string workspaceName: ""
+    property bool includeDirectMessages: false
+    property bool includeAttachments: false
     readonly property var exportJob: root.controller
         ? (root.controller.workspaceExportJob || ({ state: "idle" }))
         : ({ state: "idle" })
@@ -39,6 +41,10 @@ Item {
     property string lastAnnouncedExportState: "idle"
 
     onExportStateChanged: root.announceExportState()
+    onSelectedWorkspaceIdChanged: {
+        root.includeDirectMessages = false
+        root.includeAttachments = false
+    }
 
     Component.onCompleted: {
         root.lastAnnouncedExportState = root.exportState
@@ -88,7 +94,7 @@ Item {
             return root.suggestedFileName()
         }
         return root.fileUrlFromLocalPath(
-            String(folder).replace(/\/$/, "") + "/" + root.suggestedFileName())
+            root.localPathFromUrl(folder).replace(/\/$/, "") + "/" + root.suggestedFileName())
     }
 
     function localPathFromUrl(urlValue) {
@@ -108,17 +114,24 @@ Item {
         return /\.zip$/i.test(value) ? value : value + ".zip"
     }
 
-    function exportToPath(path) {
-        if (!root.controller || root.exportRunning || !root.exportAvailable) {
+    function exportToPath(path, directMessages, attachments) {
+        if (!root.controller || root.exportRunning || !root.exportAvailable
+                || String(path || "").trim().length === 0) {
             return false
         }
-        return root.controller.exportWorkspaceArchive(root.zipOutputPath(path))
+        return root.controller.exportWorkspaceArchive(
+            root.zipOutputPath(path),
+            directMessages === undefined ? root.includeDirectMessages : directMessages,
+            attachments === undefined ? root.includeAttachments : attachments)
     }
 
     function chooseExportLocation() {
-        if (root.exportRunning || !root.exportAvailable) {
+        if (root.exportRunning || !root.exportAvailable || saveWorkspaceCopyDialog.visible) {
             return
         }
+        saveWorkspaceCopyDialog.workspaceId = root.selectedWorkspaceId
+        saveWorkspaceCopyDialog.includeDirectMessages = root.includeDirectMessages
+        saveWorkspaceCopyDialog.includeAttachments = root.includeAttachments
         saveWorkspaceCopyDialog.selectedFile = root.suggestedFileUrl()
         saveWorkspaceCopyDialog.open()
     }
@@ -200,15 +213,33 @@ Item {
                     Text {
                         objectName: "workspaceCopyDisclosure"
                         Layout.fillWidth: true
-                        text: "Includes readable room messages, direct messages, and locally available attachments from this workspace. Unsynced history, encryption keys, and credentials are excluded. Use an encrypted Chaft backup to restore the app."
+                        text: "Includes readable room messages in the history on this device, including private rooms you can read. Encryption keys and credentials stay in Chaft. Use an encrypted backup to restore the app."
                         color: Tokens.textStrong
                         font.pixelSize: Tokens.fontSizeSm
                         wrapMode: Text.WordWrap
                     }
 
+                    CheckBox {
+                        objectName: "workspaceCopyIncludeDirectMessages"
+                        Layout.fillWidth: true
+                        text: "Include direct messages"
+                        checked: root.includeDirectMessages
+                        enabled: root.exportAvailable && !root.exportRunning
+                        onToggled: root.includeDirectMessages = checked
+                    }
+
+                    CheckBox {
+                        objectName: "workspaceCopyIncludeAttachments"
+                        Layout.fillWidth: true
+                        text: "Include locally available attachments"
+                        checked: root.includeAttachments
+                        enabled: root.exportAvailable && !root.exportRunning
+                        onToggled: root.includeAttachments = checked
+                    }
+
                     Text {
                         Layout.fillWidth: true
-                        text: "This ZIP contains unencrypted messages and files. Keep it somewhere private."
+                        text: "Anyone with the ZIP can read its contents. Keep it somewhere private."
                         color: Tokens.warningText
                         font.pixelSize: Tokens.fontSizeSm
                         wrapMode: Text.WordWrap
@@ -318,6 +349,7 @@ Item {
                                 : (root.exportSucceeded
                                     ? "Workspace export saved"
                                     : "Workspace export failed")
+                            textFormat: Text.PlainText
                             color: root.exportFailed
                                 ? Tokens.warningText
                                 : Tokens.textStrong
@@ -335,6 +367,7 @@ Item {
                             : (root.exportFailed
                                 ? String(root.exportJob.error || "Try a different save location.")
                                 : root.successSummary())
+                        textFormat: Text.PlainText
                         color: root.exportFailed
                             ? Tokens.warningText
                             : Tokens.textMuted
@@ -348,6 +381,7 @@ Item {
                             && String(root.exportJob.outputPath || "").length > 0
                         Layout.fillWidth: true
                         text: String(root.exportJob.outputPath || "")
+                        textFormat: Text.PlainText
                         color: Tokens.textMuted
                         font.family: Tokens.fontMono
                         font.pixelSize: Tokens.fontSizeXs
@@ -377,10 +411,18 @@ Item {
         var messages = Number(root.exportJob.messageCount || 0)
         var attachments = Number(root.exportJob.includedAttachmentCount || 0)
         var warnings = Number(root.exportJob.warningCount || 0)
-        var summary = channels + " room" + (channels === 1 ? "" : "s")
+        var place = root.exportJob.includesDirectMessages === true ? " conversation" : " room"
+        var summary = channels + place + (channels === 1 ? "" : "s")
             + ", " + messages + " message" + (messages === 1 ? "" : "s")
-            + ", and " + attachments + " attachment"
-            + (attachments === 1 ? "" : "s") + " included."
+        if (root.exportJob.includesAttachments === false) {
+            summary += " included. Attachments skipped."
+        } else {
+            summary += ", and " + attachments + " attachment"
+                + (attachments === 1 ? "" : "s") + " included."
+        }
+        if (root.exportJob.includesDirectMessages === false) {
+            summary += " Direct messages skipped."
+        }
         if (warnings > 0) {
             var missingFiles = Number(root.exportJob.missingAttachmentCount || 0)
             var unavailableMessages = Number(root.exportJob.unavailableMessageBodyCount || 0)
@@ -447,9 +489,18 @@ Item {
 
     FileDialog {
         id: saveWorkspaceCopyDialog
+        objectName: "workspaceCopySaveDialog"
+        property string workspaceId: ""
+        property bool includeDirectMessages: false
+        property bool includeAttachments: false
         title: "Export workspace"
         fileMode: FileDialog.SaveFile
         nameFilters: [ "Chaft workspace exports (*.zip)" ]
-        onAccepted: root.exportToPath(root.localPathFromUrl(selectedFile))
+        onAccepted: {
+            if (workspaceId === root.selectedWorkspaceId) {
+                root.exportToPath(root.localPathFromUrl(selectedFile),
+                                  includeDirectMessages, includeAttachments)
+            }
+        }
     }
 }
