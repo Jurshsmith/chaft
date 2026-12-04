@@ -38,8 +38,8 @@ Item {
     signal activated
 
     Accessible.role: Accessible.Button
-    Accessible.name: (directMessage ? "Direct message with " : "# ") + label
-    Accessible.description: channelKindLabel + ". " + selectedLabel + ". " + unreadLabel + mutedLabel + (hasDraft ? ". Draft saved" : "")
+    Accessible.name: (directMessage ? "Direct message with " : channelKindLabel + " ") + label
+    Accessible.description: selectedLabel + ". " + unreadLabel + mutedLabel + (hasDraft ? ". Draft saved" : "")
     Accessible.onPressAction: {
         if (channelMouse.enabled) {
             root.activated();

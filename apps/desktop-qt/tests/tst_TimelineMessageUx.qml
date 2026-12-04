@@ -6,6 +6,7 @@ TestCase {
     id: testCase
     name: "TimelineMessageUx"
     when: windowShown
+    visible: true
 
     property var timelineView: null
     property var inspectorPanel: null
@@ -71,6 +72,16 @@ TestCase {
     }
 
     SignalSpy {
+        id: conversationReplySpy
+        signalName: "replyRequested"
+    }
+
+    TextEdit {
+        id: clipboardReader
+        visible: false
+    }
+
+    SignalSpy {
         id: fileFetchSpy
         signalName: "attachmentFetchRequested"
     }
@@ -87,6 +98,7 @@ TestCase {
         reactionAddSpy.target = timelineView
         reactionRemoveSpy.target = timelineView
         messageDetailsSpy.target = timelineView
+        conversationReplySpy.target = timelineView
         fileFetchSpy.target = timelineView
         fileSaveSpy.target = timelineView
         inspectorPanel = inspectorComponent.createObject(testCase)
@@ -104,6 +116,8 @@ TestCase {
         reactionRemoveSpy.target = null
         messageDetailsSpy.clear()
         messageDetailsSpy.target = null
+        conversationReplySpy.clear()
+        conversationReplySpy.target = null
         fileFetchSpy.clear()
         fileFetchSpy.target = null
         fileSaveSpy.clear()
@@ -198,6 +212,58 @@ TestCase {
         tryCompare(actions, "opened", true)
         compare(messageDetailsSpy.count, 1)
         actions.close()
+    }
+
+    function test_keyboard_read_select_copy_and_reply_without_hover() {
+        var text = "A message you can select and copy from the keyboard"
+        timelineView.conversationLabel = "Messages in general"
+        var second = message("The next message", null)
+        second.messageId = "message-2"
+        timelineView.timelineModel = [message(text, null), second]
+        timelineView.forceLayout()
+        wait(0)
+        var row = timelineView.itemAtIndex(0)
+        verify(row !== null)
+        var body = findChild(row, "timelineMessageBody")
+        var actionsButton = findChild(row, "timelineMessageActionsButton")
+        var actions = findChild(row, "timelineMessageActionsMenu")
+        compare(row.Accessible.name, "Message from Ada")
+        verify(body.Accessible.readOnly)
+        compare(actionsButton.Accessible.name, "Message actions")
+        verify(actionsButton.visible)
+
+        row.forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Down)
+        tryCompare(timelineView.itemAtIndex(1), "activeFocus", true)
+        keyClick(Qt.Key_Up)
+        tryCompare(row, "activeFocus", true)
+        keyClick(Qt.Key_Tab)
+        tryCompare(body, "activeFocus", true)
+        keyClick(Qt.Key_A, Qt.ControlModifier)
+        compare(body.selectedText.trim(), text)
+        keyClick(Qt.Key_C, Qt.ControlModifier)
+        clipboardReader.clear()
+        clipboardReader.paste()
+        compare(clipboardReader.text.trim(), text)
+
+        keyClick(Qt.Key_Tab)
+        tryCompare(actionsButton, "activeFocus", true)
+        keyClick(Qt.Key_Return)
+        tryCompare(actions, "opened", true)
+        keyClick(Qt.Key_Escape)
+        tryCompare(actions, "visible", false)
+        tryCompare(actionsButton, "activeFocus", true)
+
+        keyClick(Qt.Key_Return)
+        tryCompare(actions, "opened", true)
+        if (actions.currentIndex < 0) {
+            keyClick(Qt.Key_Down)
+        }
+        compare(actions.itemAt(actions.currentIndex).objectName, "timelineReplyInConversationAction")
+        keyClick(Qt.Key_Return)
+        compare(conversationReplySpy.count, 1)
+        compare(conversationReplySpy.signalArguments[0][0].messageId, "message-1")
+        compare(messageDetailsSpy.count, 0)
     }
 
     function test_file_action_changes_from_fetch_to_save_after_arrival() {

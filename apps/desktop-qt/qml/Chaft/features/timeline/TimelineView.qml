@@ -9,6 +9,7 @@ Item {
     id: root
     property var timelineModel: []
     property string emptyText: "No messages yet"
+    property string conversationLabel: "Messages"
     property string workspaceId: ""
     property var recentMessageSharing: ({})
     property bool actionsEnabled: false
@@ -34,6 +35,18 @@ Item {
     function positionViewAtIndex(index, mode) { return timelineList.positionViewAtIndex(index, mode) }
     function positionViewAtBeginning() { return timelineList.positionViewAtBeginning() }
     function positionViewAtEnd() { return timelineList.positionViewAtEnd() }
+    function focusAdjacentMessage(index, step) {
+        for (var next = index + step; next >= 0 && next < timelineList.count; next += step) {
+            timelineList.positionViewAtIndex(next, ListView.Contain)
+            timelineList.forceLayout()
+            var item = timelineList.itemAtIndex(next)
+            if (item && item.visible && !item.pendingDelete) {
+                item.forceActiveFocus(Qt.OtherFocusReason)
+                return true
+            }
+        }
+        return false
+    }
     property var quickReactions: ["👍", "🚀", "👀", "✅"]
     property var expandedMessageIds: ({})
     readonly property real readingWidth: Math.min(920, Math.max(0, root.width - 36))
@@ -574,6 +587,8 @@ Item {
         boundsBehavior: Flickable.StopAtBounds
         spacing: 0
         model: root.timelineModel
+        Accessible.role: Accessible.List
+        Accessible.name: root.conversationLabel
         ScrollBar.vertical: ScrollBar {
             policy: ScrollBar.AsNeeded
         }
@@ -648,6 +663,10 @@ Item {
             && !row.warningRow && !row.unreadDividerBefore && !row.dayBoundary
         readonly property bool pendingDelete: row.rowMessageId.length > 0
             && root.pendingDeleteMessageIds.indexOf(row.rowMessageId) !== -1
+        readonly property bool hasMessageActions: !row.pendingLocal && !row.pendingDelete
+            && (row.rowMessageId.length > 0 || row.rowEventId.length > 0)
+        readonly property bool canReply: root.actionsEnabled && row.rowMessageId.length > 0
+            && !row.messageDeleted && !row.warningRow && !row.pendingDelete
         readonly property bool rowHovered: rowHover.hovered
         readonly property int dayOffset: row.dayBoundary ? 34 : 0
         readonly property int unreadOffset: (row.unreadDividerBefore ? 34 : 0) + row.dayOffset
@@ -702,8 +721,18 @@ Item {
                 ? String(row.modelData.deliveryState || "Saving on this device")
                 : (root.messageSharingLabel(row.modelData).length > 0
                     ? root.messageSharingLabel(row.modelData) + ". " : "")
-                    + "Press Enter for message details or Shift+F10 for message actions."
+                    + (row.hasMessageActions
+                        ? "Enter for message details. Tab to select text. Shift+F10 for message actions."
+                        : "Enter opens message details.")
         Accessible.onPressAction: root.itemSelected(row.modelData)
+
+        function openMessageActions() {
+            if (!row.hasMessageActions) {
+                return false
+            }
+            rowMenu.popup(messageActionsButton, 0, messageActionsButton.height)
+            return true
+        }
 
         HoverHandler {
             id: rowHover
@@ -731,19 +760,20 @@ Item {
         }
 
         Keys.onPressed: function (event) {
-            if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+            if (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10
+                    && (event.modifiers & Qt.ShiftModifier))) {
+                event.accepted = row.openMessageActions()
+            } else if (!row.activeFocus) {
+                return
+            } else if (event.key === Qt.Key_Up || event.key === Qt.Key_Down) {
+                event.accepted = root.focusAdjacentMessage(row.index, event.key === Qt.Key_Up ? -1 : 1)
+            } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
                     || event.key === Qt.Key_Space) {
                 root.itemSelected(row.modelData)
                 event.accepted = true
             } else if (event.key === Qt.Key_R && event.modifiers === Qt.NoModifier
-                    && root.actionsEnabled && row.rowMessageId.length > 0
-                    && !row.messageDeleted && !row.warningRow) {
+                    && row.canReply) {
                 root.replyRequested(row.modelData)
-                event.accepted = true
-            } else if (event.key === Qt.Key_Menu
-                    || (event.key === Qt.Key_F10
-                        && (event.modifiers & Qt.ShiftModifier))) {
-                rowMenu.popup()
                 event.accepted = true
             }
         }
@@ -1012,14 +1042,31 @@ Item {
                         selectByMouse: true
                         selectByKeyboard: true
                         persistentSelection: true
-                        activeFocusOnTab: false
-                        cursorVisible: false
+                        activeFocusOnTab: text.length > 0 && !row.pendingDelete
+                        cursorVisible: activeFocus
                         clip: !row.bodyExpanded
 
                         Accessible.role: Accessible.EditableText
                         Accessible.name: "Message text"
                         Accessible.description: "Read-only text. Select and copy as needed."
                         Accessible.readOnly: true
+
+                        Rectangle {
+                            anchors.fill: parent
+                            visible: bodyText.activeFocus
+                            radius: Tokens.radiusSm
+                            border.color: Tokens.accentBorder
+                            color: "transparent"
+                        }
+
+                        Keys.onEscapePressed: function(event) {
+                            if (bodyText.selectedText.length > 0) {
+                                bodyText.deselect()
+                            } else {
+                                row.forceActiveFocus()
+                            }
+                            event.accepted = true
+                        }
 
                         onLinkActivated: function(link) {
                             root.externalLinkRequested(link)
@@ -1047,6 +1094,17 @@ Item {
                         addressAvailable: root.historyRepairHasAddress
                         busy: root.historyRepairBusy
                         onRepairRequested: root.historyRepairRequested(row.rowEventId)
+                    }
+
+                    TimelineActionChip {
+                        id: messageActionsButton
+                        objectName: "timelineMessageActionsButton"
+                        visible: row.hasMessageActions
+                        label: "⋯"
+                        accessibleLabel: "Message actions"
+                        tooltip: "Open actions for this message"
+                        minimumWidth: 30
+                        onActivated: row.openMessageActions()
                     }
                 }
 
@@ -1243,6 +1301,7 @@ Item {
                     anchors.verticalCenter: hoverActionsRow.verticalCenter
                     objectName: "timelineAddReaction"
                     label: "+"
+                    accessibleLabel: "Add reaction"
                     tooltip: "Add reaction"
                     minimumWidth: 30
                     visible: Boolean(row.modelData.messageId) && !row.modelData.deleted
@@ -1258,14 +1317,6 @@ Item {
                     onActivated: root.replyRequested(row.modelData)
                 }
 
-                TimelineActionChip {
-                    anchors.verticalCenter: parent.verticalCenter
-                    label: "⋯"
-                    tooltip: "More actions"
-                    minimumWidth: 30
-                    visible: row.rowMessageId.length > 0 || row.rowEventId.length > 0
-                    onActivated: rowMenu.popup()
-                }
             }
         }
 
@@ -1293,6 +1344,13 @@ Item {
             objectName: "timelineMessageActionsMenu"
 
             MenuItem {
+                objectName: "timelineReplyInConversationAction"
+                text: "Reply in conversation"
+                visible: row.canReply
+                onTriggered: root.replyRequested(row.modelData)
+            }
+
+            MenuItem {
                 text: "See reactions"
                 visible: root.reactionTotalCount(row.modelData) > 0 && !row.messageDeleted && !row.warningRow
                 onTriggered: root.reactionDetailsRequested(row.modelData, "", row)
@@ -1311,12 +1369,15 @@ Item {
             }
 
             MenuItem {
+                objectName: "timelineCopyMessageAction"
                 text: "Copy message"
                 visible: String(row.modelData.body || "").length > 0
                 onTriggered: {
+                    var start = bodyText.selectionStart
+                    var end = bodyText.selectionEnd
                     bodyText.selectAll()
                     bodyText.copy()
-                    bodyText.deselect()
+                    bodyText.select(start, end)
                 }
             }
 

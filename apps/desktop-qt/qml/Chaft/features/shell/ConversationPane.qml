@@ -225,6 +225,9 @@ Rectangle {
             Layout.fillHeight: true
             timelineModel: root.visibleSelectedTimeline
             workspaceId: root.currentWorkspaceId()
+            conversationLabel: root.selectedChannelDirectMessage
+                ? "Messages with " + root.selectedChannelDisplayName
+                : "Messages in " + root.selectedChannelDisplayName
             recentMessageSharing: chaftController.recentMessageSharing || ({})
             emptyText: root.selectedTimelineEmptyText()
             actionsEnabled: root.runtimeWorkReady

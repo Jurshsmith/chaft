@@ -6,6 +6,7 @@ Rectangle {
     id: root
     property string label: ""
     property string tooltip: label
+    property string accessibleLabel: label
     property bool destructive: false
     property int minimumWidth: 44
     readonly property bool actionable: root.enabled && root.visible
@@ -21,7 +22,7 @@ Rectangle {
     activeFocusOnTab: actionable
 
     Accessible.role: Accessible.Button
-    Accessible.name: label
+    Accessible.name: accessibleLabel
     Accessible.description: tooltip
     Accessible.onPressAction: root.activate()
 
