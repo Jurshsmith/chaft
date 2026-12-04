@@ -449,6 +449,7 @@ ColumnLayout {
     StartupSettingsSection {
         Layout.fillWidth: true
         visible: setupScroll.category === "preferences"
+            && (Qt.platform.os === "osx" || Qt.platform.os === "windows")
         controller: chaftController
     }
 

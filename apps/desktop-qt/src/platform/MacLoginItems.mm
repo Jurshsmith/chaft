@@ -16,6 +16,12 @@ QString macOpenAtLoginStatus() {
         ![bundle.bundleURL.pathExtension.lowercaseString isEqualToString:@"app"]) {
       return QStringLiteral("unavailable");
     }
+    id readOnly = nil;
+    [bundle.bundleURL getResourceValue:&readOnly forKey:NSURLVolumeIsReadOnlyKey error:nil];
+    if ([readOnly boolValue] ||
+        [bundle.bundleURL.pathComponents containsObject:@"AppTranslocation"]) {
+      return QStringLiteral("install_required");
+    }
     SMAppService *service = SMAppService.mainAppService;
     if (service == nil) {
       return QStringLiteral("unavailable");
@@ -40,7 +46,8 @@ bool macSetOpenAtLoginEnabled(bool enabled) {
 #if __MAC_OS_X_VERSION_MAX_ALLOWED >= 130000
   if (@available(macOS 13.0, *)) {
     const auto status = macOpenAtLoginStatus();
-    if (status == QStringLiteral("unavailable")) {
+    if (status == QStringLiteral("unavailable") ||
+        status == QStringLiteral("install_required")) {
       return false;
     }
     if ((enabled && (status == QStringLiteral("on") ||
@@ -49,8 +56,14 @@ bool macSetOpenAtLoginEnabled(bool enabled) {
       return true;
     }
     SMAppService *service = SMAppService.mainAppService;
-    return enabled ? [service registerAndReturnError:nullptr]
-                   : [service unregisterAndReturnError:nullptr];
+    NSError *error = nil;
+    const auto accepted = enabled ? [service registerAndReturnError:&error]
+                                  : [service unregisterAndReturnError:&error];
+    if (!accepted && error != nil) {
+      qWarning("Chaft Open at Login could not change (%s %ld)",
+               qPrintable(QString::fromNSString(error.domain)), static_cast<long>(error.code));
+    }
+    return accepted;
   }
 #else
   (void)enabled;

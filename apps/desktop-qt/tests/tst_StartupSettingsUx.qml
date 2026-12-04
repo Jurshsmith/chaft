@@ -64,7 +64,7 @@ TestCase {
         action.clicked()
         tryCompare(receipt, "text", "Needs approval")
         compare(mockController.receivedEnabled, true)
-        compare(action.text, "Turn off")
+        compare(action.text, "Cancel request")
         systemSettings.clicked()
         compare(mockController.settingsRequests, 1)
         compare(receipt.text, "Needs approval")
@@ -89,6 +89,14 @@ TestCase {
         tryCompare(receipt, "text", "On")
         compare(panel.pending, false)
         compare(action.enabled, true)
+    }
+
+    function test_read_only_install_hides_login_item_controls() {
+        mockController.openAtLoginStatus = "install_required"
+        compare(findChild(panel, "openAtLoginStatus").text, "Install Chaft first")
+        compare(findChild(panel, "changeOpenAtLoginButton").visible, false)
+        compare(findChild(panel, "openLoginItemsButton").visible, false)
+        compare(mockController.changes, 0)
     }
 
     function test_failed_change_preserves_observed_system_state() {

@@ -46,6 +46,7 @@ SetupSection {
         case "on": return "On"
         case "off": return "Off"
         case "approval_required": return "Needs approval"
+        case "install_required": return "Install Chaft first"
         case "system_preferences": return "Managed in System Preferences"
         default: return "Unavailable"
         }
@@ -56,6 +57,7 @@ SetupSection {
         case "on": return "Chaft is set to open when you sign in to this Mac."
         case "off": return "Turn this on to open Chaft when you sign in to this Mac."
         case "approval_required": return "Allow Chaft in Login Items so it can open when you sign in."
+        case "install_required": return "Move Chaft to Applications and reopen it to use Open at Login."
         case "system_preferences": return "Manage startup in Users & Groups → Login Items."
         default: return "Check Login Items in System Settings for this app’s startup setting."
         }
@@ -118,13 +120,16 @@ SetupSection {
             objectName: "changeOpenAtLoginButton"
             visible: root.canChange
             enabled: !root.pending
-            text: root.loginState === "off" ? "Turn on" : "Turn off"
-            Accessible.name: root.loginState === "off" ? "Turn on Open at Login" : "Turn off Open at Login"
+            text: root.loginState === "approval_required" ? "Cancel request"
+                : root.loginState === "off" ? "Turn on" : "Turn off"
+            Accessible.name: root.loginState === "approval_required" ? "Cancel Open at Login request"
+                : root.loginState === "off" ? "Turn on Open at Login" : "Turn off Open at Login"
             onClicked: root.requestChange(root.loginState === "off")
         }
 
         Button {
             objectName: "openLoginItemsButton"
+            visible: root.loginState !== "install_required"
             text: root.macStartup ? "Open Login Items" : "Open startup settings"
             onClicked: {
                 root.feedback = root.controller.openStartupSettings() ? ""
