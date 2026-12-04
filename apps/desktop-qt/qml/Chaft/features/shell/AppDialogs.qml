@@ -160,13 +160,19 @@ Item {
         id: softwareUpdatesDialog
         objectName: "softwareUpdatesDialog"
         property string handoffError: ""
+        property bool downloadOpened: false
+        readonly property bool hasChecksum: /^[0-9a-f]{64}$/i.test(
+            String(updateController.latestSha256 || ""))
         parent: Overlay.overlay
         anchors.centerIn: parent
         modal: true
         title: "Software updates"
         width: Math.min(440, parent.width - Tokens.space4 * 2)
         closePolicy: Popup.CloseOnEscape
-        onOpened: handoffError = ""
+        onOpened: {
+            handoffError = ""
+            downloadOpened = false
+        }
 
         contentItem: ColumnLayout {
             spacing: Tokens.space3
@@ -192,10 +198,45 @@ Item {
 
             Text {
                 Layout.fillWidth: true
-                text: "Downloads open in your browser."
+                text: softwareUpdatesDialog.downloadOpened
+                    ? "Opened the download in your browser."
+                    : "Download opens in your browser."
                 visible: updateController.updateAvailable
                 color: Tokens.textMuted
                 font.pixelSize: Tokens.fontSizeSm
+                wrapMode: Text.WordWrap
+            }
+
+            Text {
+                Layout.fillWidth: true
+                visible: updateController.updateAvailable && Qt.platform.os === "osx"
+                text: "After the download, quit Chaft. Open the disk image, replace Chaft in Applications, then reopen it."
+                color: Tokens.textMuted
+                font.pixelSize: Tokens.fontSizeSm
+                wrapMode: Text.WordWrap
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                visible: updateController.updateAvailable
+                    && (softwareUpdatesDialog.hasChecksum || updateController.latestSigningStatus === "notarized")
+
+                Text {
+                    Layout.fillWidth: true
+                    visible: updateController.latestSigningStatus === "notarized"
+                    text: "The release lists an Apple-notarized package."
+                    color: Tokens.textMuted
+                    font.pixelSize: Tokens.fontSizeXs
+                    wrapMode: Text.WordWrap
+                }
+
+                Button {
+                    visible: softwareUpdatesDialog.hasChecksum
+                    flat: true
+                    text: "Copy SHA-256"
+                    Accessible.name: "Copy download checksum"
+                    onClicked: root.copyTextToClipboard(updateController.latestSha256, "download checksum")
+                }
             }
 
             Text {
@@ -235,9 +276,13 @@ Item {
                     onClicked: {
                         softwareUpdatesDialog.handoffError = ""
                         if (!updateController.updateAvailable) {
+                            softwareUpdatesDialog.downloadOpened = false
                             updateController.checkForUpdates()
-                        } else if (!updateController.openUpdateDownload()) {
-                            softwareUpdatesDialog.handoffError = "Could not open the download. Try again or check the release notes."
+                        } else {
+                            softwareUpdatesDialog.downloadOpened = updateController.openUpdateDownload()
+                            if (!softwareUpdatesDialog.downloadOpened) {
+                                softwareUpdatesDialog.handoffError = "Could not open the download. Try again or check the release notes."
+                            }
                         }
                     }
                 }
