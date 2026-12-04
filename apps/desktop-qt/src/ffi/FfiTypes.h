@@ -42,6 +42,8 @@ using RuntimeChannelSnapshotWindowResultJsonFn = decltype(
     &::chaft_decrypted_workspace_channel_snapshot_from_runtime_window_result_json);
 using RuntimeWorkspaceThreadPageResultJsonFn =
     decltype(&::chaft_runtime_workspace_thread_page_result_json);
+using RuntimeWorkspaceMessageContextResultJsonFn =
+    decltype(&::chaft_runtime_workspace_message_context_result_json);
 using RuntimeDeviceIdResultJsonFn =
     decltype(&::chaft_runtime_device_id_result_json);
 using RuntimeListWorkspacesResultJsonFn =

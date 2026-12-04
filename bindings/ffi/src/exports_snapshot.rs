@@ -58,6 +58,51 @@ pub unsafe extern "C" fn chaft_runtime_workspace_thread_page_result_json(
     into_c_string(&result)
 }
 
+/// Loads the local room history surrounding one exact message.
+///
+/// # Safety
+///
+/// Arguments are pointers to NUL-terminated UTF-8 strings. Only `identity_file`
+/// may be null. Release the returned result string with `chaft_string_free`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn chaft_runtime_workspace_message_context_result_json(
+    data_dir: *const c_char,
+    identity_file: *const c_char,
+    workspace_id: *const c_char,
+    channel_id: *const c_char,
+    message_id: *const c_char,
+    timeline_limit: usize,
+) -> *mut c_char {
+    let result = result_envelope(|| {
+        let workspace_id = WorkspaceId(ffi_workspace_id_arg(read_c_string(
+            workspace_id,
+            "workspace_id",
+        )?)?);
+        let channel_id = ChannelId(ffi_channel_id_arg(read_c_string(
+            channel_id,
+            "channel_id",
+        )?)?);
+        let message_id = MessageId(ffi_message_id_arg(read_c_string(
+            message_id,
+            "message_id",
+        )?)?);
+        crate::open_runtime_from_ffi(data_dir, identity_file)?
+            .decrypted_workspace_channel_snapshot_around_message(
+                workspace_id,
+                channel_id,
+                message_id,
+                timeline_limit,
+            )
+            .map_err(|error| {
+                ffi_error(
+                    "runtime_workspace_message_context_failed",
+                    error.to_string(),
+                )
+            })
+    });
+    into_c_string(&result)
+}
+
 /// Returns an owned JSON `WorkspaceSnapshot` for desktop bootstrap previews.
 ///
 /// The caller owns the returned string and must release it with

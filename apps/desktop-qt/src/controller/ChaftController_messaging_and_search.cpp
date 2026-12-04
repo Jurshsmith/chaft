@@ -1138,6 +1138,78 @@ bool ChaftController::loadOlderThreadReplies(const QString &channelId,
     return true;
   }
 
+bool ChaftController::loadTimelineMessageContext(const QString &channelId,
+                                                 const QString &messageId,
+                                                 int requestId) {
+    if (!ensureRuntimeWorkspace() || m_runtimeWorkspaceMessageContextJson == nullptr
+        || channelId.isEmpty() || messageId.isEmpty()) {
+      return false;
+    }
+    m_timelineMessageContext = {};
+    m_timelineMessageContextRequestId = requestId;
+    m_timelineMessageContextWriteGeneration = m_runtimeWriteGeneration;
+    const QPointer<ChaftController> guard(this);
+    const auto contextFn = m_runtimeWorkspaceMessageContextJson;
+    const auto freeString = m_freeString;
+    const auto runtimeDir = m_runtimeDir.toUtf8();
+    const auto identityFile = m_identityFile.toUtf8();
+    const auto workspaceId = m_workspaceId;
+    const auto limit = configuredTimelineLimit();
+    return m_executor.submit([guard, contextFn, freeString, runtimeDir,
+                              identityFile, workspaceId, channelId, messageId,
+                              limit, requestId]() {
+      QString error;
+      const auto json = takeWorkerFfiString(
+          contextFn(runtimeDir.constData(),
+                    identityFile.isEmpty() ? nullptr : identityFile.constData(),
+                    workspaceId.toUtf8().constData(), channelId.toUtf8().constData(),
+                    messageId.toUtf8().constData(), limit),
+          freeString, &error);
+      const auto value = error.isEmpty() ? resultValueFromJson(json, &error)
+                                         : QJsonObject();
+      const auto timeline = value.value(QStringLiteral("timeline")).toArray();
+      const bool found = value.value(QStringLiteral("workspaceId")).toString() == workspaceId
+          && value.value(QStringLiteral("timelineChannelId")).toString() == channelId
+          && std::any_of(timeline.cbegin(), timeline.cend(), [&messageId](const auto &row) {
+               return row.toObject().value(QStringLiteral("messageId")).toString() == messageId;
+             });
+      if (guard.isNull()) {
+        return;
+      }
+      QMetaObject::invokeMethod(
+          guard.data(),
+          [guard, value, found, workspaceId, requestId]() {
+            if (guard.isNull() || guard->runtimeLocked()
+                || guard->m_workspaceId != workspaceId
+                || guard->m_timelineMessageContextRequestId != requestId) {
+              return;
+            }
+            if (found) {
+              guard->m_timelineMessageContext = value;
+            }
+            emit guard->timelineMessageContextFinished(requestId, found);
+            guard->m_timelineMessageContext = {};
+          },
+          Qt::QueuedConnection);
+    });
+  }
+
+bool ChaftController::applyTimelineMessageContext(int requestId) {
+    if (runtimeLocked() || requestId != m_timelineMessageContextRequestId
+        || m_timelineMessageContextWriteGeneration != m_runtimeWriteGeneration
+        || m_timelineMessageContext.isEmpty()
+        || m_timelineMessageContext.value(QStringLiteral("workspaceId")).toString()
+           != m_workspaceId) {
+      return false;
+    }
+    // A navigation request replaces the visible window. A previous "load older"
+    // result must not prepend into the newly anchored window.
+    ++m_timelinePageGeneration;
+    m_workspaceSnapshot = snapshotWithPreservedResolvedChannels(m_timelineMessageContext);
+    emit workspaceSnapshotChanged();
+    return true;
+  }
+
 void ChaftController::runWorkspaceSearch(const QString &query, quint64 generation) {
     QString metadataError;
     if (!validateMetadataTextForWrite(

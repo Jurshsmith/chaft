@@ -503,6 +503,10 @@ public:
                                          const QString &parentMessageId,
                                          const QString &beforeMessageId,
                                          int requestId);
+  Q_INVOKABLE bool loadTimelineMessageContext(const QString &channelId,
+                                              const QString &messageId,
+                                              int requestId);
+  Q_INVOKABLE bool applyTimelineMessageContext(int requestId);
   Q_INVOKABLE bool retryBlobTransfers(const QString &peerEndpoint);
   QObject *timelineModel();
   QVariantMap storageFormatStatus() const { return m_storageFormatStatus; }
@@ -584,6 +588,7 @@ signals:
   void threadReplyPageFinished(const QString &workspaceId, const QString &channelId,
                                const QString &parentMessageId, int requestId,
                                const QVariantMap &page);
+  void timelineMessageContextFinished(int requestId, bool found);
   void messageSendFinished(const QString &workspaceId,
                            const QString &channelId,
                            const QString &replyToMessageId, bool success,
@@ -1001,6 +1006,10 @@ private:
   RuntimeChannelSnapshotWindowResultJsonFn m_runtimeChannelSnapshotWindowJson =
       nullptr;
   RuntimeWorkspaceThreadPageResultJsonFn m_runtimeWorkspaceThreadPageJson = nullptr;
+  RuntimeWorkspaceMessageContextResultJsonFn m_runtimeWorkspaceMessageContextJson = nullptr;
+  int m_timelineMessageContextRequestId = 0;
+  quint64 m_timelineMessageContextWriteGeneration = 0;
+  QJsonObject m_timelineMessageContext;
   StoreSnapshotResultJsonFn m_storeSnapshotJson = nullptr;
   StoreSnapshotLatestResultJsonFn m_storeSnapshotLatestJson = nullptr;
   StoreSnapshotWindowResultJsonFn m_storeSnapshotWindowJson = nullptr;

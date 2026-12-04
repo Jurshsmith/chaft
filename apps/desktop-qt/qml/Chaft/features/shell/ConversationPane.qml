@@ -149,6 +149,50 @@ Rectangle {
             }
         }
 
+        RowLayout {
+            id: messageContextNotice
+            Layout.fillWidth: true
+            Layout.leftMargin: Tokens.space4
+            Layout.rightMargin: Tokens.space4
+            readonly property var context: root.timelineMessageContext
+            visible: Boolean(context && (context.state !== "opened" || root.timelineWindow.hasMoreAfter))
+
+            Text {
+                Layout.fillWidth: true
+                text: !messageContextNotice.context ? "" : messageContextNotice.context.state === "loading"
+                    ? "Opening earlier conversation…"
+                    : messageContextNotice.context.state === "failed"
+                        ? "Chaft couldn’t open this message from local history."
+                        : "Viewing earlier conversation"
+                color: Tokens.textMuted
+                font.pixelSize: Tokens.fontSizeSm
+                wrapMode: Text.WordWrap
+                Accessible.role: Accessible.StaticText
+            }
+
+            Button {
+                visible: Boolean(messageContextNotice.context && messageContextNotice.context.state === "failed")
+                text: "Retry"
+                flat: true
+                onClicked: root.openTimelineMessageById(messageContextNotice.context.messageId)
+            }
+
+            Button {
+                visible: Boolean(messageContextNotice.context && messageContextNotice.context.state === "opened")
+                text: "Back to latest"
+                flat: true
+                enabled: root.runtimeWorkReady
+                onClicked: root.returnToLatestTimeline()
+            }
+
+            Button {
+                visible: Boolean(messageContextNotice.context && messageContextNotice.context.state !== "opened")
+                text: messageContextNotice.context && messageContextNotice.context.state === "loading" ? "Cancel" : "Dismiss"
+                flat: true
+                onClicked: root.clearTimelineMessageContext()
+            }
+        }
+
         Button {
             Layout.alignment: Qt.AlignHCenter
             visible: root.hasWorkspaceContent

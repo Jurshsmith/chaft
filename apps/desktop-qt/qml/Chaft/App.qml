@@ -137,6 +137,7 @@ ApplicationWindow {
         return !row.reminderHidden
     })
     property string selectedChannelId: ""
+    readonly property var timelineMessageContext: projectionLogic.activeTimelineMessageContext
     property string searchQuery: ""
     readonly property string trimmedSearchQuery: searchQuery.trim()
     readonly property bool searchHasTerms: trimmedSearchQuery.length > 0
@@ -1137,6 +1138,13 @@ ApplicationWindow {
     function positionTimelineMessageById(messageId) { return projectionLogic.positionTimelineMessageById(messageId) }
     function selectedTimelineContainsMessageId(messageId) { return projectionLogic.selectedTimelineContainsMessageId(messageId) }
     function openTimelineMessageById(messageId) { return projectionLogic.openTimelineMessageById(messageId) }
+    function clearTimelineMessageContext() { projectionLogic.messageContext = null }
+    function returnToLatestTimeline() {
+        if (chaftController.loadChannelTimelineLatest(root.selectedChannelId)) {
+            clearTimelineMessageContext()
+            root.timelineView.resetToLatestOnNextModel()
+        }
+    }
     function countMissingHistoryGaps(items) { return projectionLogic.countMissingHistoryGaps(items) }
     function countInvalidSignatures(items) { return projectionLogic.countInvalidSignatures(items) }
     function countLoadedMessages(items) { return projectionLogic.countLoadedMessages(items) }

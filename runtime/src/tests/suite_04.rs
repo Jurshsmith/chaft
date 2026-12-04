@@ -951,6 +951,63 @@ fn thread_read_pages_by_exact_reply_within_its_parent_and_room() {
 }
 
 #[test]
+fn anchored_history_includes_the_exact_old_message_and_its_room_neighbors() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let runtime = LocalRuntime::open(tempdir.path(), None).unwrap();
+    let created = runtime
+        .create_workspace("Message context", "general")
+        .unwrap();
+    let workspace_id = WorkspaceId(created.workspace_id);
+    let channel_id = ChannelId(created.channel_id);
+    let other_channel = runtime
+        .create_channel(workspace_id.clone(), "another room", false)
+        .unwrap();
+    let other_channel_id = ChannelId(other_channel.channel_id);
+    let messages = (0..12)
+        .map(|i| {
+            let sent = runtime
+                .send_message(
+                    workspace_id.clone(),
+                    channel_id.clone(),
+                    &format!("message {i}"),
+                )
+                .unwrap();
+            MessageId(sent.message_id)
+        })
+        .collect::<Vec<_>>();
+    let anchored = runtime
+        .decrypted_workspace_channel_snapshot_around_message(
+            workspace_id.clone(),
+            channel_id,
+            messages[3].clone(),
+            3,
+        )
+        .unwrap();
+    assert_eq!(
+        anchored.timeline[1].message_id.as_deref(),
+        Some(messages[3].0.as_str())
+    );
+    assert_eq!(
+        anchored.timeline[0].message_id.as_deref(),
+        Some(messages[2].0.as_str())
+    );
+    assert_eq!(
+        anchored.timeline[2].message_id.as_deref(),
+        Some(messages[4].0.as_str())
+    );
+    assert!(anchored.timeline_window.has_more_after);
+    assert!(matches!(
+        runtime.decrypted_workspace_channel_snapshot_around_message(
+            workspace_id,
+            other_channel_id,
+            messages[3].clone(),
+            3,
+        ),
+        Err(RuntimeError::MessageNotFound { .. })
+    ));
+}
+
+#[test]
 fn runtime_adds_reaction_to_existing_message() {
     let tempdir = tempfile::tempdir().unwrap();
     let runtime = LocalRuntime::open(tempdir.path(), None).unwrap();

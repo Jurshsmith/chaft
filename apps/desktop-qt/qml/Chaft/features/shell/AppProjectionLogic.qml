@@ -1120,6 +1120,41 @@ QtObject {
         return false
     }
 
+    property var messageContext: null
+    property int messageContextRequestId: 0
+    readonly property var activeTimelineMessageContext: {
+        var context = messageContext
+        return context && context.workspaceId === root.currentWorkspaceId()
+            && context.channelId === root.selectedChannelId ? context : null
+    }
+
+    property Connections messageContextSignals: Connections {
+        target: chaftController
+        function onTimelineMessageContextFinished(requestId, found) {
+            var context = activeTimelineMessageContext
+            if (!context || context.requestId !== requestId || context.state !== "loading") {
+                return
+            }
+            if (!root.conversationDestination) {
+                messageContext = null
+                return
+            }
+            if (!found || !chaftController.applyTimelineMessageContext(requestId)) {
+                messageContext = Object.assign({}, context, { state: "failed" })
+                return
+            }
+            messageContext = Object.assign({}, context, { state: "opened" })
+            openTimelineMessageById(context.messageId)
+        }
+    }
+
+    property Connections messageContextSelectionSignals: Connections {
+        target: root
+        function onSelectedChannelIdChanged() {
+            messageContext = null
+        }
+    }
+
     function openTimelineMessageById(messageId) {
         var targetId = String(messageId || "")
         if (targetId.length === 0) {
@@ -1144,14 +1179,24 @@ QtObject {
             })
             return true
         }
-        root.toastHost.show(
-            "info",
-            "That message is outside the loaded history. Load earlier messages "
-                + "or search for it to open it.",
-            "",
-            "",
-            6000)
-        return false
+        if (root.selectedChannelId.length === 0) {
+            return false
+        }
+        messageContextRequestId += 1
+        var context = {
+            workspaceId: root.currentWorkspaceId(),
+            channelId: root.selectedChannelId,
+            messageId: targetId,
+            requestId: messageContextRequestId,
+            state: "loading"
+        }
+        messageContext = context
+        if (!chaftController.loadTimelineMessageContext(
+                context.channelId, targetId, context.requestId)) {
+            messageContext = Object.assign({}, context, { state: "failed" })
+            return false
+        }
+        return true
     }
 
     function countMissingHistoryGaps(items) {

@@ -2,7 +2,8 @@ use std::collections::{BTreeSet, HashMap};
 
 use chaft_app::{
     ChannelSnapshot, ReplyPreviewSnapshot, WorkspaceChannelPage, WorkspaceSnapshot,
-    WorkspaceSnapshotOptions, body_override_event_ids_for_snapshot_window, reply_preview_snapshot,
+    WorkspaceSnapshotOptions, body_override_event_ids_for_snapshot_window,
+    channel_timeline_index_for_event, reply_preview_snapshot,
 };
 use chaft_core::WorkspaceState;
 use chaft_crypto::open_message_markdown;
@@ -144,6 +145,30 @@ impl LocalRuntime {
         workspace_id: WorkspaceId,
         options: &WorkspaceSnapshotOptions,
     ) -> Result<WorkspaceSnapshot, RuntimeError> {
+        self.render_decrypted_workspace_snapshot(workspace_id, options, None)
+    }
+
+    pub fn decrypted_workspace_channel_snapshot_around_message(
+        &self,
+        workspace_id: WorkspaceId,
+        channel_id: ChannelId,
+        message_id: MessageId,
+        timeline_limit: usize,
+    ) -> Result<WorkspaceSnapshot, RuntimeError> {
+        validate_message_id_reference(&message_id)?;
+        self.render_decrypted_workspace_snapshot(
+            workspace_id,
+            &WorkspaceSnapshotOptions::latest_for_channel(channel_id, timeline_limit.max(1)),
+            Some(&message_id),
+        )
+    }
+
+    fn render_decrypted_workspace_snapshot(
+        &self,
+        workspace_id: WorkspaceId,
+        options: &WorkspaceSnapshotOptions,
+        anchor_message_id: Option<&MessageId>,
+    ) -> Result<WorkspaceSnapshot, RuntimeError> {
         validate_workspace_id_reference(&workspace_id)?;
         if let Some(channel_id) = options.timeline_channel_id.as_ref() {
             validate_channel_id_reference(channel_id)?;
@@ -162,6 +187,38 @@ impl LocalRuntime {
         let mut state = WorkspaceState::new(workspace_id.clone());
         let report = state.apply_batch(&events)?;
         self.validate_snapshot_channel_scope(&workspace_id, &state, options)?;
+        let anchored_window;
+        let options = if let (Some(message_id), Some(channel_id), Some(limit)) = (
+            anchor_message_id,
+            options.timeline_channel_id.as_ref(),
+            options.timeline_limit,
+        ) {
+            let not_found = || RuntimeError::MessageNotFound {
+                workspace_id: workspace_id.clone(),
+                message_id: message_id.clone(),
+            };
+            let message = Self::message_view_from_state(&state, &workspace_id, message_id)?;
+            if &message.channel_id != channel_id {
+                return Err(not_found());
+            }
+            let index = channel_timeline_index_for_event(
+                &state,
+                &report,
+                &raw_events,
+                self.identity.device_id(),
+                channel_id,
+                &message.author_event_id,
+            )
+            .ok_or_else(not_found)?;
+            anchored_window = WorkspaceSnapshotOptions::window_for_channel(
+                channel_id.clone(),
+                index.saturating_sub(limit / 2),
+                limit,
+            );
+            &anchored_window
+        } else {
+            options
+        };
         let body_override_event_ids = body_override_event_ids_for_snapshot_window(
             &state,
             &report,
