@@ -165,6 +165,7 @@ Rectangle {
             openReactionPickerOnLoad: String(chaftController.smokeUiState || "") === "reaction-picker"
             selectedItemKey: root.inspectorItemKey
             pendingDeleteMessageIds: root.pendingDeleteIds
+            deleteErrors: root.messageDeleteErrors
             onItemSelected: function(item) {
                 root.selectInspectorItem(item)
             }

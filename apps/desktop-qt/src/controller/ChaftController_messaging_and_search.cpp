@@ -271,7 +271,8 @@ void ChaftController::runMessageEdit(const QString &messageId, const QString &te
     });
   }
 
-void ChaftController::runMessageDelete(const QString &messageId, quint64 generation) {
+void ChaftController::runMessageDelete(const QString &workspaceId,
+                                      const QString &messageId, quint64 generation) {
     const QPointer<ChaftController> guard(this);
     const auto deleteFn = m_deleteMessageJson;
     const auto snapshotFn = m_runtimeSnapshotJson;
@@ -279,7 +280,6 @@ void ChaftController::runMessageDelete(const QString &messageId, quint64 generat
     const auto freeString = m_freeString;
     const auto runtimeDir = m_runtimeDir;
     const auto identityFile = m_identityFile;
-    const auto workspaceId = m_workspaceId;
     const auto timelineLimit = configuredTimelineLimit();
     m_executor.submit([guard, deleteFn, snapshotFn,
                                     snapshotLatestFn, freeString, runtimeDir,
@@ -312,14 +312,18 @@ void ChaftController::runMessageDelete(const QString &messageId, quint64 generat
       QMetaObject::invokeMethod(
           guard.data(),
           [guard, value, snapshotValue, error, snapshotError, workspaceId,
-           generation]() {
+           messageId, generation]() {
             if (guard.isNull()) {
               return;
             }
             [[maybe_unused]] const auto operationCompletion =
-                qScopeGuard([guard]() {
+                qScopeGuard([guard, saved = !value.isEmpty(), workspaceId,
+                             messageId, error]() {
                   if (!guard.isNull()) {
                     guard->finishLocalMutation();
+                    emit guard->messageDeleteFinished(
+                        workspaceId, messageId, saved,
+                        saved ? QString() : friendlyRuntimeStatusText(error));
                   }
                 });
             if (!value.isEmpty()) {
@@ -335,6 +339,7 @@ void ChaftController::runMessageDelete(const QString &messageId, quint64 generat
               return;
             }
             if (snapshotValue.isEmpty()) {
+              guard->queueRuntimeSnapshotRefreshIfCurrent(true, workspaceId);
               guard->setSyncStatus(snapshotError);
               return;
             }

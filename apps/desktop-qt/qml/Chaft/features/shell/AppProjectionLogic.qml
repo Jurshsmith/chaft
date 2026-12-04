@@ -253,31 +253,35 @@ QtObject {
 
     function queueMessageDelete(messageId) {
         var id = String(messageId || "")
-        if (id.length === 0 || root.pendingDeleteIds.indexOf(id) !== -1) {
+        var workspaceId = root.currentWorkspaceId()
+        if (id.length === 0 || workspaceId.length === 0 || root.pendingDeleteIds.indexOf(id) !== -1) {
             return
         }
         var next = root.pendingDeletes.slice()
         next.push({
             messageId: id,
+            workspaceId: workspaceId,
             deadlineMs: Date.now() + 5000
         })
         while (next.length > 8) {
-            root.dispatchMessageDelete(next.shift().messageId)
+            root.dispatchMessageDelete(next.shift())
         }
         root.pendingDeletes = next
         root.schedulePendingDeleteTimer()
-        root.toastHost.show("info", "Message deleted", "Undo", "undo-delete:" + id, 5000)
+        root.toastHost.show("info", "Deleting message…", "Undo", "undo-delete:" + id, 5000)
         if (root.editingMessageId === id) {
             root.cancelEditMessage()
         }
     }
 
     function pendingDeleteIdsForRows() {
-        var ids = []
-        for (var i = 0; i < root.pendingDeletes.length; ++i) {
-            ids.push(String(root.pendingDeletes[i].messageId || ""))
-        }
-        return ids
+        var workspaceId = root.currentWorkspaceId()
+        return root.pendingDeletes.filter(function(pending) {
+            return pending.workspaceId === workspaceId
+        }).map(function(pending) { return pending.messageId }).concat(
+            Object.keys(root.pendingDeleteWrites).filter(function(id) {
+                return root.pendingDeleteWrites[id] === workspaceId
+            }))
     }
 
     function schedulePendingDeleteTimer() {
@@ -306,8 +310,31 @@ QtObject {
         root.schedulePendingDeleteTimer()
     }
 
-    function dispatchMessageDelete(messageId) {
-        chaftController.deleteMessage(messageId)
+    function dispatchMessageDelete(pending) {
+        var writes = Object.assign({}, root.pendingDeleteWrites)
+        writes[pending.messageId] = pending.workspaceId
+        root.pendingDeleteWrites = writes
+        if (!chaftController.deleteMessage(pending.workspaceId, pending.messageId)) {
+            completeMessageDelete(pending.workspaceId, pending.messageId, false, chaftController.syncStatus)
+        }
+    }
+
+    function completeMessageDelete(workspaceId, messageId, success, message) {
+        if (root.pendingDeleteWrites[messageId] !== workspaceId) {
+            return
+        }
+        var writes = Object.assign({}, root.pendingDeleteWrites)
+        delete writes[messageId]
+        root.pendingDeleteWrites = writes
+        var errors = Object.assign({}, root.messageDeleteErrors)
+        if (success) {
+            delete errors[messageId]
+            root.toastHost.show("success", "Deleted on this device. Changes sync when peers are reachable.")
+        } else {
+            errors[messageId] = String(message || "Could not delete this message. Try again.")
+            root.toastHost.show("error", "Could not delete the message. You can try again.")
+        }
+        root.messageDeleteErrors = errors
     }
 
     function flushExpiredPendingDeletes() {
@@ -317,7 +344,7 @@ QtObject {
         for (var i = 0; i < root.pendingDeletes.length; ++i) {
             var pending = root.pendingDeletes[i]
             if (Number(pending.deadlineMs || 0) <= now) {
-                expired.push(pending.messageId)
+                expired.push(pending)
             } else {
                 remaining.push(pending)
             }
@@ -334,7 +361,7 @@ QtObject {
         root.pendingDeletes = []
         root.pendingDeleteTimer.stop()
         for (var i = 0; i < pending.length; ++i) {
-            root.dispatchMessageDelete(pending[i].messageId)
+            root.dispatchMessageDelete(pending[i])
         }
     }
 

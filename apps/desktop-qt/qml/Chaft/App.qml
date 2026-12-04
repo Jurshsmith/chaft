@@ -381,6 +381,8 @@ ApplicationWindow {
     }
 
     property var pendingDeletes: []
+    property var pendingDeleteWrites: ({})
+    property var messageDeleteErrors: ({})
     readonly property var pendingDeleteIds: root.pendingDeleteIdsForRows()
     property bool syncDrawerOpen: false
     property bool syncAdvancedToolsOpen: false
@@ -986,7 +988,8 @@ ApplicationWindow {
     function pendingDeleteIdsForRows() { return projectionLogic.pendingDeleteIdsForRows() }
     function schedulePendingDeleteTimer() { return projectionLogic.schedulePendingDeleteTimer() }
     function undoMessageDelete(messageId) { return projectionLogic.undoMessageDelete(messageId) }
-    function dispatchMessageDelete(messageId) { return projectionLogic.dispatchMessageDelete(messageId) }
+    function dispatchMessageDelete(pending) { return projectionLogic.dispatchMessageDelete(pending) }
+    function completeMessageDelete(workspaceId, messageId, success, message) { return projectionLogic.completeMessageDelete(workspaceId, messageId, success, message) }
     function flushExpiredPendingDeletes() { return projectionLogic.flushExpiredPendingDeletes() }
     function flushPendingDeletes() { return projectionLogic.flushPendingDeletes() }
     function isIncomingTimelineMessage(item) { return projectionLogic.isIncomingTimelineMessage(item) }

@@ -405,7 +405,7 @@ public:
                                   const QString &outputPath);
   Q_INVOKABLE bool pruneBlobs();
   Q_INVOKABLE bool editMessage(const QString &messageId, const QString &text);
-  Q_INVOKABLE bool deleteMessage(const QString &messageId);
+  Q_INVOKABLE bool deleteMessage(const QString &workspaceId, const QString &messageId);
   Q_INVOKABLE bool addReaction(const QString &messageId,
                                const QString &reaction);
   Q_INVOKABLE bool removeReaction(const QString &messageId,
@@ -559,6 +559,8 @@ signals:
   void channelWriteFinished(const QString &operation, const QString &workspaceId,
                             const QString &channelId, bool success,
                             const QString &message);
+  void messageDeleteFinished(const QString &workspaceId, const QString &messageId,
+                             bool success, const QString &message);
   void deviceProfileUpdateFinished(const QString &workspaceId,
                                    const QString &displayName, bool success,
                                    const QString &message);
@@ -877,7 +879,8 @@ private:
                       const QString &text, quint64 generation);
   void runMessageEdit(const QString &messageId, const QString &text,
                       quint64 generation);
-  void runMessageDelete(const QString &messageId, quint64 generation);
+  void runMessageDelete(const QString &workspaceId, const QString &messageId,
+                        quint64 generation);
   void runReactionAdd(const QString &messageId, const QString &reaction,
                       quint64 generation);
   void runReactionRemove(const QString &messageId, const QString &reaction,

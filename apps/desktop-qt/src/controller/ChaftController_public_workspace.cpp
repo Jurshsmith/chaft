@@ -905,18 +905,22 @@ bool ChaftController::editMessage(const QString &messageId, const QString &text)
     return true;
   }
 
-bool ChaftController::deleteMessage(const QString &messageId) {
+bool ChaftController::deleteMessage(const QString &workspaceId, const QString &messageId) {
     if (!ensureRuntimeWorkspace()) {
       return false;
     }
 
     const auto normalizedMessageId = messageId.trimmed();
-    if (normalizedMessageId.isEmpty()) {
+    const auto normalizedWorkspaceId = workspaceId.trimmed();
+    if (normalizedMessageId.isEmpty() || normalizedWorkspaceId.isEmpty()) {
       setSyncStatus(QStringLiteral("message required"));
       return false;
     }
     QString metadataError;
-    if (!validateMetadataTextForWrite(normalizedMessageId, kMaxMessageIdBytes,
+    if (!validateMetadataTextForWrite(normalizedWorkspaceId, kMaxWorkspaceIdBytes,
+                                      QStringLiteral("workspace ID"),
+                                      QStringLiteral("128 bytes"), &metadataError) ||
+        !validateMetadataTextForWrite(normalizedMessageId, kMaxMessageIdBytes,
                                       QStringLiteral("message"),
                                       QStringLiteral("128 bytes"),
                                       &metadataError)) {
@@ -931,7 +935,7 @@ bool ChaftController::deleteMessage(const QString &messageId) {
     const auto generation = ++m_runtimeWriteGeneration;
     setSyncStatus(QStringLiteral("deleting message..."));
     beginLocalMutation();
-    runMessageDelete(normalizedMessageId, generation);
+    runMessageDelete(normalizedWorkspaceId, normalizedMessageId, generation);
     return true;
   }
 

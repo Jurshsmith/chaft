@@ -46,6 +46,9 @@ Item {
             root.completePendingMessageEdit(
                 workspaceId, messageId, success, message)
         }
+        function onMessageDeleteFinished(workspaceId, messageId, success, message) {
+            root.completeMessageDelete(workspaceId, messageId, success, message)
+        }
         function onAttachmentSendFinished(workspaceId, channelId,
                                           replyToMessageId, sentPaths, message) {
             root.completePendingAttachmentSend(

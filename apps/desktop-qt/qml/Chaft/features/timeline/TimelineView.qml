@@ -74,6 +74,7 @@ Item {
     ]
     property bool openReactionPickerOnLoad: false
     property var pendingDeleteMessageIds: []
+    property var deleteErrors: ({})
     readonly property bool showJumpToLatest: root.autoFollowLatest
         && root.count > 0
         && root.contentHeight > root.height + 48
@@ -1055,6 +1056,17 @@ Item {
                         root.followLatest = false
                         root.setMessageExpanded(row.rowItemKey, !row.bodyExpanded)
                     }
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    visible: text.length > 0 && !row.messageDeleted
+                    text: String(root.deleteErrors[row.rowMessageId] || "")
+                    textFormat: Text.PlainText
+                    color: Tokens.dangerText
+                    font.pixelSize: Tokens.fontSizeSm
+                    wrapMode: Text.WordWrap
+                    Accessible.role: Accessible.AlertMessage
                 }
 
                 Flow {
