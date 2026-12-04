@@ -112,6 +112,8 @@ class ChaftController : public QObject {
                  pendingFirstHistoryChanged)
   Q_PROPERTY(QVariantMap privateRoomHistoryRecovery READ privateRoomHistoryRecovery NOTIFY
                  privateRoomHistoryRecoveryChanged)
+  Q_PROPERTY(QVariantMap roomActivityPreferences READ roomActivityPreferences NOTIFY
+                 roomActivityPreferencesChanged)
   Q_PROPERTY(QVariantMap recentMessageSharing READ recentMessageSharing NOTIFY
                  recentMessageSharingChanged)
   Q_PROPERTY(bool automaticSyncEnabled READ automaticSyncEnabled NOTIFY
@@ -224,6 +226,7 @@ public:
   QVariantMap pendingJoinRequests() const;
   QVariantMap pendingFirstHistory() const { return m_pendingFirstHistory; }
   QVariantMap privateRoomHistoryRecovery() const { return m_privateRoomHistoryRecovery; }
+  QVariantMap roomActivityPreferences() const { return m_roomActivityPreferences; }
   QVariantMap recentMessageSharing() const { return m_recentMessageSharing; }
   bool automaticSyncEnabled() const { return m_automaticSyncEnabled; }
   bool incomingPeerConnectionsAllowed() const { return m_incomingPeerConnectionsAllowed; }
@@ -360,6 +363,8 @@ public:
   void setInspectorPinned(bool inspectorPinned);
   void setReducedMotionEnabled(bool reducedMotionEnabled);
   Q_INVOKABLE bool setTextSizePercent(int textSizePercent);
+  Q_INVOKABLE bool setRoomActivityPreference(const QString &channelId, const QString &preference,
+                                             bool enabled);
   void setNotificationsEnabled(bool notificationsEnabled);
   void setNotificationSoundEnabled(bool notificationSoundEnabled);
   void setNotificationPreviewEnabled(bool notificationPreviewEnabled);
@@ -585,6 +590,7 @@ signals:
   void pendingJoinRequestsChanged();
   void pendingFirstHistoryChanged();
   void privateRoomHistoryRecoveryChanged();
+  void roomActivityPreferencesChanged();
   void privateRoomHistoryCheckFinished(const QString &workspaceId, const QString &channelId,
                                        const QString &outcome, const QStringList &receivedEventIds);
   void recentMessageSharingChanged();
@@ -1289,6 +1295,7 @@ private:
   QVariantMap m_pendingJoinRequests;
   QVariantMap m_pendingFirstHistory;
   QVariantMap m_privateRoomHistoryRecovery;
+  QVariantMap m_roomActivityPreferences;
   QVariantMap m_recentMessageSharing;
   QVariantMap m_workspaceInviteArtifacts;
   bool m_workspaceInviteArtifactStoreCanBeRewritten = true;

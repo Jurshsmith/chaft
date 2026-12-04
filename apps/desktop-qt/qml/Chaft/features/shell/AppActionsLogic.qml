@@ -279,6 +279,7 @@ QtObject {
         if (root.selectedChannelId !== normalizedChannelId) {
             root.selectedChannelId = normalizedChannelId
         }
+        root.clearMarkedUnread(normalizedChannelId)
         if (focusDraft) {
             Qt.callLater(function() {
                 if (root.conversationDestination && root.hasWorkspaceContent) {

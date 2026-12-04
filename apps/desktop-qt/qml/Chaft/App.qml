@@ -177,11 +177,13 @@ ApplicationWindow {
     readonly property bool unreadFilterActive: unreadFilterWorkspaceId.length > 0
         && unreadFilterWorkspaceId === root.currentWorkspaceId()
     readonly property var unreadConversations: root.channels.filter(function(channel) {
-        return !root.channelArchived(channel) && Number(channel.unreadCount || 0) > 0
+        return root.channelIsUnread(channel)
     })
     readonly property var filteredChannels: root.filteredChannelRows().filter(function(channel) {
-        return !root.unreadFilterActive
-            || (!root.channelArchived(channel) && Number(channel.unreadCount || 0) > 0)
+        return !root.unreadFilterActive || root.channelIsUnread(channel)
+    }).sort(function(left, right) {
+        return Number(Boolean(root.roomActivity(right.channelId).favorite))
+            - Number(Boolean(root.roomActivity(left.channelId).favorite))
     })
     readonly property var filteredRoomChannels: root.filteredChannels.filter(function(channel) {
         return !root.channelIsDirectMessage(channel) && !root.channelArchived(channel)
@@ -1110,6 +1112,7 @@ ApplicationWindow {
             return false
         }
         if (channelId === root.selectedChannelId) {
+            root.clearMarkedUnread(channelId)
             root.timelineView.scrollToUnreadStartOrLatest()
             root.timelineView.forceActiveFocus()
             return true
@@ -1123,6 +1126,30 @@ ApplicationWindow {
             }
         })
         return true
+    }
+
+    function roomActivity(channelId) {
+        return (chaftController.roomActivityPreferences || ({}))[
+            root.currentWorkspaceId() + "::" + String(channelId || "")] || ({})
+    }
+
+    function channelIsUnread(channel) {
+        return !root.channelArchived(channel) && (Number(channel.unreadCount || 0) > 0
+            || Boolean(root.roomActivity(channel.channelId).markedUnread))
+    }
+
+    function clearMarkedUnread(channelId) {
+        if (root.roomActivity(channelId).markedUnread) {
+            chaftController.setRoomActivityPreference(channelId, "markedUnread", false)
+        }
+    }
+
+    function toggleRoomActivityPreference(preference) {
+        var channelId = root.selectedChannelId
+        if (!chaftController.setRoomActivityPreference(
+                channelId, preference, !root.roomActivity(channelId)[preference])) {
+            root.toastHost.show("error", "Couldn’t save this conversation preference.")
+        }
     }
     function loadPersistedComposerDrafts() { return statusLogic.loadPersistedComposerDrafts() }
     function persistComposerDrafts() { return statusLogic.persistComposerDrafts() }

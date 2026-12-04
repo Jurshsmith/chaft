@@ -162,6 +162,24 @@ Rectangle {
                     onTriggered: headerBar.root.toggleSelectedChannelMuted()
                 }
 
+                MenuItem {
+                    visible: headerBar.canMute && !headerBar.root.selectedChannelArchived
+                    enabled: visible
+                    height: visible ? implicitHeight : 0
+                    text: headerBar.root.roomActivity(headerBar.root.selectedChannelId).favorite
+                        ? "Remove from favorites" : "Add to favorites"
+                    onTriggered: headerBar.root.toggleRoomActivityPreference("favorite")
+                }
+
+                MenuItem {
+                    visible: headerBar.canMute && !headerBar.root.selectedChannelArchived
+                    enabled: visible
+                    height: visible ? implicitHeight : 0
+                    text: headerBar.root.roomActivity(headerBar.root.selectedChannelId).markedUnread
+                        ? "Clear unread reminder" : "Mark unread"
+                    onTriggered: headerBar.root.toggleRoomActivityPreference("markedUnread")
+                }
+
             }
         }
 

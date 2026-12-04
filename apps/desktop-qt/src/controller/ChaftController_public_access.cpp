@@ -906,6 +906,42 @@ void ChaftController::setExternalLinkConfirmationEnabled(
     emit externalLinkSettingsChanged();
   }
 
+bool ChaftController::setRoomActivityPreference(const QString &channelId,
+                                                const QString &preference,
+                                                bool enabled) {
+    if (!ensureRuntimeWorkspace() || channelId.isEmpty()
+        || (preference != QStringLiteral("favorite")
+            && preference != QStringLiteral("markedUnread"))) {
+      return false;
+    }
+    const auto key = m_workspaceId + QStringLiteral("::") + channelId;
+    auto next = m_roomActivityPreferences;
+    auto room = next.value(key).toMap();
+    if (room.value(preference).toBool() == enabled) {
+      return true;
+    }
+    if (enabled) {
+      room.insert(preference, true);
+    } else {
+      room.remove(preference);
+    }
+    if (room.isEmpty()) {
+      next.remove(key);
+    } else {
+      next.insert(key, room);
+    }
+    if (sanitizedRoomActivityPreferences(next) != next) {
+      return false;
+    }
+    m_roomActivityPreferences.swap(next);
+    if (!persistDesktopConfig()) {
+      m_roomActivityPreferences.swap(next);
+      return false;
+    }
+    emit roomActivityPreferencesChanged();
+    return true;
+}
+
 bool ChaftController::setChannelMuted(const QString &workspaceId,
                                    const QString &channelId, bool muted) {
     const auto normalizedWorkspaceId = workspaceId.trimmed();

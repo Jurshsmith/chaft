@@ -677,6 +677,8 @@ Rectangle {
                             secondaryLabel: root.channelSidebarLabel(channelSidebarDelegate.modelData)
                             selected: channelSidebarDelegate.modelData.channelId === root.selectedChannel.channelId
                             unreadCount: channelSidebarDelegate.modelData.unreadCount
+                            markedUnread: Boolean(root.roomActivity(channelSidebarDelegate.modelData.channelId).markedUnread)
+                            favorite: Boolean(root.roomActivity(channelSidebarDelegate.modelData.channelId).favorite)
                             privateChannel: channelSidebarDelegate.modelData.isPrivate
                             hasDraft: root.draftTextForChannel(channelSidebarDelegate.modelData.channelId).trim().length > 0
                             muted: root.channelMuted(channelSidebarDelegate.modelData)
@@ -782,6 +784,8 @@ Rectangle {
                             secondaryLabel: root.channelSidebarLabel(directMessageSidebarDelegate.modelData)
                             selected: directMessageSidebarDelegate.modelData.channelId === root.selectedChannel.channelId
                             unreadCount: directMessageSidebarDelegate.modelData.unreadCount
+                            markedUnread: Boolean(root.roomActivity(directMessageSidebarDelegate.modelData.channelId).markedUnread)
+                            favorite: Boolean(root.roomActivity(directMessageSidebarDelegate.modelData.channelId).favorite)
                             privateChannel: true
                             directMessage: true
                             avatarId: root.directMessageAvatarId(
