@@ -1087,12 +1087,15 @@ QtObject {
         return "This device cannot be removed right now."
     }
 
-    function confirmMemberRemoval(deviceId, displayLabel) {
+    function confirmMemberRemoval(deviceId, displayLabel, directoryMember) {
         var normalizedDeviceId = String(deviceId || "").trim()
         var workspaceId = root.currentWorkspaceId()
         var member = root.members.find(function(row) {
             return String(row.deviceId || "") === normalizedDeviceId
         })
+        if (!member && directoryMember && directoryMember.deviceId === normalizedDeviceId) {
+            member = directoryMember
+        }
         if (workspaceId.length === 0 || !member || !root.canRemoveMember(member)) {
             return false
         }

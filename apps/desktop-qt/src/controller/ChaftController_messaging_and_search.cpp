@@ -1431,6 +1431,44 @@ void ChaftController::runWorkspaceSearch(const QString &query, quint64 generatio
     });
   }
 
+bool ChaftController::searchWorkspaceMembers(const QString &query, const QString &requestToken) {
+    const auto queryBytes = query.trimmed().toUtf8();
+    if (!ensureRuntimeWorkspace() || m_runtimeWorkspaceMemberSearchJson == nullptr
+        || queryBytes.isEmpty() || queryBytes.size() > kMaxSearchQueryBytes
+        || requestToken.isEmpty() || requestToken.size() > 80) {
+      return false;
+    }
+    const QPointer<ChaftController> guard(this);
+    const auto searchFn = m_runtimeWorkspaceMemberSearchJson;
+    const auto freeString = m_freeString;
+    const auto runtimeDir = m_runtimeDir.toUtf8();
+    const auto identityFile = m_identityFile.toUtf8();
+    const auto workspaceId = m_workspaceId;
+    return m_executor.submit([guard, searchFn, freeString, runtimeDir, identityFile,
+                              workspaceId, queryBytes, requestToken]() {
+      QString error;
+      const auto json = takeWorkerFfiString(
+          searchFn(runtimeDir.constData(),
+                   identityFile.isEmpty() ? nullptr : identityFile.constData(),
+                   workspaceId.toUtf8().constData(), queryBytes.constData(),
+                   configuredMemberPageLimit()),
+          freeString, &error);
+      const auto page = error.isEmpty() ? resultValueFromJson(json, &error)
+                                        : QJsonObject();
+      if (!guard) {
+        return;
+      }
+      QMetaObject::invokeMethod(
+          guard.data(),
+          [guard, workspaceId, requestToken, page]() {
+            if (guard && !guard->runtimeLocked() && guard->m_workspaceId == workspaceId) {
+              emit guard->workspaceMemberSearchFinished(workspaceId, requestToken, page.toVariantMap());
+            }
+          },
+          Qt::QueuedConnection);
+    });
+  }
+
 void ChaftController::runWorkspaceChannelSearch(const QString &query, quint64 generation) {
     QString metadataError;
     if (!validateMetadataTextForWrite(

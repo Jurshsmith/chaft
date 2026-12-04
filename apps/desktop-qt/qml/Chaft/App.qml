@@ -698,12 +698,10 @@ ApplicationWindow {
                     chaftController.removeMember(decodeURIComponent(memberTarget[1]))
                 }
             } else if (id.indexOf("update-member-role:") === 0) {
-                var roleTarget = id.slice("update-member-role:".length)
-                var roleSeparator = roleTarget.indexOf("::")
-                if (roleSeparator >= 0) {
-                    var roleDeviceId = roleTarget.slice(0, roleSeparator)
-                    var roleValue = roleTarget.slice(roleSeparator + 2)
-                    chaftController.updateMemberRole(roleDeviceId, roleValue)
+                var roleTarget = id.slice("update-member-role:".length).split("::")
+                if (roleTarget.length === 3
+                        && decodeURIComponent(roleTarget[0]) === root.currentWorkspaceId()) {
+                    chaftController.updateMemberRole(decodeURIComponent(roleTarget[1]), roleTarget[2])
                 }
             } else if (id.indexOf("revoke-workspace-invite:") === 0) {
                 chaftController.resolveWorkspaceInvite(
@@ -1299,8 +1297,8 @@ ApplicationWindow {
     function memberRoleUnavailableReason(member) { return identityLogic.memberRoleUnavailableReason(member) }
     function canRemoveMember(member) { return identityLogic.canRemoveMember(member) }
     function memberRemovalUnavailableReason(member) { return identityLogic.memberRemovalUnavailableReason(member) }
-    function confirmMemberRemoval(deviceId, displayLabel) { return identityLogic.confirmMemberRemoval(deviceId, displayLabel) }
-    function confirmMemberRoleChange(deviceId, displayLabel, role) { return credentialLogic.confirmMemberRoleChange(deviceId, displayLabel, role) }
+    function confirmMemberRemoval(deviceId, displayLabel, member) { return identityLogic.confirmMemberRemoval(deviceId, displayLabel, member) }
+    function confirmMemberRoleChange(deviceId, displayLabel, role, member) { return credentialLogic.confirmMemberRoleChange(deviceId, displayLabel, role, member) }
     function inviteExpiresAtIso(days) { return credentialLogic.inviteExpiresAtIso(days) }
     function inviteExpiryLabel(expiresAt) { return credentialLogic.inviteExpiryLabel(expiresAt) }
     function inviteExpired(expiresAt) { return credentialLogic.inviteExpired(expiresAt) }

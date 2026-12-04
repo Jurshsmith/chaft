@@ -509,6 +509,7 @@ public:
   Q_INVOKABLE bool reindexWorkspaceSearch();
   Q_INVOKABLE bool searchWorkspaceMessages(const QString &query);
   Q_INVOKABLE bool searchWorkspaceChannels(const QString &query);
+  Q_INVOKABLE bool searchWorkspaceMembers(const QString &query, const QString &requestToken);
   void startBackgroundReachability();
   void scheduleBackgroundReachabilityRetry(const QString &error);
   Q_INVOKABLE bool startLocalPeer(const QString &listenEndpoint);
@@ -636,6 +637,8 @@ signals:
                                const QString &parentMessageId, int requestId,
                                const QVariantMap &page);
   void timelineMessageContextFinished(int requestId, bool found);
+  void workspaceMemberSearchFinished(const QString &workspaceId, const QString &requestToken,
+                                     const QVariantMap &page);
   void roomFilesFinished(int requestId, const QVariantMap &page,
                          const QString &error);
   void messageReactionPageFinished(int requestId, const QVariantMap &page);
@@ -1060,6 +1063,7 @@ private:
       nullptr;
   RuntimeWorkspaceThreadPageResultJsonFn m_runtimeWorkspaceThreadPageJson = nullptr;
   RuntimeWorkspaceMessageContextResultJsonFn m_runtimeWorkspaceMessageContextJson = nullptr;
+  RuntimeWorkspaceMemberSearchResultJsonFn m_runtimeWorkspaceMemberSearchJson = nullptr;
   int m_timelineMessageContextRequestId = 0;
   quint64 m_timelineMessageContextWriteGeneration = 0;
   QJsonObject m_timelineMessageContext;

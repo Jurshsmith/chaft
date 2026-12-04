@@ -1063,6 +1063,32 @@ impl WorkspaceMemberPage {
     pub fn from_state(state: &WorkspaceState, start_index: usize, limit: usize) -> Self {
         member_page_from_sorted_members(member_snapshots_from_state(state), start_index, limit)
     }
+
+    pub fn search(state: &WorkspaceState, query: &str, limit: usize) -> Self {
+        let terms = query
+            .split_whitespace()
+            .map(str::to_lowercase)
+            .collect::<Vec<_>>();
+        let mut members = member_snapshots_from_state(state);
+        members.retain(|member| {
+            let device_id = DeviceId(member.device_id.clone());
+            let person_name = state
+                .person_device_links
+                .get(&device_id)
+                .and_then(|link| state.person_profiles.get(&link.person_id))
+                .map(|profile| profile.display_name.as_str())
+                .unwrap_or_default();
+            let search_text = format!(
+                "{} {} {}",
+                member.device_id,
+                member.display_name.as_deref().unwrap_or_default(),
+                person_name,
+            )
+            .to_lowercase();
+            terms.iter().all(|term| search_text.contains(term))
+        });
+        member_page_from_sorted_members(members, 0, limit)
+    }
 }
 
 pub(crate) fn member_snapshots_from_state(state: &WorkspaceState) -> Vec<WorkspaceMemberSnapshot> {

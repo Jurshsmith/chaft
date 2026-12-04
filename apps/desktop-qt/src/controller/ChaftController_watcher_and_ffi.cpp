@@ -467,6 +467,9 @@ void ChaftController::loadFfi() {
       m_runtimeWorkspaceMessageContextJson =
           reinterpret_cast<RuntimeWorkspaceMessageContextResultJsonFn>(
               m_library.resolve("chaft_runtime_workspace_message_context_result_json"));
+      m_runtimeWorkspaceMemberSearchJson =
+          reinterpret_cast<RuntimeWorkspaceMemberSearchResultJsonFn>(
+              m_library.resolve("chaft_runtime_search_workspace_members_result_json"));
       m_storeSnapshotJson = reinterpret_cast<StoreSnapshotResultJsonFn>(
           m_library.resolve("chaft_workspace_snapshot_from_store_result_json"));
       m_storeSnapshotLatestJson =

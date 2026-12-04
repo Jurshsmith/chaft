@@ -54,7 +54,7 @@ QtObject {
         }
     }
 
-    function confirmMemberRoleChange(deviceId, displayLabel, role) {
+    function confirmMemberRoleChange(deviceId, displayLabel, role, directoryMember) {
         var normalizedDeviceId = String(deviceId || "").trim()
         var normalizedRole = root.normalizedRole(role)
         if (normalizedDeviceId.length === 0 || normalizedRole.length === 0) {
@@ -65,6 +65,12 @@ QtObject {
             label = "this person"
         }
         var member = root.memberByDeviceId(normalizedDeviceId)
+        if (!member && directoryMember && directoryMember.deviceId === normalizedDeviceId) {
+            member = directoryMember
+        }
+        if (!member || !root.canChangeMemberRole(member)) {
+            return false
+        }
         var currentRole = root.normalizedRole(member ? member.role : "")
         if (currentRole === normalizedRole) {
             return false
@@ -88,7 +94,8 @@ QtObject {
                 + ". " + consequence
                 + " The change takes effect after their device receives it.",
             "Change to " + nextRoleLabel,
-            "update-member-role:" + normalizedDeviceId + "::" + normalizedRole,
+            "update-member-role:" + encodeURIComponent(root.currentWorkspaceId())
+                + "::" + encodeURIComponent(normalizedDeviceId) + "::" + normalizedRole,
             grantsAccessManagement || removesAccessManagement)
         return true
     }

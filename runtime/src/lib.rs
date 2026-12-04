@@ -477,6 +477,33 @@ impl LocalRuntime {
         )?)
     }
 
+    pub fn search_workspace_members(
+        &self,
+        workspace_id: WorkspaceId,
+        query: &str,
+        limit: usize,
+    ) -> Result<WorkspaceMemberPage, RuntimeError> {
+        validate_workspace_id_reference(&workspace_id)?;
+        let events = self.materialized_workspace_events(&workspace_id)?;
+        let mut state = WorkspaceState::new(workspace_id);
+        state.apply_batch(&events)?;
+        if state
+            .access_index()
+            .role_for(self.identity.device_id())
+            .is_none()
+        {
+            return Err(AuthorizationError::NotAMember {
+                device_id: self.identity.device_id().clone(),
+            }
+            .into());
+        }
+        Ok(WorkspaceMemberPage::search(
+            &state,
+            query,
+            limit.min(MAX_WORKSPACE_MEMBER_PAGE_ROWS),
+        ))
+    }
+
     pub fn list_workspace_channel_page(
         &self,
         workspace_id: WorkspaceId,

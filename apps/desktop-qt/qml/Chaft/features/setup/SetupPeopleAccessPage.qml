@@ -23,10 +23,54 @@ SetupSection {
     readonly property bool adminAccess: app ? app.canManageWorkspaceAccess() : false
     readonly property string rosterWorkspaceId: app ? app.currentWorkspaceId() : ""
     readonly property var memberDirectory: buildMemberDirectory()
+    readonly property string memberQuery: memberSearchField.text.trim()
+    property var memberSearchPage: null
+    property int memberSearchRequestId: 0
+    property bool memberSearchFailed: false
 
     onRosterWorkspaceIdChanged: {
         if (memberSearchField) {
             memberSearchField.clear()
+        }
+    }
+
+    onMemberQueryChanged: restartMemberSearch()
+
+    function restartMemberSearch() {
+        memberSearchRequestId += 1
+        memberSearchPage = null
+        memberSearchFailed = false
+        if (memberQuery.length > 0 && rosterWorkspaceId.length > 0) {
+            memberSearchDebounce.restart()
+        } else {
+            memberSearchDebounce.stop()
+        }
+    }
+
+    Timer {
+        id: memberSearchDebounce
+        interval: 140
+        repeat: false
+        onTriggered: {
+            peopleAccessSection.memberSearchFailed = !chaftController.searchWorkspaceMembers(
+                peopleAccessSection.memberQuery, "directory:" + peopleAccessSection.memberSearchRequestId)
+        }
+    }
+
+    Connections {
+        target: chaftController
+        function onWorkspaceMemberSearchFinished(workspaceId, requestToken, page) {
+            if (workspaceId !== peopleAccessSection.rosterWorkspaceId
+                    || requestToken !== "directory:" + peopleAccessSection.memberSearchRequestId) {
+                return
+            }
+            peopleAccessSection.memberSearchFailed = !page || page.members === undefined
+            peopleAccessSection.memberSearchPage = peopleAccessSection.memberSearchFailed ? null : page
+        }
+        function onWorkspaceSnapshotChanged() {
+            if (peopleAccessSection.memberQuery.length > 0 && peopleAccessSection.visible) {
+                peopleAccessSection.restartMemberSearch()
+            }
         }
     }
 
@@ -37,8 +81,10 @@ SetupSection {
         var groups = Object.create(null)
         var groupOrder = []
         var displayNames = Object.create(null)
-        var terms = String(memberSearchField.text || "").toLocaleLowerCase().trim()
+        var page = memberSearchPage
+        var terms = page ? [] : memberQuery.toLocaleLowerCase()
             .split(/\s+/).filter(function(term) { return term.length > 0 })
+        var members = page ? Array.from(page.members) : app.members
 
         for (var link of app.personDeviceLinks || []) {
             if (link.deviceId && link.personId) {
@@ -51,7 +97,7 @@ SetupSection {
                 groupNames[person.personId] = person.displayName
             }
         }
-        for (var member of app.members) {
+        for (var member of members) {
             var deviceId = String(member.deviceId || "")
             var deviceName = String(member.displayName || "").trim()
             var displayKey = deviceName.toLocaleLowerCase()
@@ -198,17 +244,31 @@ SetupSection {
 
         Text {
             Layout.fillWidth: true
-            visible: memberSearchField.text.trim().length > 0
-            text: peopleAccessSection.memberDirectory.length === 0
-                ? (app.memberCount > app.members.length
-                   ? "No matches in loaded members. Load more to keep looking."
-                   : "No members match this search.")
-                : peopleAccessSection.memberDirectory.length === 1
-                    ? "1 matching device"
-                    : String(peopleAccessSection.memberDirectory.length) + " matching devices"
+            visible: peopleAccessSection.memberQuery.length > 0
+            text: {
+                var page = peopleAccessSection.memberSearchPage
+                if (peopleAccessSection.memberSearchFailed) {
+                    return "Couldn’t search all members. Refine the search or try again."
+                }
+                if (!page) return "Searching workspace members…"
+                if (page.totalCount === 0) return "No members match this search."
+                if (page.hasMoreAfter) {
+                    return "Showing " + page.itemCount + " of " + page.totalCount
+                        + " matching devices. Refine your search to see others."
+                }
+                return page.totalCount === 1 ? "1 matching device"
+                    : page.totalCount + " matching devices"
+            }
             color: Tokens.textMuted
             font.pixelSize: Tokens.fontSizeXs
             wrapMode: Text.WordWrap
+        }
+
+        Button {
+            flat: true
+            visible: peopleAccessSection.memberSearchFailed
+            text: "Retry member search"
+            onClicked: peopleAccessSection.restartMemberSearch()
         }
 
         Repeater {
@@ -262,10 +322,10 @@ SetupSection {
                     }
                     onRoleChangeRequested: function(deviceId, role) {
                         app.confirmMemberRoleChange(
-                            deviceId, peopleMemberRow.displayLabel, role)
+                            deviceId, peopleMemberRow.displayLabel, role, peopleMemberRow.member)
                     }
                     onRemoveRequested: function(deviceId, displayLabel) {
-                        app.confirmMemberRemoval(deviceId, displayLabel)
+                        app.confirmMemberRemoval(deviceId, displayLabel, peopleMemberRow.member)
                     }
                 }
             }
@@ -273,7 +333,8 @@ SetupSection {
 
         Button {
             Layout.fillWidth: true
-            visible: app && app.memberCount > app.members.length
+            visible: app && peopleAccessSection.memberQuery.length === 0
+                && app.memberCount > app.members.length
             text: "Load more members"
             enabled: app.runtimeWorkReady
             onClicked: chaftController.loadMoreMembers()

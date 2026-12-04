@@ -151,6 +151,39 @@ pub extern "C" fn chaft_demo_workspace_snapshot_json() -> *mut c_char {
     ffi_catch_c_string(|| into_c_string(&demo_workspace_snapshot()))
 }
 
+/// Searches all locally known members of the selected workspace.
+///
+/// # Safety
+///
+/// Arguments are pointers to NUL-terminated UTF-8 strings. Only `identity_file`
+/// may be null. Release the returned result string with `chaft_string_free`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn chaft_runtime_search_workspace_members_result_json(
+    data_dir: *const c_char,
+    identity_file: *const c_char,
+    workspace_id: *const c_char,
+    query: *const c_char,
+    limit: usize,
+) -> *mut c_char {
+    let result = result_envelope(|| {
+        let workspace_id = WorkspaceId(ffi_workspace_id_arg(read_c_string(
+            workspace_id,
+            "workspace_id",
+        )?)?);
+        let query = read_c_string(query, "query")?;
+        if query.len() > 512 {
+            return Err(ffi_error(
+                "query_too_large",
+                "Member search is limited to 512 bytes.",
+            ));
+        }
+        crate::open_runtime_from_ffi(data_dir, identity_file)?
+            .search_workspace_members(workspace_id, &query, limit)
+            .map_err(|error| ffi_error("runtime_workspace_member_search_failed", error.to_string()))
+    });
+    into_c_string(&result)
+}
+
 /// Builds a workspace snapshot from a UTF-8 workspace ID and JSON array of
 /// signed events.
 ///

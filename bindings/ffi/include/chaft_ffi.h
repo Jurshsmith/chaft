@@ -54,6 +54,13 @@ char *chaft_runtime_workspace_message_reactions_result_json(
     size_t offset
 );
 char *chaft_demo_workspace_snapshot_json(void);
+char *chaft_runtime_search_workspace_members_result_json(
+    const char *data_dir,
+    const char *identity_file,
+    const char *workspace_id,
+    const char *query,
+    size_t limit
+);
 char *chaft_workspace_snapshot_from_events_result_json(
     const char *workspace_id,
     const char *events_json

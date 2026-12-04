@@ -1008,6 +1008,39 @@ fn anchored_history_includes_the_exact_old_message_and_its_room_neighbors() {
 }
 
 #[test]
+fn member_search_includes_devices_outside_the_loaded_page() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let runtime = LocalRuntime::open(tempdir.path(), None).unwrap();
+    let created = runtime
+        .create_workspace("Member directory", "general")
+        .unwrap();
+    let workspace_id = WorkspaceId(created.workspace_id);
+    for device in ["dev_alpha", "dev_bravo", "dev_target"] {
+        runtime
+            .invite_member(
+                workspace_id.clone(),
+                DeviceId(device.to_owned()),
+                WorkspaceRole::Member,
+            )
+            .unwrap();
+    }
+    let loaded = runtime
+        .list_workspace_member_page(workspace_id.clone(), 0, 2)
+        .unwrap();
+    assert!(
+        !loaded
+            .members
+            .iter()
+            .any(|member| member.device_id == "dev_target")
+    );
+    let found = runtime
+        .search_workspace_members(workspace_id, "DEV_ TARGET", 2)
+        .unwrap();
+    assert_eq!(found.total_count, 1);
+    assert_eq!(found.members[0].device_id, "dev_target");
+}
+
+#[test]
 fn runtime_adds_reaction_to_existing_message() {
     let tempdir = tempfile::tempdir().unwrap();
     let runtime = LocalRuntime::open(tempdir.path(), None).unwrap();
