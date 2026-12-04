@@ -949,8 +949,7 @@ ApplicationWindow {
     function directMessageParticipantDeviceLabel(channel) { return statusLogic.directMessageParticipantDeviceLabel(channel) }
     function startDirectMessage(deviceId, displayLabel) { return statusLogic.startDirectMessage(deviceId, displayLabel) }
     function titleCaseLabel(label) { return statusLogic.titleCaseLabel(label) }
-    function directMessageSlug(displayLabel, deviceId) { return statusLogic.directMessageSlug(displayLabel, deviceId) }
-    function existingDirectMessageChannel(deviceId, displayLabel) { return statusLogic.existingDirectMessageChannel(deviceId, displayLabel) }
+    function existingDirectMessageChannel(deviceId) { return statusLogic.existingDirectMessageChannel(deviceId) }
     function syncStatusColor(status) { return statusLogic.syncStatusColor(status) }
     function positiveUnreadCount(value) { return statusLogic.positiveUnreadCount(value) }
     function unreadCountFromRows(rows, workspaceId) { return statusLogic.unreadCountFromRows(rows, workspaceId) }

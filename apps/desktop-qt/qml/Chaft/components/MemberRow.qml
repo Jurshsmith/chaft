@@ -22,6 +22,7 @@ Rectangle {
     property bool canMessage: false
     property string removeUnavailableReason: "Only owners and admins can remove people."
     property string roleUnavailableReason: "Only owners and admins can change roles."
+    property bool distinguishDevice: false
     signal removeRequested(string deviceId, string displayLabel)
     signal copyDeviceRequested(string deviceId)
     signal messageRequested(string deviceId, string displayLabel)
@@ -37,10 +38,14 @@ Rectangle {
             : (value.length > 0 ? value : "Unnamed teammate")
     }
     readonly property string metadataLabel: {
+        var details = []
         if (!root.showRoleEditor && String(root.roleLabel || "").trim().length > 0) {
-            return String(root.roleLabel).trim()
+            details.push(String(root.roleLabel).trim())
         }
-        return ""
+        if (root.distinguishDevice && root.deviceId.length > 0) {
+            details.push("Device " + root.deviceId.slice(-8))
+        }
+        return details.join(" · ")
     }
 
     function roleOptionIndex(role) {
@@ -196,6 +201,7 @@ Rectangle {
             Accessible.name: root.localDevice
                 ? "Message yourself (" + root.friendlyDisplayLabel + ")"
                 : "Message " + root.friendlyDisplayLabel
+                    + (root.distinguishDevice ? ", device " + root.deviceId.slice(-8) : "")
             onClicked: root.messageRequested(root.deviceId, root.displayLabel)
         }
 

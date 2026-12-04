@@ -978,10 +978,10 @@ QtObject {
 
     function channelDirectMessageParticipantDeviceIds(channel) {
         var row = channel || {}
-        var ids = row.directMessageParticipantDeviceIds || []
-        if (ids.length === 0) {
-            ids = row.memberDeviceIds || []
+        if (row.personalNotes === true) {
+            return root.channelMemberDeviceIds(row)
         }
+        var ids = row.directMessageParticipantDeviceIds || []
         var normalized = []
         for (var i = 0; i < ids.length; i += 1) {
             var id = String(ids[i] || "").trim()

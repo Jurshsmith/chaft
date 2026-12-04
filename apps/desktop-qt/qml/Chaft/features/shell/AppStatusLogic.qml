@@ -534,11 +534,7 @@ QtObject {
 
     function channelIsDirectMessage(channel) {
         var row = channel || {}
-        if (row.directMessage === true) {
-            return true
-        }
-        var name = String(row.name || "").trim().toLowerCase()
-        return Boolean(row.isPrivate) && name.indexOf("dm-") === 0
+        return row.isPrivate === true && (row.directMessage === true || row.personalNotes === true)
     }
 
     function channelDisplayName(channel) {
@@ -580,7 +576,11 @@ QtObject {
                 if (member !== null) {
                     var displayName = String(member.displayName || "").trim()
                     if (displayName.length > 0) {
-                        return displayName
+                        var sameName = root.members.some(function(other) {
+                            return String(other.deviceId || "") !== deviceId
+                                && String(other.displayName || "").trim().toLowerCase() === displayName.toLowerCase()
+                        })
+                        return sameName ? displayName + " · " + deviceId.slice(-8) : displayName
                     }
                 }
                 return ""
@@ -612,8 +612,7 @@ QtObject {
                 && normalizedDeviceId === localDeviceId
             ? "You"
             : displayLabel
-        var existing = root.existingDirectMessageChannel(
-            normalizedDeviceId, normalizedDisplayLabel)
+        var existing = root.existingDirectMessageChannel(normalizedDeviceId)
         if (String(existing.channelId || "").length > 0) {
             return root.selectChannelId(existing.channelId, true)
         }
@@ -630,45 +629,29 @@ QtObject {
         }).join(" ")
     }
 
-    function directMessageSlug(displayLabel, deviceId) {
-        var source = String(displayLabel || "").trim().toLowerCase()
-        if (source.length === 0) {
-            source = String(deviceId || "").trim().slice(0, 12).toLowerCase()
-        }
-        var slug = ""
-        var lastDash = false
-        for (var i = 0; i < source.length; i += 1) {
-            var ch = source.charAt(i)
-            var isDigit = ch >= "0" && ch <= "9"
-            var isLetter = ch.toLowerCase() !== ch.toUpperCase()
-            if (isLetter || isDigit) {
-                slug += ch
-                lastDash = false
-            } else if (!lastDash && slug.length > 0) {
-                slug += "-"
-                lastDash = true
-            }
-        }
-        while (slug.charAt(slug.length - 1) === "-") {
-            slug = slug.slice(0, -1)
-        }
-        return slug.length > 0 ? slug : "person"
-    }
-
-    function existingDirectMessageChannel(deviceId, displayLabel) {
-        var expectedName = "dm-" + root.directMessageSlug(displayLabel, deviceId)
-        var source = root.channels || []
+    function existingDirectMessageChannel(deviceId) {
+        var localDeviceId = String(chaftController.deviceId || "").trim()
         var targetDeviceId = String(deviceId || "").trim()
+        if (localDeviceId.length === 0 || targetDeviceId.length === 0) {
+            return ({})
+        }
+        var source = root.channels || []
         for (var i = 0; i < source.length; i += 1) {
             var channel = source[i] || {}
-            var participantIds = root.channelDirectMessageParticipantDeviceIds(channel)
-            for (var participantIndex = 0; participantIndex < participantIds.length; participantIndex += 1) {
-                if (String(participantIds[participantIndex] || "").trim() === targetDeviceId) {
-                    return channel
-                }
+            if (!root.channelIsDirectMessage(channel)) {
+                continue
             }
-            if (root.channelIsDirectMessage(channel)
-                    && String(channel.name || "").trim().toLowerCase() === expectedName) {
+            var participantIds = root.channelDirectMessageParticipantDeviceIds(channel)
+            var memberIds = root.channelMemberDeviceIds(channel)
+            var selfChat = targetDeviceId === localDeviceId
+            var expectedCount = selfChat ? 1 : 2
+            if ((selfChat ? channel.personalNotes === true : channel.directMessage === true)
+                    && participantIds.length === expectedCount
+                    && memberIds.length === expectedCount
+                    && participantIds.indexOf(localDeviceId) !== -1
+                    && participantIds.indexOf(targetDeviceId) !== -1
+                    && memberIds.indexOf(localDeviceId) !== -1
+                    && memberIds.indexOf(targetDeviceId) !== -1) {
                 return channel
             }
         }

@@ -713,12 +713,14 @@ pub(crate) fn channel_snapshots_from_state_report(
                 .iter()
                 .map(|device_id| device_id.0.clone())
                 .collect(),
-            direct_message: channel.direct_message,
+            direct_message: channel.is_one_to_one_direct_message(),
             direct_message_participant_device_ids: channel
                 .direct_message_participant_device_ids
                 .iter()
                 .map(|device_id| device_id.0.clone())
                 .collect(),
+            personal_notes: reader_device_id
+                .is_some_and(|device| channel.is_personal_notes_for(device)),
             // The pure event projection cannot inspect device-local key state.
             // Keep private access unknown/fail-closed until LocalRuntime can
             // annotate it from this device's actual key material.

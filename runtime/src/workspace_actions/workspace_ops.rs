@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use chaft_core::{WorkspaceState, authorize_event_with_history};
+use chaft_core::{PERSONAL_NOTES_CHANNEL_NAME, WorkspaceState, authorize_event_with_history};
 use chaft_types::{
     CHANNEL_NAME_MAX_BYTES, CHANNEL_TOPIC_MAX_BYTES, ChannelId, DEVICE_DISPLAY_NAME_MAX_BYTES,
     DEVICE_KEY_PACKAGE_PROTOCOL_MAX_BYTES, DeviceId, DeviceKeyPackageId, EventBody,
@@ -280,29 +280,42 @@ impl LocalRuntime {
         validate_device_id_reference(&participant_device_id)?;
 
         let context = self.workspace_write_context(&workspace_id)?;
-        if participant_device_id == *self.identity.device_id() {
-            if let Some(existing) = context.events.iter().find_map(|event| {
-                if event.event.author_device_id != *self.identity.device_id() {
-                    return None;
+        let local_device_id = self.identity.device_id();
+        let personal_notes = &participant_device_id == local_device_id;
+        let existing = context.events.iter().find_map(|event| {
+            let channel_id = match &event.event.body {
+                EventBody::ChannelCreated { channel_id, .. } if personal_notes => channel_id,
+                EventBody::DirectMessageChannelCreated { channel_id, .. } if !personal_notes => {
+                    channel_id
                 }
-                match &event.event.body {
-                    EventBody::ChannelCreated {
-                        channel_id,
-                        name,
-                        is_private: true,
-                    } if name == PERSONAL_CHANNEL_NAME => Some(CreatedChannel {
-                        workspace_id: workspace_id.0.clone(),
-                        channel_id: channel_id.0.clone(),
-                        event_id: event.event_id.0.clone(),
-                        provisioning_state: ChannelAccessProvisioningState::Ready,
-                        provisioning_error: None,
-                    }),
-                    _ => None,
-                }
-            }) {
-                return Ok(existing);
-            }
+                _ => return None,
+            };
+            let channel = context.state.channels.get(channel_id)?;
+            let matches = if personal_notes {
+                channel.is_personal_notes_for(local_device_id)
+            } else {
+                channel.is_one_to_one_direct_message()
+                    && channel.member_device_ids.contains(local_device_id)
+                    && channel.member_device_ids.contains(&participant_device_id)
+            };
+            matches.then_some((channel_id, &event.event_id))
+        });
+        if let Some((channel_id, event_id)) = existing {
+            let provisioning = self.reconcile_channel_provisioning_outcome(
+                &workspace_id,
+                channel_id,
+                &participant_device_id,
+            );
+            return Ok(CreatedChannel {
+                workspace_id: workspace_id.0,
+                channel_id: channel_id.0.clone(),
+                event_id: event_id.0.clone(),
+                provisioning_state: provisioning.provisioning_state,
+                provisioning_error: provisioning.provisioning_error,
+            });
+        }
 
+        if personal_notes {
             let channel_id = ChannelId::new();
             let mut channel = SignableEvent::new(
                 workspace_id.clone(),
@@ -310,7 +323,7 @@ impl LocalRuntime {
                 self.identity.device_id().clone(),
                 EventBody::ChannelCreated {
                     channel_id: channel_id.clone(),
-                    name: PERSONAL_CHANNEL_NAME.to_owned(),
+                    name: PERSONAL_NOTES_CHANNEL_NAME.to_owned(),
                     is_private: true,
                 },
             );

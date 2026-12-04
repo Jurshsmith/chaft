@@ -136,6 +136,13 @@ SetupSection {
                 roleOptions: app.memberRoleOptions(peopleMemberRow.modelData)
                 owner: peopleMemberRow.modelData.role === "owner"
                 localDevice: deviceId === chaftController.deviceId
+                distinguishDevice: {
+                    var displayName = String(modelData.displayName || "").trim().toLowerCase()
+                    return displayName.length === 0 || app.members.some(function(member) {
+                        return String(member.deviceId || "") !== peopleMemberRow.deviceId
+                            && String(member.displayName || "").trim().toLowerCase() === displayName
+                    })
+                }
                 canMessage: app.runtimeWorkReady
                 showRoleEditor: app.canManageWorkspaceAccess() && !localDevice
                 canChangeRole: app.canChangeMemberRole(peopleMemberRow.modelData)

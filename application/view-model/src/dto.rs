@@ -65,6 +65,8 @@ pub struct ChannelSnapshot {
     pub member_device_ids: Vec<String>,
     pub direct_message: bool,
     pub direct_message_participant_device_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub personal_notes: bool,
     #[serde(default = "default_local_content_ready")]
     pub local_content_ready: bool,
     #[serde(default = "default_channel_access_state")]

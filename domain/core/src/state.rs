@@ -7,7 +7,7 @@ use chaft_types::{
 };
 
 use crate::{
-    CoreError,
+    CoreError, PERSONAL_NOTES_CHANNEL_NAME,
     access_index::WorkspaceAccessIndex,
     bec::{analyze_authorized_channel_conflicts, bec_materialize, canonicalize_candidates},
     state_views::{
@@ -633,6 +633,9 @@ impl WorkspaceState {
                         member_device_ids,
                         direct_message: false,
                         direct_message_participant_device_ids: Vec::new(),
+                        personal_notes_owner: (*is_private && name == PERSONAL_NOTES_CHANNEL_NAME)
+                            .then(|| signed.event.author_device_id.clone()),
+                        direct_message_audience_expanded: false,
                     },
                 );
             }
@@ -658,6 +661,8 @@ impl WorkspaceState {
                         member_device_ids,
                         direct_message: true,
                         direct_message_participant_device_ids: participant_device_ids.clone(),
+                        personal_notes_owner: None,
+                        direct_message_audience_expanded: false,
                     },
                 );
             }
@@ -939,6 +944,7 @@ impl WorkspaceState {
                     && !channel.member_device_ids.contains(member_device_id)
                 {
                     channel.member_device_ids.push(member_device_id.clone());
+                    channel.note_device_grant(member_device_id);
                     channel
                         .member_device_ids
                         .sort_by(|left, right| left.0.cmp(&right.0));
