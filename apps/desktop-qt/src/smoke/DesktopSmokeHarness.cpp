@@ -515,8 +515,7 @@ bool saveDesktopSmokeScreenshot(const QString &path, QString *errorMessage) {
     return image.save(path, "PNG") ? true : writeFailure();
   };
 
-  const auto platformName =
-      qEnvironmentVariable("QT_QPA_PLATFORM").trimmed().toLower();
+  const auto platformName = QGuiApplication::platformName();
   auto preferQuickWindow =
       platformName == QStringLiteral("offscreen") ||
       platformName == QStringLiteral("minimal");
