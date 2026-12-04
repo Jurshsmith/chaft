@@ -548,7 +548,7 @@ QtObject {
     }
 
     function notificationWorkspaceScopeLabel() {
-        var count = (root.workspaceRailItems || []).length
+        var count = (chaftController.workspaceSummaries || []).length
         if (count > 1) {
             return "all " + String(count) + " workspaces"
         }
@@ -674,7 +674,9 @@ QtObject {
             return
         }
         if (target.workspaceId !== root.currentWorkspaceId()) {
-            if (!root.workspaceRailItems.some(function(item) { return item.workspaceId === target.workspaceId })
+            if (!(chaftController.workspaceSummaries || []).some(function(item) {
+                    return item.workspaceId === target.workspaceId
+                })
                     || !root.selectWorkspaceId(target.workspaceId)) {
                 statusLogicRoot.pendingNotificationTarget = null
                 root.toastHost.show("info", "This workspace is unavailable.")

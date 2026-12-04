@@ -160,6 +160,7 @@ ChaftController::ChaftController(QVariantMap fallbackSnapshot,
     m_pendingFirstHistory = loadedConfig.pendingFirstHistory;
     m_privateRoomHistoryRecovery = loadedConfig.privateRoomHistoryRecovery;
     m_roomActivityPreferences = loadedConfig.roomActivityPreferences;
+    m_hiddenWorkspaceIds = loadedConfig.hiddenWorkspaceIds;
     m_recentMessageSharing = loadedConfig.recentMessageSharing;
     const auto loadedWorkspaceInviteArtifacts =
         loadWorkspaceInviteArtifacts(m_runtimeDir);

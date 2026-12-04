@@ -86,6 +86,38 @@ bool ChaftController::selectWorkspace(const QString &workspaceId) {
     return true;
   }
 
+bool ChaftController::setWorkspaceHidden(const QString &workspaceId, bool hidden) {
+    if (m_rawEventStoreMode || m_runtimeDir.isEmpty() || workspaceId.isEmpty() ||
+        workspaceId != normalizedSelectedWorkspaceId(workspaceId)) {
+      return false;
+    }
+    if (hidden && (!ensureRuntimeWorkspace() || workspaceId != m_workspaceId ||
+                   m_workspaceSnapshot.value(QStringLiteral("workspaceId")).toString() != workspaceId)) {
+      return false;
+    }
+
+    auto next = m_hiddenWorkspaceIds;
+    if (hidden && !next.contains(workspaceId)) {
+      next.append(workspaceId);
+      if (sanitizedHiddenWorkspaceIds(next).size() != next.size()) {
+        return false;
+      }
+    } else if (!hidden) {
+      next.removeAll(workspaceId);
+    }
+    if (next == m_hiddenWorkspaceIds) {
+      return true;
+    }
+
+    m_hiddenWorkspaceIds.swap(next);
+    if (!persistDesktopConfig()) {
+      m_hiddenWorkspaceIds.swap(next);
+      return false;
+    }
+    emit hiddenWorkspaceIdsChanged();
+    return true;
+}
+
 bool ChaftController::createWorkspace(const QString &name,
                                    const QString &defaultChannelName,
                                    const QString &accessPolicy) {

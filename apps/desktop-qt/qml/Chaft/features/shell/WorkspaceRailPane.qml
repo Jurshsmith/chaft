@@ -201,6 +201,39 @@ Rectangle {
         modal: true
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        property bool showHiddenWorkspaces: false
+        readonly property var hiddenWorkspaces: {
+            var hidden = Array.from(chaftController.hiddenWorkspaceIds || [])
+            return (chaftController.workspaceSummaries || []).filter(function(workspace) {
+                return hidden.indexOf(String(workspace.workspaceId || "")) >= 0
+            })
+        }
+
+        function restoreWorkspaceInSwitcher(workspaceId) {
+            if (!chaftController.setWorkspaceHidden(workspaceId, false)) {
+                root.toastHost.show("warning", "Could not show this workspace. Try again.")
+                return
+            }
+            Qt.callLater(focusRestoredWorkspace, workspaceId)
+        }
+
+        function focusRestoredWorkspace(workspaceId) {
+            var index = root.workspaceRailItems.findIndex(function (workspace) {
+                return workspace.workspaceId === workspaceId
+            })
+            var entry = index >= 0 ? switchWorkspaceEntries.itemAt(index) : null
+            if (!entry) {
+                return
+            }
+            var flickable = addWorkspaceScroll.contentItem
+            if (flickable && flickable.contentY !== undefined) {
+                var top = entry.mapToItem(addWorkspaceColumn, 0, 0).y
+                if (top < flickable.contentY || top + entry.height > flickable.contentY + flickable.height) {
+                    flickable.contentY = Math.max(0, top)
+                }
+            }
+            entry.forceActiveFocus()
+        }
         readonly property var recentConversations: (root.channels || []).filter(function(room) {
             return Boolean(room.latestActivity) && !root.channelArchived(room)
         }).sort(function(left, right) {
@@ -237,6 +270,7 @@ Rectangle {
             }
 
             Repeater {
+                id: switchWorkspaceEntries
                 model: root.workspaceRailItems
                 delegate: Button {
                     id: switchWorkspaceEntry
@@ -256,6 +290,34 @@ Rectangle {
                         }
                         checked = Qt.binding(function() { return switchWorkspaceEntry.current })
                     }
+                }
+            }
+
+            Button {
+                id: hiddenWorkspacesToggle
+                objectName: "hiddenWorkspacesToggle"
+                Layout.fillWidth: true
+                visible: addWorkspacePopup.hiddenWorkspaces.length > 0
+                flat: true
+                text: "Hidden on this Mac (" + addWorkspacePopup.hiddenWorkspaces.length + ")"
+                Accessible.description: addWorkspacePopup.showHiddenWorkspaces
+                    ? "Collapse hidden workspaces" : "Show hidden workspaces"
+                onClicked: addWorkspacePopup.showHiddenWorkspaces = !addWorkspacePopup.showHiddenWorkspaces
+            }
+
+            Repeater {
+                model: addWorkspacePopup.showHiddenWorkspaces ? addWorkspacePopup.hiddenWorkspaces : []
+                delegate: Button {
+                    id: showWorkspaceEntry
+                    objectName: "showHiddenWorkspace"
+                    required property var modelData
+                    readonly property string workspaceId: String(modelData.workspaceId || "")
+                    readonly property string workspaceName: root.workspaceDisplayName(modelData)
+                    Layout.fillWidth: true
+                    flat: true
+                    text: "Show " + workspaceName
+                    Accessible.name: text + " in switcher"
+                    onClicked: addWorkspacePopup.restoreWorkspaceInSwitcher(workspaceId)
                 }
             }
 

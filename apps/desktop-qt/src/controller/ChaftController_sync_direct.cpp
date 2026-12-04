@@ -93,7 +93,8 @@ bool ChaftController::persistDesktopConfig() {
         m_keyKitReminders, m_pendingJoinRequests, m_windowGeometry,
         m_pendingFirstHistory, m_automaticSyncEnabled,
         m_incomingPeerConnectionsAllowed, m_recentMessageSharing, m_textSizePercent,
-        m_privateRoomHistoryRecovery, m_roomActivityPreferences);
+        m_privateRoomHistoryRecovery, m_roomActivityPreferences,
+        m_hiddenWorkspaceIds);
   }
 
 bool ChaftController::savePrivateRoomHistoryRecovery(const QString &workspaceId,

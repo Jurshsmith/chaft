@@ -13,6 +13,11 @@ SetupSection {
         + "|" + chaftController.currentRuntimeProfileDir
     readonly property bool ready: visible && app && app.runtimeWorkReady
     readonly property bool isOwner: ready && app.canManageWorkspaceOwners()
+    readonly property string primaryOwnerDeviceId: String(ownership.primaryOwnerDeviceId || "")
+    readonly property bool isPrimaryOwner: primaryOwnerDeviceId.length > 0
+        && primaryOwnerDeviceId === String(chaftController.deviceId || "")
+    readonly property bool workspaceHidden: Array.from(chaftController.hiddenWorkspaceIds || [])
+        .indexOf(workspaceId) >= 0
     readonly property var candidates: !isOwner ? [] : app.members.filter(function (member) {
         return String(member.deviceId || "") !== String(chaftController.deviceId)
             && String(member.membershipEventId || "").length > 0
@@ -34,6 +39,9 @@ SetupSection {
     property string pendingRequest: ""
     property string statusMessage: ""
     property string errorMessage: ""
+    property string visibilityStatus: ""
+    property bool visibilityFailed: false
+    property string departureStatus: ""
     readonly property bool busy: pendingRequest.length > 0
     title: "Workspace management"
     defaultExpanded: true
@@ -98,6 +106,30 @@ SetupSection {
         })
     }
 
+    function copyDepartureRequest() {
+        if (!ready || isPrimaryOwner || primaryOwnerDeviceId.length === 0 || !app.localRole()) {
+            return
+        }
+        var message = "Please remove this device from " + workspaceName + ".\n\n"
+            + "Device support code: " + String(chaftController.deviceId || "") + "\n"
+            + "Workspace ID: " + workspaceId + "\n\n"
+            + "I’m requesting removal for this device. I’ll ask for a new invitation if I need to rejoin."
+        departureStatus = app.copyTextToClipboard(message, "device removal request")
+            ? "Request copied. Send it to " + labelFor(primaryOwnerDeviceId) + "."
+            : "Could not copy the request. Try again."
+    }
+
+    function setVisibility(targetWorkspaceId, hidden) {
+        if (!ready || targetWorkspaceId !== workspaceId || hidden === workspaceHidden) {
+            return
+        }
+        visibilityFailed = !chaftController.setWorkspaceHidden(workspaceId, hidden)
+        visibilityStatus = visibilityFailed
+            ? "Could not save workspace visibility. Try again."
+            : (hidden ? "This workspace will be hidden when you switch away."
+                      : "This workspace is visible in the switcher.")
+    }
+
     onSessionKeyChanged: {
         ownership = ({})
         review = null
@@ -105,6 +137,12 @@ SetupSection {
         pendingRequest = ""
         statusMessage = ""
         errorMessage = ""
+        visibilityStatus = ""
+        visibilityFailed = false
+        departureStatus = ""
+        if (workspaceVisibilityConfirm) {
+            workspaceVisibilityConfirm.close()
+        }
         if (acknowledgementField) {
             acknowledgementField.text = ""
         }
@@ -147,9 +185,12 @@ SetupSection {
                 management.refresh()
                 break
             case "acknowledge":
-                management.app.copyTextToClipboard(result.receipt, "ownership acknowledgement")
-                management.statusMessage = "Acknowledgement copied. Send it to "
-                    + management.labelFor(result.grant.grantedByDeviceId) + "."
+                if (management.app.copyTextToClipboard(result.receipt, "ownership acknowledgement")) {
+                    management.statusMessage = "Acknowledgement copied. Send it to "
+                        + management.labelFor(result.grant.grantedByDeviceId) + "."
+                } else {
+                    management.errorMessage = "Could not copy the acknowledgement. Try Acknowledge and copy again."
+                }
                 break
             case "verify":
                 management.statusMessage = "Acknowledgement verified for " + management.labelFor(result.grant.deviceId)
@@ -165,6 +206,7 @@ SetupSection {
     Text {
         Layout.fillWidth: true
         text: management.workspaceName
+        textFormat: Text.PlainText
         color: Tokens.textStrong
         font.pixelSize: Tokens.fontSizeSm
         font.weight: Font.DemiBold
@@ -173,8 +215,9 @@ SetupSection {
 
     Text {
         Layout.fillWidth: true
-        visible: Boolean(management.ownership.primaryOwnerDeviceId)
-        text: visible ? "Primary owner · " + management.labelFor(management.ownership.primaryOwnerDeviceId) : ""
+        visible: management.primaryOwnerDeviceId.length > 0
+        text: visible ? "Primary owner · " + management.labelFor(management.primaryOwnerDeviceId) : ""
+        textFormat: Text.PlainText
         color: Tokens.textMuted
         font.pixelSize: Tokens.fontSizeXs
         wrapMode: Text.WordWrap
@@ -374,15 +417,80 @@ SetupSection {
         Accessible.role: Accessible.StaticText
     }
 
+    ConfirmDialog {
+        id: workspaceVisibilityConfirm
+        objectName: "hideWorkspaceConfirmation"
+        cancelFirst: true
+        onConfirmed: function (targetWorkspaceId) {
+            management.setVisibility(targetWorkspaceId, true)
+        }
+    }
+
     SetupSection {
+        objectName: "workspaceVisibilitySection"
         Layout.fillWidth: true
-        title: "Leaving and other workspace changes"
+        title: "Workspace visibility on this Mac"
 
         Text {
             Layout.fillWidth: true
-            text: management.ownership.primaryOwnerDeviceId === chaftController.deviceId
+            text: "Hide this workspace from the switcher when you switch away. Access, notifications, and local data are kept. To show it again, open Workspaces → Hidden on this Mac."
+            color: Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeSm
+            wrapMode: Text.WordWrap
+        }
+        Button {
+            objectName: "workspaceVisibilityButton"
+            text: management.workspaceHidden ? "Show in switcher" : "Hide from switcher…"
+            enabled: management.ready
+            onClicked: {
+                if (management.workspaceHidden) {
+                    management.setVisibility(management.workspaceId, false)
+                } else {
+                    workspaceVisibilityConfirm.ask(
+                        "Hide " + management.workspaceName + " on this Mac?",
+                        "It will leave the switcher when you switch away. You can show it again from Workspaces → Hidden on this Mac.",
+                        "Hide from switcher",
+                        management.workspaceId,
+                        false)
+                }
+            }
+        }
+        Text {
+            Layout.fillWidth: true
+            visible: text.length > 0
+            text: management.visibilityStatus
+            color: management.visibilityFailed ? Tokens.dangerText : Tokens.textStrong
+            font.pixelSize: Tokens.fontSizeSm
+            wrapMode: Text.WordWrap
+        }
+    }
+
+    SetupSection {
+        objectName: "workspaceDepartureSection"
+        Layout.fillWidth: true
+        title: "Leaving this workspace"
+
+        Text {
+            Layout.fillWidth: true
+            text: management.isPrimaryOwner
                 ? "This device holds primary ownership. A primary ownership transfer is required before this device can be removed."
-                : "To end access for this device, ask a workspace owner to remove it. To rejoin, get a new invitation. Any data already stored on this Mac stays here."
+                : "Ask the primary owner to remove this device. Any other devices keep their access, and data already stored on this Mac stays here. You’ll need a new invitation to rejoin."
+            color: Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeSm
+            wrapMode: Text.WordWrap
+        }
+        Button {
+            objectName: "copyWorkspaceDepartureRequest"
+            visible: management.primaryOwnerDeviceId.length > 0 && !management.isPrimaryOwner
+            enabled: management.ready && management.app.localRole() !== ""
+            text: "Copy device removal request"
+            onClicked: management.copyDepartureRequest()
+        }
+        Text {
+            Layout.fillWidth: true
+            visible: text.length > 0
+            text: management.departureStatus
+            textFormat: Text.PlainText
             color: Tokens.textMuted
             font.pixelSize: Tokens.fontSizeSm
             wrapMode: Text.WordWrap

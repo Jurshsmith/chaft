@@ -68,6 +68,21 @@ QString normalizedSelectedWorkspaceId(QString workspaceId) {
   return normalized;
 }
 
+QStringList sanitizedHiddenWorkspaceIds(const QStringList &workspaceIds) {
+  constexpr qsizetype maxHiddenWorkspaces = 256;
+  QStringList sanitized;
+  for (const auto &rawId : workspaceIds) {
+    const auto workspaceId = normalizedSelectedWorkspaceId(rawId);
+    if (!workspaceId.isEmpty() && !sanitized.contains(workspaceId)) {
+      sanitized.append(workspaceId);
+      if (sanitized.size() == maxHiddenWorkspaces) {
+        break;
+      }
+    }
+  }
+  return sanitized;
+}
+
 QString loadSelectedWorkspaceId(const QString &runtimeDir) {
   return normalizedSelectedWorkspaceId(loadDesktopConfig(runtimeDir)
                                            .value(QStringLiteral("workspaceId"))
@@ -792,7 +807,8 @@ bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId,
                        bool incomingPeerConnectionsAllowed,
                        const QVariantMap &recentMessageSharing, int textSizePercent,
                        const QVariantMap &privateRoomHistoryRecovery,
-                       const QVariantMap &roomActivityPreferences) {
+                       const QVariantMap &roomActivityPreferences,
+                       const QStringList &hiddenWorkspaceIds) {
   const auto configPath = desktopConfigPath(runtimeDir);
   if (configPath.isEmpty()) {
     return false;
@@ -831,6 +847,7 @@ bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId,
       QStringLiteral("pendingFirstHistory"),
       QStringLiteral("privateRoomHistoryRecovery"),
       QStringLiteral("roomActivityPreferences"),
+      QStringLiteral("hiddenWorkspaceIds"),
       QStringLiteral("recentMessageSharing"),
       QStringLiteral("workspaceInviteArtifacts"),
       QStringLiteral("windowGeometry"),
@@ -949,6 +966,11 @@ bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId,
     config.insert(QStringLiteral("roomActivityPreferences"),
                   QJsonObject::fromVariantMap(sanitizedActivity));
   }
+  const auto sanitizedHidden = sanitizedHiddenWorkspaceIds(hiddenWorkspaceIds);
+  if (!sanitizedHidden.isEmpty()) {
+    config.insert(QStringLiteral("hiddenWorkspaceIds"),
+                  QJsonArray::fromStringList(sanitizedHidden));
+  }
   const auto sanitizedSharing = sanitizedRecentMessageSharing(recentMessageSharing);
   if (!sanitizedSharing.isEmpty()) {
     config.insert(QStringLiteral("recentMessageSharing"),
@@ -1059,6 +1081,13 @@ DesktopConfigSnapshot loadDesktopConfigSnapshot(const QString &runtimeDir) {
       config.value(QStringLiteral("privateRoomHistoryRecovery")).toObject().toVariantMap());
   snapshot.roomActivityPreferences = sanitizedRoomActivityPreferences(
       config.value(QStringLiteral("roomActivityPreferences")).toObject().toVariantMap());
+  QStringList hiddenWorkspaceIds;
+  for (const auto &workspaceId : config.value(QStringLiteral("hiddenWorkspaceIds")).toArray()) {
+    if (workspaceId.isString()) {
+      hiddenWorkspaceIds.append(workspaceId.toString());
+    }
+  }
+  snapshot.hiddenWorkspaceIds = sanitizedHiddenWorkspaceIds(hiddenWorkspaceIds);
   snapshot.recentMessageSharing = sanitizedRecentMessageSharing(
       config.value(QStringLiteral("recentMessageSharing")).toObject().toVariantMap());
   snapshot.textSizePercent = normalizedDesktopTextSizePercent(

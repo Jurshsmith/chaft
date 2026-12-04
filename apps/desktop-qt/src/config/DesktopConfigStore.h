@@ -50,6 +50,7 @@ struct DesktopConfigSnapshot {
   QVariantMap pendingFirstHistory;
   QVariantMap privateRoomHistoryRecovery;
   QVariantMap roomActivityPreferences;
+  QStringList hiddenWorkspaceIds;
   QVariantMap recentMessageSharing;
   QVariantMap windowGeometry;
 };
@@ -60,6 +61,7 @@ QString desktopConfigPath(const QString &runtimeDir);
 QString workspaceInviteArtifactStorePath(const QString &runtimeDir);
 QJsonObject loadDesktopConfig(const QString &runtimeDir);
 QString normalizedSelectedWorkspaceId(QString workspaceId);
+QStringList sanitizedHiddenWorkspaceIds(const QStringList &workspaceIds);
 QString loadSelectedWorkspaceId(const QString &runtimeDir);
 QString loadDefaultPeerEndpoint(const QString &runtimeDir);
 QString normalizedThemeId(QString themeId);
@@ -95,7 +97,7 @@ bool saveWorkspaceInviteArtifacts(const QString &runtimeDir, const QVariantMap &
 WorkspaceInviteArtifactLoadResult loadWorkspaceInviteArtifacts(const QString &runtimeDir);
 QVariantMap sanitizedWindowGeometry(const QVariantMap &geometry);
 QVariantMap loadWindowGeometry(const QString &runtimeDir);
-bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId, const QString &defaultPeerEndpoint, const QVariantMap &defaultPeerEndpointsByWorkspace, const QStringList &backupPeerEndpoints, const QVariantMap &backupPeerStatuses, bool autoBackupEnabled, const QString &themeId, const QString &themeMode, const QString &darkThemeId, const QString &lightThemeId, bool inspectorPinned, bool reducedMotionEnabled, bool notificationsEnabled, bool notificationSoundEnabled, bool notificationPreviewEnabled, bool externalLinkConfirmationEnabled, const QVariantMap &mutedChannels, bool removeLegacyComposerDrafts, const QVariantMap &keyKitReminders, const QVariantMap &pendingJoinRequests, const QVariantMap &windowGeometry, const QVariantMap &pendingFirstHistory = {}, bool automaticSyncEnabled = true, bool incomingPeerConnectionsAllowed = true, const QVariantMap &recentMessageSharing = {}, int textSizePercent = 100, const QVariantMap &privateRoomHistoryRecovery = {}, const QVariantMap &roomActivityPreferences = {});
+bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId, const QString &defaultPeerEndpoint, const QVariantMap &defaultPeerEndpointsByWorkspace, const QStringList &backupPeerEndpoints, const QVariantMap &backupPeerStatuses, bool autoBackupEnabled, const QString &themeId, const QString &themeMode, const QString &darkThemeId, const QString &lightThemeId, bool inspectorPinned, bool reducedMotionEnabled, bool notificationsEnabled, bool notificationSoundEnabled, bool notificationPreviewEnabled, bool externalLinkConfirmationEnabled, const QVariantMap &mutedChannels, bool removeLegacyComposerDrafts, const QVariantMap &keyKitReminders, const QVariantMap &pendingJoinRequests, const QVariantMap &windowGeometry, const QVariantMap &pendingFirstHistory = {}, bool automaticSyncEnabled = true, bool incomingPeerConnectionsAllowed = true, const QVariantMap &recentMessageSharing = {}, int textSizePercent = 100, const QVariantMap &privateRoomHistoryRecovery = {}, const QVariantMap &roomActivityPreferences = {}, const QStringList &hiddenWorkspaceIds = {});
 QVariantMap sanitizedRoomActivityPreferences(const QVariantMap &preferences);
 int normalizedDesktopTextSizePercent(int value);
 
