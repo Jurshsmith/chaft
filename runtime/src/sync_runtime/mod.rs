@@ -805,9 +805,7 @@ impl LocalRuntime {
             .await
         {
             Ok(blobs) => blobs,
-            Err(error)
-                if chaft_net_direct::response_error_may_be_oversized_response(&error) =>
-            {
+            Err(error) if chaft_net_direct::response_error_may_be_oversized_response(&error) => {
                 tracing::warn!(
                     reason = %error,
                     "batch fetch_blobs hit oversized response; falling back to per-hash chunked fetch"

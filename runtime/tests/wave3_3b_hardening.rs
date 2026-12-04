@@ -806,11 +806,8 @@ fn sec_r05_compromise_ledger_ignores_forged_high_hlc_timestamp() {
     };
     let mut normal_sig = base_event.signature.clone();
     normal_sig[1] ^= 0xBB;
-    let second_signal = SignedEvent::from_author_signature(
-        normal_event,
-        base_event.author_public_key,
-        normal_sig,
-    );
+    let second_signal =
+        SignedEvent::from_author_signature(normal_event, base_event.author_public_key, normal_sig);
     store.append_event(&second_signal).unwrap();
 
     let second_resp = runtime

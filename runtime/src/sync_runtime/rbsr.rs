@@ -44,8 +44,12 @@ impl LocalRuntime {
                 let remote_event_ids = transport
                     .fetch_workspace_inventory(peer, workspace_id)
                     .await?;
-                crate::sync_runtime::plan_workspace_sync(&self.store, workspace_id, remote_event_ids)
-                    .map_err(Into::into)
+                crate::sync_runtime::plan_workspace_sync(
+                    &self.store,
+                    workspace_id,
+                    remote_event_ids,
+                )
+                .map_err(Into::into)
             }
             Err(error) => Err(error.into()),
         }

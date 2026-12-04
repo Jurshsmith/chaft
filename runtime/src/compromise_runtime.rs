@@ -319,7 +319,11 @@ impl LocalRuntime {
         report: WorkspaceCompromiseReport,
         rowids_by_event_id: &CompromiseSignalRowids,
     ) -> Result<WorkspaceCompromiseResponse, RuntimeError> {
-        let (already_handled_signal_event_ids, responded_signal_keys, mut responded_signal_event_ids) = {
+        let (
+            already_handled_signal_event_ids,
+            responded_signal_keys,
+            mut responded_signal_event_ids,
+        ) = {
             let _ledger_lock = CompromiseLedgerLockGuard::acquire(&self.paths.data_dir)?;
             let ledger = self.read_compromise_response_ledger()?;
             let mut already_handled = Vec::new();

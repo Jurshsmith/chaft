@@ -862,7 +862,8 @@ async fn net_r06_mirror_skips_non_canonical_attachment_blob_hash_without_failing
     .await
     .unwrap();
 
-    let status: serde_json::Value = serde_json::from_slice(&fs::read(&status_file).unwrap()).unwrap();
+    let status: serde_json::Value =
+        serde_json::from_slice(&fs::read(&status_file).unwrap()).unwrap();
     assert_eq!(status["health"].as_str(), Some("healthy"));
     assert_eq!(status["lastReport"]["fetchedBlobCount"].as_u64(), Some(1));
     assert_eq!(status["lastReport"]["missingBlobCount"].as_u64(), Some(0));

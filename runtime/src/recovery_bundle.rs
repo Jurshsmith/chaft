@@ -1,7 +1,7 @@
 use argon2::{Algorithm, Argon2, Params, Version};
 use chaft_crypto::{
-    ContentKey, SealedPayload, encode_length_prefixed_aad,
-    open_aes_256_gcm_siv_with_aad_zeroizing, seal_aes_256_gcm_siv,
+    ContentKey, SealedPayload, encode_length_prefixed_aad, open_aes_256_gcm_siv_with_aad_zeroizing,
+    seal_aes_256_gcm_siv,
 };
 use chaft_types::{
     CHANNEL_ID_MAX_BYTES, DEVICE_ID_MAX_BYTES, DeviceId, WORKSPACE_ID_MAX_BYTES, WorkspaceId,

@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use chaft_core::WorkspaceState;
 use crate::validation::bec_sort_key;
+use chaft_core::WorkspaceState;
 use chaft_net::NetError;
 use chaft_store::EventStore;
 use chaft_types::{DeviceId, EventBody, EventId, SignedEvent, SignedTrustSnapshot, WorkspaceId};
@@ -73,8 +73,9 @@ pub(crate) fn load_effective_workspace_trust_pin(
                 "unsupported persisted trust pin schema version {schema_version}"
             )));
         }
-        let persisted = serde_json::from_slice::<Value>(&bytes)
-            .map_err(|error| NetError::Protocol(format!("corrupt persisted trust pin state: {error}")))?;
+        let persisted = serde_json::from_slice::<Value>(&bytes).map_err(|error| {
+            NetError::Protocol(format!("corrupt persisted trust pin state: {error}"))
+        })?;
         let obj = persisted.as_object().ok_or_else(|| {
             NetError::Protocol("corrupt persisted trust pin state: expected JSON object".to_owned())
         })?;
@@ -111,7 +112,8 @@ pub(crate) fn load_effective_workspace_trust_pin(
                             .to_owned(),
                     )
                 })?;
-                pin.revoked_device_ids.insert(DeviceId(device_id.to_owned()));
+                pin.revoked_device_ids
+                    .insert(DeviceId(device_id.to_owned()));
             }
         }
         if let Some(seq_map_val) = obj.get("maxSnapshotSequenceByAuthor") {
@@ -277,10 +279,13 @@ pub(crate) fn validate_publish_against_trust_pin(
     let mut sorted_proof = proof_events.iter().collect::<Vec<_>>();
     sorted_proof.sort_by(|left, right| bec_sort_key(left).cmp(&bec_sort_key(right)));
     for event in sorted_proof {
-        let allow_pre_removal_proof =
-            event_targets_device_before_proof_removal(event, &rolling_revoked, &proof_removed_later);
-        let allow_authorized_reinvite = history_has_root
-            && event_is_reinvite_for_authorized_check(event, &rolling_revoked);
+        let allow_pre_removal_proof = event_targets_device_before_proof_removal(
+            event,
+            &rolling_revoked,
+            &proof_removed_later,
+        );
+        let allow_authorized_reinvite =
+            history_has_root && event_is_reinvite_for_authorized_check(event, &rolling_revoked);
         if !(allow_pre_removal_proof || allow_authorized_reinvite) {
             reject_if_event_uses_revoked_device(event, &rolling_revoked)?;
         }

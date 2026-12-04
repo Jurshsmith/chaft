@@ -559,7 +559,12 @@ impl HybridTimestamp {
         Self::advance_hlc(system_physical_ms(), Some(remote))
     }
 
-    pub(crate) fn step_hlc(last_ms: i64, last_logical: u32, wall_ms: i64, remote: Option<Self>) -> Self {
+    pub(crate) fn step_hlc(
+        last_ms: i64,
+        last_logical: u32,
+        wall_ms: i64,
+        remote: Option<Self>,
+    ) -> Self {
         let max_remote_ms = wall_ms.saturating_add(crate::HLC_MAX_FORWARD_DRIFT_MS);
         let (mut next_ms, mut next_logical) = match remote {
             None => {

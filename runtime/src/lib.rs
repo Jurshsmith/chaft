@@ -1118,9 +1118,11 @@ impl LocalRuntime {
             }
         }
         let guard = match commit_lock {
-            Some(lock) => {
-                Guard::Locked(lock.begin_key_commit(&self.paths, &signed.event_id, target_key_path)?)
-            }
+            Some(lock) => Guard::Locked(lock.begin_key_commit(
+                &self.paths,
+                &signed.event_id,
+                target_key_path,
+            )?),
             None => Guard::Owned(pending_commit::PendingKeyCommitGuard::begin(
                 &self.paths,
                 &signed.event_id,

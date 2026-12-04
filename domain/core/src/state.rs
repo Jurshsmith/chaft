@@ -240,7 +240,8 @@ impl WorkspaceState {
 
         if let Some(existing_event_id) = self.author_seq_index.get(&key).cloned() {
             if existing_event_id != event.event_id {
-                let (first_event_id, conflicting_event_id) = if existing_event_id <= event.event_id {
+                let (first_event_id, conflicting_event_id) = if existing_event_id <= event.event_id
+                {
                     (existing_event_id.clone(), event.event_id.clone())
                 } else {
                     (event.event_id.clone(), existing_event_id)
@@ -1048,8 +1049,7 @@ impl WorkspaceState {
                             .insert(target_device_id.clone(), recovery_public_key.clone());
                     }
                 }
-                self.threshold_governance_epoch =
-                    self.access_index.threshold_governance_epoch();
+                self.threshold_governance_epoch = self.access_index.threshold_governance_epoch();
             }
         }
 

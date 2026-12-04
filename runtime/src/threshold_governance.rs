@@ -5,8 +5,8 @@ use chaft_core::{
     WorkspaceState,
 };
 use chaft_crypto::{
-    FrostCommitmentAndShare, FrostNonceCommitment, FrostSignatureShare,
-    frost_aggregate, frost_verify_share, threshold_governance_proposal_signing_bytes,
+    FrostCommitmentAndShare, FrostNonceCommitment, FrostSignatureShare, frost_aggregate,
+    frost_verify_share, threshold_governance_proposal_signing_bytes,
 };
 use chaft_types::{
     DeviceId, EventBody, SIGNABLE_EVENT_SCHEMA_VERSION_V2, SignableEvent,
@@ -323,14 +323,12 @@ impl LocalRuntime {
             let bucket = sessions
                 .entry(session_key)
                 .or_insert_with(|| (normalized_commitments, BTreeMap::new()));
-            bucket
-                .1
-                .entry(index)
-                .or_insert(decoded.signature_share);
+            bucket.1.entry(index).or_insert(decoded.signature_share);
         }
 
         let mut max_valid_shares = 0usize;
-        let mut quorum_session: Option<(Vec<FrostNonceCommitment>, Vec<FrostSignatureShare>)> = None;
+        let mut quorum_session: Option<(Vec<FrostNonceCommitment>, Vec<FrostSignatureShare>)> =
+            None;
         for (_, (commitments, shares_by_index)) in sessions {
             max_valid_shares = max_valid_shares.max(shares_by_index.len());
             if quorum_session.is_none() && shares_by_index.len() >= threshold_usize {

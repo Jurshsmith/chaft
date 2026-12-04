@@ -260,13 +260,9 @@ fn collect_retained_parent_ancestors(
     let mut seen = HashSet::new();
     if let Some(parent_event) = events_by_id.get(parent_id) {
         for gp in &parent_event.event.parents {
-            for ancestor in collect_retained_parent_ancestors(
-                gp,
-                excluded_ids,
-                events_by_id,
-                visiting,
-                memo,
-            ) {
+            for ancestor in
+                collect_retained_parent_ancestors(gp, excluded_ids, events_by_id, visiting, memo)
+            {
                 if seen.insert(ancestor.clone()) {
                     result.push(ancestor);
                 }

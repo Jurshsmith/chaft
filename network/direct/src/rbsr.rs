@@ -328,14 +328,13 @@ impl RbsrClientSession {
         }
         self.rounds += 1;
 
-        self.pending_ranges.sort_by(|left, right| {
-            match (left.0.as_ref(), right.0.as_ref()) {
+        self.pending_ranges
+            .sort_by(|left, right| match (left.0.as_ref(), right.0.as_ref()) {
                 (None, None) => Ordering::Equal,
                 (None, Some(_)) => Ordering::Less,
                 (Some(_), None) => Ordering::Greater,
                 (Some(a), Some(b)) => compare_bound(a, b),
-            }
-        });
+            });
         let take_count = self.pending_ranges.len().min(MAX_RBSR_RANGES_PER_REQUEST);
         let batch = self
             .pending_ranges
@@ -432,7 +431,8 @@ impl RbsrClientSession {
                     ));
                 }
                 for sub in &result.subranges {
-                    if sub.fingerprint.is_empty() || sub.fingerprint.len() > RBSR_MAX_FINGERPRINT_BYTES
+                    if sub.fingerprint.is_empty()
+                        || sub.fingerprint.len() > RBSR_MAX_FINGERPRINT_BYTES
                     {
                         return Err(NetError::Protocol(
                             "peer returned invalid rbsr subrange fingerprint length".to_owned(),

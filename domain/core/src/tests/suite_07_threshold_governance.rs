@@ -581,8 +581,7 @@ fn revoked_guardian_commitment_forged_share_epoch_max_v1_downgrade_and_snapshot_
     let mut bad_zero = configure_policy_event(&workspace_id, &owner, 1_100, &guardians, &pkg, 1);
     bad_zero.event.schema_version = 0;
     assert_eq!(
-        WorkspaceState::new(workspace_id.clone())
-            .apply_batch(&[history[0].clone(), bad_zero]),
+        WorkspaceState::new(workspace_id.clone()).apply_batch(&[history[0].clone(), bad_zero]),
         Err(CoreError::Authorization(
             AuthorizationError::InvalidSchemaVersion { version: 0 }
         ))
@@ -591,22 +590,15 @@ fn revoked_guardian_commitment_forged_share_epoch_max_v1_downgrade_and_snapshot_
     let mut bad_v1 = configure_policy_event(&workspace_id, &owner, 1_100, &guardians, &pkg, 1);
     bad_v1.event.schema_version = 1;
     assert_eq!(
-        WorkspaceState::new(workspace_id.clone())
-            .apply_batch(&[history[0].clone(), bad_v1]),
+        WorkspaceState::new(workspace_id.clone()).apply_batch(&[history[0].clone(), bad_v1]),
         Err(CoreError::Authorization(
             AuthorizationError::InvalidSchemaVersion { version: 1 }
         ))
     );
 
     // governance_epoch == u64::MAX must be rejected.
-    let bad_max_epoch = configure_policy_event(
-        &workspace_id,
-        &owner,
-        1_100,
-        &guardians,
-        &pkg,
-        u64::MAX,
-    );
+    let bad_max_epoch =
+        configure_policy_event(&workspace_id, &owner, 1_100, &guardians, &pkg, u64::MAX);
     assert!(matches!(
         authorize_event_with_history(&history, &bad_max_epoch),
         Err(AuthorizationError::ThresholdGovernanceEpochStaleOrInvalid { .. })
@@ -733,20 +725,24 @@ fn revoked_guardian_commitment_forged_share_epoch_max_v1_downgrade_and_snapshot_
         },
     );
     state_bad_share
-        .apply_batch(&[prop_rev_ev, submit_0, submit_1, remove_g3.clone(), finalize_rev.clone()])
+        .apply_batch(&[
+            prop_rev_ev,
+            submit_0,
+            submit_1,
+            remove_g3.clone(),
+            finalize_rev.clone(),
+        ])
         .unwrap();
-    assert!(!state_bad_share.applied_events.contains(&finalize_rev.event_id));
+    assert!(
+        !state_bad_share
+            .applied_events
+            .contains(&finalize_rev.event_id)
+    );
 
     // Valid 2-of-3 transfer to g1, then remove old owner, then TrustSnapshot preserves governance + root transfer.
     let prop_ok = "prop_transfer_ok";
-    let (share_bytes_ok, agg_sig_ok) = frost_sign_proposal_subset(
-        &workspace_id,
-        prop_ok,
-        1,
-        &bad_action,
-        &pkg,
-        &[0, 1],
-    );
+    let (share_bytes_ok, agg_sig_ok) =
+        frost_sign_proposal_subset(&workspace_id, prop_ok, 1, &bad_action, &pkg, &[0, 1]);
     let prop_ok_ev = event_at(
         &workspace_id,
         &guardians[0],

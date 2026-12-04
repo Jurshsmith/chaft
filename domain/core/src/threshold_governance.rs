@@ -279,15 +279,18 @@ pub(crate) fn authorize_threshold_governance_event(
             let &(expected_index, ref public_share) = policy
                 .guardian_public_shares
                 .get(guardian_device_id)
-                .ok_or_else(|| AuthorizationError::ThresholdGovernanceUnauthorizedActor {
-                    device_id: guardian_device_id.clone(),
-                })?;
+                .ok_or_else(
+                    || AuthorizationError::ThresholdGovernanceUnauthorizedActor {
+                        device_id: guardian_device_id.clone(),
+                    },
+                )?;
 
-            let decoded = FrostCommitmentAndShare::from_bytes(commitment_and_share).map_err(|_| {
-                AuthorizationError::ThresholdGovernanceInvalidCryptographicMaterial {
-                    label: "commitment_and_share",
-                }
-            })?;
+            let decoded =
+                FrostCommitmentAndShare::from_bytes(commitment_and_share).map_err(|_| {
+                    AuthorizationError::ThresholdGovernanceInvalidCryptographicMaterial {
+                        label: "commitment_and_share",
+                    }
+                })?;
             if decoded.commitment.index != expected_index
                 || decoded.signature_share.index != expected_index
                 || !decoded
@@ -442,11 +445,13 @@ pub(crate) fn authorize_threshold_governance_event(
                     .iter()
                     .map(|c| (c.index, c.hiding, c.binding))
                     .collect();
-                let entry = sessions.entry(session_key).or_insert_with(|| QuorumSession {
-                    commitments: canonical,
-                    guardians: HashSet::new(),
-                    guardian_indices: HashSet::new(),
-                });
+                let entry = sessions
+                    .entry(session_key)
+                    .or_insert_with(|| QuorumSession {
+                        commitments: canonical,
+                        guardians: HashSet::new(),
+                        guardian_indices: HashSet::new(),
+                    });
                 entry.guardians.insert(guardian_id.clone());
                 entry.guardian_indices.insert(expected_index);
             }
@@ -491,9 +496,12 @@ pub(crate) fn authorize_threshold_governance_event(
 
             let mut matched_commitment_session = false;
             for commitments in qualifying_sessions {
-                if let Ok(expected_r) =
-                    frost_group_commitment(&policy.group_verifying_key, &signing_bytes, &commitments)
-                    && aggregate_signature.len() == chaft_types::THRESHOLD_GOVERNANCE_SIGNATURE_BYTES
+                if let Ok(expected_r) = frost_group_commitment(
+                    &policy.group_verifying_key,
+                    &signing_bytes,
+                    &commitments,
+                ) && aggregate_signature.len()
+                    == chaft_types::THRESHOLD_GOVERNANCE_SIGNATURE_BYTES
                     && expected_r == aggregate_signature[..32]
                 {
                     matched_commitment_session = true;

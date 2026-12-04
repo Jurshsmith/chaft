@@ -5,8 +5,8 @@ use chaft_types::{
     TrustSnapshotChannel, TrustSnapshotEventChannel, TrustSnapshotMessage,
     TrustSnapshotPersonDeviceLink, TrustSnapshotRole, TrustSnapshotThresholdPolicy,
     TrustSnapshotThresholdProposal, TrustSnapshotThresholdRecovery, TrustSnapshotThresholdShare,
-    WorkspaceAccessPolicy, WorkspaceId, WorkspaceInviteResolution,
-    WorkspaceJoinRequestResolution, WorkspaceRole,
+    WorkspaceAccessPolicy, WorkspaceId, WorkspaceInviteResolution, WorkspaceJoinRequestResolution,
+    WorkspaceRole,
 };
 use prost::Message as _;
 
@@ -1026,7 +1026,10 @@ fn trust_snapshot_with_threshold_governance_fields_round_trips() {
     signed.snapshot.threshold_governance_policy = Some(TrustSnapshotThresholdPolicy {
         policy_id: "pol_wire".to_owned(),
         threshold: 2,
-        guardian_device_ids: vec![DeviceId("dev_admin".to_owned()), DeviceId("dev_member".to_owned())],
+        guardian_device_ids: vec![
+            DeviceId("dev_admin".to_owned()),
+            DeviceId("dev_member".to_owned()),
+        ],
         group_verifying_key: vec![0xAA; 32],
         guardian_public_shares: vec![vec![0xBB; 32], vec![0xCC; 32]],
     });

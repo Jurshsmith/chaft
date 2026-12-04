@@ -60,7 +60,8 @@ fn formal_trace_pending_commit_emits_valid_green_trace() -> Result<(), Box<dyn s
     assert_eq!(w2_epoch, 3);
 
     // Op 4: simulated crash after WriteKeyFile before SQLite append, then reboot reconciliation.
-    let crashed_epoch = runtime.formal_trace_simulate_uncommitted_rotation_crash(workspace_id.clone())?;
+    let crashed_epoch =
+        runtime.formal_trace_simulate_uncommitted_rotation_crash(workspace_id.clone())?;
     assert_eq!(crashed_epoch, 4);
     let recovered_rt = LocalRuntime::open(tempdir.path(), None)?;
     let recovered_epoch = recovered_rt

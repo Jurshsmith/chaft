@@ -801,12 +801,13 @@ pub(crate) fn handle_request_with_trust_pins(
                         )
                     });
 
-                    match store_guard.append_events_and_local_state_atomically_if_workspace_history_matches(
-                        &workspace_id.0,
-                        &expected_event_ids,
-                        &authorized_to_store,
-                        local_state_entry,
-                    ) {
+                    match store_guard
+                        .append_events_and_local_state_atomically_if_workspace_history_matches(
+                            &workspace_id.0,
+                            &expected_event_ids,
+                            &authorized_to_store,
+                            local_state_entry,
+                        ) {
                         Ok(()) => {
                             if updated_pin != pin {
                                 pins_guard.upsert(

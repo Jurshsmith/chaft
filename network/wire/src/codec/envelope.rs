@@ -1,6 +1,6 @@
 use chaft_types::{
     ChannelId, DeviceId, EVENT_PARENTS_MAX_COUNT, EVENT_V2_SIGNING_DOMAIN, EventBody, EventId,
-    HybridTimestamp, SignableEvent, SignedEvent, SIGNABLE_EVENT_SCHEMA_VERSION_V2, WorkspaceId,
+    HybridTimestamp, SIGNABLE_EVENT_SCHEMA_VERSION_V2, SignableEvent, SignedEvent, WorkspaceId,
 };
 use prost::Message;
 

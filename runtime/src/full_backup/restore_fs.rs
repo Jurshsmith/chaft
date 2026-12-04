@@ -216,8 +216,10 @@ fn fallback_swap_empty_target_with_staging(
     let mut empty_backup = None;
     for _ in 0..64 {
         let seq = RESTORE_STAGING_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let candidate = canonical_parent.join(format!(".chaft-restore-empty-{}-{seq}", process::id()));
-        if fs::symlink_metadata(&candidate).is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
+        let candidate =
+            canonical_parent.join(format!(".chaft-restore-empty-{}-{seq}", process::id()));
+        if fs::symlink_metadata(&candidate)
+            .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
         {
             empty_backup = Some(candidate);
             break;

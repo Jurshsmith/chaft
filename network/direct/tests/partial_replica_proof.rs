@@ -617,7 +617,7 @@ async fn partial_replica_rejects_message_when_proof_does_not_invite_author() {
 
 #[tokio::test]
 async fn net_r02_allows_historical_invite_then_removal_proof_and_full_replica_reinvite_but_blocks_partial_resurrection()
-{
+ {
     let store = EventStore::open_in_memory().unwrap();
     let server = DirectPeerServer::bind("127.0.0.1:0", store).await.unwrap();
     let peer = PeerAddress {
@@ -791,13 +791,16 @@ async fn net_r02_allows_historical_invite_then_removal_proof_and_full_replica_re
 
     // Full replica (root stored locally) MUST allow authorized re-invite after removal.
     let full_store = EventStore::open_in_memory().unwrap();
-    let full_server = DirectPeerServer::bind("127.0.0.1:0", full_store).await.unwrap();
+    let full_server = DirectPeerServer::bind("127.0.0.1:0", full_store)
+        .await
+        .unwrap();
     let full_peer = PeerAddress {
         peer_id: PeerId("full-replica".to_owned()),
         endpoint: full_server.local_addr().unwrap().to_string(),
     };
     let (full_shutdown_tx, full_shutdown_rx) = oneshot::channel();
-    let full_task = tokio::spawn(async move { full_server.serve_until_shutdown(full_shutdown_rx).await });
+    let full_task =
+        tokio::spawn(async move { full_server.serve_until_shutdown(full_shutdown_rx).await });
     transport
         .publish_events_with_authorization(
             &full_peer,
@@ -982,7 +985,11 @@ async fn net_r04_and_r11_reject_snapshot_sequence_rollback_and_corrupt_persisted
         .publish_event(&corrupt_peer, msg2)
         .await
         .unwrap_err();
-    assert!(corrupt_err.to_string().contains("corrupt persisted trust pin"));
+    assert!(
+        corrupt_err
+            .to_string()
+            .contains("corrupt persisted trust pin")
+    );
 
     corrupt_tx.send(()).unwrap();
     corrupt_task.await.unwrap().unwrap();

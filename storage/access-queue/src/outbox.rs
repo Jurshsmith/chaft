@@ -468,9 +468,7 @@ impl AccessOutbox {
         let stem = path.file_stem().and_then(|s| s.to_str());
         let quarantine_if_still_invalid = || {
             let quarantine_path = path.with_extension("invalid");
-            if reject_symlink_or_non_file(&quarantine_path, "inspect quarantine target")
-                .is_err()
-            {
+            if reject_symlink_or_non_file(&quarantine_path, "inspect quarantine target").is_err() {
                 return;
             }
             if reject_symlink_or_non_file(path, "quarantine invalid outbox entry")

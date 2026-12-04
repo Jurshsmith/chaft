@@ -163,7 +163,6 @@ fn analyze_channel_conflicts_for_set(
     candidates: &[&SignedEvent],
     conflicting_channel_ids: HashSet<ChannelId>,
 ) -> ChannelConflictAnalysis {
-
     let is_conflicting_definition = candidates
         .iter()
         .map(|event| match &event.event.body {
@@ -326,10 +325,7 @@ pub(crate) fn bec_materialize<S>(
                     let updated_role = role_lookup(state, updated_device);
                     for &idx in author_candidates {
                         if pending[idx] {
-                            ready_heap.push(Reverse((
-                                bec_key(candidates[idx], updated_role),
-                                idx,
-                            )));
+                            ready_heap.push(Reverse((bec_key(candidates[idx], updated_role), idx)));
                         }
                     }
                 }

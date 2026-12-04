@@ -406,23 +406,23 @@ fn sync_commits_with_dmls(
                 expected: spec.expected(),
             })
             .collect::<Vec<_>>();
-        let resolved = match chaft_mls::resolve_concurrent_commits(&private_group_state, &candidates)
-        {
-            Ok(resolved) => resolved,
-            Err(error) => {
-                tracing::warn!(
-                    group_id = %validated.group_id,
-                    epoch = target_epoch,
-                    candidate_count = candidates.len(),
-                    %error,
-                    "skipping unresolvable OpenMLS fork epoch during catch-up"
-                );
-                if first_skipped_error.is_none() {
-                    first_skipped_error = Some(error.into());
+        let resolved =
+            match chaft_mls::resolve_concurrent_commits(&private_group_state, &candidates) {
+                Ok(resolved) => resolved,
+                Err(error) => {
+                    tracing::warn!(
+                        group_id = %validated.group_id,
+                        epoch = target_epoch,
+                        candidate_count = candidates.len(),
+                        %error,
+                        "skipping unresolvable OpenMLS fork epoch during catch-up"
+                    );
+                    if first_skipped_error.is_none() {
+                        first_skipped_error = Some(error.into());
+                    }
+                    continue;
                 }
-                continue;
-            }
-        };
+            };
         private_group_state = resolved.updated_private_group_state.clone();
         state_modified = true;
         if resolved.rolled_back || !applied_event_ids.contains(&resolved.winner_event_id) {

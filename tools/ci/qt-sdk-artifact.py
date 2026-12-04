@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 from urllib.parse import quote
 
 
@@ -188,8 +189,22 @@ def restore(source, prefix, manifest, target, current_contract=None, expected=No
 
 
 def gh_api(path):
-    result = subprocess.run(["gh", "api", "-H", "X-GitHub-Api-Version: 2026-03-10", path], check=True, capture_output=True, text=True)
-    return json.loads(result.stdout)
+    last_error = None
+    for attempt in range(1, 5):
+        try:
+            result = subprocess.run(
+                ["gh", "api", "-H", "X-GitHub-Api-Version: 2026-03-10", path],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            return json.loads(result.stdout)
+        except (subprocess.CalledProcessError, json.JSONDecodeError) as exc:
+            last_error = exc
+            if attempt == 4:
+                raise
+            time.sleep(2 * attempt)
+    raise last_error
 
 
 def trusted_artifact(artifact, run, repository, name):

@@ -370,7 +370,10 @@ impl LocalRuntime {
     }
 }
 
-fn ordered_event_inventory_fingerprint(reader_device_id: &DeviceId, event_ids: &[EventId]) -> String {
+fn ordered_event_inventory_fingerprint(
+    reader_device_id: &DeviceId,
+    event_ids: &[EventId],
+) -> String {
     let mut hasher = blake3::Hasher::new();
     hasher.update(&(reader_device_id.0.len() as u64).to_le_bytes());
     hasher.update(reader_device_id.0.as_bytes());

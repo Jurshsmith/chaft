@@ -169,8 +169,7 @@ fn open_local_secret(
         return Err(RuntimeError::LocalSecretPassphraseRequired);
     };
 
-    let (wrapping_key, pending_cache_insert) =
-        derive_local_secret_key(passphrase, &encrypted.kdf)?;
+    let (wrapping_key, pending_cache_insert) = derive_local_secret_key(passphrase, &encrypted.kdf)?;
     let aad_v2 = local_secret_aad_v2(secret_kind, &encrypted.path_hint, &encrypted.kdf);
     let aad_v1 = local_secret_aad(secret_kind, &encrypted.path_hint, &encrypted.kdf);
     let aad = if encrypted.sealed_payload.aad == aad_v2 {

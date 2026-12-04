@@ -756,7 +756,9 @@ impl BackupPayloadPlan {
             };
             let name = entry.file_name();
             let name_str = name.to_string_lossy();
-            if name_str.ends_with(".lock") || name_str.contains(".tmp.") || name_str.ends_with(".tmp")
+            if name_str.ends_with(".lock")
+                || name_str.contains(".tmp.")
+                || name_str.ends_with(".tmp")
             {
                 continue;
             }
@@ -766,8 +768,8 @@ impl BackupPayloadPlan {
             } else if file_type.is_file() {
                 match self.add_file(rel, entry.path()) {
                     Ok(()) => {}
-                    Err(RuntimeError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
-                    }
+                    Err(RuntimeError::Io(error))
+                        if error.kind() == std::io::ErrorKind::NotFound => {}
                     Err(error) => return Err(error),
                 }
             }

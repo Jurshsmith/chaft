@@ -1034,7 +1034,9 @@ fn net_r07_verify_and_put_manifest_rejects_mismatched_reassembly_without_poisoni
         chunk_hashes: vec![hash_a.clone(), hash_b.clone()],
     };
 
-    let err = store.verify_and_put_manifest(&forged_descriptor).unwrap_err();
+    let err = store
+        .verify_and_put_manifest(&forged_descriptor)
+        .unwrap_err();
     assert!(matches!(err, MediaError::InvalidBlobManifest));
     assert!(store.get_manifest(&forged_outer_hash).unwrap().is_none());
 

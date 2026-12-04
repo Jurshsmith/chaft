@@ -554,20 +554,18 @@ async fn native_iroh_supports_rbsr_reconciliation_and_keyset_pagination() {
     );
 
     // NET-R17: NativeIroh RBSR validates request ranges client-side before sending.
-    let unsortable_ranges = vec![
-        chaft_wire::WireRbsrRange {
-            lower_bound: Some(chaft_wire::WireRbsrBound {
-                physical_ms: 20,
-                event_id: format!("evt_{:064x}", 1),
-            }),
-            upper_bound: Some(chaft_wire::WireRbsrBound {
-                physical_ms: 10,
-                event_id: format!("evt_{:064x}", 2),
-            }),
-            fingerprint: vec![0; 32],
-            count: 1,
-        },
-    ];
+    let unsortable_ranges = vec![chaft_wire::WireRbsrRange {
+        lower_bound: Some(chaft_wire::WireRbsrBound {
+            physical_ms: 20,
+            event_id: format!("evt_{:064x}", 1),
+        }),
+        upper_bound: Some(chaft_wire::WireRbsrBound {
+            physical_ms: 10,
+            event_id: format!("evt_{:064x}", 2),
+        }),
+        fingerprint: vec![0; 32],
+        count: 1,
+    }];
     let range_err = chaft_net_direct::RbsrTransport::reconcile_rbsr_ranges(
         &transport,
         &peer,
@@ -582,9 +580,10 @@ async fn native_iroh_supports_rbsr_reconciliation_and_keyset_pagination() {
     let dummy_endpoint = bind_native_endpoint(&IrohTransportConfig::default())
         .await
         .unwrap();
-    let parsed_addr = parse_native_endpoint(&server.endpoint_url(), &IrohTransportConfig::default())
-        .unwrap()
-        .addr;
+    let parsed_addr =
+        parse_native_endpoint(&server.endpoint_url(), &IrohTransportConfig::default())
+            .unwrap()
+            .addr;
     let conn = dummy_endpoint
         .connect(parsed_addr, CHAFT_SYNC_ALPN)
         .await

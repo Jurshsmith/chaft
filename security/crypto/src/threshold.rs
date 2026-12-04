@@ -1036,8 +1036,14 @@ mod tests {
         );
 
         let commitments = vec![c1.clone(), c2.clone()];
-        let s1 = frost_sign_share(&pkg.shares[0], n1, &pkg.group_verifying_key, &msg, &commitments)
-            .unwrap();
+        let s1 = frost_sign_share(
+            &pkg.shares[0],
+            n1,
+            &pkg.group_verifying_key,
+            &msg,
+            &commitments,
+        )
+        .unwrap();
         let (n2_ok, c2_ok) = frost_commit(2).unwrap();
         let commitments_ok = [c1, c2_ok];
         let (n1_ok, c1_ok) = frost_commit(1).unwrap();

@@ -186,8 +186,9 @@ impl PortableExportPublication {
             rustix::fs::RenameFlags::NOREPLACE,
         ) {
             Ok(()) => return Ok(()),
-            Err(rustix::io::Errno::NOSYS | rustix::io::Errno::NOTSUP | rustix::io::Errno::INVAL) => {
-            }
+            Err(
+                rustix::io::Errno::NOSYS | rustix::io::Errno::NOTSUP | rustix::io::Errno::INVAL,
+            ) => {}
             Err(errno) => return Err(std::io::Error::from(errno).into()),
         }
         rustix::fs::linkat(

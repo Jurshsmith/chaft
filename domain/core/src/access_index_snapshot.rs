@@ -3,10 +3,10 @@ use std::collections::{HashMap, HashSet};
 use chaft_crypto::validate_ed25519_verifying_key;
 use chaft_types::{
     DeviceId, PersonId, THRESHOLD_GOVERNANCE_MAX_GUARDIANS, TrustSnapshot, TrustSnapshotChannel,
-    TrustSnapshotEventChannel, TrustSnapshotInvite, TrustSnapshotJoinRequest,
-    TrustSnapshotMessage, TrustSnapshotPersonDeviceLink, TrustSnapshotRole,
-    TrustSnapshotThresholdPolicy, TrustSnapshotThresholdProposal, TrustSnapshotThresholdRecovery,
-    TrustSnapshotThresholdShare, WORKSPACE_INVITE_MAX_CLAIMS, WorkspaceRole,
+    TrustSnapshotEventChannel, TrustSnapshotInvite, TrustSnapshotJoinRequest, TrustSnapshotMessage,
+    TrustSnapshotPersonDeviceLink, TrustSnapshotRole, TrustSnapshotThresholdPolicy,
+    TrustSnapshotThresholdProposal, TrustSnapshotThresholdRecovery, TrustSnapshotThresholdShare,
+    WORKSPACE_INVITE_MAX_CLAIMS, WorkspaceRole,
 };
 
 use super::{
@@ -143,27 +143,26 @@ impl WorkspaceAccessIndex {
             (effective_root != root_author_device_id).then_some(effective_root);
         let threshold_governance_epoch = (self.threshold_governance.active_epoch > 0)
             .then_some(self.threshold_governance.active_epoch);
-        let threshold_governance_policy =
-            self.threshold_governance.policy.as_ref().map(|policy| {
-                let guardian_public_shares = policy
-                    .guardian_device_ids
-                    .iter()
-                    .map(|guardian_id| {
-                        policy
-                            .guardian_public_shares
-                            .get(guardian_id)
-                            .map(|(_, share)| share.to_vec())
-                            .unwrap_or_default()
-                    })
-                    .collect();
-                TrustSnapshotThresholdPolicy {
-                    policy_id: policy.policy_id.clone(),
-                    threshold: policy.threshold,
-                    guardian_device_ids: policy.guardian_device_ids.clone(),
-                    group_verifying_key: policy.group_verifying_key.to_vec(),
-                    guardian_public_shares,
-                }
-            });
+        let threshold_governance_policy = self.threshold_governance.policy.as_ref().map(|policy| {
+            let guardian_public_shares = policy
+                .guardian_device_ids
+                .iter()
+                .map(|guardian_id| {
+                    policy
+                        .guardian_public_shares
+                        .get(guardian_id)
+                        .map(|(_, share)| share.to_vec())
+                        .unwrap_or_default()
+                })
+                .collect();
+            TrustSnapshotThresholdPolicy {
+                policy_id: policy.policy_id.clone(),
+                threshold: policy.threshold,
+                guardian_device_ids: policy.guardian_device_ids.clone(),
+                group_verifying_key: policy.group_verifying_key.to_vec(),
+                guardian_public_shares,
+            }
+        });
         let mut threshold_governance_proposals = self
             .threshold_governance
             .proposals
@@ -172,12 +171,15 @@ impl WorkspaceAccessIndex {
                 let mut submitted_shares = proposal
                     .submitted_shares
                     .iter()
-                    .map(|(guardian_device_id, commitment_and_share)| TrustSnapshotThresholdShare {
-                        guardian_device_id: guardian_device_id.clone(),
-                        commitment_and_share: commitment_and_share.clone(),
-                    })
+                    .map(
+                        |(guardian_device_id, commitment_and_share)| TrustSnapshotThresholdShare {
+                            guardian_device_id: guardian_device_id.clone(),
+                            commitment_and_share: commitment_and_share.clone(),
+                        },
+                    )
                     .collect::<Vec<_>>();
-                submitted_shares.sort_by(|l, r| l.guardian_device_id.0.cmp(&r.guardian_device_id.0));
+                submitted_shares
+                    .sort_by(|l, r| l.guardian_device_id.0.cmp(&r.guardian_device_id.0));
                 TrustSnapshotThresholdProposal {
                     proposal_id: proposal_id.clone(),
                     action: proposal.action.clone(),
@@ -194,10 +196,12 @@ impl WorkspaceAccessIndex {
             .threshold_governance
             .recovery_authorizations
             .iter()
-            .map(|(target_device_id, recovery_public_key)| TrustSnapshotThresholdRecovery {
-                target_device_id: target_device_id.clone(),
-                recovery_public_key: recovery_public_key.clone(),
-            })
+            .map(
+                |(target_device_id, recovery_public_key)| TrustSnapshotThresholdRecovery {
+                    target_device_id: target_device_id.clone(),
+                    recovery_public_key: recovery_public_key.clone(),
+                },
+            )
             .collect::<Vec<_>>();
         threshold_recovery_authorizations
             .sort_by(|l, r| l.target_device_id.0.cmp(&r.target_device_id.0));
@@ -404,8 +408,8 @@ impl WorkspaceAccessIndex {
                 }
                 let share_vk = validate_ed25519_verifying_key(raw_share)
                     .map_err(|_| AuthorizationError::InvalidTrustSnapshot)?;
-                let guardian_index = u16::try_from(pos + 1)
-                    .map_err(|_| AuthorizationError::InvalidTrustSnapshot)?;
+                let guardian_index =
+                    u16::try_from(pos + 1).map_err(|_| AuthorizationError::InvalidTrustSnapshot)?;
                 share_map.insert(guardian_id.clone(), (guardian_index, share_vk));
             }
             index.threshold_governance.policy = Some(ThresholdGovernancePolicyState {

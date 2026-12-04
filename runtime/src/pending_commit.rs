@@ -924,6 +924,9 @@ mod tests {
 
         let legacy_json = r#"{"schemaVersion":1,"eventId":"evt_legacy","targetRelativePath":"keys/test.json","previousBytes":[1,2,3,255]}"#;
         let legacy: PendingKeyCommitRecord = serde_json::from_str(legacy_json).unwrap();
-        assert_eq!(legacy.previous_bytes.as_deref(), Some(&[1u8, 2, 3, 255][..]));
+        assert_eq!(
+            legacy.previous_bytes.as_deref(),
+            Some(&[1u8, 2, 3, 255][..])
+        );
     }
 }

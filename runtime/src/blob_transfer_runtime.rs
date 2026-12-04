@@ -167,10 +167,9 @@ impl Drop for BlobGcPinGuard {
         let _file_guard = BLOB_GC_PIN_FILE_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let _cross_pin_lock = self
-            .pins_file_path
-            .parent()
-            .and_then(|dir| CrossProcessLockFile::acquire_exclusive(dir, BLOB_GC_PIN_LOCK_FILE).ok());
+        let _cross_pin_lock = self.pins_file_path.parent().and_then(|dir| {
+            CrossProcessLockFile::acquire_exclusive(dir, BLOB_GC_PIN_LOCK_FILE).ok()
+        });
         if let Ok(mut persisted) = read_persisted_blob_gc_pins(&self.pins_file_path) {
             let before = persisted.entries.len();
             let now = now_unix_ms();

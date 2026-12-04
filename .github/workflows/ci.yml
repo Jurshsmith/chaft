@@ -389,7 +389,7 @@ jobs:
           curl --fail --silent --show-error -L \
             "https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar" \
             -o "$HOME/.local/share/tla/tla2tools.jar"
-          echo "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88  $HOME/.local/share/tla/tla2tools.jar" | sha256sum -c -
+          echo "05d7411488abe0abaa2a9f6c8cbb2a1cfa5003e25775b3b8e4c80999bb32f63e  $HOME/.local/share/tla/tla2tools.jar" | sha256sum -c -
           elan_archive="${RUNNER_TEMP}/elan-x86_64-unknown-linux-gnu.tar.gz"
           elan_unpack="${RUNNER_TEMP}/elan-unpack"
           curl --fail --silent --show-error -L \
