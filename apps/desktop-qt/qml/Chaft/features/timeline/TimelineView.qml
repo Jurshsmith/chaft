@@ -19,6 +19,8 @@ Item {
     property bool historyRepairHasAddress: false
     property bool historyRepairBusy: false
     property bool autoFollowLatest: true
+    property bool hasNewerHistory: false
+    property bool latestRequestAvailable: true
     property bool showChannelLabels: false
     property string selectedItemKey: ""
     property bool followLatest: true
@@ -93,12 +95,12 @@ Item {
     property var deleteErrors: ({})
     readonly property bool showJumpToLatest: root.autoFollowLatest
         && root.count > 0
-        && root.contentHeight > root.height + 48
-        && !root.followLatest
+        && (root.hasNewerHistory || (root.contentHeight > root.height + 48 && !root.followLatest))
         && !root.pendingInitialScroll
         && !root.pendingUnreadScroll
         && !root.preservingPrepend
     signal itemSelected(var item)
+    signal latestRequested()
     signal reactionRequested(string messageId, string reaction)
     signal reactionRemoveRequested(string messageId, string reaction)
     signal reactionDetailsRequested(var item, string reaction, Item source)
@@ -400,12 +402,25 @@ Item {
     }
 
     function scrollToLatest() {
+        if (root.hasNewerHistory) {
+            return
+        }
         if (root.count > 0) {
             root.positionViewAtEnd()
         }
         root.followLatest = true
         root.pendingInitialScroll = false
         root.pendingUnreadScroll = false
+    }
+
+    function jumpToLatest() {
+        if (root.hasNewerHistory) {
+            if (root.latestRequestAvailable) {
+                root.latestRequested()
+            }
+        } else {
+            root.scrollToLatest()
+        }
     }
 
     function scrollToOldest() {
@@ -424,6 +439,7 @@ Item {
 
     function updateFollowLatestFromPosition() {
         if (root.autoFollowLatest
+                && !root.hasNewerHistory
                 && !root.pendingInitialScroll
                 && !root.pendingUnreadScroll
                 && !root.preservingPrepend) {
@@ -505,6 +521,16 @@ Item {
         }
     }
 
+    onHasNewerHistoryChanged: {
+        if (root.hasNewerHistory) {
+            root.followLatest = false
+            root.pendingInitialScroll = false
+            root.pendingUnreadScroll = false
+        } else if (root.pendingInitialScroll) {
+            Qt.callLater(root.scrollToLatest)
+        }
+    }
+
     Column {
         anchors.centerIn: parent
         z: 10
@@ -546,6 +572,7 @@ Item {
         width: Math.max(132, latestJumpLabel.implicitWidth + 32)
         height: 34
         text: "Jump to latest"
+        enabled: !root.hasNewerHistory || root.latestRequestAvailable
         activeFocusOnTab: visible
 
         Accessible.name: text
@@ -575,7 +602,7 @@ Item {
             verticalAlignment: Text.AlignVCenter
         }
 
-        onClicked: root.scrollToLatest()
+        onClicked: root.jumpToLatest()
         ToolTip.visible: hovered
         ToolTip.text: "Scroll to newest messages"
     }

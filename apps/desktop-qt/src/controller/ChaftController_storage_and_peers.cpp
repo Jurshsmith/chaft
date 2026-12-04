@@ -296,7 +296,7 @@ void ChaftController::runStoreTimelinePageLoad(qulonglong timelineStart,
 
             const auto timelineCount =
                 value.value(QStringLiteral("timeline")).toArray().size();
-            guard->prependTimelineWindow(value.toVariantMap());
+            guard->mergeTimelineWindow(value.toVariantMap());
             guard->setSyncStatus(
                 QStringLiteral("loaded %1 older %2")
                     .arg(timelineCount)

@@ -549,6 +549,7 @@ public:
   Q_INVOKABLE bool loadOlderTimeline();
   Q_INVOKABLE bool loadChannelTimelineLatest(const QString &channelId);
   Q_INVOKABLE bool loadOlderChannelTimeline(const QString &channelId);
+  Q_INVOKABLE bool loadNewerChannelTimeline(const QString &channelId);
   Q_INVOKABLE bool loadOlderThreadReplies(const QString &channelId,
                                          const QString &parentMessageId,
                                          const QString &beforeMessageId,
@@ -763,7 +764,7 @@ private:
   QString workspaceNameForId(const QString &workspaceId) const;
   QVariantMap loadingWorkspaceSnapshot(const QString &workspaceId) const;
   void applyWorkspaceLoadingSnapshot(const QString &workspaceId);
-  void prependTimelineWindow(const QVariantMap &pageSnapshot);
+  bool mergeTimelineWindow(const QVariantMap &pageSnapshot, bool append = false);
   QVariantMap timelineItemForEvent(const QString &eventId) const;
   bool mergeResolvedChannelsFromSearchHits(const QJsonArray &hits);
   void applyWorkspaceSearchResults(const QString &query,
@@ -1035,7 +1036,7 @@ private:
   void runChannelTimelinePageLoad(const QString &channelId,
                                   qulonglong timelineStart,
                                   qulonglong timelineCount,
-                                  quint64 generation);
+                                  quint64 generation, bool newer = false);
   void runWorkspaceSearch(const QString &query, quint64 generation);
   void runWorkspaceChannelSearch(const QString &query, quint64 generation);
   void setSyncInFlight(bool syncInFlight);

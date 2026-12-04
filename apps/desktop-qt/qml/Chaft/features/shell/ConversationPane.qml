@@ -14,6 +14,10 @@ Rectangle {
     property alias timelineView: timelineView
     property alias searchResultsPane: searchResults
     property var pendingDraftEdit: null
+    readonly property bool olderTimelineSlice: root.selectedChannelTimelineReady
+        && Boolean(root.timelineWindow.hasMoreAfter)
+    property int newerPagePreviousCount: -1
+    property bool newerPageFailed: false
 
     Layout.fillWidth: true
     Layout.fillHeight: true
@@ -32,11 +36,20 @@ Rectangle {
         function onWorkspaceMemberSearchFinished(workspaceId, requestToken, page) {
             composer.teammateSuggestions.finishSearch(workspaceId, requestToken, page)
         }
+        function onTimelineLoadInFlightChanged() {
+            if (!chaftController.timelineLoadInFlight && pane.newerPagePreviousCount >= 0) {
+                pane.newerPageFailed = pane.olderTimelineSlice
+                    && Number(pane.root.timelineWindow.itemCount) <= pane.newerPagePreviousCount
+                pane.newerPagePreviousCount = -1
+            }
+        }
     }
 
     Connections {
         target: pane.root
         function onSelectedChannelIdChanged() {
+            pane.newerPagePreviousCount = -1
+            pane.newerPageFailed = false
             if (pane.pendingDraftEdit
                     && pane.pendingDraftEdit.channelId !== pane.root.selectedChannelId) {
                 pane.pendingDraftEdit = null
@@ -332,15 +345,16 @@ Rectangle {
             Layout.leftMargin: Tokens.space4
             Layout.rightMargin: Tokens.space4
             readonly property var context: root.timelineMessageContext
-            visible: Boolean(context && (context.state !== "opened" || root.timelineWindow.hasMoreAfter))
+            visible: pane.olderTimelineSlice || Boolean(context && context.state !== "opened")
 
             Text {
                 Layout.fillWidth: true
-                text: !messageContextNotice.context ? "" : messageContextNotice.context.state === "loading"
+                text: !messageContextNotice.context ? "Viewing earlier messages"
+                    : messageContextNotice.context.state === "loading"
                     ? "Opening earlier conversation…"
                     : messageContextNotice.context.state === "failed"
                         ? "Chaft couldn’t open this message from local history."
-                        : "Viewing earlier conversation"
+                        : "Viewing earlier messages"
                 color: Tokens.textMuted
                 font.pixelSize: Tokens.fontSizeSm
                 wrapMode: Text.WordWrap
@@ -352,14 +366,6 @@ Rectangle {
                 text: "Retry"
                 flat: true
                 onClicked: root.openTimelineMessageById(messageContextNotice.context.messageId)
-            }
-
-            Button {
-                visible: Boolean(messageContextNotice.context && messageContextNotice.context.state === "opened")
-                text: "Back to latest"
-                flat: true
-                enabled: root.runtimeWorkReady
-                onClicked: root.returnToLatestTimeline()
             }
 
             Button {
@@ -396,6 +402,9 @@ Rectangle {
             Layout.fillHeight: true
             timelineModel: root.visibleSelectedTimeline
             workspaceId: root.currentWorkspaceId()
+            hasNewerHistory: pane.olderTimelineSlice
+            latestRequestAvailable: root.runtimeWorkReady && !chaftController.timelineLoadInFlight
+            onLatestRequested: root.returnToLatestTimeline()
             conversationLabel: root.selectedChannelDirectMessage
                 ? "Messages with " + root.selectedChannelDisplayName
                 : "Messages in " + root.selectedChannelDisplayName
@@ -479,6 +488,34 @@ Rectangle {
             }
             onCryptoBadgeRequested: function (title, message) {
                 root.showInfo(title, message)
+            }
+        }
+
+        RowLayout {
+            Layout.alignment: Qt.AlignHCenter
+            visible: pane.olderTimelineSlice && root.runtimeWorkReady
+
+            Text {
+                visible: pane.newerPageFailed
+                text: "Couldn’t load newer messages."
+                color: Tokens.warningText
+                font.pixelSize: Tokens.fontSizeSm
+                Accessible.role: Accessible.AlertMessage
+            }
+
+            Button {
+                objectName: "loadNewerTimelineButton"
+                text: pane.newerPagePreviousCount >= 0 ? "Loading newer messages…" : "Load newer"
+                flat: true
+                enabled: !root.workspaceOperationInFlight
+                onClicked: {
+                    pane.newerPageFailed = false
+                    pane.newerPagePreviousCount = Number(root.timelineWindow.itemCount)
+                    if (!chaftController.loadNewerChannelTimeline(root.selectedChannelId)) {
+                        pane.newerPagePreviousCount = -1
+                        pane.newerPageFailed = true
+                    }
+                }
             }
         }
 

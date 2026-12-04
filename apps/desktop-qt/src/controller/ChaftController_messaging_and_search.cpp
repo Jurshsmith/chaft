@@ -622,7 +622,7 @@ void ChaftController::runTimelinePageLoad(qulonglong timelineStart, qulonglong t
 
             const auto timelineCount =
                 value.value(QStringLiteral("timeline")).toArray().size();
-            guard->prependTimelineWindow(value.toVariantMap());
+            guard->mergeTimelineWindow(value.toVariantMap());
             guard->setSyncStatus(
                 QStringLiteral("loaded %1 older %2")
                     .arg(timelineCount)
@@ -716,7 +716,7 @@ void ChaftController::runChannelTimelineLatestLoad(const QString &channelId,
 void ChaftController::runChannelTimelinePageLoad(const QString &channelId,
                                   qulonglong timelineStart,
                                   qulonglong timelineCount,
-                                  quint64 generation) {
+                                  quint64 generation, bool newer) {
     const auto operationId = beginTimelineLoad();
     const auto runtimeWriteGeneration = m_runtimeWriteGeneration;
     const QPointer<ChaftController> guard(this);
@@ -728,7 +728,7 @@ void ChaftController::runChannelTimelinePageLoad(const QString &channelId,
     m_executor.submit([guard, snapshotFn, freeString, runtimeDir,
                                     identityFile, workspaceId, channelId,
                                     timelineStart, timelineCount, generation,
-                                    runtimeWriteGeneration, operationId]() {
+                                    runtimeWriteGeneration, operationId, newer]() {
       const auto runtimeDirBytes = runtimeDir.toUtf8();
       const auto identityFileBytes = identityFile.toUtf8();
       const auto workspaceIdBytes = workspaceId.toUtf8();
@@ -750,7 +750,7 @@ void ChaftController::runChannelTimelinePageLoad(const QString &channelId,
       QMetaObject::invokeMethod(
           guard.data(),
           [guard, value, error, workspaceId, channelId, generation,
-           runtimeWriteGeneration, operationId]() {
+           runtimeWriteGeneration, operationId, newer]() {
             if (guard.isNull()) {
               return;
             }
@@ -766,7 +766,7 @@ void ChaftController::runChannelTimelinePageLoad(const QString &channelId,
             }
             if (guard->m_workspaceId != workspaceId) {
               guard->setSyncStatus(QStringLiteral(
-                  "older room history loaded after switching workspaces"));
+                  "room history loaded after switching workspaces"));
               return;
             }
             if (value.isEmpty()) {
@@ -780,12 +780,16 @@ void ChaftController::runChannelTimelinePageLoad(const QString &channelId,
               return;
             }
 
+            if (!guard->mergeTimelineWindow(value.toVariantMap(), newer)) {
+              guard->setSyncStatus(QStringLiteral("room history moved; open the message again"));
+              return;
+            }
             const auto timelineCount =
-                value.value(QStringLiteral("timeline")).toArray().size();
-            guard->prependTimelineWindow(value.toVariantMap());
+                value.value(QStringLiteral("timeline")).toArray().size() - (newer ? 1 : 0);
             guard->setSyncStatus(
-                QStringLiteral("loaded %1 older %2")
+                QStringLiteral("loaded %1 %2 %3")
                     .arg(timelineCount)
+                    .arg(newer ? QStringLiteral("newer") : QStringLiteral("older"))
                     .arg(timelineCount == 1 ? QStringLiteral("message")
                                             : QStringLiteral("messages")));
           },

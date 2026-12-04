@@ -1181,6 +1181,25 @@ bool ChaftController::loadOlderChannelTimeline(const QString &channelId) {
     return true;
   }
 
+bool ChaftController::loadNewerChannelTimeline(const QString &channelId) {
+    if (!ensureRuntimeWorkspace() || m_timelineLoadInFlight
+        || m_runtimeChannelSnapshotWindowJson == nullptr
+        || channelId.isEmpty()
+        || channelId != m_workspaceSnapshot.value(QStringLiteral("timelineChannelId")).toString()) {
+      return false;
+    }
+    const auto window = m_workspaceSnapshot.value(QStringLiteral("timelineWindow")).toMap();
+    const auto itemCount = window.value(QStringLiteral("itemCount")).toULongLong();
+    if (itemCount == 0 || !window.value(QStringLiteral("hasMoreAfter")).toBool()) {
+      return false;
+    }
+    const auto start = window.value(QStringLiteral("startIndex")).toULongLong() + itemCount - 1;
+    const auto limit = std::max<std::size_t>(2, configuredTimelineLimit());
+    setSyncStatus(QStringLiteral("loading newer room history..."));
+    runChannelTimelinePageLoad(channelId, start, limit, ++m_timelinePageGeneration, true);
+    return true;
+  }
+
 bool ChaftController::retryBlobTransfers(const QString &peerEndpoint) {
     if (!ensureRuntimeWorkspace()) {
       return false;

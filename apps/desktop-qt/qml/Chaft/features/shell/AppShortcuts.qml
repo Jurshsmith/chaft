@@ -103,7 +103,7 @@ Item {
         sequence: "Alt+End"
         context: Qt.ApplicationShortcut
         enabled: root.hasWorkspaceContent
-        onActivated: root.timelineView.scrollToLatest()
+        onActivated: root.timelineView.jumpToLatest()
     }
 
     Shortcut {
