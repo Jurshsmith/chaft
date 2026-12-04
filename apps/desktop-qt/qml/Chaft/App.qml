@@ -848,9 +848,7 @@ ApplicationWindow {
     }
     function openPendingNotificationTarget() { statusLogic.openPendingNotificationTarget() }
     function canOpenNotificationTarget() {
-        return actionsLogic.hasOpenModalDialog() === null
-            && !root.newChannelPopup.opened && !root.channelDetailsPopup.opened
-            && !root.composerContextChangeBlocked()
+        return !appDialogs.overlayHasFocus() && !root.composerContextChangeBlocked()
     }
     function notificationWorkspaceScopeLabel() { return statusLogic.notificationWorkspaceScopeLabel() }
     function notificationScopeText() { return statusLogic.notificationScopeText() }
@@ -1419,6 +1417,7 @@ ApplicationWindow {
     RowLayout {
         anchors.fill: parent
         spacing: 0
+        Keys.onEscapePressed: event => { event.accepted = root.dismissFocusedState() }
 
         WorkspaceRailPane {
             id: workspaceRailPane

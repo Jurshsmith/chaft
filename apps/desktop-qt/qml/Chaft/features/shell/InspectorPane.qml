@@ -6,6 +6,12 @@ import Chaft
 Rectangle {
     id: inspectorRoot
     required property var root
+    Keys.onEscapePressed: function(event) {
+        event.accepted = root.compactInspectorVisible
+        if (event.accepted) {
+            root.closeInspectorDetails()
+        }
+    }
     property alias inspectorColumn: inspectorColumn
     property alias inspectorPeopleSectionHeader: roomInfoPanel.peopleActionsSection
     property string activeSection: "room"

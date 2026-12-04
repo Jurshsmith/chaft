@@ -167,6 +167,18 @@ Item {
         return roomFileCatalogDialog.openRoom()
     }
 
+    function overlayHasFocus() {
+        var overlay = Overlay.overlay
+        if (overlay) {
+            for (var item = root.activeFocusItem; item; item = item.parent) {
+                if (item === overlay) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
+
     function supportsAttachmentPreview(attachment) {
         return attachmentPreviewDialog.supports(attachment)
     }

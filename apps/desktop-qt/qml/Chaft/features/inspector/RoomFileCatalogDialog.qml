@@ -17,8 +17,10 @@ Dialog {
 
     objectName: "roomFileCatalogDialog"
     title: "Room files"
+    parent: Overlay.overlay
     anchors.centerIn: parent
     modal: true
+    focus: true
     width: Math.max(260, Math.min(app.width - 48, 730))
     height: Math.max(240, Math.min(app.height - 48, 600))
     standardButtons: Dialog.Close

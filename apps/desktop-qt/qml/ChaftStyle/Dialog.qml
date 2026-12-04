@@ -17,6 +17,7 @@ T.Dialog {
     padding: Tokens.space5
     spacing: Tokens.space3
     margins: Tokens.space4
+    focus: modal
 
     background: Rectangle {
         radius: Tokens.radiusLg

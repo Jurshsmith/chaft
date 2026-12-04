@@ -309,7 +309,9 @@ Rectangle {
                 padding: Tokens.space3
                 modal: true
                 focus: true
-                closePolicy: saving ? Popup.NoAutoClose : Popup.CloseOnEscape
+                closePolicy: saving ? Popup.NoAutoClose
+                    : Popup.CloseOnEscape | (channelNameField.text.length === 0
+                        && !privateChannelCheck.checked && !roomCreated ? Popup.CloseOnPressOutside : 0)
                 onOpened: {
                     newChannelPopup.formWorkspaceId = newChannelPopup.activeWorkspaceId
                     channelNameField.forceActiveFocus()

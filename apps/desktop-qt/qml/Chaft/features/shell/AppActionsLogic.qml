@@ -378,54 +378,7 @@ QtObject {
         return root.searchResultsPane.activateSelection()
     }
 
-    function hasOpenModalDialog() {
-        var dialogs = [
-            root.workspaceEntryDialog,
-            root.softwareUpdatesDialog,
-            root.confirmDialog,
-            root.reactionDetailsDialog,
-            root.draftsSharingDialog,
-            root.externalLinkDialog,
-            root.infoDialog,
-            root.postCreateExportDialog,
-            root.workspaceCredentialDialog,
-            root.setupPanel ? root.setupPanel.invitePeopleDialog : null,
-            root.setupPanel ? root.setupPanel.reviewAccessRequestDialog : null
-        ]
-        for (var i = 0; i < dialogs.length; i += 1) {
-            var dlg = dialogs[i]
-            if (dlg && dlg.opened) {
-                return dlg
-            }
-        }
-        return null
-    }
-
     function dismissFocusedState() {
-        var openModal = hasOpenModalDialog()
-        if (openModal) {
-            if ((openModal.closePolicy & Popup.CloseOnEscape) !== 0
-                    && typeof openModal.close === "function") {
-                openModal.close()
-            }
-            return true
-        }
-        if (root.composer.teammateSuggestions && root.composer.teammateSuggestions.visible) {
-            root.composer.teammateSuggestions.clear()
-            return true
-        }
-        if (root.commandPalette && root.commandPalette.opened) {
-            root.commandPalette.close()
-            return true
-        }
-        if (root.shortcutOverlay && root.shortcutOverlay.opened) {
-            root.shortcutOverlay.close()
-            return true
-        }
-        if (root.compactInspectorVisible) {
-            root.closeInspectorDetails()
-            return true
-        }
         if (root.syncDrawerOpen) {
             root.syncDrawerOpen = false
             return true

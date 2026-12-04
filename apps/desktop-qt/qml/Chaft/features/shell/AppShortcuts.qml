@@ -113,9 +113,4 @@ Item {
         onActivated: root.copyInspectorBody()
     }
 
-    Shortcut {
-        sequence: "Esc"
-        context: Qt.ApplicationShortcut
-        onActivated: root.dismissFocusedState()
-    }
 }

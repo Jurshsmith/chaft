@@ -19,8 +19,10 @@ Dialog {
 
     objectName: "attachmentPreviewDialog"
     title: "File preview"
+    parent: Overlay.overlay
     anchors.centerIn: parent
     modal: true
+    focus: true
     width: Math.max(240, Math.min(app.width - 48, 690))
     height: Math.max(220, Math.min(app.height - 48, 560))
 

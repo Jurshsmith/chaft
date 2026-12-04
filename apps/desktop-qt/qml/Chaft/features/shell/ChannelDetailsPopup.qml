@@ -13,6 +13,9 @@ Popup {
     property string savingChannelId: ""
     property string saveError: ""
     readonly property bool saving: savingChannelId.length > 0
+    readonly property bool formDirty:
+        channelDetailsNameField.text !== root.selectedChannelDisplayName
+        || channelDetailsTopicField.text !== root.selectedChannelTopic
 
     parent: popup.anchorTarget ? popup.anchorTarget : Overlay.overlay
     y: popup.anchorTarget ? popup.anchorTarget.height + 4 : Math.max(16, Math.round((parent.height - height) / 2))
@@ -25,7 +28,8 @@ Popup {
     padding: Tokens.space3
     modal: true
     focus: true
-    closePolicy: saving ? Popup.NoAutoClose : Popup.CloseOnEscape
+    closePolicy: saving ? Popup.NoAutoClose
+        : formDirty ? Popup.CloseOnEscape : Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
     onOpened: {
         popup.viewMode = popup.root.selectedChannelPrivate
