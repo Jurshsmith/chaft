@@ -698,8 +698,13 @@ class InviteFormContracts(unittest.TestCase):
 
         checkbox = object_block(self.app, "CheckBox", "liveUpdatesCheckBox")
         self.assertIn("panel.root.autoSyncEnabled", checkbox)
-        self.assertIn("panel.root.preferredSyncPeerEndpoint()", checkbox)
-        self.assertIn("onToggled: panel.root.autoSyncEnabled = checked", checkbox)
+        self.assertIn("chaftController.setAutomaticSyncEnabled(checked)", checkbox)
+        self.assertNotIn("preferredSyncPeerEndpoint", checkbox)
+        self.assertNotIn("enteredAddress", checkbox)
+        setter = cpp_bool_function_body(self.main_cpp, "setAutomaticSyncEnabled")
+        self.assertIn("persistDesktopConfig()", setter)
+        self.assertIn("m_automaticSyncEnabled = previous", setter)
+        self.assertNotIn("PeerEndpoint", setter)
 
     def test_workspace_transfers_do_not_save_the_target_as_default(self) -> None:
         for function_name in (
@@ -762,7 +767,7 @@ class InviteFormContracts(unittest.TestCase):
         )
         self.assertRegex(
             add_device,
-            r"exportRecoveryBundle\((?:setupScroll\.)?addDeviceRecoveryPassphraseField\.text\)",
+            r"exportRecoveryBundle\(\s*(?:setupScroll\.)?addDeviceRecoveryPassphraseField\.text\s*\)",
         )
 
     def test_shared_fields_expose_validation_and_dirty_state(self) -> None:
