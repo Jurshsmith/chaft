@@ -2,7 +2,57 @@ import QtQuick
 import Chaft
 
 QtObject {
+    id: handoffLogic
     required property var root
+
+    readonly property var nativeOpenQueue: typeof workspaceOpenRequests !== "undefined"
+        ? workspaceOpenRequests : null
+    readonly property bool nativePreviewAvailable: Boolean(root.workspaceEntryDialog
+        && !root.workspaceEntryDialog.visible
+        && !root.workspaceRequestsDialog.visible
+        && !root.confirmDialog.visible
+        && !root.composerContextBusy
+        && (!chaftController.runtimeUnlockRequired || root.runtimeUnlockDismissed))
+
+    property Connections nativeOpenConnection: Connections {
+        target: handoffLogic.nativeOpenQueue
+        function onPendingChanged() { Qt.callLater(handoffLogic.presentNativeWorkspaceRequest) }
+    }
+
+    Component.onCompleted: Qt.callLater(handoffLogic.presentNativeWorkspaceRequest)
+    onNativePreviewAvailableChanged: {
+        if (nativePreviewAvailable) {
+            Qt.callLater(handoffLogic.presentNativeWorkspaceRequest)
+        }
+    }
+
+    function presentNativeWorkspaceRequest() {
+        if (!nativePreviewAvailable || !nativeOpenQueue || !nativeOpenQueue.hasPending) {
+            return
+        }
+        var request = nativeOpenQueue.takeNext()
+        var source = String(request.source || "")
+        var text = request.file ? chaftController.readCredentialFile(source) : source
+        var credential = root.parsedCredentialObject(text)
+        var kind = String((credential && credential.kind) || "")
+        var invite = kind === "chaft.workspace-invite.v1"
+            || kind === "chaft.workspace-invite.v2"
+            || kind === "chaft.workspace-invite-response.v1"
+        var recoverKeys = request.format === "recovery"
+            && root.credentialRecoveryBundleObject(credential) !== null
+        var supported = (request.format === "invite" && invite)
+            || (request.format === "workspace" && kind === "chaft.workspace-card.v1")
+            || (request.format === "access" && (invite
+                || root.credentialWorkspaceKeyObject(credential) !== null))
+            || recoverKeys
+        if (!supported) {
+            root.toastHost.show("warning", "Could not open this Chaft link or file.", "", "", 5000)
+            return
+        }
+        if (root.openWorkspaceEntry("join", recoverKeys ? "restore" : "join")) {
+            root.loadWorkspaceCredentialText(text)
+        }
+    }
 
     function confirmMemberRoleChange(deviceId, displayLabel, role) {
         var normalizedDeviceId = String(deviceId || "").trim()

@@ -90,7 +90,8 @@ Dialog {
             || root.workspaceCard !== null
             || root.workspaceInvite !== null
             || root.claimableInvite !== null
-            || root.workspaceInviteResponse !== null)
+            || root.workspaceInviteResponse !== null
+            || root.app.credentialWorkspaceKeyObject(root.credentialObject) !== null)
     readonly property var workspaceCard: root.app
         ? root.app.workspaceCardObjectFromCredentials(credentialsArea.text)
         : null

@@ -2,8 +2,10 @@
 
 #include <QLocalServer>
 #include <QLockFile>
+#include <QList>
 #include <QObject>
 #include <QString>
+#include <QVariantMap>
 
 #include <functional>
 #include <memory>
@@ -16,6 +18,26 @@ void installDesktopFileLogger(const QString &runtimeDir);
 
 /// Computes the deterministic local IPC server name for `runtimeDir`.
 QString singleInstanceServerName(const QString &runtimeDir);
+
+class WorkspaceOpenRequestQueue : public QObject {
+  Q_OBJECT
+  Q_PROPERTY(bool hasPending READ hasPending NOTIFY pendingChanged)
+
+public:
+  using QObject::QObject;
+
+  bool hasPending() const { return !m_pending.isEmpty(); }
+  Q_INVOKABLE QVariantMap takeNext();
+
+signals:
+  void pendingChanged();
+
+protected:
+  bool eventFilter(QObject *watched, QEvent *event) override;
+
+private:
+  QList<QVariantMap> m_pending;
+};
 
 /// Acquires the per-runtime directory lock and listens for window-activation
 /// requests from secondary launches.

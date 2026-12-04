@@ -22,6 +22,56 @@
 	<string>${MACOSX_BUNDLE_SHORT_VERSION_STRING}</string>
 	<key>CFBundleVersion</key>
 	<string>${MACOSX_BUNDLE_BUNDLE_VERSION}</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>${MACOSX_BUNDLE_GUI_IDENTIFIER}.workspace-links</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>chaft-invite</string>
+				<string>chaft-workspace</string>
+			</array>
+		</dict>
+	</array>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Chaft workspace credential</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Owner</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>${MACOSX_BUNDLE_GUI_IDENTIFIER}.workspace-credential</string>
+			</array>
+		</dict>
+	</array>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>${MACOSX_BUNDLE_GUI_IDENTIFIER}.workspace-credential</string>
+			<key>UTTypeDescription</key>
+			<string>Chaft workspace credential</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.json</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>chaftinvite</string>
+					<string>chaftworkspace</string>
+					<string>chaftaccess</string>
+					<string>chaftrecovery</string>
+				</array>
+			</dict>
+		</dict>
+	</array>
 	<key>ChaftDistributionVersion</key>
 	<string>${CHAFT_DISTRIBUTION_VERSION}</string>
 	<key>LSApplicationCategoryType</key>

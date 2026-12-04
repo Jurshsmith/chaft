@@ -79,6 +79,8 @@ int main(int argc, char *argv[]) {
 
   QApplication app(argc, argv);
   app.setWindowIcon(QIcon(QStringLiteral(":/branding/chaft-mark.png")));
+  WorkspaceOpenRequestQueue workspaceOpenRequests;
+  app.installEventFilter(&workspaceOpenRequests);
 
   const auto runtimeDir = defaultRuntimeDir();
   SingleInstanceGuard instanceGuard;
@@ -104,8 +106,10 @@ int main(int argc, char *argv[]) {
   engine.rootContext()->setContextProperty("chaftController", &chaftController);
   engine.rootContext()->setContextProperty("updateController",
                                            &updateController);
+  engine.rootContext()->setContextProperty("workspaceOpenRequests",
+                                           &workspaceOpenRequests);
 
-  instanceGuard.setActivateCallback([&engine]() {
+  const auto activateDesktopWindow = [&engine]() {
     for (auto *rootObject : engine.rootObjects()) {
       if (auto *window = qobject_cast<QWindow *>(rootObject)) {
         if (window->windowState() & Qt::WindowMinimized) {
@@ -116,7 +120,14 @@ int main(int argc, char *argv[]) {
         break;
       }
     }
-  });
+  };
+  instanceGuard.setActivateCallback(activateDesktopWindow);
+  QObject::connect(&workspaceOpenRequests, &WorkspaceOpenRequestQueue::pendingChanged,
+                   &engine, [&workspaceOpenRequests, activateDesktopWindow]() {
+                     if (workspaceOpenRequests.hasPending()) {
+                       activateDesktopWindow();
+                     }
+                   });
 
   QObject::connect(
       &engine, &QQmlApplicationEngine::objectCreationFailed, &app,

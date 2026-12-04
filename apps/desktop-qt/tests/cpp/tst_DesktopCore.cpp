@@ -3,12 +3,14 @@
 #include "ffi/FfiJsonHelpers.h"
 #include "ffi/FfiStringPtr.h"
 #include "models/TimelineListModel.h"
+#include "platform/PlatformIntegration.h"
 #include "updates/UpdateController.h"
 #include "validation/PeerEndpointValidation.h"
 
 #include <QByteArray>
 #include <QDir>
 #include <QFile>
+#include <QFileOpenEvent>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSet>
@@ -37,6 +39,48 @@ class DesktopCoreTests : public QObject {
   Q_OBJECT
 
 private slots:
+  void nativeWorkspaceOpenQueuesOnlySupportedCredentialHandoffs() {
+    WorkspaceOpenRequestQueue queue;
+    auto *app = QCoreApplication::instance();
+    app->installEventFilter(&queue);
+
+    QFileOpenEvent endpoint(QUrl(QStringLiteral("direct+tcp://127.0.0.1:4100")));
+    QCoreApplication::sendEvent(app, &endpoint);
+    QFileOpenEvent arbitraryJson(QStringLiteral("/tmp/ordinary.json"));
+    QCoreApplication::sendEvent(app, &arbitraryJson);
+    QFileOpenEvent unsupportedRequestScheme(
+        QUrl(QStringLiteral("chaft-request:?payload=%7B%7D")));
+    QCoreApplication::sendEvent(app, &unsupportedRequestScheme);
+    QVERIFY(!queue.hasPending());
+
+    const auto link = QStringLiteral("chaft-invite:?payload=%7B%22note%22%3A%22a%26b%22%7D");
+    QFileOpenEvent invite{QUrl(link)};
+    QCoreApplication::sendEvent(app, &invite);
+    QFileOpenEvent duplicate{QUrl(link)};
+    QCoreApplication::sendEvent(app, &duplicate);
+    QFileOpenEvent recovery(QStringLiteral("/tmp/Message keys.CHAFTRECOVERY"));
+    QCoreApplication::sendEvent(app, &recovery);
+    const auto linkRequest = queue.takeNext();
+    QCOMPARE(linkRequest.value(QStringLiteral("format")).toString(),
+             QStringLiteral("invite"));
+    QCOMPARE(linkRequest.value(QStringLiteral("source")).toString(), link);
+    QVERIFY(!linkRequest.value(QStringLiteral("file")).toBool());
+    const auto recoveryRequest = queue.takeNext();
+    QCOMPARE(recoveryRequest.value(QStringLiteral("format")).toString(),
+             QStringLiteral("recovery"));
+    QCOMPARE(recoveryRequest.value(QStringLiteral("source")).toString(),
+             QStringLiteral("/tmp/Message keys.CHAFTRECOVERY"));
+    QVERIFY(recoveryRequest.value(QStringLiteral("file")).toBool());
+    QVERIFY(!queue.hasPending());
+
+    QFileOpenEvent ambiguous(QUrl(QStringLiteral("chaft-workspace://host/?payload=%7B%7D")));
+    QCoreApplication::sendEvent(app, &ambiguous);
+    const auto rejected = queue.takeNext();
+    QCOMPARE(rejected.value(QStringLiteral("format")).toString(),
+             QStringLiteral("invalid"));
+    QVERIFY(rejected.value(QStringLiteral("source")).toString().isEmpty());
+  }
+
   void configStorePreservesUnknownKeysAndSchemaVersion() {
     QTemporaryDir tempDir;
     QVERIFY(tempDir.isValid());
