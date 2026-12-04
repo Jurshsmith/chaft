@@ -891,11 +891,11 @@ QtObject {
     }
 
     function restoredWindowX() {
-        return root.restoredWindowCoordinate("x")
+        return statusLogicRoot.restoredWindowCoordinate("x")
     }
 
     function restoredWindowY() {
-        return root.restoredWindowCoordinate("y")
+        return statusLogicRoot.restoredWindowCoordinate("y")
     }
 
     function persistWindowGeometry() {
@@ -1052,9 +1052,11 @@ QtObject {
                     && rows[i].isPrivate === true) {
                 root.pendingSmokePrivateChannelInspectorSelection = false
                 root.syncDrawerOpen = false
-                chaftController.inspectorPinned = true
                 root.inspectorSmokeScrollOffsetY = 0
-                root.selectChannelId(rows[i].channelId, true)
+                root.selectChannelId(rows[i].channelId, false)
+                if (!root.inspectorVisible) {
+                    root.toggleConversationInspector()
+                }
                 return
             }
         }
@@ -1115,14 +1117,11 @@ QtObject {
             label: "Toggle details panel",
             keywords: "inspector info thread files room",
             shortcut: "",
-            enabled: function () { return root.hasWorkspaceContent },
-            run: function () {
-                if (root.pinnedInspectorAvailable) {
-                    chaftController.inspectorPinned = !chaftController.inspectorPinned
-                } else {
-                    root.compactInspectorOpen = !root.compactInspectorOpen
-                }
-            }
+            enabled: function () {
+                return root.conversationDestination && root.hasWorkspaceContent
+                    && !root.searchHasTerms
+            },
+            run: function () { root.toggleConversationInspector() }
         },
         {
             id: "toggle-mute-room",

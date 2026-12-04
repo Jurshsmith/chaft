@@ -22,15 +22,14 @@ Rectangle {
         }
     }
 
-    Layout.fillHeight: true
-    Layout.preferredWidth: inspectorRoot.root.inspectorPanelWidth
-    Layout.minimumWidth: visible ? inspectorRoot.root.inspectorPanelWidth : 0
-    visible: inspectorRoot.root.conversationDestination
-        && inspectorRoot.root.hasWorkspaceContent
-        && ((inspectorRoot.root.pinnedInspectorAvailable && chaftController.inspectorPinned)
-            || (!inspectorRoot.root.pinnedInspectorAvailable && inspectorRoot.root.compactInspectorOpen)
-            || inspectorRoot.root.inspectorItemKey.length > 0)
+    function focusCloseButton() {
+        closeButton.forceActiveFocus(Qt.TabFocusReason)
+    }
+
+    visible: inspectorRoot.root.inspectorVisible
+    radius: inspectorRoot.root.compactInspectorVisible ? Tokens.radiusMd : 0
     color: Tokens.surfaceRaised
+    border.width: 1
     border.color: Tokens.borderSubtle
 
     ScrollView {
@@ -111,21 +110,17 @@ Rectangle {
                         }
 
                         Button {
-                            visible: inspectorRoot.root.inspectorItemKey.length > 0
-                                || (!inspectorRoot.root.pinnedInspectorAvailable
-                                    && inspectorRoot.root.compactInspectorOpen)
+                            id: closeButton
+                            objectName: "inspectorCloseButton"
+                            visible: inspectorRoot.root.compactInspectorOpen
+                                || inspectorRoot.root.inspectorItemKey.length > 0
                             text: "Close"
                             Layout.minimumWidth: implicitWidth
-                            Accessible.name: inspectorRoot.root.inspectorItemKey.length > 0
+                            Accessible.name: inspectorRoot.root.pinnedInspectorAvailable
+                                && inspectorRoot.root.inspectorItemKey.length > 0
                                 ? "Close message details"
                                 : "Close details panel"
-                            onClicked: {
-                                if (inspectorRoot.root.inspectorItemKey.length > 0) {
-                                    inspectorRoot.root.inspectorItemKey = ""
-                                } else {
-                                    inspectorRoot.root.compactInspectorOpen = false
-                                }
-                            }
+                            onClicked: inspectorRoot.root.closeInspectorDetails()
                         }
                     }
 

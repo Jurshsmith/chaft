@@ -677,7 +677,8 @@ Item {
             ? "Timeline warning"
             : row.pendingLocal
                 ? String(row.modelData.deliveryState || "Saving on this device")
-                : "Press Enter to open message actions. Message text is selectable."
+                : "Press Enter for message details or Shift+F10 for message actions."
+        Accessible.onPressAction: root.itemSelected(row.modelData)
 
         HoverHandler {
             id: rowHover
@@ -1239,6 +1240,7 @@ Item {
 
         Menu {
             id: rowMenu
+            objectName: "timelineMessageActionsMenu"
 
             MenuItem {
                 text: "Reply in thread"

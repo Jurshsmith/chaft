@@ -394,12 +394,12 @@ QtObject {
             root.shortcutOverlay.close()
             return true
         }
-        if (root.syncDrawerOpen) {
-            root.syncDrawerOpen = false
+        if (root.compactInspectorVisible) {
+            root.closeInspectorDetails()
             return true
         }
-        if (!root.pinnedInspectorAvailable && root.compactInspectorOpen) {
-            root.compactInspectorOpen = false
+        if (root.syncDrawerOpen) {
+            root.syncDrawerOpen = false
             return true
         }
         if (!root.conversationDestination) {

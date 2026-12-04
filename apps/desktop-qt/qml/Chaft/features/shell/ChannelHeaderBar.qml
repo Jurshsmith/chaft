@@ -7,6 +7,16 @@ Rectangle {
     id: headerBar
     required property var root
     property alias channelDetailsPopup: channelDetailsPopup
+    readonly property bool compactActions: width < 700
+    readonly property bool canInvite: headerBar.root.runtimeWorkReady
+        && chaftController.hasRuntimeWorkspace
+        && headerBar.root.canManageWorkspaceAccess()
+        && !headerBar.root.selectedChannelDirectMessage
+    readonly property bool canMute: headerBar.root.runtimeWorkReady
+        && headerBar.root.selectedChannelKey.length > 0
+    readonly property bool canEditRoom: headerBar.canMute
+        && !headerBar.root.selectedChannelDirectMessage
+    readonly property string muteLabel: headerBar.root.selectedChannelMuted ? "Unmute" : "Mute"
 
     visible: headerBar.root.hasWorkspaceContent
     Layout.fillWidth: true
@@ -45,6 +55,7 @@ Rectangle {
                 }
 
                 Text {
+                    objectName: "conversationHeaderTitle"
                     Layout.fillWidth: true
                     text: headerBar.root.selectedChannelDisplayName
                     color: Tokens.textStrong
@@ -67,7 +78,7 @@ Rectangle {
 
         Button {
             flat: true
-            visible: headerBar.root.hasWorkspaceContent
+            visible: !headerBar.compactActions
             text: "Search"
             Accessible.name: "Search workspace"
             onClicked: headerBar.root.focusSearch()
@@ -77,10 +88,7 @@ Rectangle {
 
         Button {
             flat: true
-            visible: headerBar.root.runtimeWorkReady
-                && chaftController.hasRuntimeWorkspace
-                && headerBar.root.canManageWorkspaceAccess()
-                && !headerBar.root.selectedChannelDirectMessage
+            visible: !headerBar.compactActions && headerBar.canInvite
             text: "Invite"
             Accessible.name: "Invite people to workspace"
             onClicked: headerBar.root.openPeopleAccess(true)
@@ -90,9 +98,8 @@ Rectangle {
 
         Button {
             flat: true
-            visible: headerBar.root.runtimeWorkReady
-                && headerBar.root.selectedChannelKey.length > 0
-            text: headerBar.root.selectedChannelMuted ? "Unmute" : "Mute"
+            visible: !headerBar.compactActions && headerBar.canMute
+            text: headerBar.muteLabel
             Accessible.name: headerBar.root.selectedMuteAccessibleName()
             onClicked: headerBar.root.toggleSelectedChannelMuted()
             ToolTip.visible: hovered
@@ -102,15 +109,58 @@ Rectangle {
         Button {
             id: channelDetailsButton
             flat: true
-            visible: headerBar.root.runtimeWorkReady
-                && headerBar.root.selectedChannelKey.length > 0
-                && !headerBar.root.selectedChannelDirectMessage
+            visible: !headerBar.compactActions && headerBar.canEditRoom
             text: "Room"
             Layout.minimumWidth: implicitWidth
             Accessible.name: "Edit room details and access"
             onClicked: channelDetailsPopup.open()
             ToolTip.visible: hovered
             ToolTip.text: "Room details, topic, and access"
+        }
+
+        Button {
+            id: moreButton
+            objectName: "compactConversationActionsButton"
+            flat: true
+            visible: headerBar.compactActions
+            text: "More"
+            Accessible.name: "More conversation actions"
+            onClicked: conversationActionsMenu.open()
+
+            Menu {
+                id: conversationActionsMenu
+                x: moreButton.width - width
+                y: moreButton.height + Tokens.space1
+
+                MenuItem {
+                    text: "Search workspace"
+                    onTriggered: headerBar.root.focusSearch()
+                }
+
+                MenuItem {
+                    visible: headerBar.canInvite
+                    enabled: visible
+                    height: visible ? implicitHeight : 0
+                    text: "Invite to workspace"
+                    onTriggered: headerBar.root.openPeopleAccess(true)
+                }
+
+                MenuItem {
+                    visible: headerBar.canMute
+                    enabled: visible
+                    height: visible ? implicitHeight : 0
+                    text: headerBar.root.selectedMuteAccessibleName()
+                    onTriggered: headerBar.root.toggleSelectedChannelMuted()
+                }
+
+                MenuItem {
+                    visible: headerBar.canEditRoom
+                    enabled: visible
+                    height: visible ? implicitHeight : 0
+                    text: "Edit room details and access"
+                    onTriggered: Qt.callLater(function() { channelDetailsPopup.open() })
+                }
+            }
         }
 
         Rectangle {
@@ -136,9 +186,11 @@ Rectangle {
                 anchors.verticalCenter: parent.verticalCenter
                 elide: Text.ElideRight
                 horizontalAlignment: Text.AlignHCenter
-                text: String(headerBar.root.channelCryptoExceptionCount)
-                    + " message security notice"
-                    + (headerBar.root.channelCryptoExceptionCount === 1 ? "" : "s")
+                text: headerBar.compactActions
+                    ? "Security · " + String(headerBar.root.channelCryptoExceptionCount)
+                    : String(headerBar.root.channelCryptoExceptionCount)
+                        + " message security notice"
+                        + (headerBar.root.channelCryptoExceptionCount === 1 ? "" : "s")
                 color: Tokens.warningText
                 font.pixelSize: Tokens.fontSizeXs
                 font.weight: Font.DemiBold
@@ -159,30 +211,15 @@ Rectangle {
 
         Button {
             id: inspectorToggleButton
+            objectName: "conversationInspectorToggle"
             flat: true
             visible: headerBar.root.hasWorkspaceContent
             checkable: true
-            checked: headerBar.root.pinnedInspectorAvailable
-                ? chaftController.inspectorPinned
-                : (headerBar.root.compactInspectorOpen
-                    || headerBar.root.inspectorItemKey.length > 0)
+            checked: headerBar.root.inspectorVisible
             text: "Info"
             Layout.minimumWidth: implicitWidth
             Accessible.name: checked ? "Hide details panel" : "Show details panel"
-            onClicked: {
-                if (headerBar.root.pinnedInspectorAvailable) {
-                    if (headerBar.root.inspectorItemKey.length > 0 && chaftController.inspectorPinned) {
-                        headerBar.root.inspectorItemKey = ""
-                    } else {
-                        chaftController.inspectorPinned = !chaftController.inspectorPinned
-                    }
-                } else if (headerBar.root.inspectorItemKey.length > 0) {
-                    headerBar.root.inspectorItemKey = ""
-                    headerBar.root.compactInspectorOpen = false
-                } else {
-                    headerBar.root.compactInspectorOpen = !headerBar.root.compactInspectorOpen
-                }
-            }
+            onClicked: headerBar.root.toggleConversationInspector()
             ToolTip.visible: hovered
             ToolTip.text: checked ? "Hide room & media details" : "Show room & media details"
         }
@@ -190,7 +227,7 @@ Rectangle {
         ChannelDetailsPopup {
             id: channelDetailsPopup
             root: headerBar.root
-            anchorTarget: channelDetailsButton
+            anchorTarget: headerBar.compactActions ? moreButton : channelDetailsButton
         }
     }
 }

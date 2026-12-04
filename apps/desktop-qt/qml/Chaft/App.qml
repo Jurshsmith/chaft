@@ -270,6 +270,13 @@ ApplicationWindow {
     readonly property bool compactAppChrome: root.width < 1120
     readonly property bool pinnedInspectorAvailable: root.width >= 1280
     property bool compactInspectorOpen: false
+    readonly property bool inspectorVisible: root.conversationDestination
+        && root.hasWorkspaceContent && !root.searchHasTerms
+        && (root.inspectorItemKey.length > 0 || root.compactInspectorOpen
+            || (root.pinnedInspectorAvailable && chaftController.inspectorPinned))
+    readonly property bool compactInspectorVisible:
+        root.inspectorVisible && !root.pinnedInspectorAvailable
+    property Item compactInspectorPreviousFocus: null
     readonly property int workspaceRailWidth: compactAppChrome ? 62 : 68
     readonly property int navigationSidebarWidth: root.width < 980
         ? 208
@@ -977,6 +984,28 @@ ApplicationWindow {
     function restoredWindowY() { return statusLogic.restoredWindowY() }
     function persistWindowGeometry() { return statusLogic.persistWindowGeometry() }
     function scheduleWindowGeometryPersist() { return statusLogic.scheduleWindowGeometryPersist() }
+
+    function closeInspectorDetails() {
+        if (root.compactInspectorVisible) {
+            root.inspectorItemKey = ""
+            root.compactInspectorOpen = false
+        } else if (root.inspectorItemKey.length > 0) {
+            root.inspectorItemKey = ""
+        } else {
+            root.compactInspectorOpen = false
+        }
+    }
+
+    function toggleConversationInspector() {
+        if (root.compactInspectorVisible || root.inspectorItemKey.length > 0
+                || root.compactInspectorOpen) {
+            root.closeInspectorDetails()
+        } else if (root.pinnedInspectorAvailable) {
+            chaftController.inspectorPinned = !chaftController.inspectorPinned
+        } else {
+            root.compactInspectorOpen = true
+        }
+    }
     function loadPersistedComposerDrafts() { return statusLogic.loadPersistedComposerDrafts() }
     function persistComposerDrafts() { return statusLogic.persistComposerDrafts() }
     function scheduleComposerDraftPersist() { return statusLogic.scheduleComposerDraftPersist() }
@@ -1428,12 +1457,55 @@ ApplicationWindow {
 
         ConversationPane {
             id: conversationPane
+            objectName: "conversationPane"
             root: root
         }
 
-        InspectorPane {
-            id: inspectorPane
-            root: root
+        Item {
+            id: inspectorDock
+            visible: root.inspectorVisible && root.pinnedInspectorAvailable
+            Layout.fillHeight: true
+            Layout.preferredWidth: root.inspectorPanelWidth
+            Layout.minimumWidth: root.inspectorPanelWidth
         }
+    }
+
+    Popup {
+        id: compactInspectorPopup
+        objectName: "compactInspectorPopup"
+        parent: conversationPane
+        x: Math.max(Tokens.space2, parent.width - width - Tokens.space2)
+        y: root.channelHeaderHeight + Tokens.space2
+        width: Math.min(352, Math.max(0, parent.width - 2 * Tokens.space2))
+        height: Math.max(0, parent.height - y - Tokens.space2
+            - (root.composer.visible ? root.composer.height : 0))
+        padding: 0
+        margins: Tokens.space2
+        background: null
+        focus: true
+        modal: false
+        closePolicy: Popup.NoAutoClose
+        visible: root.compactInspectorVisible
+
+        onAboutToShow: root.compactInspectorPreviousFocus = root.activeFocusItem
+        onOpened: inspectorPane.focusCloseButton()
+        onClosed: {
+            var previous = root.compactInspectorPreviousFocus
+            root.compactInspectorPreviousFocus = null
+            if (!root.pinnedInspectorAvailable && root.conversationDestination
+                    && !root.searchHasTerms
+                    && previous && previous.visible && previous.enabled) {
+                previous.forceActiveFocus(Qt.TabFocusReason)
+            }
+        }
+    }
+
+    InspectorPane {
+        id: inspectorPane
+        objectName: "conversationInspectorPane"
+        parent: root.pinnedInspectorAvailable
+            ? inspectorDock : compactInspectorPopup.contentItem
+        anchors.fill: parent
+        root: root
     }
 }

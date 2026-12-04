@@ -65,12 +65,18 @@ TestCase {
         signalName: "sendThreadReplyRequested"
     }
 
+    SignalSpy {
+        id: messageDetailsSpy
+        signalName: "itemSelected"
+    }
+
     function init() {
         timelineView = timelineComponent.createObject(testCase)
         verify(timelineView !== null)
         parentReplySpy.target = timelineView
         reactionAddSpy.target = timelineView
         reactionRemoveSpy.target = timelineView
+        messageDetailsSpy.target = timelineView
         inspectorPanel = inspectorComponent.createObject(testCase)
         verify(inspectorPanel !== null)
         threadReplySpy.target = inspectorPanel
@@ -84,6 +90,8 @@ TestCase {
         reactionAddSpy.target = null
         reactionRemoveSpy.clear()
         reactionRemoveSpy.target = null
+        messageDetailsSpy.clear()
+        messageDetailsSpy.target = null
         threadReplySpy.clear()
         threadReplySpy.target = null
         threadReplySendSpy.clear()
@@ -140,6 +148,28 @@ TestCase {
         compare(body.selectByKeyboard, true)
         body.selectAll()
         verify(body.selectedText.length > 0)
+    }
+
+    function test_keyboard_shortcuts_match_message_row_instructions() {
+        timelineView.timelineModel = [message("A keyboard-accessible message", null)]
+        timelineView.forceLayout()
+        wait(0)
+        var row = timelineView.itemAtIndex(0)
+        verify(row !== null)
+        verify(row.Accessible.description.indexOf("Enter for message details") !== -1)
+        verify(row.Accessible.description.indexOf("Shift+F10 for message actions") !== -1)
+
+        row.forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Return)
+        compare(messageDetailsSpy.count, 1)
+        var actions = findChild(row, "timelineMessageActionsMenu")
+        verify(actions !== null)
+        verify(!actions.opened)
+
+        keyClick(Qt.Key_F10, Qt.ShiftModifier)
+        tryCompare(actions, "opened", true)
+        compare(messageDetailsSpy.count, 1)
+        actions.close()
     }
 
     function test_long_message_can_expand_and_collapse() {

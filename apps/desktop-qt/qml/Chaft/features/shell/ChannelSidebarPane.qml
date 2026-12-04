@@ -135,7 +135,7 @@ Rectangle {
                 ? root.searchStatusText()
                 : "Find messages, rooms, DMs, or jump to a conversation"
             color: Tokens.sidebarTextStrong
-            placeholderTextColor: Tokens.sidebarTextMuted
+            placeholderTextColor: Tokens.sidebarText
             Keys.onEscapePressed: function (event) {
                 if (searchField.text.length > 0) {
                     searchField.text = ""

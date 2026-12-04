@@ -106,16 +106,24 @@ T.Button {
                             : control.checked
                                 ? Tokens.accentSoft
                                 : (control.hovered ? Tokens.controlFillHover : Tokens.controlFill))
-        border.width: control.visualFocus ? 2 : 1
-        border.color: control.visualFocus
-            ? Tokens.accent
-            : control.primaryVariant
-                ? (control.enabled ? Tokens.accent : Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.3))
-                : control.destructiveVariant
-                    ? (control.enabled ? Tokens.danger : Tokens.hairlineBorder)
-                    : control.quietVariant
-                        ? (control.checked ? Tokens.accentBorder : "transparent")
-                        : (!control.enabled ? Tokens.hairlineBorder : (control.checked ? Tokens.accentBorder : Tokens.cardBorder))
+        border.width: 1
+        border.color: control.primaryVariant
+            ? (control.enabled ? Tokens.accent : Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.3))
+            : control.destructiveVariant
+                ? (control.enabled ? Tokens.danger : Tokens.hairlineBorder)
+                : control.quietVariant
+                    ? (control.checked ? Tokens.accentBorder : "transparent")
+                    : (!control.enabled ? Tokens.hairlineBorder : (control.checked ? Tokens.accentBorder : Tokens.cardBorder))
+
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 2
+            radius: Math.max(0, parent.radius - 2)
+            color: "transparent"
+            border.width: 2
+            border.color: control.primaryVariant ? Tokens.textOnAccent : Tokens.textStrong
+            visible: control.enabled && control.visualFocus
+        }
 
         Behavior on color {
             enabled: Tokens.motionEnabled
