@@ -132,8 +132,8 @@ Popup {
                 Button {
                     Layout.fillWidth: true
                     text: "Details"
-                    checkable: true
-                    checked: popup.viewMode === "details"
+                    selected: popup.viewMode === "details"
+                    Accessible.role: Accessible.PageTab
                     onClicked: popup.viewMode = "details"
                 }
 
@@ -141,8 +141,8 @@ Popup {
                     id: channelAccessModeButton
                     Layout.fillWidth: true
                     text: "Access & security"
-                    checkable: true
-                    checked: popup.viewMode === "access"
+                    selected: popup.viewMode === "access"
+                    Accessible.role: Accessible.PageTab
                     onClicked: popup.viewMode = "access"
                 }
             }

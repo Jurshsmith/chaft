@@ -241,7 +241,8 @@ class InviteFormContracts(unittest.TestCase):
         )
         self.assertIn("model: root.groupClaimLimitOptions", group_limits)
         self.assertIn("delegate: Button", group_limits)
-        self.assertIn("checked: root.selectedGroupClaimLimit", group_limits)
+        self.assertIn("selected: root.selectedGroupClaimLimit", group_limits)
+        self.assertNotRegex(group_limits, r"(?m)^\s*checkable:\s*true")
         self.assertIn("root.selectGroupClaimLimit(", group_limits)
 
         custom_limit = object_block(

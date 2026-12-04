@@ -178,7 +178,7 @@ Dialog {
                         implicitHeight: groupContents.implicitHeight + Tokens.space2 * 2
                         radius: Tokens.radiusSm
                         color: root.highlightedReaction === groupRow.modelData.reaction
-                            ? Tokens.surfaceRaised : "transparent"
+                            ? Tokens.accentSoft : "transparent"
 
                         RowLayout {
                             id: groupContents

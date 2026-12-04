@@ -137,16 +137,16 @@ Rectangle {
                         Button {
                             Layout.fillWidth: true
                             text: "Room"
-                            checkable: true
-                            checked: inspectorRoot.activeSection === "room"
+                            selected: inspectorRoot.activeSection === "room"
+                            Accessible.role: Accessible.PageTab
                             onClicked: inspectorRoot.activeSection = "room"
                         }
 
                         Button {
                             Layout.fillWidth: true
                             text: "Recent files"
-                            checkable: true
-                            checked: inspectorRoot.activeSection === "files"
+                            selected: inspectorRoot.activeSection === "files"
+                            Accessible.role: Accessible.PageTab
                             onClicked: inspectorRoot.activeSection = "files"
                         }
 
@@ -154,8 +154,8 @@ Rectangle {
                             visible: inspectorRoot.hasSelectedMessage
                             Layout.fillWidth: true
                             text: "Thread"
-                            checkable: true
-                            checked: inspectorRoot.activeSection === "message"
+                            selected: inspectorRoot.activeSection === "message"
+                            Accessible.role: Accessible.PageTab
                             onClicked: inspectorRoot.activeSection = "message"
                         }
                     }

@@ -531,15 +531,16 @@ Dialog {
                             ? 92
                             : 56
                         text: String(claimLimitButton.modelData.label || "")
-                        checkable: true
-                        checked: root.selectedGroupClaimLimit
-                            === claimLimitButton.claimLimitValue
+                        selected: root.selectedGroupClaimLimit === claimLimitButton.claimLimitValue
+                        Accessible.role: Accessible.RadioButton
+                        Accessible.checkable: true
+                        Accessible.checked: selected
                         enabled: root.formEditable
                         activeFocusOnTab: true
                         Accessible.name: claimLimitButton.claimLimitValue === 0
                             ? "Custom maximum joins"
                             : claimLimitButton.text + " maximum joins"
-                        Accessible.description: checked
+                        Accessible.description: selected
                             ? "Selected"
                             : "Choose this join limit"
                         onClicked: root.selectGroupClaimLimit(

@@ -325,16 +325,16 @@ Item {
                 Button {
                     id: activeRequestsButton
                     objectName: "workspaceRequestsActiveTab"
-                    checkable: true
-                    checked: !workspaceRequestsDialog.showHidden
+                    selected: !workspaceRequestsDialog.showHidden
+                    Accessible.role: Accessible.PageTab
                     text: "Active (" + root.visiblePendingAccessRequests.length + ")"
                     onClicked: workspaceRequestsDialog.showHidden = false
                 }
 
                 Button {
                     objectName: "workspaceRequestsHiddenTab"
-                    checkable: true
-                    checked: workspaceRequestsDialog.showHidden
+                    selected: workspaceRequestsDialog.showHidden
+                    Accessible.role: Accessible.PageTab
                     text: "Hidden (" + workspaceRequestsDialog.hiddenRows.length + ")"
                     onClicked: workspaceRequestsDialog.showHidden = true
                 }

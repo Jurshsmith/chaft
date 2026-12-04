@@ -443,10 +443,14 @@ qt_add_qml_module(ChaftStyleModule
         qml/ChaftStyle/CheckBox.qml
         qml/ChaftStyle/ComboBox.qml
         qml/ChaftStyle/Dialog.qml
+        qml/ChaftStyle/DialogButtonBox.qml
+        qml/ChaftStyle/ItemDelegate.qml
+        qml/ChaftStyle/Label.qml
         qml/ChaftStyle/Menu.qml
         qml/ChaftStyle/MenuItem.qml
         qml/ChaftStyle/MenuSeparator.qml
         qml/ChaftStyle/ScrollBar.qml
+        qml/ChaftStyle/TextArea.qml
         qml/ChaftStyle/TextField.qml
         qml/ChaftStyle/ToolTip.qml
 )

@@ -234,14 +234,13 @@ Rectangle {
             objectName: "conversationInspectorToggle"
             flat: true
             visible: headerBar.root.hasWorkspaceContent
-            checkable: true
-            checked: headerBar.root.inspectorVisible
+            selected: headerBar.root.inspectorVisible
             text: "Details"
             Layout.minimumWidth: implicitWidth
-            Accessible.name: checked ? "Hide details panel" : "Show details panel"
+            Accessible.name: selected ? "Hide details panel" : "Show details panel"
             onClicked: headerBar.root.toggleConversationInspector()
             ToolTip.visible: hovered
-            ToolTip.text: checked ? "Hide room & media details" : "Show room & media details"
+            ToolTip.text: selected ? "Hide room & media details" : "Show room & media details"
         }
 
         ChannelDetailsPopup {

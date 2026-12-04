@@ -199,32 +199,32 @@ SetupSection {
 
         Button {
             Layout.fillWidth: true
-            checkable: true
-            checked: setupScroll.peopleAccessTab === "members"
+            selected: setupScroll.peopleAccessTab === "members"
+            Accessible.role: Accessible.PageTab
             text: "Members  " + String(app ? app.memberCount : 0)
             Accessible.name: "Members"
-            Accessible.description: checked ? "Selected" : "Show workspace members"
+            Accessible.description: selected ? "Selected" : "Show workspace members"
             onClicked: setupScroll.peopleAccessTab = "members"
         }
 
         Button {
             Layout.fillWidth: true
-            checkable: true
-            checked: setupScroll.peopleAccessTab === "requests"
+            selected: setupScroll.peopleAccessTab === "requests"
+            Accessible.role: Accessible.PageTab
             text: "Requests  " + String(app ? app.waitingAccessRequestCount : 0)
             Accessible.name: "Access requests"
-            Accessible.description: checked ? "Selected" : "Show access requests"
+            Accessible.description: selected ? "Selected" : "Show access requests"
             onClicked: setupScroll.peopleAccessTab = "requests"
         }
 
         Button {
             Layout.fillWidth: true
-            checkable: true
-            checked: setupScroll.peopleAccessTab === "invites"
+            selected: setupScroll.peopleAccessTab === "invites"
+            Accessible.role: Accessible.PageTab
             text: "Invites  " + String(
                 setupScroll.activeWorkspaceInvites().length)
             Accessible.name: "Invitations"
-            Accessible.description: checked ? "Selected" : "Show invitations"
+            Accessible.description: selected ? "Selected" : "Show invitations"
             onClicked: setupScroll.peopleAccessTab = "invites"
         }
     }

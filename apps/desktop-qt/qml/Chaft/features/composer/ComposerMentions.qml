@@ -208,7 +208,7 @@ Popup {
             required property int index
             objectName: "composerTeammateSuggestion"
             width: ListView.view.width
-            height: 34
+            height: Math.max(34, implicitHeight)
             leftPadding: 9
             rightPadding: 9
             highlighted: index === root.currentIndex
