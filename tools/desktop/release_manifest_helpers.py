@@ -529,6 +529,7 @@ def resolve_git_tag_commit(source_root: Path, tag: str) -> str:
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        encoding="utf-8",
         check=False,
     )
     if completed.returncode != 0:
@@ -567,6 +568,7 @@ def official_verifier(
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        encoding="utf-8",
         check=False,
     )
     if completed.returncode != 0:

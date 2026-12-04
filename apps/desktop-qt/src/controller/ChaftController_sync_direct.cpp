@@ -1167,11 +1167,6 @@ void ChaftController::runRuntimeHydration(quint64 generation, quint64 summariesG
             if (guard.isNull()) {
               return;
             }
-            if (guard->m_workspaceId != requestedWorkspaceId ||
-                generation < guard->m_lastAppliedRuntimeWriteGeneration) {
-              return;
-            }
-
             if (!deviceValue.isEmpty()) {
               const auto deviceId =
                   deviceValue.value(QStringLiteral("deviceId")).toString();
@@ -1182,13 +1177,23 @@ void ChaftController::runRuntimeHydration(quint64 generation, quint64 summariesG
             }
             guard->startRuntimeBackgroundServices();
 
+            const auto hydrationStillCurrent =
+                guard->m_workspaceId == requestedWorkspaceId &&
+                generation >= guard->m_lastAppliedRuntimeWriteGeneration;
+
             if (guard->m_workspaceSummariesGeneration == summariesGeneration) {
               if (!summariesError.isEmpty()) {
-                guard->setSyncStatus(summariesError);
+                if (hydrationStillCurrent) {
+                  guard->setSyncStatus(summariesError);
+                }
               } else if (summaries != guard->m_workspaceSummaries) {
                 guard->m_workspaceSummaries = summaries;
                 emit guard->workspaceSummariesChanged();
               }
+            }
+
+            if (!hydrationStillCurrent) {
+              return;
             }
 
             if (guard->m_workspaceId.isEmpty() &&
