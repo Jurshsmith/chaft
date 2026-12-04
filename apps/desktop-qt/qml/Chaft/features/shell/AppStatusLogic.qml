@@ -650,6 +650,8 @@ QtObject {
         }
         if (root.visibility === Window.Minimized) {
             root.showNormal()
+        } else if (!root.visible) {
+            root.show()
         }
         root.raise()
         root.requestActivate()

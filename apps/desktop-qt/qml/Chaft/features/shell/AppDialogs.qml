@@ -211,6 +211,15 @@ Item {
         case "updates":
             root.openSoftwareUpdates(true)
             break
+        case "new-message":
+            if (root.runtimeWorkReady && root.hasWorkspaceContent) {
+                root.commandPalette.openForPeople()
+            } else if (chaftController.runtimeUnlockRequired) {
+                root.runtimeUnlockDismissed = false
+            } else {
+                root.showInfo("Message a teammate", "Create or join a workspace to start a conversation.")
+            }
+            break
         case "new-workspace":
             root.openWorkspaceEntry("create")
             break

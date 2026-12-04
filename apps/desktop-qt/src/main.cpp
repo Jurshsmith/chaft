@@ -11,6 +11,7 @@
 #include <QClipboard>
 #include <QCoreApplication>
 #include <QDesktopServices>
+#include <QEvent>
 #include <QFileInfo>
 #include <QFont>
 #include <QFontDatabase>
@@ -32,7 +33,9 @@
 #include <QWindow>
 
 #include <cstdio>
+#include <functional>
 #include <memory>
+#include <utility>
 
 namespace {
 
@@ -155,17 +158,41 @@ bool retryProfileStartup(chaft::desktop::SingleInstanceGuard::AcquireResult resu
 }
 
 #ifdef Q_OS_MACOS
-std::unique_ptr<QMenuBar> createMacMenuBar(QQmlApplicationEngine &engine) {
+class MacActivationFilter final : public QObject {
+public:
+  explicit MacActivationFilter(std::function<void()> reopen)
+      : m_reopen(std::move(reopen)) {}
+
+protected:
+  bool eventFilter(QObject *watched, QEvent *event) override {
+    if (watched == qApp && event->type() == QEvent::ApplicationActivate) {
+      QTimer::singleShot(0, this, m_reopen);
+    }
+    return false;
+  }
+
+private:
+  std::function<void()> m_reopen;
+};
+
+std::unique_ptr<QMenuBar>
+createMacMenuBar(QQmlApplicationEngine &engine,
+                 const std::function<void()> &activateDesktopWindow) {
   auto menuBar = std::make_unique<QMenuBar>();
   menuBar->setNativeMenuBar(true);
 
-  const auto addAction = [&engine](QMenu *menu, const QString &label,
-                                   const QString &command, const QKeySequence &shortcut = {},
-                                   QAction::MenuRole role = QAction::NoRole) {
+  const auto addAction = [&engine, activateDesktopWindow](
+      QMenu *menu, const QString &label, const QString &command,
+      const QKeySequence &shortcut = {}, QAction::MenuRole role = QAction::NoRole,
+      bool showsWindow = false) {
     auto *action = new QAction(label, menu);
     action->setMenuRole(role);
     action->setShortcut(shortcut);
-    QObject::connect(action, &QAction::triggered, &engine, [&engine, command]() {
+    QObject::connect(action, &QAction::triggered, &engine,
+                     [&engine, command, showsWindow, activateDesktopWindow]() {
+      if (showsWindow) {
+        activateDesktopWindow();
+      }
       if (auto *window = engine.rootObjects().value(0)) {
         QMetaObject::invokeMethod(window, "runDesktopMenuAction",
                                   Q_ARG(QVariant, QVariant(command)));
@@ -176,14 +203,17 @@ std::unique_ptr<QMenuBar> createMacMenuBar(QQmlApplicationEngine &engine) {
 
   auto *fileMenu = menuBar->addMenu(QStringLiteral("File"));
   addAction(fileMenu, QStringLiteral("About Chaft"), QStringLiteral("about"), {},
-            QAction::AboutRole);
+            QAction::AboutRole, true);
   addAction(fileMenu, QStringLiteral("Settings…"), QStringLiteral("settings"),
-            QKeySequence(QKeySequence::Preferences), QAction::PreferencesRole);
+            QKeySequence(QKeySequence::Preferences), QAction::PreferencesRole, true);
   addAction(fileMenu, QStringLiteral("Check for Updates…"), QStringLiteral("updates"), {},
-            QAction::ApplicationSpecificRole);
+            QAction::ApplicationSpecificRole, true);
+  addAction(fileMenu, QStringLiteral("New Message…"), QStringLiteral("new-message"),
+            QKeySequence(QKeySequence::New), QAction::NoRole, true);
   addAction(fileMenu, QStringLiteral("New Workspace…"), QStringLiteral("new-workspace"),
-            QKeySequence(QKeySequence::New));
-  addAction(fileMenu, QStringLiteral("Join Workspace…"), QStringLiteral("join-workspace"));
+            {}, QAction::NoRole, true);
+  addAction(fileMenu, QStringLiteral("Join Workspace…"), QStringLiteral("join-workspace"),
+            {}, QAction::NoRole, true);
   addAction(fileMenu, QStringLiteral("Close Window"), QStringLiteral("close"),
             QKeySequence(QKeySequence::Close));
 
@@ -201,9 +231,13 @@ std::unique_ptr<QMenuBar> createMacMenuBar(QQmlApplicationEngine &engine) {
   addAction(windowMenu, QStringLiteral("Minimize"), QStringLiteral("minimize"),
             QKeySequence(Qt::CTRL | Qt::Key_M));
   addAction(windowMenu, QStringLiteral("Zoom"), QStringLiteral("zoom"));
+  windowMenu->addSeparator();
+  addAction(windowMenu, QStringLiteral("Main Window"), QStringLiteral("reopen"),
+            QKeySequence(Qt::CTRL | Qt::Key_0), QAction::NoRole, true);
 
   auto *helpMenu = menuBar->addMenu(QStringLiteral("Help"));
-  addAction(helpMenu, QStringLiteral("Keyboard Shortcuts"), QStringLiteral("shortcuts"));
+  addAction(helpMenu, QStringLiteral("Keyboard Shortcuts"), QStringLiteral("shortcuts"),
+            {}, QAction::NoRole, true);
   return menuBar;
 }
 #endif
@@ -236,8 +270,9 @@ int main(int argc, char *argv[]) {
   QApplication app(argc, argv);
 #ifdef Q_OS_MACOS
   app.setQuitOnLastWindowClosed(false);
-#endif
+#else
   app.setWindowIcon(QIcon(QStringLiteral(":/branding/chaft-mark.png")));
+#endif
   WorkspaceOpenRequestQueue workspaceOpenRequests;
   app.installEventFilter(&workspaceOpenRequests);
 
@@ -294,13 +329,19 @@ int main(int argc, char *argv[]) {
   };
   instanceGuard.setActivateCallback(activateDesktopWindow);
 #ifdef Q_OS_MACOS
+  const auto reopenClosedWindow = [&reopenOnActivation, activateDesktopWindow]() {
+    if (reopenOnActivation) {
+      activateDesktopWindow();
+    }
+  };
+  MacActivationFilter macActivationFilter(reopenClosedWindow);
+  app.installEventFilter(&macActivationFilter);
   QObject::connect(&app, &QGuiApplication::lastWindowClosed, &engine,
                    [&reopenOnActivation] { reopenOnActivation = true; });
-  // Qt Cocoa also propagates ApplicationActive on the Dock's reopen event.
   QObject::connect(&app, &QGuiApplication::applicationStateChanged, &engine,
-                   [&reopenOnActivation, activateDesktopWindow](Qt::ApplicationState state) {
-                     if (reopenOnActivation && state == Qt::ApplicationActive) {
-                       activateDesktopWindow();
+                   [reopenClosedWindow](Qt::ApplicationState state) {
+                     if (state == Qt::ApplicationActive) {
+                       reopenClosedWindow();
                      }
                    });
 #endif
@@ -319,7 +360,7 @@ int main(int argc, char *argv[]) {
 
   addDesktopQmlImportPaths(&engine);
 #ifdef Q_OS_MACOS
-  const auto menuBar = createMacMenuBar(engine);
+  const auto menuBar = createMacMenuBar(engine, activateDesktopWindow);
 #endif
   loadDesktopQml(&engine);
   for (auto *rootObject : engine.rootObjects()) {
