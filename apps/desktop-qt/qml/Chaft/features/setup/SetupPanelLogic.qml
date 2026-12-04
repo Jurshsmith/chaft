@@ -126,21 +126,52 @@ QtObject {
         setupScroll.profileAvatarPicker.openPicker()
     }
 
+    function storeProfileWorkspaceDraft(workspaceId, draft) {
+        if (workspaceId.length === 0) {
+            return
+        }
+        var drafts = Object.assign({}, setupScroll.profileWorkspaceDrafts)
+        if (draft) {
+            drafts[workspaceId] = draft
+        } else {
+            delete drafts[workspaceId]
+        }
+        setupScroll.profileWorkspaceDrafts = drafts
+    }
+
     function syncDisplayNameDraft(force) {
         if (!setupScroll.app) {
             return false
         }
         var workspaceId = setupScroll.app.currentWorkspaceId()
         var workspaceChanged = workspaceId !== setupScroll.profileDraftWorkspaceId
-        if (!force && !workspaceChanged && setupScroll.profileDraftDirty()) {
-            return false
+        if (!workspaceChanged) {
+            if (setupScroll.profileSavePending || (!force && setupScroll.profileDraftDirty())) {
+                return false
+            }
+            if (force) {
+                storeProfileWorkspaceDraft(workspaceId, null)
+            }
+        } else if (setupScroll.profileDraftDirty()) {
+            storeProfileWorkspaceDraft(setupScroll.profileDraftWorkspaceId, {
+                displayName: setupScroll.displayNameField.text,
+                avatarId: setupScroll.profileDraftAvatarId,
+                error: setupScroll.profileSaveError
+            })
         }
+        var draft = setupScroll.profileWorkspaceDrafts[workspaceId]
         setupScroll.displayNameField.text = setupScroll.app.localDeviceDisplayName()
         setupScroll.displayNameField.markClean()
-        setupScroll.profileDraftAvatarId = setupScroll.localProfileAvatarId()
-        setupScroll.profileSavedAvatarId = setupScroll.profileDraftAvatarId
+        setupScroll.profileSavedAvatarId = setupScroll.localProfileAvatarId()
+        setupScroll.profileDraftAvatarId = draft ? draft.avatarId : setupScroll.profileSavedAvatarId
         setupScroll.profileDraftWorkspaceId = workspaceId
-        setupScroll.profileSaveError = ""
+        setupScroll.profileSaveError = draft ? draft.error : ""
+        if (workspaceChanged || force) {
+            setupScroll.profileSaveStatus = ""
+        }
+        if (draft) {
+            setupScroll.displayNameField.text = draft.displayName
+        }
         return true
     }
 
@@ -151,14 +182,18 @@ QtObject {
         }
         var workspaceId = setupScroll.app.currentWorkspaceId()
         if (workspaceId !== setupScroll.profileDraftWorkspaceId) {
-            setupScroll.syncDisplayNameDraft(true)
+            setupScroll.syncDisplayNameDraft(false)
             setupScroll.profileSaveError =
                 "The workspace changed. Review the name for this workspace before saving."
             return false
         }
+        if (setupScroll.profileSaveAttempt !== null || !setupScroll.profileDraftDirty()) {
+            return false
+        }
         var displayName = setupScroll.displayNameField.text.trim()
-        if (displayName.length === 0) {
-            setupScroll.profileSaveError = "Enter the name teammates should see."
+        var validationError = chaftController.deviceDisplayNameValidationError(displayName)
+        if (validationError.length > 0) {
+            setupScroll.profileSaveError = validationError
             setupScroll.displayNameField.forceFieldFocus()
             return false
         }
@@ -174,16 +209,47 @@ QtObject {
             : chaftController.updateDeviceProfile(displayName)
         if (!saved) {
             setupScroll.profileSaveError = String(chaftController.syncStatus
-                || "Could not save your name. Try again.")
+                || "Could not save your profile. Try again.")
             return false
         }
-        setupScroll.displayNameField.text = displayName
-        setupScroll.displayNameField.markClean()
-        setupScroll.profileDraftAvatarId = avatarId
-        setupScroll.profileSavedAvatarId = avatarId
-        setupScroll.profileDraftWorkspaceId = workspaceId
         setupScroll.profileSaveError = ""
+        setupScroll.profileSaveStatus = ""
+        setupScroll.profileSaveAttempt = {
+            workspaceId: workspaceId,
+            displayName: displayName,
+            avatarId: avatarId
+        }
         return true
+    }
+
+    function finishDisplayNameSave(workspaceId, displayName, success, message) {
+        var attempt = setupScroll.profileSaveAttempt
+        if (!attempt || workspaceId !== attempt.workspaceId || displayName !== attempt.displayName) {
+            return
+        }
+        setupScroll.profileSaveAttempt = null
+        var activeDraft = setupScroll.profileDraftWorkspaceId === workspaceId
+        if (!success) {
+            var error = String(message || "Could not save your profile. Try again.")
+            if (activeDraft) {
+                setupScroll.profileSaveError = error
+            } else {
+                storeProfileWorkspaceDraft(workspaceId, {
+                    displayName: attempt.displayName,
+                    avatarId: attempt.avatarId,
+                    error: error
+                })
+            }
+            return
+        }
+        storeProfileWorkspaceDraft(workspaceId, null)
+        if (activeDraft) {
+            setupScroll.displayNameField.text = attempt.displayName
+            setupScroll.displayNameField.markClean()
+            setupScroll.profileDraftAvatarId = attempt.avatarId
+            setupScroll.profileSavedAvatarId = attempt.avatarId
+            setupScroll.profileSaveStatus = "Profile saved"
+        }
     }
 
     function localDeviceLinkStatusText() {

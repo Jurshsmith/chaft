@@ -643,7 +643,11 @@ ApplicationWindow {
         onConfirmed: function (contextId) {
             var id = String(contextId || "")
             if (id.indexOf("remove-member:") === 0) {
-                chaftController.removeMember(id.slice("remove-member:".length))
+                var memberTarget = id.slice("remove-member:".length).split("::")
+                if (memberTarget.length === 2
+                        && decodeURIComponent(memberTarget[0]) === root.currentWorkspaceId()) {
+                    chaftController.removeMember(decodeURIComponent(memberTarget[1]))
+                }
             } else if (id.indexOf("update-member-role:") === 0) {
                 var roleTarget = id.slice("update-member-role:".length)
                 var roleSeparator = roleTarget.indexOf("::")

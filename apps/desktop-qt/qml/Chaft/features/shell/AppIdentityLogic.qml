@@ -1068,39 +1068,44 @@ QtObject {
 
     function memberRemovalUnavailableReason(member) {
         if (!root.runtimeWorkReady) {
-            return "Open a workspace before removing people."
+            return "Open a workspace before removing a device."
         }
         if (!root.canManageWorkspaceAccess()) {
             return root.workspaceAccessUnavailableReason()
         }
         if (member !== null
                 && String(member.deviceId || "") === String(chaftController.deviceId || "")) {
-            return "You cannot remove your own access here."
+            return "You cannot remove this device here."
         }
         if (member !== null) {
             var role = root.normalizedRole(member.role)
             if ((role === "owner" || role === "admin")
                     && !root.canManageWorkspaceOwners()) {
-                return "Only an owner can remove admins or owners."
+                return "Only an owner can remove devices with admin or owner access."
             }
         }
-        return "This person cannot be removed right now."
+        return "This device cannot be removed right now."
     }
 
     function confirmMemberRemoval(deviceId, displayLabel) {
         var normalizedDeviceId = String(deviceId || "").trim()
-        if (normalizedDeviceId.length === 0) {
+        var workspaceId = root.currentWorkspaceId()
+        var member = root.members.find(function(row) {
+            return String(row.deviceId || "") === normalizedDeviceId
+        })
+        if (workspaceId.length === 0 || !member || !root.canRemoveMember(member)) {
             return false
         }
-        var label = String(displayLabel || "").trim()
-        if (label.length === 0) {
-            label = "this person"
-        }
+        var label = String(displayLabel || "").trim() || "Unnamed teammate"
+        var workspace = String(root.workspaceSnapshot.name || "this workspace").trim()
         root.confirmDialog.ask(
-            "Remove " + label + "?",
-            "Remove " + label + " from this workspace? New messages will be protected from them after the access refresh completes.",
-            "Remove",
-            "remove-member:" + normalizedDeviceId,
+            "Remove device from " + workspace + "?",
+            label + " · Device " + root.shortDeviceId(normalizedDeviceId)
+                + "\n\nAccess is managed separately for each device. "
+                + "New messages are protected from this device after the access refresh completes.",
+            "Remove device",
+            "remove-member:" + encodeURIComponent(workspaceId)
+                + "::" + encodeURIComponent(normalizedDeviceId),
             true)
         return true
     }

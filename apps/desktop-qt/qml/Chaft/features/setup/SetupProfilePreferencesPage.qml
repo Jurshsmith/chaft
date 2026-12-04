@@ -10,6 +10,8 @@ ColumnLayout {
     property alias identityProfileSection: identityProfileSection
     property alias displayNameField: displayNameField
     property alias profileAvatarPicker: profileAvatarPicker
+    readonly property string profileNameValidationError: displayNameField.text.trim().length > 0
+        ? chaftController.deviceDisplayNameValidationError(displayNameField.text) : ""
     Layout.fillWidth: true
     spacing: Tokens.space4
 
@@ -30,10 +32,11 @@ ColumnLayout {
             identityId: String(chaftController.deviceId || "")
             displayName: displayNameField.text.trim()
             usedAvatarIds: app ? app.usedWorkspaceAvatarIds() : []
-            editable: app && app.runtimeWorkReady
+            editable: app && app.runtimeWorkReady && !setupScroll.profileSavePending
             onAvatarChosen: function(nextAvatarId) {
                 setupScroll.profileDraftAvatarId = nextAvatarId
                 setupScroll.profileSaveError = ""
+                setupScroll.profileSaveStatus = ""
             }
         }
 
@@ -44,22 +47,28 @@ ColumnLayout {
 
             LabeledField {
                 id: displayNameField
+                objectName: "profileDisplayNameField"
                 Layout.fillWidth: true
                 label: "Your name"
                 placeholderText: "e.g. Ada Lovelace"
                 requiredField: true
-                maximumLength: 80
-                supportText: "This is how teammates see you."
-                errorText: setupScroll.profileSaveError
+                maximumLength: 128
+                enabled: !setupScroll.profileSavePending
+                supportText: "Teammates in this workspace see this name."
+                errorText: setupScroll.profileSaveError || profilePrefsRoot.profileNameValidationError
                 Component.onCompleted: setupScroll.syncDisplayNameDraft(true)
-                onEdited: setupScroll.profileSaveError = ""
+                onEdited: {
+                    setupScroll.profileSaveError = ""
+                    setupScroll.profileSaveStatus = ""
+                }
                 onAccepted: setupScroll.saveDisplayNameDraft()
             }
         }
 
         Rectangle {
             Layout.fillWidth: true
-            visible: chaftController.hasRuntimeWorkspace && setupScroll.profileDraftDirty()
+            visible: chaftController.hasRuntimeWorkspace
+                && (setupScroll.profileDraftDirty() || setupScroll.profileSavePending)
             implicitHeight: profileDirtyRow.implicitHeight + Tokens.space2 * 2
             radius: Tokens.radiusSm
             color: Tokens.accentSoft
@@ -76,7 +85,7 @@ ColumnLayout {
 
                 Text {
                     Layout.fillWidth: true
-                    text: "You have unsaved profile changes."
+                    text: setupScroll.profileSavePending ? "Saving profile…" : "You have unsaved profile changes."
                     color: Tokens.textStrong
                     font.pixelSize: Tokens.fontSizeXs
                     font.weight: Font.Medium
@@ -86,17 +95,30 @@ ColumnLayout {
                 Button {
                     flat: true
                     text: "Discard"
+                    enabled: !setupScroll.profileSavePending
                     onClicked: setupScroll.syncDisplayNameDraft(true)
                 }
 
                 Button {
+                    objectName: "saveProfileButton"
                     highlighted: true
                     text: "Save"
                     enabled: app && app.runtimeWorkReady
+                        && setupScroll.profileSaveAttempt === null
                         && displayNameField.text.trim().length > 0
+                        && profilePrefsRoot.profileNameValidationError.length === 0
                     onClicked: setupScroll.saveDisplayNameDraft()
                 }
             }
+        }
+
+        Text {
+            Layout.fillWidth: true
+            visible: setupScroll.profileSaveStatus.length > 0
+            text: setupScroll.profileSaveStatus
+            color: Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeSm
+            wrapMode: Text.WordWrap
         }
 
         Rectangle {

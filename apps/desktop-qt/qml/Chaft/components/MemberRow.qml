@@ -20,7 +20,7 @@ Rectangle {
     property bool showRoleEditor: false
     property bool canChangeRole: false
     property bool canMessage: false
-    property string removeUnavailableReason: "Only owners and admins can remove people."
+    property string removeUnavailableReason: "Only owners and admins can remove devices."
     property string roleUnavailableReason: "Only owners and admins can change roles."
     property bool distinguishDevice: false
     signal removeRequested(string deviceId, string displayLabel)
@@ -231,11 +231,11 @@ Rectangle {
                 }
 
                 MenuItem {
-                    text: "Remove from workspace"
+                    text: "Remove device"
                     visible: root.showRemoveAction
                     enabled: root.canRemove
                     Accessible.description: root.canRemove
-                        ? "Remove " + root.friendlyDisplayLabel + " from this workspace"
+                        ? "Remove device " + root.shortDeviceLabel + " for " + root.friendlyDisplayLabel
                         : root.removeUnavailableReason
                     ToolTip.visible: hovered && !enabled && root.removeUnavailableReason.length > 0
                     ToolTip.text: root.removeUnavailableReason

@@ -55,6 +55,11 @@ ScrollView {
     property string profileDraftWorkspaceId: ""
     property string profileDraftAvatarId: ""
     property string profileSavedAvatarId: ""
+    property var profileWorkspaceDrafts: ({})
+    property var profileSaveAttempt: null
+    property string profileSaveStatus: ""
+    readonly property bool profileSavePending: profileSaveAttempt !== null
+        && profileSaveAttempt.workspaceId === profileDraftWorkspaceId
     readonly property string standardAccessUpdateProtocol: "openmls/key-package"
     readonly property int decryptionKitPassphraseMinimumLength: 12
 
@@ -398,6 +403,9 @@ ScrollView {
 
     Connections {
         target: chaftController
+        function onDeviceProfileUpdateFinished(workspaceId, displayName, success, message) {
+            panelLogic.finishDisplayNameSave(workspaceId, displayName, success, message)
+        }
         function onRuntimeUnlockChanged() {
             if (!chaftController.runtimeUnlocked) {
                 workspaceKeyField.text = ""
