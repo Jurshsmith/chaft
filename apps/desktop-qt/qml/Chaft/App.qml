@@ -184,6 +184,7 @@ ApplicationWindow {
     })
     readonly property var filteredChannels: root.filteredChannelRows().filter(function(channel) {
         return !root.unreadFilterActive || root.channelIsUnread(channel)
+            || channel.channelId === root.selectedChannelId
     }).sort(function(left, right) {
         return Number(Boolean(root.roomActivity(right.channelId).favorite))
             - Number(Boolean(root.roomActivity(left.channelId).favorite))

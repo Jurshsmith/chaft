@@ -302,10 +302,18 @@ Rectangle {
                         var deviceId = String(member.deviceId || "")
                         return deviceId.length > 0 && deviceId !== String(chaftController.deviceId || "")
                     }) : []
+                readonly property var matchingDevices: {
+                    const query = roomDeviceFilter.text.trim().toLowerCase()
+                    return query.length === 0 ? eligibleDevices : eligibleDevices.filter(function(member) {
+                        return String(member.displayName || "").toLowerCase().includes(query)
+                            || String(member.deviceId || "").toLowerCase().includes(query)
+                    })
+                }
                 parent: Overlay.overlay
                 x: Math.round((parent.width - width) / 2)
                 y: Math.max(16, Math.round((parent.height - height) / 2))
                 width: Math.min(400, parent.width - 32)
+                height: Math.min(implicitHeight, parent.height - 32)
                 padding: Tokens.space3
                 modal: true
                 focus: true
@@ -314,11 +322,13 @@ Rectangle {
                         && !privateChannelCheck.checked && !roomCreated ? Popup.CloseOnPressOutside : 0)
                 onOpened: {
                     newChannelPopup.formWorkspaceId = newChannelPopup.activeWorkspaceId
+                    roomFormScroll.contentItem.contentY = 0
                     channelNameField.forceActiveFocus()
                 }
                 onClosed: {
                     channelNameField.text = ""
                     privateChannelCheck.checked = false
+                    roomDeviceFilter.clear()
                     newChannelPopup.selectedDevices = []
                     newChannelPopup.createdChannelId = ""
                     newChannelPopup.validationError = ""
@@ -421,78 +431,122 @@ Rectangle {
                         wrapMode: Text.Wrap
                     }
 
-                    Text {
-                        visible: !newChannelPopup.roomCreated
-                        text: "Room name"
-                        color: Tokens.textMuted
-                        font.pixelSize: Tokens.fontSizeXs
-                        font.weight: Font.DemiBold
-                    }
-
-                    TextField {
-                        id: channelNameField
-                        objectName: "newRoomNameField"
-                        Layout.fillWidth: true
-                        visible: !newChannelPopup.roomCreated
-                        enabled: !newChannelPopup.saving
-                        placeholderText: "e.g. launch-plan"
-                        Accessible.name: "Room name"
-                        onTextEdited: newChannelPopup.validationError = ""
-                        onAccepted: newChannelPopup.createFromForm()
-                    }
-
-                    CheckBox {
-                        id: privateChannelCheck
-                        objectName: "newRoomPrivateCheckBox"
-                        visible: !newChannelPopup.roomCreated
-                        enabled: !newChannelPopup.saving
-                        text: "Private room"
-                        onToggled: {
-                            if (!checked) {
-                                newChannelPopup.selectedDevices = []
-                            }
-                        }
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        visible: !newChannelPopup.roomCreated
-                        text: privateChannelCheck.checked
-                            ? "New messages are private to devices with room access. Earlier history requires its original message keys."
-                            : "Anyone in this workspace can view and join open rooms."
-                        color: Tokens.textMuted
-                        font.pixelSize: Tokens.fontSizeXs
-                        wrapMode: Text.WordWrap
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        visible: newChannelPopup.choosingDevices
-                        text: newChannelPopup.selectedDevices.length > 0
-                            ? "Add people · " + newChannelPopup.selectedDevices.length + " selected"
-                            : "Add people (optional)"
-                        color: Tokens.textStrong
-                        font.pixelSize: Tokens.fontSizeSm
-                        font.weight: Font.DemiBold
-                    }
-
                     ScrollView {
-                        id: roomDeviceScroll
+                        id: roomFormScroll
+                        objectName: "newRoomFormScroll"
                         Layout.fillWidth: true
-                        Layout.preferredHeight: Math.min(144, roomDeviceRows.implicitHeight)
-                        visible: newChannelPopup.eligibleDevices.length > 0
+                        Layout.fillHeight: true
+                        Layout.minimumHeight: 0
+                        Layout.preferredHeight: roomFormFields.implicitHeight
                         contentWidth: availableWidth
+                        contentHeight: roomFormFields.implicitHeight
                         clip: true
                         ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
                         ScrollBar.vertical.policy: ScrollBar.AsNeeded
 
+                        function reveal(item) {
+                            const view = roomFormScroll.contentItem
+                            const y = item.mapToItem(view.contentItem, 0, 0).y
+                            if (y < view.contentY) {
+                                view.contentY = y
+                            } else if (y + item.height > view.contentY + view.height) {
+                                view.contentY = y + item.height - view.height
+                            }
+                        }
+
                         ColumnLayout {
-                            id: roomDeviceRows
-                            width: roomDeviceScroll.availableWidth
-                            spacing: 2
+                            id: roomFormFields
+                            width: roomFormScroll.availableWidth
+                            spacing: Tokens.space2
+
+                            Text {
+                                visible: !newChannelPopup.roomCreated
+                                text: "Room name"
+                                color: Tokens.textMuted
+                                font.pixelSize: Tokens.fontSizeXs
+                                font.weight: Font.DemiBold
+                            }
+
+                            TextField {
+                                id: channelNameField
+                                objectName: "newRoomNameField"
+                                Layout.fillWidth: true
+                                visible: !newChannelPopup.roomCreated
+                                enabled: !newChannelPopup.saving
+                                placeholderText: "e.g. launch-plan"
+                                Accessible.name: "Room name"
+                                onTextEdited: newChannelPopup.validationError = ""
+                                onAccepted: newChannelPopup.createFromForm()
+                                onActiveFocusChanged: {
+                                    if (activeFocus) roomFormScroll.reveal(channelNameField)
+                                }
+                            }
+
+                            CheckBox {
+                                id: privateChannelCheck
+                                objectName: "newRoomPrivateCheckBox"
+                                visible: !newChannelPopup.roomCreated
+                                enabled: !newChannelPopup.saving
+                                text: "Private room"
+                                onActiveFocusChanged: {
+                                    if (activeFocus) roomFormScroll.reveal(privateChannelCheck)
+                                }
+                                onToggled: {
+                                    if (!checked) {
+                                        newChannelPopup.selectedDevices = []
+                                        roomDeviceFilter.clear()
+                                    }
+                                }
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                visible: !newChannelPopup.roomCreated
+                                text: privateChannelCheck.checked
+                                    ? "New messages are private to devices with room access. Earlier history requires its original message keys."
+                                    : "Anyone in this workspace can view and join open rooms."
+                                color: Tokens.textMuted
+                                font.pixelSize: Tokens.fontSizeXs
+                                wrapMode: Text.WordWrap
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                visible: newChannelPopup.choosingDevices
+                                text: newChannelPopup.selectedDevices.length > 0
+                                    ? "Add people · " + newChannelPopup.selectedDevices.length + " selected"
+                                    : "Add people (optional)"
+                                color: Tokens.textStrong
+                                font.pixelSize: Tokens.fontSizeSm
+                                font.weight: Font.DemiBold
+                            }
+
+                            TextField {
+                                id: roomDeviceFilter
+                                objectName: "newRoomMemberFilter"
+                                Layout.fillWidth: true
+                                visible: newChannelPopup.choosingDevices
+                                    && (newChannelPopup.eligibleDevices.length > 10 || text.length > 0)
+                                enabled: !newChannelPopup.saving
+                                placeholderText: "Filter loaded people"
+                                Accessible.name: placeholderText
+                                onActiveFocusChanged: {
+                                    if (activeFocus) roomFormScroll.reveal(roomDeviceFilter)
+                                }
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                visible: newChannelPopup.eligibleDevices.length > 0
+                                    && newChannelPopup.matchingDevices.length === 0
+                                text: "No matches in the loaded list."
+                                color: Tokens.textMuted
+                                font.pixelSize: Tokens.fontSizeSm
+                                wrapMode: Text.WordWrap
+                            }
 
                             Repeater {
-                                model: newChannelPopup.eligibleDevices
+                                model: newChannelPopup.matchingDevices
                                 delegate: CheckBox {
                                     id: memberOption
                                     required property var modelData
@@ -513,6 +567,9 @@ Rectangle {
                                         font: memberOption.font
                                         wrapMode: Text.Wrap
                                     }
+                                    onActiveFocusChanged: {
+                                        if (activeFocus) roomFormScroll.reveal(memberOption)
+                                    }
                                     onToggled: {
                                         var remaining = newChannelPopup.selectedDevices.filter(function(value) {
                                             return value !== memberOption.deviceId
@@ -522,36 +579,40 @@ Rectangle {
                                     }
                                 }
                             }
+
+                            Text {
+                                Layout.fillWidth: true
+                                visible: !newChannelPopup.roomCreated && privateChannelCheck.checked
+                                    && newChannelPopup.eligibleDevices.length === 0
+                                text: newChannelPopup.choosingDevices
+                                    ? "Your device has access. Add others later from the room’s access settings."
+                                    : "Ask a workspace owner or admin to add people after creation."
+                                color: Tokens.textMuted
+                                font.pixelSize: Tokens.fontSizeXs
+                                wrapMode: Text.WordWrap
+                            }
+
+                            Button {
+                                id: loadMoreRoomPeople
+                                visible: newChannelPopup.choosingDevices && root.memberCount > root.members.length
+                                flat: true
+                                text: "Load more people"
+                                enabled: !newChannelPopup.saving
+                                onClicked: chaftController.loadMoreMembers()
+                                onActiveFocusChanged: {
+                                    if (activeFocus) roomFormScroll.reveal(loadMoreRoomPeople)
+                                }
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                visible: newChannelPopup.roomCreated
+                                text: newChannelPopup.accessNotice
+                                color: Tokens.textMuted
+                                font.pixelSize: Tokens.fontSizeSm
+                                wrapMode: Text.WordWrap
+                            }
                         }
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        visible: !newChannelPopup.roomCreated && privateChannelCheck.checked
-                            && newChannelPopup.eligibleDevices.length === 0
-                        text: newChannelPopup.choosingDevices
-                            ? "Your device has access. Add others later from the room’s access settings."
-                            : "Ask a workspace owner or admin to add people after creation."
-                        color: Tokens.textMuted
-                        font.pixelSize: Tokens.fontSizeXs
-                        wrapMode: Text.WordWrap
-                    }
-
-                    Button {
-                        visible: newChannelPopup.choosingDevices && root.memberCount > root.members.length
-                        flat: true
-                        text: "Load more people"
-                        enabled: !newChannelPopup.saving
-                        onClicked: chaftController.loadMoreMembers()
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        visible: newChannelPopup.roomCreated
-                        text: newChannelPopup.accessNotice
-                        color: Tokens.textMuted
-                        font.pixelSize: Tokens.fontSizeSm
-                        wrapMode: Text.WordWrap
                     }
 
                     Text {
@@ -570,6 +631,7 @@ Rectangle {
                         spacing: Tokens.space2
 
                         Button {
+                            objectName: "newRoomCancelButton"
                             Layout.fillWidth: true
                             text: newChannelPopup.roomCreated ? "Done" : "Cancel"
                             enabled: !newChannelPopup.saving
@@ -577,6 +639,7 @@ Rectangle {
                         }
 
                         Button {
+                            objectName: "newRoomCreateButton"
                             visible: !newChannelPopup.roomCreated
                             Layout.fillWidth: true
                             highlighted: true
