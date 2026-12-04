@@ -7,6 +7,7 @@ Popup {
     id: popup
     required property var root
     property Item anchorTarget: null
+    property bool alignToAnchorRight: true
     property string viewMode: "details"
     property string savingWorkspaceId: ""
     property string savingChannelId: ""
@@ -15,7 +16,8 @@ Popup {
 
     parent: popup.anchorTarget ? popup.anchorTarget : Overlay.overlay
     y: popup.anchorTarget ? popup.anchorTarget.height + 4 : Math.max(16, Math.round((parent.height - height) / 2))
-    x: popup.anchorTarget ? popup.anchorTarget.width - width : Math.round((parent.width - width) / 2)
+    x: !popup.anchorTarget ? Math.round((parent.width - width) / 2)
+        : popup.alignToAnchorRight ? popup.anchorTarget.width - width : 0
     width: Math.min(380, popup.root.width - 48)
     height: Math.min(
         channelDetailsContent.implicitHeight + topPadding + bottomPadding,
@@ -309,8 +311,7 @@ Popup {
                     }
 
                     Button {
-                        text: "Add"
-                        Layout.preferredWidth: 58
+                        text: "Add to room"
                         enabled: popup.root.runtimeWorkReady
                             && channelAccessGrantCombo.currentIndex >= 0
                         onClicked: popup.root.grantSelectedPrivateRoomAccess(channelAccessGrantCombo)

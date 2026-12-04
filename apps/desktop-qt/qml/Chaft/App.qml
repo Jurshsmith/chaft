@@ -1098,6 +1098,15 @@ ApplicationWindow {
             root.compactInspectorOpen = true
         }
     }
+    function openConversationOverview() {
+        root.inspectorItemKey = ""
+        inspectorPane.activeSection = "room"
+        if (root.pinnedInspectorAvailable) {
+            chaftController.inspectorPinned = true
+        } else {
+            root.compactInspectorOpen = true
+        }
+    }
     function loadPersistedComposerDrafts() { return statusLogic.loadPersistedComposerDrafts() }
     function persistComposerDrafts() { return statusLogic.persistComposerDrafts() }
     function scheduleComposerDraftPersist() { return statusLogic.scheduleComposerDraftPersist() }

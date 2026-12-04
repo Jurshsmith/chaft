@@ -16,7 +16,6 @@ Rectangle {
         && headerBar.root.selectedChannelKey.length > 0
     readonly property bool canEditRoom: headerBar.canMute
         && !headerBar.root.selectedChannelDirectMessage
-    readonly property string muteLabel: headerBar.root.selectedChannelMuted ? "Unmute" : "Mute"
 
     visible: headerBar.root.hasWorkspaceContent
     Layout.fillWidth: true
@@ -43,25 +42,65 @@ Rectangle {
             Layout.fillWidth: true
             spacing: 2
 
-            RowLayout {
+            Button {
+                id: channelDetailsButton
+                objectName: "conversationTitleButton"
                 Layout.fillWidth: true
-                spacing: 6
-
-                Text {
-                    text: headerBar.root.selectedChannelDirectMessage ? "@" : "#"
-                    color: headerBar.root.selectedChannelDirectMessage ? Tokens.accent : Tokens.textMuted
-                    font.pixelSize: Tokens.fontSizeXl
-                    font.weight: Font.Bold
+                Layout.minimumWidth: 0
+                flat: true
+                enabled: headerBar.canEditRoom || headerBar.root.selectedChannelDirectMessage
+                topPadding: Tokens.space1
+                bottomPadding: Tokens.space1
+                leftPadding: Tokens.space1
+                rightPadding: Tokens.space1
+                text: headerBar.root.selectedChannelDisplayName
+                Accessible.name: headerBar.root.selectedChannelDirectMessage
+                    ? "Direct message with " + text : "Room details for " + text
+                onClicked: {
+                    if (headerBar.root.selectedChannelDirectMessage) {
+                        headerBar.root.openConversationOverview()
+                    } else {
+                        channelDetailsPopup.open()
+                    }
                 }
 
-                Text {
-                    objectName: "conversationHeaderTitle"
-                    Layout.fillWidth: true
-                    text: headerBar.root.selectedChannelDisplayName
-                    color: Tokens.textStrong
-                    font.pixelSize: Tokens.fontSizeXl
-                    font.weight: Font.Bold
-                    elide: Text.ElideRight
+                background: Rectangle {
+                    radius: Tokens.radiusSm
+                    color: channelDetailsButton.hovered ? Tokens.hoverWash : "transparent"
+                    border.width: channelDetailsButton.visualFocus ? 2 : 0
+                    border.color: Tokens.accent
+                }
+
+                contentItem: RowLayout {
+                    spacing: Tokens.space1
+
+                    Text {
+                        text: headerBar.root.selectedChannelDirectMessage ? "@" : "#"
+                        color: headerBar.root.selectedChannelDirectMessage ? Tokens.accent : Tokens.textMuted
+                        font.pixelSize: Tokens.fontSizeMd
+                        Accessible.ignored: true
+                    }
+
+                    Text {
+                        objectName: "conversationHeaderTitle"
+                        Layout.maximumWidth: Math.max(
+                            0, channelDetailsButton.availableWidth - Tokens.space5 - Tokens.space2)
+                        text: channelDetailsButton.text
+                        color: Tokens.textStrong
+                        font.pixelSize: Tokens.fontSizeXl
+                        font.weight: Font.Bold
+                        elide: Text.ElideRight
+                    }
+
+                    Text {
+                        visible: channelDetailsButton.enabled
+                        text: "⌄"
+                        color: Tokens.textMuted
+                        font.pixelSize: Tokens.fontSizeMd
+                        Accessible.ignored: true
+                    }
+
+                    Item { Layout.fillWidth: true }
                 }
             }
 
@@ -87,42 +126,9 @@ Rectangle {
         }
 
         Button {
-            flat: true
-            visible: !headerBar.compactActions && headerBar.canInvite
-            text: "Invite"
-            Accessible.name: "Invite people to workspace"
-            onClicked: headerBar.root.openPeopleAccess(true)
-            ToolTip.visible: hovered
-            ToolTip.text: "Invite teammates to this workspace"
-        }
-
-        Button {
-            flat: true
-            visible: !headerBar.compactActions && headerBar.canMute
-            text: headerBar.muteLabel
-            Accessible.name: headerBar.root.selectedMuteAccessibleName()
-            onClicked: headerBar.root.toggleSelectedChannelMuted()
-            ToolTip.visible: hovered
-            ToolTip.text: headerBar.root.selectedMuteTooltip()
-        }
-
-        Button {
-            id: channelDetailsButton
-            flat: true
-            visible: !headerBar.compactActions && headerBar.canEditRoom
-            text: "Room"
-            Layout.minimumWidth: implicitWidth
-            Accessible.name: "Edit room details and access"
-            onClicked: channelDetailsPopup.open()
-            ToolTip.visible: hovered
-            ToolTip.text: "Room details, topic, and access"
-        }
-
-        Button {
             id: moreButton
             objectName: "compactConversationActionsButton"
             flat: true
-            visible: headerBar.compactActions
             text: "More"
             Accessible.name: "More conversation actions"
             onClicked: conversationActionsMenu.open()
@@ -133,6 +139,9 @@ Rectangle {
                 y: moreButton.height + Tokens.space1
 
                 MenuItem {
+                    visible: headerBar.compactActions
+                    enabled: visible
+                    height: visible ? implicitHeight : 0
                     text: "Search workspace"
                     onTriggered: headerBar.root.focusSearch()
                 }
@@ -153,13 +162,6 @@ Rectangle {
                     onTriggered: headerBar.root.toggleSelectedChannelMuted()
                 }
 
-                MenuItem {
-                    visible: headerBar.canEditRoom
-                    enabled: visible
-                    height: visible ? implicitHeight : 0
-                    text: "Edit room details and access"
-                    onTriggered: Qt.callLater(function() { channelDetailsPopup.open() })
-                }
             }
         }
 
@@ -216,7 +218,7 @@ Rectangle {
             visible: headerBar.root.hasWorkspaceContent
             checkable: true
             checked: headerBar.root.inspectorVisible
-            text: "Info"
+            text: "Details"
             Layout.minimumWidth: implicitWidth
             Accessible.name: checked ? "Hide details panel" : "Show details panel"
             onClicked: headerBar.root.toggleConversationInspector()
@@ -227,7 +229,8 @@ Rectangle {
         ChannelDetailsPopup {
             id: channelDetailsPopup
             root: headerBar.root
-            anchorTarget: headerBar.compactActions ? moreButton : channelDetailsButton
+            anchorTarget: channelDetailsButton
+            alignToAnchorRight: false
         }
     }
 }
