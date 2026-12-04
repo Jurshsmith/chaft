@@ -1272,6 +1272,16 @@ QtObject {
             run: function () { root.focusSearch() }
         },
         {
+            id: "next-unread",
+            label: "Next unread conversation",
+            keywords: "unread messages",
+            shortcut: statusLogicRoot.primaryKeyLabel + statusLogicRoot.shiftKeyLabel + "U",
+            enabled: function () {
+                return root.runtimeWorkReady && root.unreadConversations.length > 0
+            },
+            run: function () { root.openNextUnreadConversation() }
+        },
+        {
             id: "jump-latest",
             label: "Jump to latest messages",
             keywords: "bottom scroll newest",
@@ -1427,6 +1437,10 @@ QtObject {
     readonly property var shortcutRows: [
         { label: "Open command palette", keys: statusLogicRoot.primaryKeyLabel + "K" },
         { label: "Focus search", keys: statusLogicRoot.primaryKeyLabel + "F" },
+        {
+            label: "Next unread conversation",
+            keys: statusLogicRoot.primaryKeyLabel + statusLogicRoot.shiftKeyLabel + "U"
+        },
         {
             label: "Focus composer",
             keys: statusLogicRoot.primaryKeyLabel + statusLogicRoot.shiftKeyLabel + "M"

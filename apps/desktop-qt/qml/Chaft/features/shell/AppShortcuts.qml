@@ -67,6 +67,13 @@ Item {
     }
 
     Shortcut {
+        sequence: "Ctrl+Shift+U"
+        context: Qt.ApplicationShortcut
+        enabled: root.conversationDestination && root.unreadConversations.length > 0
+        onActivated: root.openNextUnreadConversation()
+    }
+
+    Shortcut {
         sequence: "Ctrl+Shift+["
         context: Qt.ApplicationShortcut
         onActivated: root.selectWorkspaceByOffset(-1)

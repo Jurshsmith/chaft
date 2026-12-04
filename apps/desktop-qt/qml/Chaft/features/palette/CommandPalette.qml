@@ -281,7 +281,7 @@ Popup {
         if (actionId === "focus-composer" || actionId === "attach-file") {
             return "Compose"
         }
-        if (actionId === "focus-search" || actionId === "jump-latest"
+        if (actionId === "focus-search" || actionId === "next-unread" || actionId === "jump-latest"
                 || actionId === "jump-oldest" || actionId === "toggle-inspector") {
             return "Navigation"
         }

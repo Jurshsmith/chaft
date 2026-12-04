@@ -598,6 +598,37 @@ Rectangle {
             }
         }
 
+        RowLayout {
+            Layout.fillWidth: true
+            visible: root.hasWorkspaceContent
+            spacing: Tokens.space1
+
+            Button {
+                flat: true
+                objectName: "sidebarUnreadFilter"
+                checkable: true
+                checked: root.unreadFilterActive
+                text: "Unread" + (root.unreadConversations.length > 0
+                    ? " · " + String(root.unreadConversations.length) : "")
+                Accessible.name: "Show unread conversations"
+                onClicked: {
+                    root.unreadFilterWorkspaceId = root.unreadFilterActive
+                        ? "" : root.currentWorkspaceId()
+                    checked = Qt.binding(function() { return root.unreadFilterActive })
+                }
+            }
+
+            Item { Layout.fillWidth: true }
+
+            Button {
+                flat: true
+                text: "Next unread"
+                visible: root.unreadFilterActive && root.unreadConversations.length > 0
+                enabled: root.runtimeWorkReady
+                onClicked: root.openNextUnreadConversation()
+            }
+        }
+
         ScrollView {
             id: channelListScroll
             Layout.fillWidth: true
@@ -624,7 +655,9 @@ Rectangle {
                             && root.filteredArchivedChannels.length === 0
                             && root.filteredDirectMessageChannels.length === 0
                         Layout.fillWidth: true
-                        text: root.channels.length === 0
+                        text: root.unreadFilterActive && root.unreadConversations.length === 0
+                            ? "You’re caught up in the rooms shown."
+                            : root.channels.length === 0
                             && root.runtimeWorkReady
                             && root.normalizedSearchQuery.length === 0
                             ? "No rooms yet. Press + to create one."

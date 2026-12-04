@@ -174,7 +174,16 @@ ApplicationWindow {
     readonly property bool channelSearchReady: root.runtimeWorkReady
         && root.indexedSearchHasTerms
         && chaftController.channelSearchQuery === root.trimmedSearchQuery
-    readonly property var filteredChannels: root.filteredChannelRows()
+    property string unreadFilterWorkspaceId: ""
+    readonly property bool unreadFilterActive: unreadFilterWorkspaceId.length > 0
+        && unreadFilterWorkspaceId === root.currentWorkspaceId()
+    readonly property var unreadConversations: root.channels.filter(function(channel) {
+        return !root.channelArchived(channel) && Number(channel.unreadCount || 0) > 0
+    })
+    readonly property var filteredChannels: root.filteredChannelRows().filter(function(channel) {
+        return !root.unreadFilterActive
+            || (!root.channelArchived(channel) && Number(channel.unreadCount || 0) > 0)
+    })
     readonly property var filteredRoomChannels: root.filteredChannels.filter(function(channel) {
         return !root.channelIsDirectMessage(channel) && !root.channelArchived(channel)
     })
@@ -1112,6 +1121,34 @@ ApplicationWindow {
         } else {
             root.compactInspectorOpen = true
         }
+    }
+
+    function openNextUnreadConversation() {
+        if (!root.runtimeWorkReady || root.unreadConversations.length === 0) {
+            return false
+        }
+        var currentIndex = root.unreadConversations.findIndex(function(channel) {
+            return channel.channelId === root.selectedChannelId
+        })
+        var next = root.unreadConversations[(currentIndex + 1) % root.unreadConversations.length]
+        var channelId = String(next.channelId || "")
+        if (channelId.length === 0) {
+            return false
+        }
+        if (channelId === root.selectedChannelId) {
+            root.timelineView.scrollToUnreadStartOrLatest()
+            root.timelineView.forceActiveFocus()
+            return true
+        }
+        if (!root.selectChannelId(channelId, false)) {
+            return false
+        }
+        Qt.callLater(function() {
+            if (root.selectedChannelId === channelId && root.conversationDestination) {
+                root.timelineView.forceActiveFocus()
+            }
+        })
+        return true
     }
     function loadPersistedComposerDrafts() { return statusLogic.loadPersistedComposerDrafts() }
     function persistComposerDrafts() { return statusLogic.persistComposerDrafts() }
