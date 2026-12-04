@@ -54,12 +54,20 @@ private slots:
     const auto loaded = loadDesktopConfigSnapshot(tempDir.path());
     QCOMPARE(loaded.workspaceId, QStringLiteral("wrk_seed"));
 
+    const auto joinedWorkspace = QStringLiteral("wrk_updated");
+    const auto recoveredWorkspace = QStringLiteral("wrk_other");
+    const QVariantMap pendingHistory{
+        {joinedWorkspace, QVariantMap{{QStringLiteral("source"),
+                                       QStringLiteral("access")}}},
+        {recoveredWorkspace, QVariantMap{{QStringLiteral("source"),
+                                          QStringLiteral("recovery")},
+                                         {QStringLiteral("privateRoomCount"), 2}}}};
     QVERIFY(saveDesktopConfig(
-        tempDir.path(), QStringLiteral("wrk_updated"),
+        tempDir.path(), joinedWorkspace,
         QStringLiteral("direct+tcp://127.0.0.1:4100"), {}, {}, {}, true,
         QStringLiteral("midnight"), QStringLiteral("manual"),
         QStringLiteral("midnight"), QStringLiteral("paper"), false, false, true,
-        true, false, true, {}, {}, {}, {}, {}));
+        true, false, true, {}, {}, {}, {}, {}, pendingHistory));
 
     const auto reloadedObj = loadDesktopConfig(tempDir.path());
     QCOMPARE(reloadedObj.value(QStringLiteral("schemaVersion")).toInt(),
@@ -72,6 +80,41 @@ private slots:
                  .value(QStringLiteral("tier"))
                  .toString(),
              QStringLiteral("beta"));
+    QCOMPARE(loadDesktopConfigSnapshot(tempDir.path()).pendingFirstHistory,
+             pendingHistory);
+  }
+
+  void firstHistoryRequiresAnInboundWorkspaceInventoryAndNoMissingEvents() {
+    const auto workspace = QStringLiteral("wrk_history");
+    const QJsonObject snapshot{{QStringLiteral("workspaceId"), workspace}};
+    const QJsonObject outboundOnly{{QStringLiteral("workspaceId"), workspace},
+                                   {QStringLiteral("publishedEventCount"), 3}};
+    QCOMPARE(workspaceHistoryCheckFromJson(outboundOnly, snapshot, workspace).outcome,
+             QStringLiteral("unavailable"));
+
+    QJsonObject pull{{QStringLiteral("workspaceId"), workspace},
+                     {QStringLiteral("peerHasWorkspaceHistory"), true},
+                     {QStringLiteral("requestedEventCount"), 0},
+                     {QStringLiteral("fetchedEventCount"), 0}};
+    QCOMPARE(workspaceHistoryCheckFromJson(pull, snapshot, workspace).outcome,
+             QStringLiteral("checked"));
+
+    pull.insert(QStringLiteral("requestedEventCount"), 3);
+    pull.insert(QStringLiteral("fetchedEventCount"), 1);
+    const auto partial = workspaceHistoryCheckFromJson(pull, snapshot, workspace);
+    QCOMPARE(partial.outcome, QStringLiteral("catching_up"));
+    QCOMPARE(partial.pendingEventCount, 2);
+    QCOMPARE(partial.receivedEventCount, 1);
+
+    pull.insert(QStringLiteral("fetchedEventCount"), 3);
+    auto gappedSnapshot = snapshot;
+    gappedSnapshot.insert(QStringLiteral("gapCount"), 1);
+    QCOMPARE(workspaceHistoryCheckFromJson(pull, gappedSnapshot, workspace).outcome,
+             QStringLiteral("catching_up"));
+    QCOMPARE(workspaceHistoryCheckFromJson(pull, snapshot, workspace).outcome,
+             QStringLiteral("checked"));
+    QCOMPARE(workspaceHistoryCheckFromJson(pull, snapshot, QStringLiteral("wrk_other")).outcome,
+             QStringLiteral("failed"));
   }
 
   void runtimeExecutorRunsJobsAndDrainsOnShutdown() {

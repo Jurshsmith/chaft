@@ -45,6 +45,7 @@ struct DesktopConfigSnapshot {
   QVariantMap composerDrafts;
   QVariantMap keyKitReminders;
   QVariantMap pendingJoinRequests;
+  QVariantMap pendingFirstHistory;
   QVariantMap windowGeometry;
 };
 
@@ -80,6 +81,7 @@ QVariantMap loadKeyKitReminders(const QString &runtimeDir);
 QString sanitizedPendingJoinRequestText(const QVariantMap &request, const QString &field, qsizetype maxBytes);
 QVariantMap sanitizedPendingJoinRequests(const QVariantMap &requests);
 QVariantMap loadPendingJoinRequests(const QString &runtimeDir);
+QVariantMap sanitizedPendingFirstHistory(const QVariantMap &reminders);
 QVariantMap sanitizedWorkspaceInviteArtifacts(const QVariantMap &artifacts);
 DedicatedWorkspaceInviteArtifactStoreLoad loadDedicatedWorkspaceInviteArtifactStore(const QString &runtimeDir);
 QByteArray workspaceInviteArtifactStoreBytes(const QVariantMap &artifacts);
@@ -87,6 +89,6 @@ bool saveWorkspaceInviteArtifacts(const QString &runtimeDir, const QVariantMap &
 WorkspaceInviteArtifactLoadResult loadWorkspaceInviteArtifacts(const QString &runtimeDir);
 QVariantMap sanitizedWindowGeometry(const QVariantMap &geometry);
 QVariantMap loadWindowGeometry(const QString &runtimeDir);
-bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId, const QString &defaultPeerEndpoint, const QVariantMap &defaultPeerEndpointsByWorkspace, const QStringList &backupPeerEndpoints, const QVariantMap &backupPeerStatuses, bool autoBackupEnabled, const QString &themeId, const QString &themeMode, const QString &darkThemeId, const QString &lightThemeId, bool inspectorPinned, bool reducedMotionEnabled, bool notificationsEnabled, bool notificationSoundEnabled, bool notificationPreviewEnabled, bool externalLinkConfirmationEnabled, const QVariantMap &mutedChannels, const QVariantMap &composerDrafts, const QVariantMap &keyKitReminders, const QVariantMap &pendingJoinRequests, const QVariantMap &windowGeometry);
+bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId, const QString &defaultPeerEndpoint, const QVariantMap &defaultPeerEndpointsByWorkspace, const QStringList &backupPeerEndpoints, const QVariantMap &backupPeerStatuses, bool autoBackupEnabled, const QString &themeId, const QString &themeMode, const QString &darkThemeId, const QString &lightThemeId, bool inspectorPinned, bool reducedMotionEnabled, bool notificationsEnabled, bool notificationSoundEnabled, bool notificationPreviewEnabled, bool externalLinkConfirmationEnabled, const QVariantMap &mutedChannels, const QVariantMap &composerDrafts, const QVariantMap &keyKitReminders, const QVariantMap &pendingJoinRequests, const QVariantMap &windowGeometry, const QVariantMap &pendingFirstHistory = {});
 
 } // namespace chaft::desktop

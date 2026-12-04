@@ -101,7 +101,6 @@ Item {
         }
         function onSyncInFlightChanged() {
             if (!chaftController.syncInFlight) {
-                root.handlePendingJoinPullStatus()
                 root.handlePrivateRoomHistoryRepairCompletion()
                 root.applyPendingEntryDisplayName()
                 root.scheduleMarkSelectedChannelRead()
@@ -109,7 +108,6 @@ Item {
                 Qt.callLater(function() {
                     root.openPostCreateCheckpointIfReady()
                 })
-                root.pendingJoinPullCompletionTimer.restart()
                 root.pendingPrivateRoomHistoryRepairCompletionTimer.restart()
             }
         }
@@ -134,9 +132,10 @@ Item {
             }
         }
         function onSyncStatusChanged() {
-            root.handlePendingJoinPullStatus()
             root.handlePrivateRoomHistoryRepairCompletion()
-            root.maybeClearJoinWaitingForPeerFromStatus()
+        }
+        function onWorkspaceHistoryCheckFinished(workspaceId, outcome) {
+            root.handleFirstHistoryCheckFinished(workspaceId, outcome)
         }
         function onWorkspaceCredentialImportFinished(source, workspaceId,
                                                      success, message) {

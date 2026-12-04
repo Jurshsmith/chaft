@@ -88,6 +88,34 @@ int jsonCountOrArraySize(const QJsonObject &object, const QString &countField,
   return object.value(arrayField).toArray().size();
 }
 
+WorkspaceHistoryCheck workspaceHistoryCheckFromJson(
+    const QJsonObject &pullResult, const QJsonObject &snapshot,
+    const QString &workspaceId) {
+  WorkspaceHistoryCheck result;
+  if (workspaceId.isEmpty()
+      || pullResult.value(QStringLiteral("workspaceId")).toString() != workspaceId
+      || snapshot.value(QStringLiteral("workspaceId")).toString() != workspaceId) {
+    return result;
+  }
+  result.receivedEventCount = jsonCountOrArraySize(
+      pullResult, QStringLiteral("fetchedEventCount"), QStringLiteral("fetchedEventIds"));
+  const auto requestedCount = jsonCountOrArraySize(
+      pullResult, QStringLiteral("requestedEventCount"), QStringLiteral("requestedEventIds"));
+  result.pendingEventCount = std::max(
+      {jsonCountOrArraySize(pullResult, QStringLiteral("gapCount"), QStringLiteral("gaps")),
+       jsonCountOrArraySize(snapshot, QStringLiteral("gapCount"), QStringLiteral("gaps")),
+       requestedCount - result.receivedEventCount});
+  if (result.pendingEventCount > 0) {
+    result.outcome = QStringLiteral("catching_up");
+  } else if (pullResult.value(QStringLiteral("peerHasWorkspaceHistory"))
+                 .toBool(result.receivedEventCount > 0)) {
+    result.outcome = QStringLiteral("checked");
+  } else {
+    result.outcome = QStringLiteral("unavailable");
+  }
+  return result;
+}
+
 int openMlsCatchupEventCountFromJson(const QJsonObject &openMlsCatchup) {
   const auto countValue = openMlsCatchup.value(QStringLiteral("eventCount"));
   if (countValue.isDouble()) {

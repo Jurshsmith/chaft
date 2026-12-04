@@ -22,6 +22,17 @@ QString resultErrorCodeFromJson(const QByteArray &json);
 bool isPeerProtocolFailureCode(const QString &code);
 int jsonCountOrArraySize(const QJsonObject &object, const QString &countField,
                          const QString &arrayField);
+
+struct WorkspaceHistoryCheck {
+  QString outcome = QStringLiteral("failed");
+  int receivedEventCount = 0;
+  int pendingEventCount = 0;
+};
+
+WorkspaceHistoryCheck workspaceHistoryCheckFromJson(
+    const QJsonObject &pullResult, const QJsonObject &snapshot,
+    const QString &workspaceId);
+
 int openMlsCatchupEventCountFromJson(const QJsonObject &openMlsCatchup);
 int openMlsCatchupLocalGeneratedCountFromJson(
     const QJsonObject &openMlsCatchup);

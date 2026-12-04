@@ -93,6 +93,8 @@ class ChaftController : public QObject {
                  setKeyKitReminders NOTIFY keyKitRemindersChanged)
   Q_PROPERTY(QVariantMap pendingJoinRequests READ pendingJoinRequests WRITE
                  setPendingJoinRequests NOTIFY pendingJoinRequestsChanged)
+  Q_PROPERTY(QVariantMap pendingFirstHistory READ pendingFirstHistory NOTIFY
+                 pendingFirstHistoryChanged)
   Q_PROPERTY(QVariantMap windowGeometry READ windowGeometry WRITE
                  setWindowGeometry NOTIFY windowGeometryChanged)
   Q_PROPERTY(QString lastCreatedChannelId READ lastCreatedChannelId NOTIFY
@@ -189,6 +191,7 @@ public:
   QVariantMap composerDrafts() const;
   QVariantMap keyKitReminders() const;
   QVariantMap pendingJoinRequests() const;
+  QVariantMap pendingFirstHistory() const { return m_pendingFirstHistory; }
   QVariantMap windowGeometry() const;
   QString lastCreatedChannelId() const;
   QString themeId() const;
@@ -323,6 +326,10 @@ public:
   void setPendingJoinRequests(const QVariantMap &pendingJoinRequests);
   Q_INVOKABLE bool
   storePendingJoinRequests(const QVariantMap &pendingJoinRequests);
+  Q_INVOKABLE bool rememberFirstHistory(const QString &workspaceId,
+                                        const QString &source,
+                                        int privateRoomCount);
+  Q_INVOKABLE bool dismissFirstHistory(const QString &workspaceId);
   bool rememberWorkspaceInviteArtifact(const QString &artifactText);
   void pruneWorkspaceInviteArtifacts(const QVariantMap &snapshot);
   bool applyPendingJoinRequestResponse(const QString &requestId,
@@ -498,6 +505,9 @@ signals:
   void composerDraftsChanged();
   void keyKitRemindersChanged();
   void pendingJoinRequestsChanged();
+  void pendingFirstHistoryChanged();
+  void workspaceHistoryCheckFinished(const QString &workspaceId,
+                                     const QString &outcome);
   void windowGeometryChanged();
   void lastCreatedChannelChanged();
   void themeModeChanged();
@@ -1149,6 +1159,7 @@ private:
   QVariantMap m_composerDrafts;
   QVariantMap m_keyKitReminders;
   QVariantMap m_pendingJoinRequests;
+  QVariantMap m_pendingFirstHistory;
   QVariantMap m_workspaceInviteArtifacts;
   bool m_workspaceInviteArtifactStoreCanBeRewritten = true;
   bool m_workspaceInviteArtifactStoreDirty = false;
@@ -1224,6 +1235,7 @@ private:
   quint64 m_readMarkerGeneration = 0;
   quint64 m_joinRequestInboxGeneration = 0;
   QString m_syncStatus;
+  QString m_peerUpdateWorkspaceId;
   QString m_peerUpdateState = QStringLiteral("idle");
   QString m_peerUpdateDetail;
   qint64 m_peerUpdateFinishedAtMs = 0;

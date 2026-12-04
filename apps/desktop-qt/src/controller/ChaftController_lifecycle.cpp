@@ -55,6 +55,8 @@ ChaftController::ChaftController(QVariantMap fallbackSnapshot,
             &ChaftController::workspaceExportAvailableChanged);
     connect(this, &ChaftController::runtimeUnlockChanged, this,
             &ChaftController::workspaceExportAvailableChanged);
+    connect(this, &ChaftController::selectedWorkspaceChanged, this,
+            &ChaftController::peerUpdateStateChanged);
     m_runtimeStoreWatcher = new QFileSystemWatcher(this);
     m_hostedStoreRefreshTimer = new QTimer(this);
     m_hostedStoreRefreshTimer->setSingleShot(true);
@@ -128,6 +130,7 @@ ChaftController::ChaftController(QVariantMap fallbackSnapshot,
     m_composerDrafts = loadedConfig.composerDrafts;
     m_keyKitReminders = loadedConfig.keyKitReminders;
     m_pendingJoinRequests = loadedConfig.pendingJoinRequests;
+    m_pendingFirstHistory = loadedConfig.pendingFirstHistory;
     const auto loadedWorkspaceInviteArtifacts =
         loadWorkspaceInviteArtifacts(m_runtimeDir);
     m_workspaceInviteArtifacts = loadedWorkspaceInviteArtifacts.artifacts;
@@ -234,11 +237,18 @@ QString ChaftController::selectedWorkspaceId() const { return m_workspaceId; }
 
 QString ChaftController::syncStatus() const { return m_syncStatus; }
 
-QString ChaftController::peerUpdateState() const { return m_peerUpdateState; }
+QString ChaftController::peerUpdateState() const {
+  return m_peerUpdateWorkspaceId == m_workspaceId ? m_peerUpdateState
+                                                 : QStringLiteral("idle");
+}
 
-QString ChaftController::peerUpdateDetail() const { return m_peerUpdateDetail; }
+QString ChaftController::peerUpdateDetail() const {
+  return m_peerUpdateWorkspaceId == m_workspaceId ? m_peerUpdateDetail : QString();
+}
 
-qint64 ChaftController::peerUpdateFinishedAtMs() const { return m_peerUpdateFinishedAtMs; }
+qint64 ChaftController::peerUpdateFinishedAtMs() const {
+  return m_peerUpdateWorkspaceId == m_workspaceId ? m_peerUpdateFinishedAtMs : 0;
+}
 
 bool ChaftController::hostedStoreRefreshPending() const {
     return m_hostedStoreRefreshPending;

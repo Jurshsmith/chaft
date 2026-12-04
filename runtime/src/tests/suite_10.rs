@@ -1005,6 +1005,7 @@ async fn sync_workspace_with_peer_publishes_local_and_pulls_remote_events() {
     assert_eq!(alice_sync.workspace_id, workspace_id.0);
     assert_eq!(alice_sync.published.published_event_ids.len(), 7);
     assert_eq!(alice_sync.pulled.fetched_event_ids.len(), 0);
+    assert!(!alice_sync.pulled.peer_has_workspace_history);
 
     bob.pull_workspace_from_peer(&transport, &peer, workspace_id.clone())
         .await
@@ -1019,6 +1020,7 @@ async fn sync_workspace_with_peer_publishes_local_and_pulls_remote_events() {
         .unwrap();
     assert_eq!(bob_sync.published.published_event_ids.len(), 5);
     assert_eq!(bob_sync.pulled.fetched_event_ids.len(), 0);
+    assert!(bob_sync.pulled.peer_has_workspace_history);
 
     let alice_after = alice
         .sync_workspace_with_peer(&transport, &peer, workspace_id.clone())
@@ -1030,6 +1032,7 @@ async fn sync_workspace_with_peer_publishes_local_and_pulls_remote_events() {
     // Bob publishes four spare OpenMLS key packages during catch-up plus
     // the reply, so Alice receives the complete five-event delta.
     assert_eq!(alice_after.pulled.fetched_event_ids.len(), 5);
+    assert!(alice_after.pulled.peer_has_workspace_history);
     let snapshot = alice
         .decrypted_workspace_snapshot(workspace_id.clone())
         .unwrap();

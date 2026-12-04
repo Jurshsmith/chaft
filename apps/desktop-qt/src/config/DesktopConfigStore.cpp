@@ -657,6 +657,31 @@ QVariantMap sanitizedDefaultPeerEndpointsByWorkspace(const QVariantMap &endpoint
   return sanitized;
 }
 
+QVariantMap sanitizedPendingFirstHistory(const QVariantMap &reminders) {
+  QVariantMap sanitized;
+  for (auto it = reminders.constBegin(); it != reminders.constEnd(); ++it) {
+    const auto workspaceId = normalizedSelectedWorkspaceId(it.key());
+    const auto row = it.value().toMap();
+    const auto source = row.value(QStringLiteral("source")).toString();
+    if (workspaceId.isEmpty() ||
+        (source != QStringLiteral("access") &&
+         source != QStringLiteral("recovery"))) {
+      continue;
+    }
+    QVariantMap entry{{QStringLiteral("source"), source}};
+    if (source == QStringLiteral("recovery")) {
+      bool valid = false;
+      const auto count =
+          row.value(QStringLiteral("privateRoomCount")).toInt(&valid);
+      if (valid && count >= 0) {
+        entry.insert(QStringLiteral("privateRoomCount"), count);
+      }
+    }
+    sanitized.insert(workspaceId, entry);
+  }
+  return sanitized;
+}
+
 bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId,
                        const QString &defaultPeerEndpoint,
                        const QVariantMap &defaultPeerEndpointsByWorkspace,
@@ -674,7 +699,8 @@ bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId,
                        const QVariantMap &composerDrafts,
                        const QVariantMap &keyKitReminders,
                        const QVariantMap &pendingJoinRequests,
-                       const QVariantMap &windowGeometry) {
+                       const QVariantMap &windowGeometry,
+                       const QVariantMap &pendingFirstHistory) {
   const auto configPath = desktopConfigPath(runtimeDir);
   if (configPath.isEmpty()) {
     return false;
@@ -708,6 +734,7 @@ bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId,
       QStringLiteral("composerDrafts"),
       QStringLiteral("keyKitReminders"),
       QStringLiteral("pendingJoinRequests"),
+      QStringLiteral("pendingFirstHistory"),
       QStringLiteral("workspaceInviteArtifacts"),
       QStringLiteral("windowGeometry"),
   };
@@ -802,6 +829,11 @@ bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId,
   if (!sanitizedRequests.isEmpty()) {
     config.insert(QStringLiteral("pendingJoinRequests"),
                   QJsonObject::fromVariantMap(sanitizedRequests));
+  }
+  const auto sanitizedHistory = sanitizedPendingFirstHistory(pendingFirstHistory);
+  if (!sanitizedHistory.isEmpty()) {
+    config.insert(QStringLiteral("pendingFirstHistory"),
+                  QJsonObject::fromVariantMap(sanitizedHistory));
   }
   const auto sanitizedGeometry = sanitizedWindowGeometry(windowGeometry);
   if (!sanitizedGeometry.isEmpty()) {
@@ -900,6 +932,8 @@ DesktopConfigSnapshot loadDesktopConfigSnapshot(const QString &runtimeDir) {
       config.value(QStringLiteral("pendingJoinRequests"))
           .toObject()
           .toVariantMap());
+  snapshot.pendingFirstHistory = sanitizedPendingFirstHistory(
+      config.value(QStringLiteral("pendingFirstHistory")).toObject().toVariantMap());
   snapshot.windowGeometry = sanitizedWindowGeometry(
       config.value(QStringLiteral("windowGeometry")).toObject().toVariantMap());
   return snapshot;

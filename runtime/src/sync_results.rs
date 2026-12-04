@@ -8,6 +8,8 @@ use crate::{BlobTransferAttempt, ChannelAccessProvisioningOutcome, WorkspaceComp
 #[serde(rename_all = "camelCase")]
 pub struct PulledWorkspace {
     pub workspace_id: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub peer_has_workspace_history: bool,
     #[serde(default)]
     pub requested_event_count: usize,
     pub requested_event_ids: Vec<String>,

@@ -625,17 +625,15 @@ QtObject {
     }
 
     function rememberJoinWaitingForPeer(workspaceId, notify, source, privateRoomCount) {
-        root.pendingJoinAwaitingWorkspaceId = String(workspaceId || "").trim()
-        root.pendingJoinAwaitingSource = String(source || "access").trim()
-        root.pendingJoinRecoveryPrivateRoomCount = root.pendingJoinAwaitingSource === "recovery"
-            ? Number(privateRoomCount === undefined ? -1 : privateRoomCount)
-            : -1
-        root.pendingJoinAwaitingReachablePeer = true
+        var entrySource = String(source || "access").trim()
+        var count = privateRoomCount === undefined ? -1 : Number(privateRoomCount)
+        if (!chaftController.rememberFirstHistory(workspaceId, entrySource, count)) {
+            root.toastHost.show("warning", "Chaft could not save this history reminder.", "", "", 5000)
+        }
         if (notify !== false) {
-            var toastMessage = root.pendingJoinAwaitingSource === "recovery"
-                ? "Decryption keys imported. " + root.recoveryPrivateRoomRestoreText()
-                    + " Membership and missing history may still require an invite or reachable teammate."
-                : "Workspace joined. Waiting for a reachable teammate to fetch history."
+            var toastMessage = entrySource === "recovery"
+                ? "Message keys imported. A teammate may still need to share access or history."
+                : "You joined the workspace. Earlier messages need a reachable teammate."
             root.toastHost.show(
                 "info",
                 toastMessage,
@@ -645,11 +643,10 @@ QtObject {
         }
     }
 
-    function clearJoinWaitingForPeer() {
-        root.pendingJoinAwaitingReachablePeer = false
-        root.pendingJoinAwaitingWorkspaceId = ""
-        root.pendingJoinAwaitingSource = ""
-        root.pendingJoinRecoveryPrivateRoomCount = -1
+    function clearJoinWaitingForPeer(workspaceId) {
+        if (!chaftController.dismissFirstHistory(workspaceId)) {
+            root.toastHost.show("warning", "Chaft could not save your reminder preference.", "", "", 5000)
+        }
     }
 
     function historySyncStatusSucceeded(status) {
@@ -657,29 +654,16 @@ QtObject {
         return normalized.indexOf("fetched ") === 0
             || normalized.indexOf("synced ") === 0
             || normalized.indexOf("up to date") === 0
-            || normalized.indexOf("shared ") === 0
-    }
-
-    function maybeClearJoinWaitingForPeerFromStatus() {
-        var targetWorkspaceId = String(
-            root.pendingJoinAwaitingWorkspaceId || "").trim()
-        if (root.pendingJoinAwaitingReachablePeer
-                && targetWorkspaceId.length > 0
-                && root.currentWorkspaceId() === targetWorkspaceId
-                && String(root.pendingJoinPeerEndpoint || "").trim().length === 0
-                && root.historySyncStatusSucceeded(chaftController.syncStatus)) {
-            root.clearJoinWaitingForPeer()
-        }
     }
 
     function firstSyncWaitingTitleText() {
-        return root.pendingJoinAwaitingSource === "recovery"
-            ? "Keys imported"
-            : "History not here yet"
+        return root.pendingFirstHistory.source === "recovery"
+            ? "Message keys imported"
+            : "You joined the workspace"
     }
 
     function recoveryPrivateRoomRestoreText() {
-        var count = Number(root.pendingJoinRecoveryPrivateRoomCount)
+        var count = Number(root.pendingFirstHistory.privateRoomCount)
         if (count > 0) {
             return "Keys imported for " + String(count) + " private "
                 + (count === 1 ? "room" : "rooms")
@@ -692,7 +676,16 @@ QtObject {
     }
 
     function firstSyncWaitingDetailText() {
-        if (root.pendingJoinAwaitingSource === "recovery") {
+        if (root.pendingJoinPullWorkspaceId === root.currentWorkspaceId()) {
+            return "Checking for earlier messages with a teammate."
+        }
+        if (chaftController.peerUpdateState === "history_unavailable") {
+            return "This device did not have workspace history. Try another teammate’s address."
+        }
+        if (chaftController.peerUpdateState === "catching_up") {
+            return "Earlier messages are still catching up."
+        }
+        if (root.pendingFirstHistory.source === "recovery") {
             return root.preferredSyncPeerEndpoint().length > 0
                 ? root.recoveryPrivateRoomRestoreText()
                     + " Fetch history from a teammate who has access."
@@ -700,12 +693,18 @@ QtObject {
                     + " Add a teammate address to fetch history."
         }
         return root.preferredSyncPeerEndpoint().length > 0
-            ? "Your teammate address is saved. Fetch when they are online."
-            : "Add an address from a teammate who has this workspace history."
+            ? "Fetch earlier messages when your teammate has Chaft open."
+            : "Add the address of a teammate who has earlier messages."
     }
 
     function firstSyncWaitingActionLabel() {
         return root.preferredSyncPeerEndpoint().length > 0 ? "Fetch history" : "Add address"
+        if (root.pendingJoinPullWorkspaceId === root.currentWorkspaceId()) {
+            return "Checking…"
+        }
+        if (chaftController.peerUpdateState === "history_unavailable") {
+            return "Change address"
+        }
     }
 
     function firstSyncWaitingHelpNeedText() {
@@ -743,7 +742,7 @@ QtObject {
             "Hide history reminder",
             "Hide this history reminder? You can still add a teammate address and fetch history later.",
             "Hide",
-            "hide-first-sync-waiting",
+            "hide-first-sync-waiting:" + root.currentWorkspaceId(),
             false)
         return true
     }
@@ -781,57 +780,55 @@ QtObject {
     }
 
     function handleFirstSyncWaitingAction() {
-        return root.preferredSyncPeerEndpoint().length > 0
-            ? root.pullWorkspaceFromPreferredPeer()
-            : root.focusPeerAddressField()
+        if (root.preferredSyncPeerEndpoint().length === 0
+                || chaftController.peerUpdateState === "history_unavailable") {
+            return root.focusPeerAddressField()
+        }
+        if (!root.pullWorkspaceFromPreferredPeer()) {
+            return false
+        }
+        root.pendingJoinPullWorkspaceId = root.currentWorkspaceId()
+        return true
     }
 
     function pendingJoinPeerEndpointTargetsCurrentWorkspace() {
-        var endpoint = String(root.pendingJoinPeerEndpoint || "").trim()
-        var targetWorkspaceId = String(
-            root.pendingJoinAwaitingWorkspaceId || "").trim()
-        return endpoint.length > 0
-            && targetWorkspaceId.length > 0
-            && root.currentWorkspaceId() === targetWorkspaceId
+        return String(root.pendingJoinPeerEndpoints[root.currentWorkspaceId()] || "").trim().length > 0
     }
 
     function pullPendingJoinPeerIfReady() {
-        var endpoint = String(root.pendingJoinPeerEndpoint || "").trim()
+        var workspaceId = root.currentWorkspaceId()
+        var endpoint = String(root.pendingJoinPeerEndpoints[workspaceId] || "").trim()
         if (!root.pendingJoinPeerEndpointTargetsCurrentWorkspace()
                 || !root.runtimeWorkReady
                 || root.workspaceOperationInFlight
                 || root.pendingEntryDisplayNameUpdateInFlight) {
             return false
         }
-        root.toastHost.show("info", "Fetching workspace history", "", "", 3000)
-        root.pendingJoinPullCompletion = true
-        if (chaftController.pullWorkspace(endpoint)) {
-            root.pendingJoinPeerEndpoint = ""
-            return true
+        var endpoints = Object.assign({}, root.pendingJoinPeerEndpoints)
+        delete endpoints[workspaceId]
+        root.pendingJoinPeerEndpoints = endpoints
+        if (!chaftController.pullWorkspace(endpoint)) {
+            return false
         }
-        root.pendingJoinPullCompletion = false
-        return false
+        root.pendingJoinPullWorkspaceId = workspaceId
+        return true
     }
 
-    function handlePendingJoinPullStatus() {
-        if (!root.pendingJoinPullCompletion
-                || String(root.pendingJoinPeerEndpoint || "").trim().length > 0
-                || root.workspaceOperationInFlight) {
+    function handleFirstHistoryCheckFinished(workspaceId, outcome) {
+        if (root.pendingJoinPullWorkspaceId !== workspaceId) {
             return
         }
-        var status = String(chaftController.syncStatus || "").trim()
-        if (status.length === 0) {
+        root.pendingJoinPullWorkspaceId = ""
+        if (root.currentWorkspaceId() !== workspaceId) {
             return
         }
-        root.pendingJoinPullCompletion = false
-        if (root.historySyncStatusSucceeded(status)) {
-            root.clearJoinWaitingForPeer()
+        if (outcome === "checked") {
             if (chaftController.peerHosting) {
                 chaftController.refreshHostedPeerEndpointHint()
             }
-            root.toastHost.show("success", "History fetched from invite", "", "", 4000)
-        } else {
-            root.toastHost.show("warning", "History could not fetch yet. Try again when a teammate is reachable.", "", "", 5000)
+            root.toastHost.show("success", "History checked with a teammate.", "", "", 4000)
+        } else if (outcome === "failed") {
+            root.toastHost.show("warning", "Couldn’t fetch history. Try again when a teammate is reachable.", "", "", 5000)
         }
     }
 

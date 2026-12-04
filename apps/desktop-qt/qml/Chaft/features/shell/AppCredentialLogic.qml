@@ -934,7 +934,9 @@ QtObject {
                         && !chaftController.defaultPeerEndpoint) {
                     chaftController.saveDefaultPeerEndpoint(peerEndpoint)
                 }
-                root.pendingJoinPeerEndpoint = peerEndpoint
+                var endpoints = Object.assign({}, root.pendingJoinPeerEndpoints)
+                endpoints[completedWorkspaceId] = peerEndpoint
+                root.pendingJoinPeerEndpoints = endpoints
                 root.rememberJoinWaitingForPeer(
                     completedWorkspaceId,
                     false,

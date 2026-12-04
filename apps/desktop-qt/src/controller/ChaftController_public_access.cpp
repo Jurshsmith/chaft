@@ -789,6 +789,7 @@ bool ChaftController::saveDefaultPeerEndpoint(const QString &peerEndpoint) {
     return false;
   }
   if (previousEndpoint != normalized) {
+    setPeerUpdateState(QStringLiteral("idle"), {}, false);
     emit defaultPeerEndpointChanged();
   }
   return true;

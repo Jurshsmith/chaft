@@ -237,12 +237,17 @@ void ChaftController::setPeerUpdateState(const QString &state, const QString &de
     const auto normalizedState = state.trimmed().toLower();
     const auto normalizedDetail = friendlyRuntimeStatusText(detail);
     const auto nowMs = QDateTime::currentMSecsSinceEpoch();
-    const auto finishedAt = finished ? nowMs : m_peerUpdateFinishedAtMs;
-    const auto stateChanged = m_peerUpdateState != normalizedState ||
+    const auto workspaceChanged = m_peerUpdateWorkspaceId != m_workspaceId;
+    const auto finishedAt = finished ? nowMs
+        : (workspaceChanged || normalizedState == QStringLiteral("idle")
+               ? 0
+               : m_peerUpdateFinishedAtMs);
+    const auto stateChanged = workspaceChanged || m_peerUpdateState != normalizedState ||
                               m_peerUpdateDetail != normalizedDetail;
     if (!stateChanged && !finished) {
       return;
     }
+    m_peerUpdateWorkspaceId = m_workspaceId;
     m_peerUpdateState = normalizedState;
     m_peerUpdateDetail = normalizedDetail;
     m_peerUpdateFinishedAtMs = finishedAt;

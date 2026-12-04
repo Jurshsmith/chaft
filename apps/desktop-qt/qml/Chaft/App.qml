@@ -21,7 +21,6 @@ ApplicationWindow {
     property alias pendingAccessResponseAutoCheckTimer: syncTimers.pendingAccessResponseAutoCheckTimer
     property alias pendingDeleteTimer: pendingDeleteTimer
     property alias pendingEntryDisplayNameRetryTimer: syncTimers.pendingEntryDisplayNameRetryTimer
-    property alias pendingJoinPullCompletionTimer: pendingJoinPullCompletionTimer
     property alias pendingPrivateRoomHistoryRepairCompletionTimer: pendingPrivateRoomHistoryRepairCompletionTimer
     property alias searchDebounce: syncTimers.searchDebounce
     property alias shortcutOverlay: shortcutOverlay
@@ -311,8 +310,8 @@ ApplicationWindow {
     property int pendingEntryDisplayNameReconcileAttempt: 0
     property bool closeAfterWorkspaceExport: false
     readonly property int pendingEntryDisplayNameRetryLimit: 5
-    property string pendingJoinPeerEndpoint: ""
-    property bool pendingJoinPullCompletion: false
+    property var pendingJoinPeerEndpoints: ({})
+    property string pendingJoinPullWorkspaceId: ""
     property bool hostedRuntimeReconcileDue: true
     property bool controllerIdleWorkPending: false
     property bool controllerIdleWorkScheduled: false
@@ -320,10 +319,8 @@ ApplicationWindow {
     property string pendingPrivateRoomHistoryRepairChannelId: ""
     property string pendingPrivateRoomHistoryRepairRoomName: ""
     property string lastPrivateRoomHistoryRepairFailedChannelId: ""
-    property bool pendingJoinAwaitingReachablePeer: false
-    property string pendingJoinAwaitingWorkspaceId: ""
-    property string pendingJoinAwaitingSource: ""
-    property int pendingJoinRecoveryPrivateRoomCount: -1
+    readonly property var pendingFirstHistory:
+        (chaftController.pendingFirstHistory || ({}))[root.currentWorkspaceId()] || ({})
     property bool pendingWorkspaceImportActive: false
     property string pendingWorkspaceImportWorkspaceId: ""
     property string pendingWorkspaceImportRequestId: ""
@@ -358,9 +355,7 @@ ApplicationWindow {
         chaftController.smokeUiState === "private-channel-repair-saved"
     readonly property bool joinWaitingForPeerBannerVisible: root.hasWorkspaceContent
         && root.runtimeWorkReady
-        && root.pendingJoinAwaitingReachablePeer
-        && (root.pendingJoinAwaitingWorkspaceId.length === 0
-            || root.pendingJoinAwaitingWorkspaceId === root.currentWorkspaceId())
+        && root.pendingFirstHistory.source !== undefined
 
     readonly property bool systemThemeMode: chaftController.themeMode === "system"
     readonly property bool systemPrefersDark: Application.styleHints.colorScheme !== Qt.ColorScheme.Light
@@ -437,6 +432,12 @@ ApplicationWindow {
         }
         var endpoint = root.preferredSyncPeerEndpoint()
         var state = String(chaftController.peerUpdateState || "idle")
+        if (state === "catching_up") {
+            return "Catching up"
+        }
+        if (state === "history_unavailable") {
+            return "History unavailable"
+        }
         if (endpoint.length === 0) {
             if (state === "queued") {
                 return "Saved locally"
@@ -473,7 +474,8 @@ ApplicationWindow {
             return Tokens.warning
         }
         if (root.immediateSyncPending
-                || String(chaftController.peerUpdateState || "") === "queued") {
+                || String(chaftController.peerUpdateState || "") === "queued"
+                || String(chaftController.peerUpdateState || "") === "catching_up") {
             return Tokens.accent
         }
         if (String(chaftController.peerUpdateState || "") === "up_to_date"
@@ -592,13 +594,6 @@ ApplicationWindow {
     }
 
     Timer {
-        id: pendingJoinPullCompletionTimer
-        interval: 100
-        repeat: false
-        onTriggered: root.handlePendingJoinPullStatus()
-    }
-
-    Timer {
         id: pendingPrivateRoomHistoryRepairCompletionTimer
         interval: 100
         repeat: false
@@ -696,8 +691,8 @@ ApplicationWindow {
                 root.dismissPendingAccessRequest({
                     key: id.slice("dismiss-pending-access-request:".length)
                 })
-            } else if (id === "hide-first-sync-waiting") {
-                root.clearJoinWaitingForPeer()
+            } else if (id.indexOf("hide-first-sync-waiting:") === 0) {
+                root.clearJoinWaitingForPeer(id.slice("hide-first-sync-waiting:".length))
             } else if (id.indexOf("revoke-channel-member:") === 0) {
                 var revokeTarget = id.slice("revoke-channel-member:".length)
                 var revokeChannelId = root.selectedChannelKey
@@ -1290,7 +1285,6 @@ ApplicationWindow {
     function rememberJoinWaitingForPeer(workspaceId, notify, source, privateRoomCount) { return lifecycleLogic.rememberJoinWaitingForPeer(workspaceId, notify, source, privateRoomCount) }
     function clearJoinWaitingForPeer() { return lifecycleLogic.clearJoinWaitingForPeer() }
     function historySyncStatusSucceeded(status) { return lifecycleLogic.historySyncStatusSucceeded(status) }
-    function maybeClearJoinWaitingForPeerFromStatus() { return lifecycleLogic.maybeClearJoinWaitingForPeerFromStatus() }
     function firstSyncWaitingTitleText() { return lifecycleLogic.firstSyncWaitingTitleText() }
     function recoveryPrivateRoomRestoreText() { return lifecycleLogic.recoveryPrivateRoomRestoreText() }
     function firstSyncWaitingDetailText() { return lifecycleLogic.firstSyncWaitingDetailText() }
@@ -1304,7 +1298,7 @@ ApplicationWindow {
     function handleFirstSyncWaitingAction() { return lifecycleLogic.handleFirstSyncWaitingAction() }
     function pendingJoinPeerEndpointTargetsCurrentWorkspace() { return lifecycleLogic.pendingJoinPeerEndpointTargetsCurrentWorkspace() }
     function pullPendingJoinPeerIfReady() { return lifecycleLogic.pullPendingJoinPeerIfReady() }
-    function handlePendingJoinPullStatus() { return lifecycleLogic.handlePendingJoinPullStatus() }
+    function handleFirstHistoryCheckFinished(workspaceId, outcome) { return lifecycleLogic.handleFirstHistoryCheckFinished(workspaceId, outcome) }
     function repairHistoryFromPeer() { return lifecycleLogic.repairHistoryFromPeer() }
     function syncWorkspaceFromPreferredPeer() { return lifecycleLogic.syncWorkspaceFromPreferredPeer() }
     function checkSelectedPrivateRoomKey() { return lifecycleLogic.checkSelectedPrivateRoomKey() }

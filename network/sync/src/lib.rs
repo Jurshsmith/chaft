@@ -64,6 +64,7 @@ pub fn events_missing_from_local(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PullSyncReport {
+    pub peer_has_workspace_history: bool,
     pub requested_event_ids: Vec<EventId>,
     pub fetched_event_ids: Vec<EventId>,
     pub ignored_event_ids: Vec<EventId>,
@@ -217,8 +218,10 @@ where
         ));
     }
     let requested_event_ids = plan.request_event_ids().to_vec();
+    let peer_has_workspace_history = !plan.remote_event_ids().is_empty();
     if requested_event_ids.is_empty() {
         return Ok(PullSyncReport {
+            peer_has_workspace_history,
             requested_event_ids,
             fetched_event_ids: Vec::new(),
             ignored_event_ids: Vec::new(),
@@ -279,6 +282,7 @@ where
     };
 
     Ok(PullSyncReport {
+        peer_has_workspace_history,
         requested_event_ids,
         fetched_event_ids,
         ignored_event_ids,

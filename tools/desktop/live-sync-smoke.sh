@@ -303,6 +303,19 @@ esac
 timeout_ms="$(smoke_timeout_ms)"
 endpoint="direct+tcp://127.0.0.1:$port"
 ready_file="$smoke_dir/desktop-ready"
+"$python_bin" - "$joiner_runtime/desktop.json" "$workspace_id" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+config = json.loads(path.read_text()) if path.exists() else {}
+config["pendingFirstHistory"] = {
+    sys.argv[2]: {"source": "access"},
+    "wrk_other_history_fixture": {"source": "recovery", "privateRoomCount": 2},
+}
+path.write_text(json.dumps(config), encoding="utf-8")
+PY
 env \
   CHAFT_FFI_LIBRARY="$ffi_library" \
   CHAFT_DESKTOP_QML_IMPORT_ROOT="$source_qml_root" \
@@ -397,6 +410,17 @@ if [ "$desktop_status" -ne 0 ]; then
     "$desktop_status" >&2
   exit "$desktop_status"
 fi
+
+"$python_bin" - "$joiner_runtime/desktop.json" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+config = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+expected = {"wrk_other_history_fixture": {"source": "recovery", "privateRoomCount": 2}}
+if config.get("pendingFirstHistory") != expected:
+    raise SystemExit("the desktop should clear the history check only for the synced workspace")
+PY
 
 "$cli_bin" --data-dir "$joiner_runtime" snapshot \
   --workspace-id "$workspace_id" \
