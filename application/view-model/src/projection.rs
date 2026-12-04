@@ -680,7 +680,7 @@ pub(crate) fn channel_snapshots_from_state_report(
     reader_device_id: Option<&DeviceId>,
     body_overrides_by_event_id: &HashMap<String, String>,
 ) -> Vec<ChannelSnapshot> {
-    let channel_projection = channel_projection_by_channel(
+    let mut channel_projection = channel_projection_by_channel(
         state,
         report,
         verified_events_by_id,
@@ -734,6 +734,11 @@ pub(crate) fn channel_snapshots_from_state_report(
                 .unread_counts
                 .get(&channel.channel_id)
                 .copied()
+                .unwrap_or_default(),
+            unread_notification_events: channel_projection
+                .unread_notification_events
+                .remove(&channel.channel_id)
+                .map(Vec::from)
                 .unwrap_or_default(),
             latest_activity: channel_projection
                 .latest_activity

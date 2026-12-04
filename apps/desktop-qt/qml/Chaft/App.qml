@@ -357,7 +357,8 @@ ApplicationWindow {
     property string pendingAccessResponseAutoCheckLastKey: ""
     property string peerEndpointFormError: ""
     readonly property var notificationUnreadSnapshot: statusLogic.unreadNotificationSnapshot()
-    property var lastNotificationUnreadSnapshot: ({ workspaceId: "", sources: {}, total: 0 })
+    property var lastNotificationUnreadSnapshot: ({ workspaceId: "", sources: {} })
+    readonly property double notificationSessionStartedAt: Date.now()
     property bool unreadNotificationsReady: false
     property string accessRequestNotificationWorkspaceId: ""
     property int accessRequestNotificationBaseline: 0
@@ -1051,6 +1052,15 @@ ApplicationWindow {
     function workspaceRailUnreadCount(workspace) { return statusLogic.workspaceRailUnreadCount(workspace) }
     function windowUnreadCount() { return statusLogic.windowUnreadCount() }
     function unreadCountTitleLabel(count) { return statusLogic.unreadCountTitleLabel(count) }
+    function openNotificationTarget(workspaceId, channelId, messageId) {
+        statusLogic.openNotificationTarget(workspaceId, channelId, messageId)
+    }
+    function openPendingNotificationTarget() { statusLogic.openPendingNotificationTarget() }
+    function canOpenNotificationTarget() {
+        return actionsLogic.hasOpenModalDialog() === null
+            && !root.newChannelPopup.opened && !root.channelDetailsPopup.opened
+            && !root.composerContextChangeBlocked()
+    }
     function notificationWorkspaceScopeLabel() { return statusLogic.notificationWorkspaceScopeLabel() }
     function notificationScopeText() { return statusLogic.notificationScopeText() }
     function notificationQuietRoomsText() { return statusLogic.notificationQuietRoomsText() }

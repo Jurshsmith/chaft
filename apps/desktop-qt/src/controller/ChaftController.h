@@ -29,6 +29,10 @@
 
 namespace chaft::desktop {
 
+#ifdef Q_OS_MACOS
+class MacNotifications;
+#endif
+
 class ChaftController : public QObject {
   Q_OBJECT
   Q_PROPERTY(QVariantMap workspaceSnapshot READ workspaceSnapshot NOTIFY
@@ -85,6 +89,8 @@ class ChaftController : public QObject {
                  setNotificationSoundEnabled NOTIFY notificationSettingsChanged)
   Q_PROPERTY(bool notificationPreviewEnabled READ notificationPreviewEnabled WRITE
                  setNotificationPreviewEnabled NOTIFY notificationSettingsChanged)
+  Q_PROPERTY(QString notificationAuthorization READ notificationAuthorization NOTIFY
+                 notificationSettingsChanged)
   Q_PROPERTY(bool externalLinkConfirmationEnabled READ
                  externalLinkConfirmationEnabled WRITE
                      setExternalLinkConfirmationEnabled NOTIFY
@@ -204,6 +210,7 @@ public:
   bool notificationsEnabled() const;
   bool notificationSoundEnabled() const;
   bool notificationPreviewEnabled() const;
+  QString notificationAuthorization() const;
   bool externalLinkConfirmationEnabled() const;
   QVariantMap mutedChannels() const;
   QVariantMap composerDrafts() const;
@@ -256,9 +263,11 @@ public:
   Q_INVOKABLE bool searchQueryHasTerms(const QString &query) const;
   Q_INVOKABLE bool copyText(const QString &text,
                             const QString &label = QString());
-  Q_INVOKABLE bool showDesktopNotification(const QString &title,
-                                           const QString &message,
-                                           bool playSound);
+  Q_INVOKABLE bool showDesktopNotification(const QString &title, const QString &message,
+                                           bool playSound, const QString &workspaceId,
+                                           const QString &channelId, const QString &messageId,
+                                           const QString &eventId);
+  Q_INVOKABLE void requestDesktopNotificationAuthorization();
   Q_INVOKABLE QVariantMap externalMessageLinkDetails(const QString &link) const;
   Q_INVOKABLE bool openExternalMessageLink(const QString &link) const;
   Q_INVOKABLE QString readCredentialFile(const QString &filePath);
@@ -555,6 +564,8 @@ signals:
   void inspectorPinnedChanged();
   void reducedMotionEnabledChanged();
   void notificationSettingsChanged();
+  void desktopNotificationActivated(const QString &workspaceId, const QString &channelId,
+                                    const QString &messageId);
   void externalLinkSettingsChanged();
   void mutedChannelsChanged();
   void composerDraftsChanged();
@@ -1216,6 +1227,9 @@ private:
   RuntimeSaveDesktopDraftsResultJsonFn m_saveDesktopDrafts = nullptr;
   FreeStringFn m_freeString = nullptr;
   std::unique_ptr<QSystemTrayIcon> m_notificationTrayIcon;
+#ifdef Q_OS_MACOS
+  std::unique_ptr<MacNotifications> m_macNotifications;
+#endif
   QFileSystemWatcher *m_runtimeStoreWatcher = nullptr;
   QTimer *m_hostedStoreRefreshTimer = nullptr;
   bool m_ffiReady = false;

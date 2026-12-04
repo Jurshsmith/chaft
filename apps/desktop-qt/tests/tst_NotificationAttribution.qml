@@ -9,9 +9,11 @@ TestCase {
     property bool unreadNotificationsReady: true
     property bool active: false
     property bool runtimeWorkReady: true
+    property double notificationSessionStartedAt: 100
     property var workspaceSnapshot: ({ workspaceId: "workspace-a" })
     property var channels: []
-    property var lastNotificationUnreadSnapshot: ({ workspaceId: "", sources: {}, total: 0 })
+    property var mutedChannels: ({})
+    property var lastNotificationUnreadSnapshot: ({ workspaceId: "", sources: {} })
     readonly property var notificationUnreadSnapshot: logic.unreadNotificationSnapshot()
     property AppStatusLogic logic: AppStatusLogic { root: testCase }
 
@@ -21,63 +23,93 @@ TestCase {
         property bool notificationPreviewEnabled: true
         property bool notificationSoundEnabled: true
         property bool notificationsEnabled: true
-        property string lastAlert: ""
+        property var alerts: []
 
-        function showDesktopNotification(_title, message, _playSound) {
-            lastAlert = message
+        function showDesktopNotification(_title, message, _playSound, workspaceId, channelId, messageId, eventId) {
+            alerts = alerts.concat([{ message: message, workspaceId: workspaceId,
+                channelId: channelId, messageId: messageId, eventId: eventId }])
         }
     }
 
-    function positiveUnreadCount(value) { return logic.positiveUnreadCount(value) }
-    function channelMuted(channel) { return channel.muted === true }
-    function channelArchived(channel) { return channel.archived === true }
+    function currentWorkspaceId() { return chaftController.selectedWorkspaceId }
     function channelDisplayName(channel) { return channel.name }
-    function workspaceSummaryUnreadCount(summary) { return summary.unreadCount }
-    function workspaceDisplayName(summary) { return summary.name }
+    function channelMuteKey(workspaceId, channelId) { return workspaceId + "/" + channelId }
+    function event(id, name, timestamp) {
+        return { eventId: "event-" + id, messageId: "message-" + id,
+            authorDisplayName: name, physicalMs: timestamp }
+    }
+    function room(id, name, events, isPrivate) {
+        return { channelId: id, name: name, unreadNotificationEvents: events,
+            isPrivate: isPrivate === true }
+    }
 
     function init() {
-        chaftController.lastAlert = ""
+        chaftController.alerts = []
         chaftController.notificationPreviewEnabled = true
         chaftController.selectedWorkspaceId = "workspace-a"
         chaftController.workspaceSummaries = []
-        channels = [
-            {channelId: "old-room", name: "Old room", unreadCount: 1},
-            {channelId: "new-room", name: "New room", unreadCount: 0},
-        ]
+        workspaceSnapshot = { workspaceId: "workspace-a" }
+        mutedChannels = ({})
+        channels = [room("old-room", "Old room", [event("older", "Yuki", 80)]),
+            room("new-room", "New room", [])]
         logic.updateUnreadNotificationBaseline()
     }
 
-    function test_alert_names_the_room_with_new_unread() {
-        channels = [channels[0], {channelId: "new-room", name: "New room", unreadCount: 1}]
+    function test_exact_event_survives_old_room_becoming_read() {
+        channels = [room("old-room", "Old room", []),
+            room("new-room", "New room", [event("new", "Mira", 105)])]
         logic.handleUnreadNotificationCountChanged()
-        compare(chaftController.lastAlert, "1 new message in New room")
+        compare(chaftController.alerts, [{ message: "New message from Mira in New room",
+            workspaceId: "workspace-a", channelId: "new-room", messageId: "message-new", eventId: "event-new" }])
+        logic.handleUnreadNotificationCountChanged()
+        compare(chaftController.alerts.length, 1)
     }
 
-    function test_alert_names_the_other_workspace_when_its_unread_grows() {
-        chaftController.workspaceSummaries = [{workspaceId: "workspace-b", name: "Nearby", unreadCount: 0}]
-        logic.updateUnreadNotificationBaseline()
-        chaftController.workspaceSummaries = [{workspaceId: "workspace-b", name: "Nearby", unreadCount: 3}]
+    function test_coalesces_actual_events_per_conversation() {
+        channels = [room("old-room", "Old room", [event("older", "Yuki", 80),
+            event("one", "Riley", 105), event("two", "Riley", 107)]),
+            room("new-room", "New room", [event("three", "Mira", 106)])]
         logic.handleUnreadNotificationCountChanged()
-        compare(chaftController.lastAlert, "3 new messages in Nearby")
+        compare(chaftController.alerts.length, 2)
+        compare(chaftController.alerts[0].message, "New messages in Old room")
+        compare(chaftController.alerts[0].eventId, "event-two")
+        compare(chaftController.alerts[1].channelId, "new-room")
     }
 
-    function test_multiple_sources_or_hidden_previews_use_a_generic_alert() {
-        channels = [
-            {channelId: "old-room", name: "Old room", unreadCount: 2},
-            {channelId: "new-room", name: "New room", unreadCount: 1},
-        ]
+    function test_other_workspace_retains_the_actual_room_destination() {
+        chaftController.workspaceSummaries = [{workspaceId: "workspace-b", unreadChannels: [
+            room("offscreen-room", "Nearby room", [event("remote", "Sam", 110)])]}]
         logic.handleUnreadNotificationCountChanged()
-        compare(chaftController.lastAlert, "2 new messages")
+        compare(chaftController.alerts, [{ message: "New message from Sam in Nearby room",
+            workspaceId: "workspace-b", channelId: "offscreen-room", messageId: "message-remote", eventId: "event-remote" }])
+    }
+
+    function test_private_alert_hides_identity_and_retains_destination() {
+        channels = [channels[0], room("new-room", "Private name", [event("private", "Mira", 110)], true)]
+        logic.handleUnreadNotificationCountChanged()
+        compare(chaftController.alerts[0].message, "New message")
+        compare(chaftController.alerts[0].channelId, "new-room")
         chaftController.notificationPreviewEnabled = false
-        channels = [channels[0], {channelId: "new-room", name: "New room", unreadCount: 2}]
+        channels = [channels[0], room("new-room", "Public name", [event("other", "Riley", 112)])]
         logic.handleUnreadNotificationCountChanged()
-        compare(chaftController.lastAlert, "1 new message. Open Chaft to read it.")
+        compare(chaftController.alerts[1].message, "New message")
     }
 
-    function test_workspace_switch_does_not_present_old_messages_as_new() {
-        chaftController.selectedWorkspaceId = "workspace-b"
-        channels = [{channelId: "historic-room", name: "History", unreadCount: 5}]
+    function test_muting_and_unmuting_does_not_replay_an_event() {
+        mutedChannels = {"workspace-a/new-room": true}
+        channels = [channels[0], room("new-room", "Muted room", [event("muted", "Mira", 110)])]
         logic.handleUnreadNotificationCountChanged()
-        compare(chaftController.lastAlert, "")
+        compare(chaftController.alerts.length, 0)
+        mutedChannels = ({})
+        logic.handleUnreadNotificationCountChanged()
+        compare(chaftController.alerts.length, 0)
+    }
+
+    function test_workspace_switch_does_not_present_history_as_new() {
+        chaftController.selectedWorkspaceId = "workspace-b"
+        workspaceSnapshot = { workspaceId: "workspace-b" }
+        channels = [room("historic-room", "History", [event("historic", "Sam", 70)])]
+        logic.handleUnreadNotificationCountChanged()
+        compare(chaftController.alerts.length, 0)
     }
 }

@@ -1,9 +1,17 @@
 import QtQuick
+import QtQuick.Window
 import Chaft
 
 QtObject {
     id: statusLogicRoot
     required property var root
+    property var pendingNotificationTarget: null
+    property Timer notificationOpenTimer: Timer {
+        interval: 300
+        repeat: true
+        running: statusLogicRoot.pendingNotificationTarget !== null
+        onTriggered: statusLogicRoot.openPendingNotificationTarget()
+    }
 
     function channelAccessHistoryToggleText(limit, expanded) {
         var rows = root.selectedChannelAccessHistory || []
@@ -766,58 +774,35 @@ QtObject {
     }
 
     function unreadNotificationSnapshot() {
-        var selectedId = String(chaftController.selectedWorkspaceId
-            || root.workspaceSnapshot.workspaceId || "")
+        var selectedId = root.currentWorkspaceId()
         var sources = ({})
-        var total = 0
-        var channels = root.channels || []
-        for (var i = 0; i < channels.length; ++i) {
-            var channel = channels[i]
-            var id = String(channel.channelId || "")
-            if (id.length === 0 || root.channelMuted(channel) || root.channelArchived(channel)) {
-                continue
-            }
-            var count = root.positiveUnreadCount(channel.unreadCount)
-            sources[JSON.stringify([selectedId, id])] = {
-                count: count, label: root.channelDisplayName(channel)
-            }
-            total += count
-        }
         var summaries = chaftController.workspaceSummaries || []
-        for (var j = 0; j < summaries.length; ++j) {
-            var summary = summaries[j]
+        for (var summary of summaries) {
             var workspaceId = String(summary.workspaceId || "")
-            if (workspaceId.length === 0 || workspaceId === selectedId) {
-                continue
+            if (workspaceId.length > 0) {
+                statusLogicRoot.addNotificationSources(sources, workspaceId, summary.unreadChannels || [], false)
             }
-            var unread = root.workspaceSummaryUnreadCount(summary)
-            sources[JSON.stringify([workspaceId])] = {
-                count: unread, label: root.workspaceDisplayName(summary)
-            }
-            total += unread
         }
-        return { workspaceId: selectedId, sources: sources, total: total }
+        if (String(root.workspaceSnapshot.workspaceId || "") === selectedId) {
+            statusLogicRoot.addNotificationSources(sources, selectedId, root.channels || [], true)
+        }
+        return { workspaceId: selectedId, sources: sources }
     }
 
-    function unreadNotificationMessageForChange(previous, current) {
-        var delta = current.total - previous.total
-        var message = delta === 1 ? "1 new message" : String(delta) + " new messages"
-        if (!chaftController.notificationPreviewEnabled) {
-            return message + (delta === 1 ? ". Open Chaft to read it." : ". Open Chaft to read them.")
-        }
-        var increased = Object.keys(current.sources).filter(function(key) {
-            var before = previous.sources[key]
-            return current.sources[key].count > (before ? before.count : 0)
-        })
-        if (increased.length === 1) {
-            var source = current.sources[increased[0]]
-            var previousSource = previous.sources[increased[0]]
-            if (previousSource && source.count - previousSource.count === delta
-                    && source.label.length > 0) {
-                return message + " in " + source.label
+    function addNotificationSources(sources, workspaceId, channels, selected) {
+        for (var channel of channels) {
+            var channelId = String(channel.channelId || "")
+            if (channelId.length === 0) {
+                continue
             }
+            var key = JSON.stringify([workspaceId, channelId])
+            var isQuiet = root.mutedChannels[root.channelMuteKey(workspaceId, channelId)] === true
+                || channel.archived === true
+            sources[key] = { workspaceId: workspaceId, channelId: channelId,
+                name: selected ? root.channelDisplayName(channel) : String(channel.name || ""),
+                privateRoom: channel.isPrivate === true,
+                quiet: isQuiet, events: channel.unreadNotificationEvents || [] }
         }
-        return message
     }
 
     function updateUnreadNotificationBaseline() {
@@ -828,16 +813,100 @@ QtObject {
         var current = root.notificationUnreadSnapshot
         var previous = root.lastNotificationUnreadSnapshot
         root.lastNotificationUnreadSnapshot = current
-        if (root.unreadNotificationsReady
-                && current.workspaceId === previous.workspaceId
-                && current.total > previous.total
-                && !root.active
-                && root.runtimeWorkReady
-                && chaftController.notificationsEnabled) {
-            chaftController.showDesktopNotification(
-                "Chaft", unreadNotificationMessageForChange(previous, current),
-                chaftController.notificationSoundEnabled)
+        if (!root.unreadNotificationsReady || current.workspaceId !== previous.workspaceId
+                || root.active || !root.runtimeWorkReady || !chaftController.notificationsEnabled) {
+            return
         }
+        for (var key of Object.keys(current.sources)) {
+            var source = current.sources[key]
+            if (source.quiet) {
+                continue
+            }
+            var before = previous.sources[key]
+            var seenIds = new Set((before ? before.events : []).map(function(event) { return event.eventId }))
+            var arrivals = source.events.filter(function(event) {
+                return String(event.eventId || "").length > 0 && String(event.messageId || "").length > 0
+                    && !seenIds.has(event.eventId)
+                    && (before || Number(event.physicalMs || 0) >= root.notificationSessionStartedAt)
+            })
+            if (arrivals.length > 0) {
+                statusLogicRoot.alertForConversation(source, arrivals)
+            }
+        }
+    }
+
+    function alertForConversation(source, arrivals) {
+        var newest = arrivals[arrivals.length - 1]
+        var message = arrivals.length === 1 ? "New message" : "New messages"
+        if (chaftController.notificationPreviewEnabled && !source.privateRoom && source.name.length > 0) {
+            var author = String(newest.authorDisplayName || "").trim()
+            message = arrivals.length === 1 && author.length > 0
+                ? "New message from " + author + " in " + source.name
+                : message + " in " + source.name
+        }
+        chaftController.showDesktopNotification("Chaft", message,
+            chaftController.notificationSoundEnabled, source.workspaceId, source.channelId,
+            newest.messageId, newest.eventId)
+    }
+
+    function openNotificationTarget(workspaceId, channelId, messageId) {
+        if (!workspaceId || !channelId || !messageId) {
+            return
+        }
+        if (root.visibility === Window.Minimized) {
+            root.showNormal()
+        }
+        root.raise()
+        root.requestActivate()
+        statusLogicRoot.pendingNotificationTarget = {
+            workspaceId: workspaceId, channelId: channelId, messageId: messageId,
+            expiresAt: Date.now() + 20000
+        }
+        statusLogicRoot.openPendingNotificationTarget()
+    }
+
+    function openPendingNotificationTarget() {
+        var target = statusLogicRoot.pendingNotificationTarget
+        if (target === null) {
+            return
+        }
+        if (Date.now() >= target.expiresAt) {
+            statusLogicRoot.pendingNotificationTarget = null
+            root.toastHost.show("info", "Open the conversation from the workspace to see this message.")
+            return
+        }
+        if (!root.runtimeWorkReady || !root.canOpenNotificationTarget()) {
+            return
+        }
+        if (target.workspaceId !== root.currentWorkspaceId()) {
+            if (!root.workspaceRailItems.some(function(item) { return item.workspaceId === target.workspaceId })
+                    || !root.selectWorkspaceId(target.workspaceId)) {
+                statusLogicRoot.pendingNotificationTarget = null
+                root.toastHost.show("info", "This workspace is unavailable.")
+            }
+            return
+        }
+        if (target.workspaceId !== String(root.workspaceSnapshot.workspaceId || "")
+                || root.channels.length === 0) {
+            return
+        }
+        if (!root.hasChannelId(target.channelId)) {
+            if (root.channelCount > root.channels.length && root.selectChannelId(target.channelId, false)) {
+                return
+            }
+            statusLogicRoot.pendingNotificationTarget = null
+            root.toastHost.show("info", "This conversation is unavailable.")
+            return
+        }
+        if (root.selectedChannelKey !== target.channelId || !root.conversationDestination || root.searchHasTerms) {
+            root.selectChannelId(target.channelId, false)
+            return
+        }
+        if (!root.selectedChannelTimelineReady || root.workspaceOperationInFlight) {
+            return
+        }
+        statusLogicRoot.pendingNotificationTarget = null
+        root.openTimelineMessageById(target.messageId)
     }
 
     function screenAvailableWidthLimit() {

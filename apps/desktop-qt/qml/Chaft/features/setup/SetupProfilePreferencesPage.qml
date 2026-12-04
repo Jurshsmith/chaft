@@ -375,7 +375,7 @@ ColumnLayout {
         }
 
         CheckBox {
-            text: "Show conversation names in alerts"
+            text: "Show open-room names and senders"
             enabled: chaftController.notificationsEnabled
             checked: chaftController.notificationPreviewEnabled
             onToggled: chaftController.notificationPreviewEnabled = checked
@@ -384,10 +384,35 @@ ColumnLayout {
 
         Text {
             Layout.fillWidth: true
-            text: "Hidden by default so message content stays off your lock screen."
+            text: "Private rooms and direct messages use generic alerts. Message text stays inside Chaft."
             color: Tokens.textMuted
             font.pixelSize: Tokens.fontSizeXs
             wrapMode: Text.WordWrap
+        }
+
+        Text {
+            Layout.fillWidth: true
+            visible: Qt.platform.os === "osx" && chaftController.notificationsEnabled
+            text: {
+                switch (chaftController.notificationAuthorization) {
+                case "allowed": return "macOS allows Chaft notifications."
+                case "denied": return "macOS blocks Chaft notifications. Allow them in System Settings → Notifications."
+                case "alerts_disabled": return "macOS has banners turned off for Chaft. Change the alert style in System Settings → Notifications."
+                case "not_requested": return "Allow macOS notifications to receive alerts outside the app."
+                case "checking": return "Checking macOS notification settings…"
+                default: return "macOS alerts are unavailable here. You can still see unread messages in Chaft."
+                }
+            }
+            color: Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeXs
+            wrapMode: Text.WordWrap
+        }
+
+        Button {
+            visible: Qt.platform.os === "osx" && chaftController.notificationsEnabled
+                && chaftController.notificationAuthorization === "not_requested"
+            text: "Allow macOS notifications"
+            onClicked: chaftController.requestDesktopNotificationAuthorization()
         }
 
         Text {

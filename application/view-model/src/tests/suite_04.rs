@@ -20,6 +20,7 @@ fn snapshot_json_uses_qml_friendly_camel_case_fields() {
             direct_message_participant_device_ids: Vec::new(),
             personal_notes: false,
             unread_count: 3,
+            unread_notification_events: Vec::new(),
             latest_activity: None,
             access_history: vec![ChannelAccessHistorySnapshot {
                 event_id: "evt_access".to_owned(),

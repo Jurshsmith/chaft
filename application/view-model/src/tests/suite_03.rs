@@ -607,6 +607,13 @@ fn snapshot_counts_unread_messages_across_channels() {
         },
     ));
 
+    let expected_events = [
+        vec![second_alpha.event_id.0.clone()],
+        vec![
+            first_beta.event_id.0.clone(),
+            second_beta.event_id.0.clone(),
+        ],
+    ];
     let snapshot = WorkspaceSnapshot::from_events_for_device(
         workspace_id,
         &[
@@ -643,6 +650,19 @@ fn snapshot_counts_unread_messages_across_channels() {
         })
         .collect::<HashMap<_, _>>();
 
+    for (name, expected) in ["alpha", "beta"].into_iter().zip(expected_events) {
+        let channel = snapshot
+            .channels
+            .iter()
+            .find(|channel| channel.name == name)
+            .unwrap();
+        let events = channel
+            .unread_notification_events
+            .iter()
+            .map(|event| event.event_id.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(events, expected);
+    }
     assert_eq!(unread_by_name.get("alpha"), Some(&1));
     assert_eq!(unread_by_name.get("beta"), Some(&2));
     assert_eq!(

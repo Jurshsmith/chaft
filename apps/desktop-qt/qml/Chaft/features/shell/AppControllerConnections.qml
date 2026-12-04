@@ -19,6 +19,7 @@ Item {
                 root.pendingDraftRestoreWorkspaceId = ""
             }
             root.handleAccessRequestNotification()
+            Qt.callLater(root.openPendingNotificationTarget)
             root.scheduleMarkSelectedChannelRead()
             root.restorePendingEntryDisplayNameFromRequests()
             root.applyPendingEntryDisplayName()
@@ -66,6 +67,9 @@ Item {
         }
         function onAttachmentSaveFinished(outputPath, success, message) {
             root.showAttachmentSaveResult(outputPath, success, message)
+        }
+        function onDesktopNotificationActivated(workspaceId, channelId, messageId) {
+            root.openNotificationTarget(workspaceId, channelId, messageId)
         }
         function onSelectedWorkspaceChanged() {
             root.hostedRuntimeReconcileDue = true

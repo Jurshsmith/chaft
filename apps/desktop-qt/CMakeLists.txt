@@ -171,6 +171,17 @@ add_library(ChaftDesktopCore STATIC
     src/validation/PeerEndpointValidation.cpp
     src/validation/PeerEndpointValidation.h
 )
+if(APPLE)
+    enable_language(OBJCXX)
+    set_target_properties(ChaftDesktopCore PROPERTIES OBJCXX_STANDARD 20)
+    target_sources(ChaftDesktopCore PRIVATE
+        src/platform/MacNotifications.h
+        src/platform/MacNotifications.mm
+    )
+    set_source_files_properties(src/platform/MacNotifications.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    find_library(CHAFT_USER_NOTIFICATIONS_FRAMEWORK UserNotifications REQUIRED)
+    target_link_libraries(ChaftDesktopCore PUBLIC ${CHAFT_USER_NOTIFICATIONS_FRAMEWORK})
+endif()
 target_include_directories(ChaftDesktopCore PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
     "${CMAKE_SOURCE_DIR}/bindings/ffi/include"

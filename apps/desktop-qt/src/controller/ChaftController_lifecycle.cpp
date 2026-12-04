@@ -6,6 +6,10 @@
 #include "ffi/FfiStringPtr.h"
 #include "validation/PeerEndpointValidation.h"
 
+#ifdef Q_OS_MACOS
+#include "platform/MacNotifications.h"
+#endif
+
 #include <QApplication>
 #include <QClipboard>
 #include <QCoreApplication>
@@ -61,6 +65,21 @@ ChaftController::ChaftController(QVariantMap fallbackSnapshot,
             &ChaftController::peerUpdateStateChanged);
     connect(this, &ChaftController::selectedWorkspaceChanged, this,
             &ChaftController::lastPeerContactChanged);
+#ifdef Q_OS_MACOS
+    m_macNotifications = std::make_unique<MacNotifications>(this);
+    connect(m_macNotifications.get(), &MacNotifications::authorizationChanged,
+            this, &ChaftController::notificationSettingsChanged);
+    connect(m_macNotifications.get(), &MacNotifications::activated,
+            this, &ChaftController::desktopNotificationActivated);
+    if (auto *gui = qobject_cast<QGuiApplication *>(QCoreApplication::instance())) {
+      connect(gui, &QGuiApplication::applicationStateChanged, this,
+              [this](Qt::ApplicationState state) {
+                if (state == Qt::ApplicationActive) {
+                  m_macNotifications->refreshAuthorization();
+                }
+              });
+    }
+#endif
     m_runtimeStoreWatcher = new QFileSystemWatcher(this);
     m_hostedStoreRefreshTimer = new QTimer(this);
     m_hostedStoreRefreshTimer->setSingleShot(true);
@@ -487,26 +506,49 @@ bool ChaftController::openExternalMessageLink(const QString &link) const {
   return !url.isEmpty() && QDesktopServices::openUrl(QUrl(url, QUrl::StrictMode));
 }
 
-bool ChaftController::showDesktopNotification(const QString &title,
-                                           const QString &message,
-                                           bool playSound) {
+QString ChaftController::notificationAuthorization() const {
+#ifdef Q_OS_MACOS
+    return m_macNotifications->authorization();
+#else
+    return QSystemTrayIcon::isSystemTrayAvailable() ? QStringLiteral("available")
+                                                 : QStringLiteral("unavailable");
+#endif
+  }
+
+void ChaftController::requestDesktopNotificationAuthorization() {
+#ifdef Q_OS_MACOS
+    m_macNotifications->requestAuthorization();
+#endif
+  }
+
+bool ChaftController::showDesktopNotification(const QString &title, const QString &message,
+                                             bool playSound, const QString &workspaceId,
+                                             const QString &channelId, const QString &messageId,
+                                             const QString &eventId) {
     const auto notificationTitle = title.trimmed().left(96);
     const auto notificationMessage = message.trimmed().left(360);
-    if (notificationTitle.isEmpty() || notificationMessage.isEmpty()) {
+    if (!m_notificationsEnabled || notificationTitle.isEmpty() || notificationMessage.isEmpty()) {
       return false;
     }
-
+#ifdef Q_OS_MACOS
+    return m_macNotifications->show(notificationTitle, notificationMessage, playSound,
+                                   workspaceId, channelId, messageId, eventId);
+#else
+    Q_UNUSED(workspaceId);
+    Q_UNUSED(channelId);
+    Q_UNUSED(messageId);
+    Q_UNUSED(eventId);
+    if (!ensureNotificationTrayIcon()) {
+      return false;
+    }
     if (playSound) {
       QApplication::beep();
     }
-    if (!ensureNotificationTrayIcon()) {
-      return playSound;
-    }
-
     m_notificationTrayIcon->showMessage(
         notificationTitle, notificationMessage, QSystemTrayIcon::Information,
         6000);
     return true;
+#endif
   }
 
 QString ChaftController::readCredentialFile(const QString &filePath) {
