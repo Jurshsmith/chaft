@@ -440,6 +440,43 @@ bool ChaftController::copyText(const QString &text,
     return true;
   }
 
+QVariantMap ChaftController::externalMessageLinkDetails(const QString &link) const {
+  const QUrl url(link.trimmed(), QUrl::StrictMode);
+  if (!url.isValid()) {
+    return {};
+  }
+
+  const auto scheme = url.scheme();
+  QString destination;
+  if (scheme == QStringLiteral("mailto")) {
+    destination = url.path(QUrl::FullyEncoded);
+  } else if ((scheme == QStringLiteral("https") || scheme == QStringLiteral("http")) &&
+             !url.host().isEmpty() && url.userInfo().isEmpty()) {
+    destination = url.host(QUrl::FullyEncoded);
+    const auto asciiHost = QUrl::toAce(url.host());
+    if (!asciiHost.isEmpty()) {
+      destination = QString::fromLatin1(asciiHost);
+    } else if (destination.contains(QLatin1Char(':'))) {
+      destination = QStringLiteral("[%1]").arg(destination);
+    }
+    if (url.port() >= 0) {
+      destination += QStringLiteral(":%1").arg(url.port());
+    }
+  }
+  if (destination.isEmpty()) {
+    return {};
+  }
+
+  return {{QStringLiteral("url"), url.toString(QUrl::FullyEncoded)},
+          {QStringLiteral("destination"), destination},
+          {QStringLiteral("mail"), scheme == QStringLiteral("mailto")}};
+}
+
+bool ChaftController::openExternalMessageLink(const QString &link) const {
+  const auto url = externalMessageLinkDetails(link).value(QStringLiteral("url")).toString();
+  return !url.isEmpty() && QDesktopServices::openUrl(QUrl(url, QUrl::StrictMode));
+}
+
 bool ChaftController::showDesktopNotification(const QString &title,
                                            const QString &message,
                                            bool playSound) {

@@ -40,7 +40,6 @@ ApplicationWindow {
     property alias smokeRequestReviewTimer: smokeTimers.smokeRequestReviewTimer
     property alias attachmentDialog: appDialogs.attachmentDialog
     property alias externalLinkDialog: appDialogs.externalLinkDialog
-    property alias externalLinkSkipConfirmation: appDialogs.externalLinkSkipConfirmation
     property alias infoDialog: appDialogs.infoDialog
     property alias pendingAccessRequestSaveDialog: appDialogs.pendingAccessRequestSaveDialog
     property alias postCreateExportDialog: appDialogs.postCreateExportDialog
@@ -328,6 +327,7 @@ ApplicationWindow {
     property string pendingWorkspaceImportSource: ""
     property string pendingWorkspaceImportInboxArtifact: ""
     property string pendingExternalLink: ""
+    property string externalLinkError: ""
     property string pendingAccessRequestSaveText: ""
     property string pendingAccessRequestSaveKey: ""
     property string pendingAccessRequestSaveLabel: "access request"
@@ -730,67 +730,30 @@ ApplicationWindow {
     }
 
 
-    function externalLinkScheme(link) {
-        var match = String(link || "").trim().match(/^([a-zA-Z][a-zA-Z0-9+.-]*):/)
-        return match ? match[1].toLowerCase() : ""
-    }
-
-    function externalLinkAllowed(link) {
-        var scheme = root.externalLinkScheme(link)
-        return scheme === "http" || scheme === "https" || scheme === "mailto"
-    }
-
-    function compactExternalLink(link) {
-        var value = String(link || "").trim()
-        return value.length > 220 ? value.slice(0, 217) + "..." : value
-    }
-
-    function externalLinkHost(link) {
-        var value = String(link || "").trim()
-        if (value.toLowerCase().indexOf("mailto:") === 0) {
-            return value.slice(7).split("?")[0]
-        }
-        var schemeEnd = value.indexOf("://")
-        if (schemeEnd >= 0) {
-            var rest = value.slice(schemeEnd + 3)
-            var slash = rest.search(/[\/?#]/)
-            return slash >= 0 ? rest.slice(0, slash) : rest
-        }
-        return value
-    }
-
     function requestExternalLink(link) {
-        var value = String(link || "").trim()
-        if (value.length === 0) {
+        var detail = chaftController.externalMessageLinkDetails(String(link || ""))
+        if (!detail.url) {
+            root.showInfo("Link unavailable", "Chaft can open a valid web or email link from messages.")
             return
         }
-        if (!root.externalLinkAllowed(value)) {
-            root.showInfo(
-                "Link blocked",
-                "Chaft opens web and email links from messages. This link uses an app type Chaft does not open from chat.")
-            return
-        }
+        root.pendingExternalLink = detail.url
+        root.externalLinkError = ""
         if (!chaftController.externalLinkConfirmationEnabled) {
-            Qt.openUrlExternally(value)
-            return
+            if (chaftController.openExternalMessageLink(detail.url)) {
+                root.pendingExternalLink = ""
+                return
+            }
+            root.externalLinkError = "The system could not open this link. Copy it to try in another app."
         }
-        root.pendingExternalLink = value
-        root.externalLinkSkipConfirmation.checked = false
         root.externalLinkDialog.open()
     }
 
     function openPendingExternalLink() {
-        var value = String(root.pendingExternalLink || "").trim()
-        if (value.length === 0) {
+        if (chaftController.openExternalMessageLink(root.pendingExternalLink)) {
             root.externalLinkDialog.close()
-            return
+        } else {
+            root.externalLinkError = "The system could not open this link. Copy it to try in another app."
         }
-        if (root.externalLinkSkipConfirmation.checked) {
-            chaftController.externalLinkConfirmationEnabled = false
-        }
-        root.externalLinkDialog.close()
-        root.pendingExternalLink = ""
-        Qt.openUrlExternally(value)
     }
 
     // Danger-zone confirmation path shared with SetupPanel. Everything routed

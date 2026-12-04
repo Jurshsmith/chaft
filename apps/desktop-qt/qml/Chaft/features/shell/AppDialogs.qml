@@ -9,7 +9,6 @@ Item {
     visible: false
     property alias attachmentDialog: attachmentDialog
     property alias externalLinkDialog: externalLinkDialog
-    property alias externalLinkSkipConfirmation: externalLinkSkipConfirmation
     property alias infoDialog: infoDialog
     property alias pendingAccessRequestSaveDialog: pendingAccessRequestSaveDialog
     property alias postCreateExportDialog: postCreateExportDialog
@@ -70,15 +69,22 @@ Item {
 
     Dialog {
         id: externalLinkDialog
+        objectName: "externalMessageLinkDialog"
+        readonly property var destination: chaftController.externalMessageLinkDetails(root.pendingExternalLink)
+        property bool copied: false
 
         modal: true
         parent: Overlay.overlay
         anchors.centerIn: parent
-        title: "Open link?"
+        title: destination.mail ? "Open in Mail?" : "Open in Browser?"
         width: Math.min(500, parent ? parent.width - Tokens.space4 * 2 : 500)
         height: Math.min(implicitHeight, parent ? Math.max(220, parent.height - Tokens.space6) : implicitHeight)
         closePolicy: Popup.CloseOnEscape
-        onOpened: externalLinkSkipConfirmation.checked = false
+        onOpened: copied = false
+        onClosed: {
+            root.pendingExternalLink = ""
+            root.externalLinkError = ""
+        }
 
         ColumnLayout {
             anchors.left: parent.left
@@ -87,10 +93,8 @@ Item {
 
             Text {
                 Layout.fillWidth: true
-                property string hostLabel: root.externalLinkHost(root.pendingExternalLink)
-                text: hostLabel.length > 0
-                    ? ("This opens " + hostLabel + " outside Chaft.")
-                    : "This opens outside Chaft."
+                text: String(externalLinkDialog.destination.destination || "")
+                textFormat: Text.PlainText
                 color: Tokens.textStrong
                 font.pixelSize: Tokens.fontSizeSm
                 font.weight: Font.DemiBold
@@ -120,7 +124,8 @@ Item {
                         anchors.verticalCenter: parent.verticalCenter
                         anchors.leftMargin: Tokens.space2
                         anchors.rightMargin: Tokens.space2
-                        text: root.compactExternalLink(root.pendingExternalLink)
+                        text: root.pendingExternalLink
+                        textFormat: Text.PlainText
                         color: Tokens.textMuted
                         font.family: Tokens.fontMono
                         font.pixelSize: Tokens.fontSizeXs
@@ -129,15 +134,24 @@ Item {
                 }
             }
 
-            CheckBox {
-                id: externalLinkSkipConfirmation
-                text: "Don't ask again"
-                Accessible.name: "Do not ask again before opening external links"
+            Text {
+                Layout.fillWidth: true
+                visible: root.externalLinkError.length > 0
+                text: root.externalLinkError
+                textFormat: Text.PlainText
+                wrapMode: Text.WordWrap
+                color: Tokens.dangerText
+                Accessible.role: Accessible.AlertMessage
             }
 
             RowLayout {
                 Layout.alignment: Qt.AlignRight
                 spacing: Tokens.space2
+
+                Button {
+                    text: externalLinkDialog.copied ? "Copied" : "Copy link"
+                    onClicked: externalLinkDialog.copied = root.copyTextToClipboard(root.pendingExternalLink, "link")
+                }
 
                 Button {
                     text: "Cancel"
@@ -146,7 +160,7 @@ Item {
 
                 Button {
                     highlighted: true
-                    text: "Open link"
+                    text: externalLinkDialog.destination.mail ? "Open in Mail" : "Open in Browser"
                     enabled: root.pendingExternalLink.length > 0
                     onClicked: root.openPendingExternalLink()
                 }

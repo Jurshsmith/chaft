@@ -236,6 +236,8 @@ public:
   Q_INVOKABLE bool showDesktopNotification(const QString &title,
                                            const QString &message,
                                            bool playSound);
+  Q_INVOKABLE QVariantMap externalMessageLinkDetails(const QString &link) const;
+  Q_INVOKABLE bool openExternalMessageLink(const QString &link) const;
   Q_INVOKABLE QString readCredentialFile(const QString &filePath);
   Q_INVOKABLE bool saveKeyTransferJson(const QString &outputPath);
   Q_INVOKABLE bool saveTextFile(const QString &outputPath, const QString &text,
