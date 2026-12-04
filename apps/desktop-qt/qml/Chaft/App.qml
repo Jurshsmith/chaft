@@ -1372,6 +1372,12 @@ ApplicationWindow {
     onAutoSyncEnabledChanged: {
         if (autoSyncEnabled) {
             root.syncSelectedPeerIfReady()
+            root.scheduleControllerIdleWork()
+        } else {
+            if (root.immediateSyncDebounce) {
+                root.immediateSyncDebounce.stop()
+            }
+            root.immediateSyncPending = false
         }
     }
     onAutoBackupEnabledChanged: {
@@ -1380,12 +1386,6 @@ ApplicationWindow {
             root.backupConfiguredPeerIfReady()
         }
     }
-            root.scheduleControllerIdleWork()
-        } else {
-            if (root.immediateSyncDebounce) {
-                root.immediateSyncDebounce.stop()
-            }
-            root.immediateSyncPending = false
     onHasAutoBackupTargetsChanged: {
         if (!root.hasAutoBackupTargets) {
             root.autoBackupEnabled = false
