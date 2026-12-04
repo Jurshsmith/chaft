@@ -14,6 +14,9 @@ Popup {
     property int maxChannelResults: 12
     property var previousFocusItem: null
     property bool activatedResult: false
+    property bool peopleOnly: false
+    property string selectedRowId: ""
+    property string activationError: ""
 
     readonly property string trimmedQuery: queryField.text.trim()
     property int selectedIndex: 0
@@ -34,10 +37,15 @@ Popup {
         border.color: Tokens.cardBorder
     }
 
-    onOpened: {
+    onAboutToShow: {
         palette.previousFocusItem = palette.app ? palette.app.activeFocusItem : null
         palette.activatedResult = false
+        palette.activationError = ""
+        palette.selectedRowId = ""
         queryField.text = ""
+    }
+
+    onOpened: {
         palette.selectedIndex = palette.firstEnabledIndex(palette.results)
         queryField.forceActiveFocus()
     }
@@ -45,7 +53,8 @@ Popup {
     onClosed: {
         // Restore the sidebar's channel-search worker state in case the
         // palette dispatched its own query while open.
-        if (app && app.runtimeWorkReady) {
+        channelSearchDebounce.stop()
+        if (!palette.peopleOnly && app && app.runtimeWorkReady) {
             chaftController.searchWorkspaceChannels(
                 app.searchHasTerms ? app.trimmedSearchQuery : "")
         }
@@ -58,6 +67,23 @@ Popup {
             })
         }
         palette.previousFocusItem = null
+        palette.peopleOnly = false
+    }
+
+    function openForPeople() {
+        if (palette.opened && !palette.peopleOnly && app && app.runtimeWorkReady) {
+            chaftController.searchWorkspaceChannels(
+                app.searchHasTerms ? app.trimmedSearchQuery : "")
+        }
+        palette.peopleOnly = true
+        if (palette.opened) {
+            channelSearchDebounce.stop()
+            queryField.text = ""
+            palette.selectedIndex = palette.firstEnabledIndex(palette.results)
+            queryField.forceActiveFocus()
+            return
+        }
+        palette.open()
     }
 
     Timer {
@@ -65,7 +91,7 @@ Popup {
         interval: 120
         repeat: false
         onTriggered: {
-            if (palette.app
+            if (!palette.peopleOnly && palette.app
                     && palette.app.runtimeWorkReady
                     && chaftController.searchQueryHasTerms(palette.trimmedQuery)) {
                 chaftController.searchWorkspaceChannels(palette.trimmedQuery)
@@ -197,6 +223,46 @@ Popup {
         }
     }
 
+    function peopleRows() {
+        if (!palette.app || !chaftController.hasRuntimeWorkspace) {
+            return []
+        }
+        var names = Object.create(null)
+        var workspaceId = String(palette.app.currentWorkspaceId() || "")
+        var localDeviceId = String(chaftController.deviceId || "")
+        var rows = (palette.app.members || []).filter(function(member) {
+            return String(member.deviceId || "").length > 0
+        }).map(function(member) {
+            var deviceId = String(member.deviceId)
+            var personal = deviceId === localDeviceId
+            var name = personal ? "You" : palette.app.memberLabel(member)
+            var nameKey = name.toLocaleLowerCase()
+            names[nameKey] = (names[nameKey] || 0) + 1
+            return {
+                kind: "person",
+                rowId: "person:" + workspaceId + ":" + deviceId,
+                label: name,
+                displayName: name,
+                deviceId: deviceId,
+                workspaceId: workspaceId,
+                detail: personal ? "Personal notes" : "Message",
+                keys: "",
+                enabledNow: palette.app.runtimeWorkReady,
+                personal: personal,
+                nameKey: nameKey
+            }
+        })
+        rows.forEach(function(row) {
+            if (!row.personal && (names[row.nameKey] > 1
+                    || row.label === palette.app.unnamedPersonLabel(row.deviceId))) {
+                row.label += " · " + row.deviceId.slice(-8)
+            }
+        })
+        return rows.sort(function(left, right) {
+            return left.label.localeCompare(right.label)
+        })
+    }
+
     function actionCategory(action) {
         var actionId = String((action && action.id) || "")
         if (actionId === "toggle-setup" || actionId === "switch-theme") {
@@ -252,13 +318,35 @@ Popup {
         return scored
     }
 
+    function rankMatches(records) {
+        return records.sort(function(left, right) {
+            if (left.row.enabledNow !== right.row.enabledNow) {
+                return left.row.enabledNow ? -1 : 1
+            }
+            if (left.exact !== right.exact) {
+                return left.exact ? -1 : 1
+            }
+            return right.score - left.score || left.order - right.order
+        }).map(function(match) { return match.row })
+    }
+
     readonly property var results: {
+        var people = palette.peopleOnly || palette.trimmedQuery.length > 0
+            ? palette.peopleRows() : []
+        if (palette.peopleOnly && palette.trimmedQuery.length === 0) {
+            return people
+        }
+        var scoredPeople = palette.scoredRows(people, function(person) {
+            return person.label + " " + person.deviceId
+        })
+        if (palette.peopleOnly) {
+            return scoredPeople.map(function(match) { return match.entry })
+        }
         var rows = []
         var channels = palette.channelCandidates()
         var workspaces = palette.workspaceCandidates()
         var actionList = palette.actions || []
         var enabledActions = []
-        var disabledActions = []
         var i
         if (palette.trimmedQuery.length === 0) {
             for (i = 0; i < channels.length && i < palette.maxChannelResults; i++) {
@@ -285,14 +373,29 @@ Popup {
                 : String(channel.name || "")
             return displayName + " " + String(channel.name || "")
         })
+        var matches = []
+        var query = palette.trimmedQuery.toLocaleLowerCase()
+        function appendMatch(match, row, name) {
+            matches.push({
+                row: row, score: match.score, order: matches.length,
+                exact: name.toLocaleLowerCase() === query
+            })
+        }
         for (i = 0; i < scoredChannels.length && i < palette.maxChannelResults; i++) {
-            rows.push(palette.channelRow(scoredChannels[i].entry))
+            var channel = scoredChannels[i].entry
+            appendMatch(scoredChannels[i], palette.channelRow(channel),
+                        palette.app.channelDisplayName(channel))
+        }
+        for (i = 0; i < scoredPeople.length; i++) {
+            var person = scoredPeople[i].entry
+            appendMatch(scoredPeople[i], person, person.displayName)
         }
         var scoredWorkspaces = palette.scoredRows(workspaces, function (ws) {
             return String((ws && ws.name) || "")
         })
         for (i = 0; i < scoredWorkspaces.length; i++) {
-            rows.push(palette.workspaceRow(scoredWorkspaces[i].entry))
+            var ws = palette.workspaceRow(scoredWorkspaces[i].entry)
+            appendMatch(scoredWorkspaces[i], ws, ws.label)
         }
         var scoredActions = palette.scoredRows(actionList, function (action) {
             return String(action.label || "") + " "
@@ -301,22 +404,17 @@ Popup {
         })
         for (i = 0; i < scoredActions.length; i++) {
             var ar = palette.actionRow(scoredActions[i].entry)
-            if (ar.enabledNow) {
-                enabledActions.push(ar)
-            } else {
-                disabledActions.push(ar)
-            }
+            appendMatch(scoredActions[i], ar, ar.label)
         }
-        return rows.concat(enabledActions).concat(disabledActions)
+        return palette.rankMatches(matches)
     }
 
     onResultsChanged: {
-        if (palette.selectedIndex >= palette.results.length
-                || palette.selectedIndex < 0
-                || (palette.results[palette.selectedIndex]
-                    && !palette.results[palette.selectedIndex].enabledNow)) {
-            palette.selectedIndex = palette.firstEnabledIndex(palette.results)
-        }
+        var retainedIndex = palette.results.findIndex(function(row) {
+            return row.enabledNow && row.rowId === palette.selectedRowId
+        })
+        palette.selectedIndex = retainedIndex >= 0
+            ? retainedIndex : palette.firstEnabledIndex(palette.results)
     }
 
     function moveSelection(step) {
@@ -332,11 +430,30 @@ Popup {
             }
         }
         palette.selectedIndex = next
+        palette.selectedRowId = palette.results[next].rowId
         resultsList.positionViewAtIndex(next, ListView.Contain)
     }
 
     function activateRow(row) {
         if (!row || !row.enabledNow) {
+            return
+        }
+        if (row.kind === "person") {
+            if (row.workspaceId !== String(palette.app.currentWorkspaceId() || "")
+                    || !palette.app.memberByDeviceId(row.deviceId)) {
+                palette.activationError = "This teammate is no longer available in this workspace."
+                return
+            }
+            if (!palette.app.startDirectMessage(row.deviceId, row.displayName)) {
+                palette.activationError = "Couldn’t open this conversation. Try again."
+                return
+            }
+            var existing = palette.app.existingDirectMessageChannel(row.deviceId)
+            if (existing.channelId) {
+                Qt.callLater(palette.app.focusComposer)
+            }
+        } else if (row.action && row.action.id === "new-dm") {
+            palette.openForPeople()
             return
         }
         palette.activatedResult = true
@@ -361,13 +478,20 @@ Popup {
 
         TextField {
             id: queryField
+            objectName: "paletteQueryField"
             Layout.fillWidth: true
-            placeholderText: "Jump to a room, teammate, workspace, or action"
-            Accessible.name: "Command palette"
-            Accessible.description: "Search rooms, DMs, workspaces, and actions; Up and Down move, Enter runs"
+            placeholderText: palette.peopleOnly
+                ? "Search teammates by name or device code"
+                : "Jump to a room, teammate, workspace, or action"
+            Accessible.name: palette.peopleOnly ? "Message a teammate" : "Command palette"
+            Accessible.description: "Use Up and Down to move, Return to select"
             onTextChanged: {
+                palette.activationError = ""
+                palette.selectedRowId = ""
                 palette.selectedIndex = palette.firstEnabledIndex(palette.results)
-                channelSearchDebounce.restart()
+                if (!palette.peopleOnly) {
+                    channelSearchDebounce.restart()
+                }
             }
             Keys.onPressed: function (event) {
                 if (event.key === Qt.Key_Down) {
@@ -399,11 +523,23 @@ Popup {
 
             Text {
                 Layout.fillWidth: true
-                text: "Try a room name, teammate, workspace, or action."
+                text: palette.peopleOnly
+                    ? "Try another name or use a teammate’s device code."
+                    : "Try a room name, teammate, workspace, or action."
                 color: Tokens.textMuted
                 font.pixelSize: Tokens.fontSizeXs
                 elide: Text.ElideRight
             }
+        }
+
+        Text {
+            Layout.fillWidth: true
+            visible: palette.activationError.length > 0
+            text: palette.activationError
+            color: Tokens.dangerText
+            font.pixelSize: Tokens.fontSizeSm
+            wrapMode: Text.WordWrap
+            Accessible.role: Accessible.AlertMessage
         }
 
         ListView {
@@ -418,7 +554,7 @@ Popup {
             model: palette.results
             spacing: 1
             Accessible.role: Accessible.List
-            Accessible.name: "Command palette results"
+            Accessible.name: palette.peopleOnly ? "Teammates" : "Command palette results"
 
             delegate: Rectangle {
                 id: resultDelegate
@@ -512,6 +648,15 @@ Popup {
                     onClicked: palette.activateRow(resultDelegate.modelData)
                 }
             }
+        }
+
+        Button {
+            Layout.fillWidth: true
+            visible: palette.app && (palette.peopleOnly || palette.trimmedQuery.length > 0)
+                && palette.app.memberCount > palette.app.members.length
+            text: "Load more teammates"
+            enabled: palette.app && palette.app.runtimeWorkReady
+            onClicked: chaftController.loadMoreMembers()
         }
 
         Text {

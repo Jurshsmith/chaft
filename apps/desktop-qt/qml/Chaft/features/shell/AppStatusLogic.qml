@@ -1107,7 +1107,7 @@ QtObject {
             keywords: "dm direct message person",
             shortcut: "",
             enabled: function () { return chaftController.hasRuntimeWorkspace },
-            run: function () { root.openPeopleAccess(false) }
+            run: function () { root.commandPalette.openForPeople() }
         },
         {
             id: "invite-people",

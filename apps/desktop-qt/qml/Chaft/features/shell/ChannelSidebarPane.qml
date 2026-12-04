@@ -558,7 +558,7 @@ Rectangle {
                             horizontalPadding: 0
                             enabled: root.runtimeWorkReady
                             Accessible.name: "New direct message"
-                            onClicked: root.openPeopleAccess(false)
+                            onClicked: root.commandPalette.openForPeople()
                             ToolTip.visible: hovered
                             ToolTip.text: "Message a teammate"
                         }
