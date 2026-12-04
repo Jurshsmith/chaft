@@ -12,7 +12,6 @@ MemberRow 1.0 components/MemberRow.qml
 OnboardingActionCard 1.0 components/OnboardingActionCard.qml
 PeerMeshBackdrop 1.0 components/PeerMeshBackdrop.qml
 PeerRouteChip 1.0 components/PeerRouteChip.qml
-ReactionDetailsDialog 1.0 components/ReactionDetailsDialog.qml
 ReactionPicker 1.0 components/ReactionPicker.qml
 SavedBackupPeerRow 1.0 components/SavedBackupPeerRow.qml
 SetupSection 1.0 components/SetupSection.qml

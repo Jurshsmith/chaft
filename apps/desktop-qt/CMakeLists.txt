@@ -333,7 +333,6 @@ qt_add_qml_module(ChaftDesktop
         qml/Chaft/components/OnboardingActionCard.qml
         qml/Chaft/components/PeerMeshBackdrop.qml
         qml/Chaft/components/PeerRouteChip.qml
-        qml/Chaft/components/ReactionDetailsDialog.qml
         qml/Chaft/components/ReactionPicker.qml
         qml/Chaft/components/SavedBackupPeerRow.qml
         qml/Chaft/components/SetupSection.qml
