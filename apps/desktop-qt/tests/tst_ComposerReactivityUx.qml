@@ -15,6 +15,14 @@ TestCase {
         ComposerBar {
             width: 720
             channelName: "general"
+            attachmentDraftContext: "wrk_one::room_one"
+            inspectAttachmentFile: function(url) {
+                var value = String(url)
+                var name = value.slice(value.lastIndexOf("/") + 1)
+                return value.indexOf("file:///") === 0
+                    ? { name: name, path: value.slice(7) }
+                    : { name: name, error: "Choose a local file." }
+            }
         }
     }
 
@@ -119,5 +127,64 @@ TestCase {
         wait(0)
         keyClick(Qt.Key_Escape)
         compare(cancelEditSpy.count, 1)
+    }
+
+    function test_add_files_waits_for_explicit_send_and_keeps_caption() {
+        composer.restoreDraft("A caption")
+        composer.replyMode = true
+        verify(composer.stageAttachments(composer.attachmentDraftContext, [
+            "file:///one.txt", "file:///two.txt", "file:///one.txt"
+        ]))
+        compare(composer.stagedAttachmentPaths, ["/one.txt", "/two.txt"])
+        compare(composer.draftText(), "A caption")
+        compare(composer.replyMode, true)
+        compare(sendSpy.count, 0)
+
+        verify(composer.submitDraft())
+        compare(sendSpy.count, 1)
+        compare(sendSpy.signalArguments[0][0], "A caption")
+        compare(composer.stagedAttachmentPaths, ["/one.txt", "/two.txt"])
+
+        composer.operationPending = true
+        verify(!composer.submitDraft())
+        composer.removeStagedAttachment(0)
+        compare(composer.stagedAttachmentPaths, ["/one.txt", "/two.txt"])
+        compare(sendSpy.count, 1)
+    }
+
+    function test_attachment_only_send_and_removing_rejected_file() {
+        verify(composer.stageAttachments(composer.attachmentDraftContext, [
+            "file:///one.txt", "https://example.invalid/no.txt"
+        ]))
+        compare(composer.attachmentSelectionInvalid, true)
+        compare(composer.stagedAttachments[1].name, "no.txt")
+        compare(composer.stagedAttachments[1].error, "Choose a local file.")
+        verify(!composer.submitDraft())
+
+        composer.removeStagedAttachment(1)
+        verify(composer.submitDraft())
+        compare(sendSpy.count, 1)
+        compare(sendSpy.signalArguments[0][0], "")
+    }
+
+    function test_picker_context_and_partial_result_are_scoped_to_original_draft() {
+        var original = composer.attachmentDraftContext
+        verify(composer.stageAttachments(original, [
+            "file:///one.txt", "file:///two.txt", "file:///three.txt"
+        ]))
+        composer.attachmentDraftContext = "wrk_two::room_one"
+        compare(composer.stagedAttachmentPaths, [])
+        verify(!composer.stageAttachments(original, ["file:///stale.txt"]))
+        verify(composer.stageAttachments(composer.attachmentDraftContext, ["file:///other.txt"]))
+
+        composer.reconcileAttachmentSend(original, ["/one.txt"], "/two.txt",
+                                         "File is unavailable.")
+        compare(composer.stagedAttachmentPaths, ["/other.txt"])
+        composer.attachmentDraftContext = original
+        compare(composer.stagedAttachmentPaths, ["/two.txt", "/three.txt"])
+        compare(composer.stagedAttachments[0].error, "File is unavailable.")
+        compare(composer.stagedAttachments[1].error, "")
+        compare(composer.attachmentSelectionInvalid, false)
+        verify(composer.submitDraft())
     }
 }

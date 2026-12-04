@@ -551,48 +551,14 @@ Item {
 
     FileDialog {
         id: attachmentDialog
-        property string pendingText: ""
-        property string pendingWorkspaceId: ""
-        property string pendingChannelId: ""
-        property string pendingReplyToMessageId: ""
-        title: "Attach file"
-        fileMode: FileDialog.OpenFile
+        property string pendingDraftContext: ""
+        title: "Add files to draft"
+        fileMode: FileDialog.OpenFiles
         onAccepted: {
-            var filePath = root.localPathFromUrl(selectedFile).trim()
-            var sent = false
-            if (!root.composerOperationPending
-                    && pendingWorkspaceId === root.currentWorkspaceId()) {
-                sent = pendingReplyToMessageId.length > 0
-                    ? chaftController.sendAttachmentReply(
-                        pendingChannelId,
-                        pendingReplyToMessageId,
-                        pendingText,
-                        filePath,
-                        ""
-                    )
-                    : chaftController.sendAttachment(pendingChannelId, pendingText, filePath, "")
-            }
-            if (sent) {
-                root.beginComposerOperation(
-                    "attachment",
-                    pendingWorkspaceId,
-                    pendingChannelId,
-                    pendingReplyToMessageId,
-                    "",
-                    pendingText,
-                    filePath)
-            }
-            pendingText = ""
-            pendingWorkspaceId = ""
-            pendingChannelId = ""
-            pendingReplyToMessageId = ""
+            root.composer.stageAttachments(pendingDraftContext, selectedFiles)
+            pendingDraftContext = ""
         }
-        onRejected: {
-            pendingText = ""
-            pendingWorkspaceId = ""
-            pendingChannelId = ""
-            pendingReplyToMessageId = ""
-        }
+        onRejected: pendingDraftContext = ""
     }
 
     FileDialog {

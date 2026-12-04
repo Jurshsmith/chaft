@@ -517,66 +517,37 @@ bool ChaftController::sendMessageReply(const QString &channelId,
     return true;
   }
 
-bool ChaftController::sendAttachment(const QString &channelId, const QString &text,
-                                  const QString &filePath,
-                                  const QString &mediaType) {
-    if (!ensureRuntimeWorkspace()) {
-      return false;
+QVariantMap ChaftController::inspectAttachmentDraftFile(const QUrl &url) const {
+    const auto fileName = url.fileName();
+    const auto displayName = fileName.isEmpty() ? QStringLiteral("File") : fileName;
+    const auto filePath = url.toLocalFile();
+    if (filePath.isEmpty() || filePath.contains(QChar::Null)
+        || !QDir::isAbsolutePath(filePath)) {
+      return {{QStringLiteral("name"), displayName},
+              {QStringLiteral("error"), QStringLiteral("Choose a local file.")}};
     }
-    if (workspaceOperationInFlight()) {
-      setSyncStatus(QStringLiteral("operation already running"));
-      return false;
+    QString error;
+    if (!validateMetadataTextForWrite(filePath, kMaxFfiPathBytes,
+                                      QStringLiteral("file path"),
+                                      QStringLiteral("64 KB"), &error)
+        || !validateAttachmentFileForSend(filePath, &error)) {
+      return {{QStringLiteral("name"), displayName},
+              {QStringLiteral("error"), friendlyRuntimeStatusText(error)}};
     }
-
-    const auto normalizedFilePath = filePath.trimmed();
-    const auto normalizedChannelId = channelId.trimmed();
-    const auto normalizedMediaType = mediaType.trimmed();
-    const auto trimmedText = text.trimmed();
-    if (normalizedChannelId.isEmpty() || normalizedFilePath.isEmpty()) {
-      return false;
-    }
-    QString metadataError;
-    if (!validateMetadataTextForWrite(normalizedChannelId, kMaxChannelIdBytes,
-                                      QStringLiteral("room ID"),
-                                      QStringLiteral("128 bytes"),
-                                      &metadataError) ||
-        !validateMetadataTextForWrite(
-            normalizedFilePath, kMaxFfiPathBytes, QStringLiteral("file path"),
-            QStringLiteral("64 KB"), &metadataError) ||
-        !validateMetadataTextForWrite(
-            normalizedMediaType, kMaxAttachmentMediaTypeBytes,
-            QStringLiteral("attachment media type"),
-            QStringLiteral("128 bytes"), &metadataError)) {
-      setSyncStatus(metadataError);
-      return false;
-    }
-    if (trimmedText.toUtf8().size() > kMaxMessageMarkdownBytes) {
-      setSyncStatus(QStringLiteral("message is too large (max 64 KB)"));
-      return false;
-    }
-    QString fileError;
-    if (!validateAttachmentFileForSend(normalizedFilePath, &fileError)) {
-      setSyncStatus(fileError);
-      return false;
-    }
-    if (m_sendAttachmentJson == nullptr) {
-      setSyncStatus(QStringLiteral("attachments unavailable"));
-      return false;
-    }
-
-    const auto generation = ++m_runtimeWriteGeneration;
-    setSyncStatus(QStringLiteral("sending attachment..."));
-    runAttachmentSend(normalizedChannelId, QString(), trimmedText,
-                      normalizedFilePath, normalizedMediaType, generation);
-    return true;
+    return {{QStringLiteral("name"), displayName},
+            {QStringLiteral("path"), filePath}};
   }
 
-bool ChaftController::sendAttachmentReply(const QString &channelId,
-                                       const QString &replyToMessageId,
-                                       const QString &text,
-                                       const QString &filePath,
-                                       const QString &mediaType) {
+bool ChaftController::sendAttachments(const QString &workspaceId,
+                                      const QString &channelId,
+                                      const QString &replyToMessageId,
+                                      const QString &text,
+                                      const QStringList &filePaths) {
     if (!ensureRuntimeWorkspace()) {
+      return false;
+    }
+    if (m_workspaceId != workspaceId) {
+      setSyncStatus(QStringLiteral("conversation changed before sending"));
       return false;
     }
     if (workspaceOperationInFlight()) {
@@ -586,49 +557,49 @@ bool ChaftController::sendAttachmentReply(const QString &channelId,
 
     const auto normalizedChannelId = channelId.trimmed();
     const auto normalizedReplyTo = replyToMessageId.trimmed();
-    const auto normalizedFilePath = filePath.trimmed();
-    const auto normalizedMediaType = mediaType.trimmed();
     const auto trimmedText = text.trimmed();
-    if (normalizedChannelId.isEmpty() || normalizedReplyTo.isEmpty() ||
-        normalizedFilePath.isEmpty()) {
+    if (normalizedChannelId.isEmpty() || filePaths.isEmpty()) {
       return false;
     }
-    QString metadataError;
+    QString error;
     if (!validateMetadataTextForWrite(normalizedChannelId, kMaxChannelIdBytes,
                                       QStringLiteral("room ID"),
-                                      QStringLiteral("128 bytes"),
-                                      &metadataError) ||
-        !validateMetadataTextForWrite(
-            normalizedReplyTo, kMaxMessageIdBytes, QStringLiteral("message"),
-            QStringLiteral("128 bytes"), &metadataError) ||
-        !validateMetadataTextForWrite(
-            normalizedFilePath, kMaxFfiPathBytes, QStringLiteral("file path"),
-            QStringLiteral("64 KB"), &metadataError) ||
-        !validateMetadataTextForWrite(
-            normalizedMediaType, kMaxAttachmentMediaTypeBytes,
-            QStringLiteral("attachment media type"),
-            QStringLiteral("128 bytes"), &metadataError)) {
-      setSyncStatus(metadataError);
+                                      QStringLiteral("128 bytes"), &error)
+        || !validateMetadataTextForWrite(normalizedReplyTo, kMaxMessageIdBytes,
+                                         QStringLiteral("message"),
+                                         QStringLiteral("128 bytes"), &error)) {
+      setSyncStatus(error);
       return false;
     }
     if (trimmedText.toUtf8().size() > kMaxMessageMarkdownBytes) {
       setSyncStatus(QStringLiteral("message is too large (max 64 KB)"));
       return false;
     }
-    QString fileError;
-    if (!validateAttachmentFileForSend(normalizedFilePath, &fileError)) {
-      setSyncStatus(fileError);
+    if ((normalizedReplyTo.isEmpty() && m_sendAttachmentJson == nullptr)
+        || (!normalizedReplyTo.isEmpty() && m_sendAttachmentReplyJson == nullptr)) {
+      setSyncStatus(QStringLiteral("attachments unavailable"));
       return false;
     }
-    if (m_sendAttachmentReplyJson == nullptr) {
-      setSyncStatus(QStringLiteral("attachment replies unavailable"));
-      return false;
+    QSet<QString> seen;
+    for (const auto &filePath : filePaths) {
+      if (seen.contains(filePath)) {
+        setSyncStatus(QStringLiteral("duplicate attachment"));
+        return false;
+      }
+      seen.insert(filePath);
+      const auto info = inspectAttachmentDraftFile(QUrl::fromLocalFile(filePath));
+      if (!info.contains(QStringLiteral("path"))) {
+        setSyncStatus(QStringLiteral("%1: %2")
+                          .arg(info.value(QStringLiteral("name")).toString(),
+                               info.value(QStringLiteral("error")).toString()));
+        return false;
+      }
     }
 
     const auto generation = ++m_runtimeWriteGeneration;
-    setSyncStatus(QStringLiteral("sending attachment reply..."));
+    setSyncStatus(QStringLiteral("saving files..."));
     runAttachmentSend(normalizedChannelId, normalizedReplyTo, trimmedText,
-                      normalizedFilePath, normalizedMediaType, generation);
+                      filePaths, generation);
     return true;
   }
 

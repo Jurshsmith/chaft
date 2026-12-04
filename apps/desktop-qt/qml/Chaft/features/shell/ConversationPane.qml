@@ -201,8 +201,13 @@ Rectangle {
             replyWorkspaceId: root.currentWorkspaceId()
             replyIdentityId: String(root.replyTarget.authorDeviceId || "")
             replyDisplayName: root.itemAuthorLabel(root.replyTarget)
+            attachmentDraftContext: root.selectedComposerDraftKey()
+            inspectAttachmentFile: function(url) {
+                return chaftController.inspectAttachmentDraftFile(url)
+            }
             operationPending: root.composerOperationPending
-            enabled: root.runtimeWorkReady && root.selectedChannelKey.length > 0
+            enabled: root.conversationDestination && root.runtimeWorkReady
+                && root.selectedChannelKey.length > 0
             blockedReason: root.selectedChannelKeyPending
                 ? "Waiting for access to this private room. Your draft stays on this device."
                 : ""
@@ -222,6 +227,25 @@ Rectangle {
                 var workspaceId = root.currentWorkspaceId()
                 var channelId = root.selectedChannelKey
                 var replyToMessageId = root.replyTargetMessageId
+                var files = composer.stagedAttachmentPaths.slice()
+                if (files.length > 0) {
+                    if (replyToMessageId.length > 0
+                            && String(root.replyTarget.channelId || "") !== channelId) {
+                        composer.attachmentSendError = "Choose a reply in this conversation."
+                        return
+                    }
+                    composer.attachmentSendError = ""
+                    if (root.beginComposerOperation(
+                            "attachment", workspaceId, channelId, replyToMessageId,
+                            "", text, files)
+                            && !chaftController.sendAttachments(
+                                workspaceId, channelId, replyToMessageId, text, files)) {
+                        root.clearPendingComposerOperation()
+                        composer.attachmentSendError = root.friendlyComposerFailure(
+                            chaftController.syncStatus, "Files were not sent. Try again.")
+                    }
+                    return
+                }
                 var sent = root.replyTargetMessageId.length > 0
                     ? chaftController.sendMessageReply(
                         channelId,
@@ -240,40 +264,9 @@ Rectangle {
                         "")
                 }
             }
-            onAttachRequested: function(text) {
-                if (root.composerOperationPending) {
-                    return
-                }
-                root.attachmentDialog.pendingText = text
-                root.attachmentDialog.pendingWorkspaceId = root.currentWorkspaceId()
-                root.attachmentDialog.pendingChannelId = root.selectedChannelKey
-                root.attachmentDialog.pendingReplyToMessageId = root.replyTargetMessageId
+            onAttachRequested: {
+                root.attachmentDialog.pendingDraftContext = composer.attachmentDraftContext
                 root.attachmentDialog.open()
-            }
-            onFileDropped: function(fileUrl, text) {
-                if (root.composerOperationPending || root.selectedChannelKeyPending) {
-                    return
-                }
-                var filePath = root.localPathFromUrl(fileUrl).trim()
-                if (filePath.length === 0) {
-                    return
-                }
-                var workspaceId = root.currentWorkspaceId()
-                var channelId = root.selectedChannelKey
-                var replyToMessageId = root.replyTargetMessageId
-                var sent = replyToMessageId.length > 0
-                    ? chaftController.sendAttachmentReply(channelId, replyToMessageId, text, filePath, "")
-                    : chaftController.sendAttachment(channelId, text, filePath, "")
-                if (sent) {
-                    root.beginComposerOperation(
-                        "attachment",
-                        workspaceId,
-                        channelId,
-                        replyToMessageId,
-                        "",
-                        text,
-                        filePath)
-                }
             }
             onSaveEditRequested: function(text) {
                 if (root.composerOperationPending) {
@@ -293,7 +286,11 @@ Rectangle {
                 }
             }
             onCancelEditRequested: root.cancelEditMessage()
-            onCancelReplyRequested: root.cancelReplyMessage()
+            onCancelReplyRequested: {
+                if (!root.composerOperationPending) {
+                    root.cancelReplyMessage()
+                }
+            }
         }
     }
 

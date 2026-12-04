@@ -452,7 +452,10 @@ QtObject {
     }
 
     function pendingAttachmentName(filePath) {
-        var normalized = String(filePath || "").replace(/\\/g, "/")
+        var normalized = String(filePath || "")
+        if (Qt.platform.os === "windows") {
+            normalized = normalized.replace(/\\/g, "/")
+        }
         var parts = normalized.split("/")
         return parts.length > 0 && parts[parts.length - 1].length > 0
             ? parts[parts.length - 1]
@@ -486,13 +489,20 @@ QtObject {
                     !== root.selectedChannelKey) {
             return rows
         }
-        var pendingAttachmentNameValue = root.pendingComposerOperationKind === "attachment"
-            ? root.pendingAttachmentName(root.pendingComposerOperationFilePath)
-            : ""
+        var pendingAttachments = root.pendingComposerOperationFilePaths.map(function(path) {
+            return {
+                attachmentId: "",
+                displayName: root.pendingAttachmentName(path),
+                mediaType: "application/octet-stream",
+                byteLen: 0,
+                localBlobAvailable: true
+            }
+        })
         var pendingBody = root.pendingComposerOperationText
-        if (pendingBody.trim().length === 0
-                && root.pendingComposerOperationKind === "attachment") {
-            pendingBody = "Attachment: " + pendingAttachmentNameValue
+        if (pendingBody.trim().length === 0 && pendingAttachments.length > 0) {
+            pendingBody = pendingAttachments.length === 1
+                ? "Attachment: " + pendingAttachments[0].displayName
+                : pendingAttachments.length + " attachments"
         }
         rows.push({
             kind: "message",
@@ -508,16 +518,7 @@ QtObject {
             encrypted: root.selectedChannelPrivate,
             bodyDecrypted: true,
             deleted: false,
-            attachments: root.pendingComposerOperationKind === "attachment"
-                && pendingAttachmentNameValue.length > 0
-                ? [{
-                    attachmentId: "",
-                    displayName: pendingAttachmentNameValue,
-                    mediaType: "application/octet-stream",
-                    byteLen: 0,
-                    localBlobAvailable: true
-                }]
-                : [],
+            attachments: pendingAttachments,
             reactions: ({}),
             myReactions: [],
             threadReplyCount: 0,
@@ -525,9 +526,11 @@ QtObject {
                 ? root.replyTarget
                 : null,
             pendingLocal: true,
-            deliveryState: root.pendingComposerOperationKind === "attachment"
-                ? "Saving attachment on this device..."
-                : "Saving on this device...",
+            deliveryState: pendingAttachments.length > 1
+                ? "Saving attachments on this device..."
+                : (pendingAttachments.length === 1
+                    ? "Saving attachment on this device..."
+                    : "Saving on this device..."),
             canEdit: false,
             canDelete: false
         })
@@ -536,19 +539,20 @@ QtObject {
 
     function beginComposerOperation(kind, workspaceId, channelId,
                                     replyToMessageId, messageId, text,
-                                    filePath) {
+                                    filePaths) {
         if (root.composerOperationPending) {
             return false
         }
-        root.pendingComposerOperationKind = String(kind || "")
         root.pendingComposerOperationWorkspaceId = String(workspaceId || "")
         root.pendingComposerOperationChannelId = String(channelId || "")
         root.pendingComposerOperationReplyToMessageId =
             String(replyToMessageId || "")
         root.pendingComposerOperationMessageId = String(messageId || "")
         root.pendingComposerOperationText = String(text || "")
-        root.pendingComposerOperationFilePath = String(filePath || "")
+        root.pendingComposerOperationFilePaths = Array.isArray(filePaths)
+            ? filePaths.slice() : []
         root.pendingComposerSequence += 1
+        root.pendingComposerOperationKind = String(kind || "")
         return root.composerOperationPending
     }
 
@@ -559,12 +563,11 @@ QtObject {
         root.pendingComposerOperationReplyToMessageId = ""
         root.pendingComposerOperationMessageId = ""
         root.pendingComposerOperationText = ""
-        root.pendingComposerOperationFilePath = ""
+        root.pendingComposerOperationFilePaths = []
     }
 
     function pendingComposerContextMatches(kind, workspaceId, channelId,
-                                           replyToMessageId, messageId,
-                                           filePath) {
+                                           replyToMessageId, messageId) {
         if (root.pendingComposerOperationKind !== String(kind || "")
                 || root.pendingComposerOperationWorkspaceId
                     !== String(workspaceId || "")) {
@@ -580,13 +583,8 @@ QtObject {
                     !== String(replyToMessageId || "")) {
             return false
         }
-        if (messageId !== undefined
-                && root.pendingComposerOperationMessageId
-                    !== String(messageId || "")) {
-            return false
-        }
-        return filePath === undefined
-            || root.pendingComposerOperationFilePath === String(filePath || "")
+        return messageId === undefined
+            || root.pendingComposerOperationMessageId === String(messageId || "")
     }
 
     function isPrivateRoomKeyPendingError(message) {
@@ -618,7 +616,7 @@ QtObject {
                                         replyToMessageId, success, message) {
         if (!root.pendingComposerContextMatches(
                     "message", workspaceId, channelId, replyToMessageId,
-                    undefined, undefined)) {
+                    undefined)) {
             return
         }
         var sentText = root.pendingComposerOperationText
@@ -657,8 +655,7 @@ QtObject {
     function completePendingMessageEdit(workspaceId, messageId, success,
                                         message) {
         if (!root.pendingComposerContextMatches(
-                    "edit", workspaceId, undefined, undefined, messageId,
-                    undefined)) {
+                    "edit", workspaceId, undefined, undefined, messageId)) {
             return
         }
         var editedText = root.pendingComposerOperationText
@@ -686,13 +683,16 @@ QtObject {
     }
 
     function completePendingAttachmentSend(workspaceId, channelId,
-                                           replyToMessageId, filePath,
-                                           success, message) {
+                                           replyToMessageId, sentFilePaths, message) {
         if (!root.pendingComposerContextMatches(
-                    "attachment", workspaceId, channelId, replyToMessageId,
-                    undefined, filePath)) {
+                    "attachment", workspaceId, channelId, replyToMessageId)) {
             return
         }
+        var sentPaths = Array.from(sentFilePaths)
+        var queuedPaths = root.pendingComposerOperationFilePaths
+        var failedPath = queuedPaths[sentPaths.length] || ""
+        var failure = failedPath.length > 0
+            ? root.friendlyComposerFailure(message, "File was not sent.") : ""
         var sentText = root.pendingComposerOperationText
         var draftKey = root.composerDraftKey(workspaceId, channelId)
         var storedDraft = String(root.composerDrafts[draftKey] || "")
@@ -701,24 +701,26 @@ QtObject {
             && root.editingMessageId.length === 0
         var visibleDraftUnchanged = selectedContext
             && root.composer.draftText() === sentText
-        if (success) {
+        root.composer.reconcileAttachmentSend(draftKey, sentPaths, failedPath, failure)
+        if (sentPaths.length > 0) {
             if (storedDraft === sentText) {
                 root.clearDraftForWorkspaceChannel(workspaceId, channelId)
             }
             if (visibleDraftUnchanged) {
                 root.composer.clearDraft()
-                if (root.replyTargetMessageId
-                        === String(replyToMessageId || "")) {
+                if (failedPath.length === 0
+                        && root.replyTargetMessageId === String(replyToMessageId || "")) {
                     root.cancelReplyMessage()
                 }
             }
-        } else {
+        }
+        if (failure.length > 0) {
             var keyPending = root.rememberPrivateRoomKeyPending(
                 workspaceId, channelId, message)
             root.toastHost.show(
                 "error",
-                root.friendlyComposerFailure(message, "File was not sent.")
-                    + " Your message is still here; attach the file again to retry.",
+                root.pendingAttachmentName(failedPath) + " could not be sent."
+                    + " Unsent files are still in the draft.",
                 keyPending ? "Check for key" : "",
                 keyPending ? "check-private-room-key" : "",
                 9000)

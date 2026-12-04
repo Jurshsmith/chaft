@@ -18,6 +18,7 @@
 #include <QStringList>
 #include <QSystemTrayIcon>
 #include <QTimer>
+#include <QUrl>
 #include <QVariant>
 #include <QVariantList>
 #include <QVariantMap>
@@ -353,14 +354,12 @@ public:
   Q_INVOKABLE bool sendMessageReply(const QString &channelId,
                                     const QString &replyToMessageId,
                                     const QString &text);
-  Q_INVOKABLE bool sendAttachment(const QString &channelId, const QString &text,
-                                  const QString &filePath,
-                                  const QString &mediaType);
-  Q_INVOKABLE bool sendAttachmentReply(const QString &channelId,
-                                       const QString &replyToMessageId,
-                                       const QString &text,
-                                       const QString &filePath,
-                                       const QString &mediaType);
+  Q_INVOKABLE QVariantMap inspectAttachmentDraftFile(const QUrl &url) const;
+  Q_INVOKABLE bool sendAttachments(const QString &workspaceId,
+                                   const QString &channelId,
+                                   const QString &replyToMessageId,
+                                   const QString &text,
+                                   const QStringList &filePaths);
   Q_INVOKABLE bool publishDeviceKeyPackage(const QString &protocol,
                                            const QString &filePath);
   Q_INVOKABLE bool publishPeerEndpoint(const QString &endpointId,
@@ -537,7 +536,7 @@ signals:
   void attachmentSendFinished(const QString &workspaceId,
                               const QString &channelId,
                               const QString &replyToMessageId,
-                              const QString &filePath, bool success,
+                              const QStringList &sentPaths,
                               const QString &message);
   void deviceProfileUpdateFinished(const QString &workspaceId,
                                    const QString &displayName, bool success,
@@ -864,7 +863,7 @@ private:
                          quint64 generation);
   void runAttachmentSend(const QString &channelId,
                          const QString &replyToMessageId, const QString &text,
-                         const QString &filePath, const QString &mediaType,
+                         const QStringList &filePaths,
                          quint64 generation);
   void runAttachmentSave(const QString &messageId,
                          const QString &attachmentSelector,

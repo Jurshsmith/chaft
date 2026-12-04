@@ -47,11 +47,9 @@ Item {
                 workspaceId, messageId, success, message)
         }
         function onAttachmentSendFinished(workspaceId, channelId,
-                                          replyToMessageId, filePath,
-                                          success, message) {
+                                          replyToMessageId, sentPaths, message) {
             root.completePendingAttachmentSend(
-                workspaceId, channelId, replyToMessageId, filePath,
-                success, message)
+                workspaceId, channelId, replyToMessageId, sentPaths, message)
         }
         function onSelectedWorkspaceChanged() {
             root.hostedRuntimeReconcileDue = true

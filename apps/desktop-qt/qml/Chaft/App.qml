@@ -251,7 +251,7 @@ ApplicationWindow {
     property string pendingComposerOperationReplyToMessageId: ""
     property string pendingComposerOperationMessageId: ""
     property string pendingComposerOperationText: ""
-    property string pendingComposerOperationFilePath: ""
+    property var pendingComposerOperationFilePaths: []
     property int pendingComposerSequence: 0
     property string lastKeyPendingWorkspaceId: ""
     property string lastKeyPendingChannelId: ""
@@ -1007,15 +1007,15 @@ ApplicationWindow {
     function clearDraftForWorkspaceChannel(workspaceId, channelId) { return projectionLogic.clearDraftForWorkspaceChannel(workspaceId, channelId) }
     function pendingAttachmentName(filePath) { return projectionLogic.pendingAttachmentName(filePath) }
     function timelineWithPendingComposerFeedback() { return projectionLogic.timelineWithPendingComposerFeedback() }
-    function beginComposerOperation(kind, workspaceId, channelId, replyToMessageId, messageId, text, filePath) { return projectionLogic.beginComposerOperation(kind, workspaceId, channelId, replyToMessageId, messageId, text, filePath) }
+    function beginComposerOperation(kind, workspaceId, channelId, replyToMessageId, messageId, text, filePaths) { return projectionLogic.beginComposerOperation(kind, workspaceId, channelId, replyToMessageId, messageId, text, filePaths) }
     function clearPendingComposerOperation() { return projectionLogic.clearPendingComposerOperation() }
-    function pendingComposerContextMatches(kind, workspaceId, channelId, replyToMessageId, messageId, filePath) { return projectionLogic.pendingComposerContextMatches(kind, workspaceId, channelId, replyToMessageId, messageId, filePath) }
+    function pendingComposerContextMatches(kind, workspaceId, channelId, replyToMessageId, messageId) { return projectionLogic.pendingComposerContextMatches(kind, workspaceId, channelId, replyToMessageId, messageId) }
     function isPrivateRoomKeyPendingError(message) { return projectionLogic.isPrivateRoomKeyPendingError(message) }
     function friendlyComposerFailure(message, fallback) { return projectionLogic.friendlyComposerFailure(message, fallback) }
     function rememberPrivateRoomKeyPending(workspaceId, channelId, message) { return projectionLogic.rememberPrivateRoomKeyPending(workspaceId, channelId, message) }
     function completePendingMessageSend(workspaceId, channelId, replyToMessageId, success, message) { return projectionLogic.completePendingMessageSend(workspaceId, channelId, replyToMessageId, success, message) }
     function completePendingMessageEdit(workspaceId, messageId, success, message) { return projectionLogic.completePendingMessageEdit(workspaceId, messageId, success, message) }
-    function completePendingAttachmentSend(workspaceId, channelId, replyToMessageId, filePath, success, message) { return projectionLogic.completePendingAttachmentSend(workspaceId, channelId, replyToMessageId, filePath, success, message) }
+    function completePendingAttachmentSend(workspaceId, channelId, replyToMessageId, sentPaths, message) { return projectionLogic.completePendingAttachmentSend(workspaceId, channelId, replyToMessageId, sentPaths, message) }
     function queueCountLabel(value, singular, plural) { return projectionLogic.queueCountLabel(value, singular, plural) }
     function publishQueueStatusText() { return projectionLogic.publishQueueStatusText() }
     function publishQueueDetailText() { return projectionLogic.publishQueueDetailText() }

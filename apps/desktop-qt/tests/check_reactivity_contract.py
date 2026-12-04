@@ -199,7 +199,22 @@ for field in ("provisioningState", "provisioningError"):
 
 require("property string blockedReason" in COMPOSER, "composer needs an explicit block reason")
 require("signal blockedActionRequested()" in COMPOSER, "blocked composer needs recovery action")
-require("root.blocked || root.operationPending" in COMPOSER, "blocked sends must be rejected")
+require(
+    "!root.blocked && !root.operationPending" in COMPOSER
+    and "!root.canSubmit" in balanced_block(COMPOSER, "function submitDraft("),
+    "blocked or duplicate sends must be rejected",
+)
+picker = balanced_block(APP, "id: attachmentDialog")
+drop = balanced_block(COMPOSER, "onDropped: function (drop)")
+require(
+    "stageAttachments(pendingDraftContext, selectedFiles)" in picker
+    and "stageAttachments(root.attachmentDraftContext, drop.urls)" in drop,
+    "file selection and drop must stage the full selection in the active draft",
+)
+require(
+    "sendAttachments" not in picker and "sendRequested" not in drop,
+    "choosing files must never dispatch a message",
+)
 require("pendingLocal" in TIMELINE, "pending local messages must be rendered")
 require("pendingDeliveryStatus" in TIMELINE, "pending messages need visible delivery state")
 require(

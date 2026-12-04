@@ -525,8 +525,7 @@ void ChaftController::runReactionRemove(const QString &messageId, const QString 
 
 void ChaftController::runAttachmentSend(const QString &channelId,
                          const QString &replyToMessageId, const QString &text,
-                         const QString &filePath, const QString &mediaType,
-                         quint64 generation) {
+                         const QStringList &filePaths, quint64 generation) {
     const auto operationId = beginSyncOperation();
     const QPointer<ChaftController> guard(this);
     const auto sendFn = m_sendAttachmentJson;
@@ -541,41 +540,49 @@ void ChaftController::runAttachmentSend(const QString &channelId,
     m_executor.submit(
         [guard, sendFn, sendReplyFn, snapshotFn, snapshotLatestFn, freeString,
          runtimeDir, identityFile, workspaceId, channelId, replyToMessageId,
-         text, filePath, mediaType, generation, timelineLimit, operationId]() {
+         text, filePaths, generation, timelineLimit, operationId]() {
           const auto runtimeDirBytes = runtimeDir.toUtf8();
           const auto identityFileBytes = identityFile.toUtf8();
           const auto workspaceIdBytes = workspaceId.toUtf8();
           const auto channelIdBytes = channelId.toUtf8();
           const auto replyToMessageIdBytes = replyToMessageId.toUtf8();
           const auto textBytes = text.toUtf8();
-          const auto filePathBytes = filePath.toUtf8();
-          const auto mediaTypeBytes = mediaType.toUtf8();
-          char *raw = nullptr;
-          if (!replyToMessageIdBytes.isEmpty() && sendReplyFn != nullptr) {
-            raw = sendReplyFn(
-                runtimeDirBytes.constData(),
-                identityFileBytes.isEmpty() ? nullptr
-                                            : identityFileBytes.constData(),
-                workspaceIdBytes.constData(), channelIdBytes.constData(),
-                replyToMessageIdBytes.constData(), textBytes.constData(),
-                filePathBytes.constData(), mediaTypeBytes.constData());
-          } else {
-            raw = sendFn(runtimeDirBytes.constData(),
-                         identityFileBytes.isEmpty()
-                             ? nullptr
-                             : identityFileBytes.constData(),
-                         workspaceIdBytes.constData(),
-                         channelIdBytes.constData(), textBytes.constData(),
-                         filePathBytes.constData(), mediaTypeBytes.constData());
+          const auto *identityPath =
+              identityFileBytes.isEmpty() ? nullptr : identityFileBytes.constData();
+
+          QStringList sentPaths;
+          QString failure;
+          // Each file is its own message under the existing file-send API.
+          // The caption is committed with the first file, and the reply
+          // target stays the same for the entire batch.
+          for (const auto &filePath : filePaths) {
+            const auto filePathBytes = filePath.toUtf8();
+            const auto *caption = sentPaths.isEmpty() ? textBytes.constData() : "";
+            char *raw = replyToMessageIdBytes.isEmpty()
+                ? sendFn(runtimeDirBytes.constData(), identityPath,
+                         workspaceIdBytes.constData(), channelIdBytes.constData(),
+                         caption, filePathBytes.constData(), "")
+                : sendReplyFn(runtimeDirBytes.constData(), identityPath,
+                              workspaceIdBytes.constData(), channelIdBytes.constData(),
+                              replyToMessageIdBytes.constData(), caption,
+                              filePathBytes.constData(), "");
+
+            QString error;
+            const auto json = takeFfiString(raw, freeString, &error);
+            const auto value = error.isEmpty() ? resultValueFromJson(json, &error)
+                                               : QJsonObject();
+            if (value.isEmpty()) {
+              failure = error.trimmed().isEmpty()
+                  ? QStringLiteral("File was not sent.")
+                  : friendlyRuntimeStatusText(error);
+              break;
+            }
+            sentPaths.append(filePath);
           }
 
-          QString error;
-          const auto json = takeFfiString(raw, freeString, &error);
-          const auto value = error.isEmpty() ? resultValueFromJson(json, &error)
-                                             : QJsonObject();
           QJsonObject snapshotValue;
           QString snapshotError;
-          if (!value.isEmpty()) {
+          if (!sentPaths.isEmpty()) {
             snapshotValue = latestRuntimeSnapshotValue(
                 snapshotFn, snapshotLatestFn, freeString, runtimeDirBytes,
                 identityFileBytes, workspaceIdBytes, timelineLimit,
@@ -586,9 +593,8 @@ void ChaftController::runAttachmentSend(const QString &channelId,
           }
           QMetaObject::invokeMethod(
               guard.data(),
-              [guard, value, snapshotValue, error, snapshotError, workspaceId,
-               channelId, replyToMessageId, filePath, generation,
-               operationId]() {
+              [guard, snapshotValue, snapshotError, workspaceId, channelId,
+               replyToMessageId, sentPaths, failure, generation, operationId]() {
                 if (guard.isNull()) {
                   return;
                 }
@@ -598,65 +604,29 @@ void ChaftController::runAttachmentSend(const QString &channelId,
                         guard->finishSyncOperation(operationId);
                       }
                     });
-                if (!value.isEmpty()) {
+                if (!sentPaths.isEmpty()) {
                   guard->noteLocalWorkspaceMutationCommitted();
                 }
                 if (generation < guard->m_lastAppliedRuntimeWriteGeneration) {
-                  guard->queueRuntimeSnapshotRefreshIfCurrent(!value.isEmpty(),
+                  guard->queueRuntimeSnapshotRefreshIfCurrent(!sentPaths.isEmpty(),
                                                               workspaceId);
-                  const auto message =
-                      value.isEmpty()
-                          ? (error.trimmed().isEmpty()
-                                 ? QStringLiteral("file was not sent")
-                                 : friendlyRuntimeStatusText(error))
-                          : QStringLiteral(
-                                "file sent; refreshing the conversation");
-                  emit guard->attachmentSendFinished(
-                      workspaceId, channelId, replyToMessageId, filePath,
-                      !value.isEmpty(), message);
-                  return;
+                } else if (guard->m_workspaceId == workspaceId) {
+                  if (!snapshotValue.isEmpty()) {
+                    guard->applyRuntimeSnapshot(snapshotValue, false);
+                    guard->m_lastAppliedRuntimeWriteGeneration = generation;
+                  } else if (!sentPaths.isEmpty()) {
+                    guard->queueRuntimeSnapshotRefreshIfCurrent(true, workspaceId);
+                  }
+                  if (!failure.isEmpty()) {
+                    guard->setSyncStatus(failure);
+                  } else if (snapshotValue.isEmpty() && !snapshotError.isEmpty()) {
+                    guard->setSyncStatus(friendlyRuntimeStatusText(snapshotError));
+                  } else {
+                    guard->setSyncStatus(QStringLiteral("files saved on this device"));
+                  }
                 }
-                if (value.isEmpty()) {
-                  const auto message =
-                      error.trimmed().isEmpty()
-                          ? QStringLiteral("file was not sent")
-                          : friendlyRuntimeStatusText(error);
-                  guard->setSyncStatus(message);
-                  emit guard->attachmentSendFinished(
-                      workspaceId, channelId, replyToMessageId, filePath, false,
-                      message);
-                  return;
-                }
-                if (snapshotValue.isEmpty()) {
-                  const auto message =
-                      snapshotError.trimmed().isEmpty()
-                          ? QStringLiteral(
-                                "file sent, but the conversation could not "
-                                "refresh yet")
-                          : friendlyRuntimeStatusText(snapshotError);
-                  guard->setSyncStatus(message);
-                  emit guard->attachmentSendFinished(
-                      workspaceId, channelId, replyToMessageId, filePath, true,
-                      message);
-                  return;
-                }
-                if (guard->m_workspaceId != workspaceId) {
-                  const auto message = QStringLiteral(
-                      "attachment sent after switching workspaces");
-                  guard->setSyncStatus(message);
-                  guard->m_lastAppliedRuntimeWriteGeneration = generation;
-                  emit guard->attachmentSendFinished(
-                      workspaceId, channelId, replyToMessageId, filePath, true,
-                      message);
-                  return;
-                }
-
-                guard->applyRuntimeSnapshot(snapshotValue, false);
-                guard->m_lastAppliedRuntimeWriteGeneration = generation;
-                guard->setSyncStatus(QStringLiteral("attachment sent"));
                 emit guard->attachmentSendFinished(
-                    workspaceId, channelId, replyToMessageId, filePath, true,
-                    QString());
+                    workspaceId, channelId, replyToMessageId, sentPaths, failure);
               },
               Qt::QueuedConnection);
         });
