@@ -396,7 +396,7 @@ QtObject {
     }
 
     function timelineWithUnreadDivider(items) {
-        if (root.normalizedSearchQuery.length > 0) {
+        if (root.normalizedSearchQuery.length > 0 || Boolean((root.timelineWindow || {}).hasMoreAfter)) {
             return items
         }
 

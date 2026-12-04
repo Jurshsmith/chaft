@@ -8,8 +8,57 @@ Rectangle {
     objectName: "workspaceSearchResults"
     required property var app
     readonly property var rows: pane.searchRows()
+    readonly property var highlightTerms: String(app.normalizedSearchQuery || "").split(/\s+/)
+        .filter(function(term) { return term.length > 0 })
+        .sort(function(a, b) { return b.length - a.length })
+        .slice(0, 20)
     property string selectedKey: ""
+    property string pendingActivationQuery: ""
     color: Tokens.surfaceBase
+
+    function matchPattern() {
+        const escaped = pane.highlightTerms.map(function(term) {
+            return term.replace(/[.*+?^$\{\}()|[\]\\]/g, "\\$&")
+        })
+        return escaped.length > 0 ? new RegExp(escaped.join("|"), "gi") : null
+    }
+
+    function escapeSnippet(text) {
+        return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+    }
+
+    function messageSnippet(value) {
+        const source = String(value || "Message").replace(/\s+/g, " ").trim()
+        const match = pane.matchPattern()
+        const first = match ? source.search(match) : -1
+        const start = Math.max(0, first - 48)
+        return (start > 0 ? "…" : "") + source.slice(start, start + 240)
+            + (source.length > start + 240 ? "…" : "")
+    }
+
+    function highlightedText(text) {
+        const pattern = pane.matchPattern()
+        if (!pattern) {
+            return pane.escapeSnippet(text)
+        }
+        let cursor = 0
+        let result = ""
+        let match
+        while ((match = pattern.exec(text)) !== null) {
+            result += pane.escapeSnippet(text.slice(cursor, match.index))
+                + '<b><font color="' + Tokens.textStrong + '">'
+                + pane.escapeSnippet(match[0]) + '</font></b>'
+            cursor = pattern.lastIndex
+        }
+        return result + pane.escapeSnippet(text.slice(cursor))
+    }
+
+    function messageDate(physicalMs) {
+        const milliseconds = Number(physicalMs || 0)
+        const date = new Date(milliseconds)
+        return milliseconds > 0 && !isNaN(date.getTime())
+            ? date.toLocaleString(Qt.locale(), Locale.ShortFormat) : ""
+    }
 
     function searchRows() {
         if (!app.searchHasTerms || !app.loadedSearchAvailable) {
@@ -31,14 +80,16 @@ Rectangle {
                 continue
             }
             var channel = app.channelById(message.channelId)
-            var conversation = channel.channelId ? app.channelDisplayName(channel)
+            var conversation = channel.channelId === message.channelId && app.hasChannelId(message.channelId)
+                ? app.channelDisplayName(channel)
                 : String(message.channelName || "Conversation")
             var author = app.itemAuthorLabel(message)
             rows.push({
                 key: "message/" + message.messageId,
                 channelId: message.channelId,
                 label: conversation + (author ? " · " + author : ""),
-                detail: String(message.body || "Message"),
+                detail: pane.messageSnippet(message.body),
+                timestamp: pane.messageDate(message.physicalMs),
                 message: message
             })
         }
@@ -63,7 +114,25 @@ Rectangle {
 
     function activateSelection() {
         var index = pane.indexOfSelection()
-        return index < 0 ? pane.moveSelection(1) : pane.openResult(pane.rows[index])
+        if (index >= 0) {
+            return pane.openResult(pane.rows[index])
+        }
+        if (pane.app.searchResultsLoading) {
+            pane.pendingActivationQuery = pane.app.trimmedSearchQuery
+            return true
+        }
+        return pane.rows.length > 0 && pane.openResult(pane.rows[0])
+    }
+
+    function activateWhenReady() {
+        if (!pane.visible || pane.pendingActivationQuery.length === 0 || pane.app.searchResultsLoading) {
+            return
+        }
+        const query = pane.pendingActivationQuery
+        pane.pendingActivationQuery = ""
+        if (query === pane.app.trimmedSearchQuery) {
+            pane.activateSelection()
+        }
     }
 
     function openResult(result) {
@@ -71,12 +140,7 @@ Rectangle {
             return false
         }
         if (result.message) {
-            pane.app.selectInspectorItem(result.message)
-            Qt.callLater(function() {
-                if (pane.app.selectedChannelKey === result.channelId) {
-                    pane.app.positionTimelineMessageById(result.message.messageId)
-                }
-            })
+            return pane.app.openTimelineMessageById(result.message.messageId)
         } else {
             pane.app.focusComposer()
         }
@@ -85,7 +149,17 @@ Rectangle {
 
     Connections {
         target: pane.app
-        function onTrimmedSearchQueryChanged() { pane.selectedKey = "" }
+        function onTrimmedSearchQueryChanged() {
+            pane.selectedKey = ""
+            pane.pendingActivationQuery = ""
+        }
+        function onSearchResultsLoadingChanged() { Qt.callLater(pane.activateWhenReady) }
+    }
+
+    onVisibleChanged: {
+        if (!visible) {
+            pendingActivationQuery = ""
+        }
     }
 
     ColumnLayout {
@@ -141,13 +215,24 @@ Rectangle {
             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
             delegate: Button {
+                id: resultButton
                 required property var modelData
                 width: ListView.view.width
                 flat: true
+                hoverEnabled: true
                 highlighted: modelData.key === pane.selectedKey
                 Accessible.name: modelData.label + ", " + modelData.detail
+                    + (modelData.timestamp ? ", " + modelData.timestamp : "")
                 Accessible.description: modelData.message ? "Open in conversation" : "Open conversation"
                 onClicked: pane.openResult(modelData)
+
+                background: Rectangle {
+                    radius: Tokens.radiusMd
+                    color: resultButton.highlighted || resultButton.activeFocus
+                        ? Tokens.accentSoft : (resultButton.hovered ? Tokens.hoverWash : "transparent")
+                    border.color: resultButton.highlighted || resultButton.activeFocus
+                        ? Tokens.accentBorder : "transparent"
+                }
 
                 contentItem: ColumnLayout {
                     spacing: Tokens.space1
@@ -162,13 +247,19 @@ Rectangle {
                     }
                     Text {
                         Layout.fillWidth: true
-                        text: modelData.detail
-                        textFormat: Text.PlainText
+                        text: pane.highlightedText(modelData.detail)
+                        textFormat: Text.StyledText
                         elide: Text.ElideRight
                         wrapMode: Text.WordWrap
                         maximumLineCount: 2
                         color: Tokens.textMuted
                         font.pixelSize: Tokens.fontSizeSm
+                    }
+                    Text {
+                        visible: Boolean(modelData.timestamp)
+                        text: modelData.timestamp || ""
+                        color: Tokens.textMuted
+                        font.pixelSize: Tokens.fontSizeXs
                     }
                 }
             }

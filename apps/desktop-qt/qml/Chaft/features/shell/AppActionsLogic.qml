@@ -450,13 +450,18 @@ QtObject {
     }
 
     function scheduleMarkSelectedChannelRead() {
-        if (!root.runtimeWorkReady || root.searchHasTerms) {
+        if (!root.runtimeWorkReady || root.searchHasTerms || !hasLatestTimelineWindow()) {
             return
         }
         if (String(root.selectedChannel.channelId || "").length === 0) {
             return
         }
         root.markReadDebounce.restart()
+    }
+
+    function hasLatestTimelineWindow() {
+        return !Boolean((root.timelineWindow || {}).hasMoreAfter)
+            && !Boolean(root.timelineMessageContext && root.timelineMessageContext.state === "loading")
     }
 
     function markSelectedChannelRead() {
@@ -469,6 +474,7 @@ QtObject {
                 || root.normalizedSearchQuery.length > 0
                 || !root.timelineView.visible
                 || !root.selectedChannelTimelineReady
+                || !hasLatestTimelineWindow()
                 || root.timelineChannelId !== channelId
                 || root.timelineView.pendingInitialScroll
                 || root.timelineView.pendingUnreadScroll
