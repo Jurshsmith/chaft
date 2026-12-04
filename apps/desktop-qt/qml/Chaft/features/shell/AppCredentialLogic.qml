@@ -254,6 +254,20 @@ QtObject {
                     && !root.keyTransferIsInviteResponse())) {
             return false
         }
+        var response = root.parsedCredentialObject(inviteText)
+        var responseRequestId = String((response && response.requestId) || "").trim()
+        var pendingRequest = root.pendingAccessRequestRowByRequestId(responseRequestId)
+        if (forceOpen !== true) {
+            if (pendingRequest.reminderHidden !== true) {
+                root.toastHost.show(
+                    "success",
+                    "Workspace access is ready to review.",
+                    "Open access",
+                    "open-received-approval",
+                    9000)
+            }
+            return false
+        }
         if (root.workspaceEntryDialog.createOperationPending) {
             root.toastHost.show(
                 "success",
@@ -273,35 +287,8 @@ QtObject {
                 9000)
             return false
         }
-        var response = root.parsedCredentialObject(inviteText)
-        var responseRequestId = String((response && response.requestId) || "").trim()
-        var pendingRequest = root.pendingAccessRequestRowByRequestId(responseRequestId)
         var pendingDisplayName = String(
             (pendingRequest && pendingRequest.displayName) || "").trim()
-        var existingText = String(root.workspaceEntryDialog.credentialsText || "").trim()
-        var secureResponse = root.keyTransferIsInviteResponse()
-        var shouldForce = forceOpen === true
-        var waitingForThisApproval = root.workspaceEntryDialog.visible
-            && root.workspaceEntryDialog.joinRequestPrepared
-            && responseRequestId.length > 0
-            && responseRequestId
-                === String(root.workspaceEntryDialog.joinRequestPreparedRequestId || "").trim()
-        if (root.workspaceEntryDialog.visible
-                && existingText.length > 0
-                && existingText !== inviteText
-                && !waitingForThisApproval
-                && !shouldForce) {
-            root.toastHost.show(
-                "success",
-                secureResponse
-                    ? "Encrypted access received. Finish the open handoff or open it when ready."
-                    : "Approval received. Finish the open handoff or open the new invite when ready.",
-                "Open",
-                "open-received-approval",
-                9000)
-            return false
-        }
-
         root.workspaceEntryDialog.beginReceivedApproval(
             pendingDisplayName, responseRequestId)
         root.openWorkspaceEntry("join", "received-approval")
@@ -315,14 +302,6 @@ QtObject {
             root.workspaceEntryDialog.clearCredentialImportFailure()
             root.loadWorkspaceCredentialText(currentInviteText)
         })
-        root.toastHost.show(
-            "success",
-            secureResponse
-                ? "Encrypted access received. Review it and join when ready."
-                : "Approval received. Review the invite and join when ready.",
-            "Open",
-            "open-received-approval",
-            7000)
         return true
     }
 

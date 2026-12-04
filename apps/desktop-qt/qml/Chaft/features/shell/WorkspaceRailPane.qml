@@ -311,6 +311,15 @@ Rectangle {
             }
 
             Button {
+                objectName: "openWorkspaceRequestsButton"
+                Layout.fillWidth: true
+                text: root.visiblePendingAccessRequests.length > 0
+                    ? "Workspace requests (" + root.visiblePendingAccessRequests.length + ")"
+                    : "Workspace requests"
+                onClicked: root.openWorkspaceRequests()
+            }
+
+            Button {
                 id: addWorkspaceRestoreButton
                 Layout.fillWidth: true
                 text: "Restore from backup"

@@ -316,6 +316,26 @@ QtObject {
         return false
     }
 
+    function setPendingAccessRequestReminderHidden(row, hidden) {
+        var key = String((row && row.key) || "").trim()
+        var next = root.copyMap(chaftController.pendingJoinRequests || ({}))
+        if (key.length === 0 || !Object.prototype.hasOwnProperty.call(next, key)) {
+            return false
+        }
+        var request = root.copyMap(next[key])
+        if (hidden) {
+            request.reminderHidden = true
+        } else {
+            delete request.reminderHidden
+        }
+        next[key] = request
+        if (!chaftController.storePendingJoinRequests(next)) {
+            root.toastHost.show("warning", "Could not update this request. Try again.", "", "", 5000)
+            return false
+        }
+        return true
+    }
+
     function dismissPendingAccessRequest(row) {
         var key = String((row && row.key) || (row && row.workspaceId) || "").trim()
         if (key.length === 0) {
@@ -339,18 +359,13 @@ QtObject {
             return false
         }
         var workspace = String((row && row.workspaceLabel) || "this workspace").trim()
-        var secureClaim = String((row && row.sourceType) || "").trim()
-            === "invite_claim"
         root.confirmDialog.ask(
-            secureClaim ? "Hide join request" : "Hide access request",
-            secureClaim
-                ? "Hide the join request reminder for " + workspace
-                    + "? Keep the copied request or saved file before hiding. You can still open encrypted access here when it arrives."
-                : "Hide the access request reminder for " + workspace
-                    + "? Keep the copied link or saved file before hiding. You can still open an invite here after an admin approves.",
-            "Hide",
+            "Stop tracking this request?",
+            "Chaft will remove the saved request for " + workspace
+                + " from this Mac and stop checking for approval. Keep a copy if you want to send it later.",
+            "Stop tracking",
             "dismiss-pending-access-request:" + key,
-            false)
+            true)
         return true
     }
 

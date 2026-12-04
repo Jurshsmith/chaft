@@ -15,6 +15,94 @@ Item {
     property alias saveAttachmentDialog: saveAttachmentDialog
     property alias saveKeyTransferDialog: saveKeyTransferDialog
     property alias workspaceCredentialDialog: workspaceCredentialDialog
+    property alias workspaceRequestsDialog: workspaceRequestsDialog
+
+    Dialog {
+        id: workspaceRequestsDialog
+        objectName: "workspaceRequestsDialog"
+        property bool showHidden: false
+        readonly property var hiddenRows: root.pendingAccessRequests.filter(function(row) {
+            return row.reminderHidden
+        })
+        readonly property var visibleRows: showHidden ? hiddenRows : root.visiblePendingAccessRequests
+
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        title: "Workspace requests"
+        modal: true
+        width: Math.min(620, parent ? parent.width - Tokens.space4 * 2 : 620)
+        height: Math.min(implicitHeight, parent ? parent.height - Tokens.space5 * 2 : 640)
+        closePolicy: Popup.CloseOnEscape
+
+        onOpened: activeRequestsButton.forceActiveFocus()
+        onClosed: showHidden = false
+        onShowHiddenChanged: {
+            if (workspaceRequestsScroll.contentItem) {
+                workspaceRequestsScroll.contentItem.contentY = 0
+            }
+        }
+
+        contentItem: ColumnLayout {
+            spacing: Tokens.space3
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Tokens.space2
+
+                Button {
+                    id: activeRequestsButton
+                    objectName: "workspaceRequestsActiveTab"
+                    checkable: true
+                    checked: !workspaceRequestsDialog.showHidden
+                    text: "Active (" + root.visiblePendingAccessRequests.length + ")"
+                    onClicked: workspaceRequestsDialog.showHidden = false
+                }
+
+                Button {
+                    objectName: "workspaceRequestsHiddenTab"
+                    checkable: true
+                    checked: workspaceRequestsDialog.showHidden
+                    text: "Hidden (" + workspaceRequestsDialog.hiddenRows.length + ")"
+                    onClicked: workspaceRequestsDialog.showHidden = true
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                visible: workspaceRequestsDialog.visibleRows.length === 0
+                text: workspaceRequestsDialog.showHidden ? "No hidden requests" : "No active requests"
+                color: Tokens.textMuted
+                font.pixelSize: Tokens.fontSizeSm
+            }
+
+            ScrollView {
+                id: workspaceRequestsScroll
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.minimumHeight: 0
+                Layout.preferredHeight: workspaceRequestsList.implicitHeight
+                visible: workspaceRequestsDialog.visibleRows.length > 0
+                clip: true
+                contentWidth: availableWidth
+                contentHeight: workspaceRequestsList.implicitHeight
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+
+                WorkspaceRequestList {
+                    id: workspaceRequestsList
+                    width: workspaceRequestsScroll.availableWidth
+                    app: root
+                    rows: workspaceRequestsDialog.visibleRows
+                    onInviteOpened: workspaceRequestsDialog.close()
+                }
+            }
+
+            Button {
+                Layout.alignment: Qt.AlignRight
+                text: "Close"
+                onClicked: workspaceRequestsDialog.close()
+            }
+        }
+    }
 
     Dialog {
         id: infoDialog

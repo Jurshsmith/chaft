@@ -786,12 +786,12 @@ void ChaftController::runJoinResponseInboxRefresh(bool userInitiated) {
             status = QStringLiteral("unverified_response");
             responseMessage = QStringLiteral(
                 "An unsigned decline notice was received. Confirm it with a "
-                "workspace admin before hiding or resending this request.");
+                "workspace admin before resending this request.");
           } else if (resolution == QStringLiteral("revoked")) {
             status = QStringLiteral("unverified_response");
             responseMessage = QStringLiteral(
                 "An unsigned closure notice was received. Confirm it with a "
-                "workspace admin before hiding or resending this request.");
+                "workspace admin before resending this request.");
           } else {
             continue;
           }

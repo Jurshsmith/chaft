@@ -46,6 +46,7 @@ ApplicationWindow {
     property alias saveAttachmentDialog: appDialogs.saveAttachmentDialog
     property alias saveKeyTransferDialog: appDialogs.saveKeyTransferDialog
     property alias workspaceCredentialDialog: appDialogs.workspaceCredentialDialog
+    property alias workspaceRequestsDialog: appDialogs.workspaceRequestsDialog
     property alias addWorkspacePopup: workspaceRailPane.addWorkspacePopup
     property alias newChannelPopup: channelSidebarPane.newChannelPopup
     property alias searchField: channelSidebarPane.searchField
@@ -130,6 +131,9 @@ ApplicationWindow {
     readonly property var mutedChannels: chaftController.mutedChannels || ({})
     readonly property var pendingAccessRequests: root.pendingAccessRequestRows(
         chaftController.pendingJoinRequests || ({}))
+    readonly property var visiblePendingAccessRequests: root.pendingAccessRequests.filter(function(row) {
+        return !row.reminderHidden
+    })
     property string selectedChannelId: ""
     property string searchQuery: ""
     readonly property string trimmedSearchQuery: searchQuery.trim()
@@ -1125,6 +1129,10 @@ ApplicationWindow {
     function workspaceRailItemsForSummaries(summaries) { return credentialLogic.workspaceRailItemsForSummaries(summaries) }
     function openWorkspaceEntry(mode, intent) { return credentialLogic.openWorkspaceEntry(mode, intent) }
     function openReceivedApprovalInvite(forceOpen) { return credentialLogic.openReceivedApprovalInvite(forceOpen) }
+    function openWorkspaceRequests() {
+        root.addWorkspacePopup.close()
+        root.workspaceRequestsDialog.open()
+    }
     function openAddWorkspaceChooser() { return credentialLogic.openAddWorkspaceChooser() }
     function chooseWorkspaceEntry(mode, intent) { return credentialLogic.chooseWorkspaceEntry(mode, intent) }
     function chooseDemoWorkspace() { return credentialLogic.chooseDemoWorkspace() }
@@ -1230,6 +1238,7 @@ ApplicationWindow {
     function pullPendingAccessRequestResponse(row, userInitiated) { return lifecycleLogic.pullPendingAccessRequestResponse(row, userInitiated) }
     function checkPendingAccessRequestResponse(row) { return lifecycleLogic.checkPendingAccessRequestResponse(row) }
     function autoCheckPendingAccessRequestResponse() { return lifecycleLogic.autoCheckPendingAccessRequestResponse() }
+    function setPendingAccessRequestReminderHidden(row, hidden) { return lifecycleLogic.setPendingAccessRequestReminderHidden(row, hidden) }
     function dismissPendingAccessRequest(row) { return lifecycleLogic.dismissPendingAccessRequest(row) }
     function confirmDismissPendingAccessRequest(row) { return lifecycleLogic.confirmDismissPendingAccessRequest(row) }
     function clearPendingAccessRequestForRequestId(requestId) { return lifecycleLogic.clearPendingAccessRequestForRequestId(requestId) }

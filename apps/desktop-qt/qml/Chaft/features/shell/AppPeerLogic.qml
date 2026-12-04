@@ -234,7 +234,7 @@ QtObject {
             var notice = String((row && row.error) || "").trim()
             return notice.length > 0
                 ? notice
-                : "An unsigned response was received. Confirm it with a workspace admin before hiding or resending this request."
+                : "An unsigned response was received. Confirm it with a workspace admin before resending this request."
         }
         if (status === "sent_unpersisted") {
             return "The request was sent, but Chaft could not save that status. Restore disk access; response checks will keep running."

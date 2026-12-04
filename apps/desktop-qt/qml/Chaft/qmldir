@@ -73,6 +73,7 @@ EntryPrimaryButton 1.0 features/onboarding/EntryPrimaryButton.qml
 WorkspaceEntryDialog 1.0 features/onboarding/WorkspaceEntryDialog.qml
 WorkspaceEntryJoinRequestStep 1.0 features/onboarding/WorkspaceEntryJoinRequestStep.qml
 WorkspaceEntryLogic 1.0 features/onboarding/WorkspaceEntryLogic.qml
+WorkspaceRequestList 1.0 features/onboarding/WorkspaceRequestList.qml
 CommandPalette 1.0 features/palette/CommandPalette.qml
 ShortcutOverlay 1.0 features/palette/ShortcutOverlay.qml
 ComposerBar 1.0 features/composer/ComposerBar.qml

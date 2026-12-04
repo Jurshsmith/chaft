@@ -16,7 +16,6 @@ Item {
     readonly property bool rawStoreMode: chaftController.rawEventStoreMode
     readonly property bool needsUnlock: chaftController.runtimeLocked
         || chaftController.runtimeUnlockRequired
-    readonly property var pendingAccessRequests: root.app ? root.app.pendingAccessRequests : []
     readonly property var curatedThemeIds: [
         "chaft-signal",
         "chaft-canvas",
@@ -126,242 +125,13 @@ Item {
                 }
             }
 
-            ColumnLayout {
+            WorkspaceRequestList {
                 Layout.fillWidth: true
                 Layout.topMargin: Tokens.space3
-                visible: !root.rawStoreMode && root.pendingAccessRequests.length > 0
-                spacing: Tokens.space2
-
-                Text {
-                    Layout.fillWidth: true
-                    text: "Pending access"
-                    color: Tokens.textStrong
-                    font.pixelSize: Tokens.fontSizeXs
-                    font.weight: Font.DemiBold
-                    elide: Text.ElideRight
-                }
-
-                Repeater {
-                    model: root.pendingAccessRequests
-
-                    delegate: Rectangle {
-                        id: pendingRequestCard
-                        required property var modelData
-                        readonly property bool secureClaim: String(
-                            modelData.sourceType || "").trim() === "invite_claim"
-
-                        Layout.fillWidth: true
-                        implicitHeight: pendingRequestContent.implicitHeight + Tokens.space3 * 2
-                        radius: Tokens.radiusSm
-                        color: Tokens.surfaceRaised
-                        border.width: 1
-                        border.color: Tokens.borderSubtle
-
-                        ColumnLayout {
-                            id: pendingRequestContent
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.top: parent.top
-                            anchors.margins: Tokens.space3
-                            spacing: Tokens.space2
-
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: Tokens.space2
-
-                                Rectangle {
-                                    Layout.preferredWidth: Math.max(66, statusBadgeText.implicitWidth + Tokens.space3 * 2)
-                                    Layout.preferredHeight: Math.max(26, statusBadgeText.implicitHeight + Tokens.space1 * 2)
-                                    radius: Tokens.radiusSm
-                                    color: Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.18)
-                                    border.width: 1
-                                    border.color: Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.5)
-
-                                    Text {
-                                        id: statusBadgeText
-                                        anchors.centerIn: parent
-                                        text: pendingRequestCard.modelData.statusBadgeLabel
-                                        color: Tokens.textStrong
-                                        font.pixelSize: Tokens.fontSizeXs
-                                        font.weight: Font.DemiBold
-                                    }
-                                }
-
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 1
-
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: pendingRequestCard.modelData.statusTitle
-                                        color: Tokens.textStrong
-                                        font.pixelSize: Tokens.fontSizeSm
-                                        font.weight: Font.DemiBold
-                                        elide: Text.ElideRight
-                                    }
-
-                                    Text {
-                                        Layout.fillWidth: true
-                                        text: pendingRequestCard.modelData.statusMessage
-                                        color: Tokens.textMuted
-                                        font.pixelSize: Tokens.fontSizeXs
-                                        wrapMode: Text.WordWrap
-                                    }
-                                }
-                            }
-
-                            Text {
-                                Layout.fillWidth: true
-                                visible: String(pendingRequestCard.modelData.error || "").length > 0
-                                text: String(pendingRequestCard.modelData.error || "")
-                                color: Tokens.warningText
-                                font.pixelSize: Tokens.fontSizeXs
-                                wrapMode: Text.WordWrap
-                            }
-
-                            Text {
-                                Layout.fillWidth: true
-                                text: pendingRequestCard.modelData.workspaceLabel
-                                    + " · " + pendingRequestCard.modelData.displayLabel
-                                color: Tokens.textMuted
-                                font.pixelSize: Tokens.fontSizeXs
-                                elide: Text.ElideRight
-                            }
-
-                            RowLayout {
-                                Layout.fillWidth: true
-                                spacing: Tokens.space2
-
-                                Button {
-                                    visible: pendingRequestCard.modelData.canOpenInvite
-                                        || pendingRequestCard.modelData.canCheckResponse
-                                        || pendingRequestCard.modelData.canSendDirect
-                                        || pendingRequestCard.modelData.canShareRequest
-                                    text: pendingRequestCard.modelData.status === "approved"
-                                        && pendingRequestCard.modelData.canOpenInvite
-                                        ? (pendingRequestCard.secureClaim
-                                            ? "Open access"
-                                            : "Open invite")
-                                        : ((pendingRequestCard.modelData.status === "sent"
-                                                || pendingRequestCard.modelData.status === "sent_unpersisted"
-                                                || pendingRequestCard.modelData.status === "unverified_response")
-                                            && pendingRequestCard.modelData.canCheckResponse
-                                            ? (chaftController.accessEnvelopePullInFlight
-                                                ? "Checking..."
-                                                : (pendingRequestCard.modelData.status === "unverified_response"
-                                                        || pendingRequestCard.modelData.status === "sent_unpersisted"
-                                                    ? "Check again"
-                                                    : (pendingRequestCard.secureClaim
-                                                        ? "Check for access"
-                                                        : "Check for approval")))
-                                            : (pendingRequestCard.modelData.status === "sending"
-                                                ? "Sending..."
-                                                : (pendingRequestCard.modelData.status === "send_failed"
-                                                    ? "Try again"
-                                                    : (pendingRequestCard.modelData.canSendDirect
-                                                        ? "Send now"
-                                                        : (pendingRequestCard.modelData.canShareRequest
-                                                            ? (pendingRequestCard.secureClaim
-                                                                ? "Copy join request"
-                                                                : "Copy request link")
-                                                            : "Open invite")))))
-                                    enabled: !chaftController.joinRequestSubmitInFlight
-                                        && !chaftController.accessEnvelopePullInFlight
-                                        && pendingRequestCard.modelData.status !== "sending"
-                                    onClicked: {
-                                        if (pendingRequestCard.modelData.status === "approved"
-                                                && pendingRequestCard.modelData.canOpenInvite) {
-                                            root.app.openWorkspaceEntry("join")
-                                        } else if ((pendingRequestCard.modelData.status === "sent"
-                                                    || pendingRequestCard.modelData.status === "sent_unpersisted"
-                                                    || pendingRequestCard.modelData.status === "unverified_response")
-                                                && pendingRequestCard.modelData.canCheckResponse) {
-                                            root.app.checkPendingAccessRequestResponse(
-                                                pendingRequestCard.modelData)
-                                        } else if (pendingRequestCard.modelData.canSendDirect) {
-                                            root.app.sendPendingAccessRequest(
-                                                pendingRequestCard.modelData)
-                                        } else if (pendingRequestCard.modelData.canShareRequest) {
-                                            root.app.copyPendingAccessRequest(
-                                                pendingRequestCard.modelData)
-                                        } else {
-                                            root.app.openWorkspaceEntry("join")
-                                        }
-                                    }
-                                }
-
-                                Item {
-                                    Layout.fillWidth: true
-                                }
-
-                                Button {
-                                    text: "⋯"
-                                    Accessible.name: pendingRequestCard.secureClaim
-                                        ? "More join request actions"
-                                        : "More request actions"
-                                    onClicked: pendingRequestActionsMenu.open()
-
-                                    Menu {
-                                        id: pendingRequestActionsMenu
-                                        y: parent.height
-
-                                        MenuItem {
-                                            visible: pendingRequestCard.modelData.status === "sent"
-                                                && pendingRequestCard.modelData.canSendDirect
-                                            text: pendingRequestCard.secureClaim
-                                                ? "Resend join request"
-                                                : "Resend request"
-                                            enabled: !chaftController.joinRequestSubmitInFlight
-                                            onTriggered: root.app.sendPendingAccessRequest(
-                                                pendingRequestCard.modelData)
-                                        }
-
-                                        MenuItem {
-                                            visible: pendingRequestCard.modelData.canShareRequest
-                                            text: pendingRequestCard.secureClaim
-                                                ? "Copy join request"
-                                                : "Copy request link"
-                                            enabled: !chaftController.joinRequestSubmitInFlight
-                                            onTriggered: root.app.copyPendingAccessRequest(
-                                                pendingRequestCard.modelData)
-                                        }
-
-                                        MenuItem {
-                                            visible: pendingRequestCard.modelData.canShareRequest
-                                            text: pendingRequestCard.secureClaim
-                                                ? "Save join request"
-                                                : "Save request file"
-                                            enabled: !chaftController.joinRequestSubmitInFlight
-                                            onTriggered: root.app.openSavePendingAccessRequestDialog(
-                                                pendingRequestCard.modelData)
-                                        }
-
-                                        MenuItem {
-                                            visible: pendingRequestCard.modelData.canCheckResponse
-                                                && pendingRequestCard.modelData.status !== "sent"
-                                            text: pendingRequestCard.secureClaim
-                                                ? "Check for access"
-                                                : "Check for approval"
-                                            enabled: !chaftController.joinRequestSubmitInFlight
-                                                && !chaftController.accessEnvelopePullInFlight
-                                            onTriggered: root.app.checkPendingAccessRequestResponse(
-                                                pendingRequestCard.modelData)
-                                        }
-
-                                        MenuItem {
-                                            text: pendingRequestCard.secureClaim
-                                                ? "Hide join request"
-                                                : "Hide request"
-                                            enabled: !chaftController.joinRequestSubmitInFlight
-                                            onTriggered: root.app.confirmDismissPendingAccessRequest(
-                                                pendingRequestCard.modelData)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                app: root.app
+                rows: root.app ? root.app.visiblePendingAccessRequests : []
+                showHeading: true
+                visible: !root.rawStoreMode && rows.length > 0
             }
 
             ColumnLayout {
@@ -439,6 +209,13 @@ Item {
                                 root.app.openSettings("backup")
                             }
                         }
+                    }
+
+                    Button {
+                        flat: true
+                        text: "Workspace requests"
+                        visible: root.app && root.app.pendingAccessRequests.length > 0
+                        onClicked: root.app.openWorkspaceRequests()
                     }
 
                     Button {

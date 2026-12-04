@@ -382,6 +382,9 @@ QVariantMap sanitizedPendingJoinRequests(const QVariantMap &requests) {
             ? QStringLiteral("unverified_response")
             : (status.isEmpty() ? QStringLiteral("waiting_for_admin") : status);
     row.insert(QStringLiteral("status"), normalizedStatus);
+    if (request.value(QStringLiteral("reminderHidden")).toBool()) {
+      row.insert(QStringLiteral("reminderHidden"), true);
+    }
     if (!createdAt.isEmpty()) {
       row.insert(QStringLiteral("createdAt"), createdAt);
     }
@@ -399,8 +402,8 @@ QVariantMap sanitizedPendingJoinRequests(const QVariantMap &requests) {
     } else if (normalizedStatus == QStringLiteral("unverified_response")) {
       row.insert(QStringLiteral("error"),
                  QStringLiteral("An unsigned response was received. Confirm "
-                                "it with a workspace admin before hiding or "
-                                "resending this request."));
+                                "it with a workspace admin before resending "
+                                "this request."));
     }
     row.insert(QStringLiteral("artifact"), artifact.trimmed());
     sanitized.insert(key, row);

@@ -1033,6 +1033,15 @@ QtObject {
     function pendingAccessRequestRows(requests) {
         var rows = []
         var source = requests || {}
+        var receivedApproval = chaftController.keyTransferFromJoinResponseInbox
+            ? root.parsedCredentialObject(chaftController.keyTransferJson) : null
+        if (receivedApproval && (receivedApproval.inviteeDeviceId !== chaftController.deviceId
+                || (receivedApproval.kind !== "chaft.workspace-invite.v1"
+                    && receivedApproval.kind !== "chaft.workspace-invite-response.v1"))) {
+            receivedApproval = null
+        }
+        var approvalRequestId = String((receivedApproval && receivedApproval.requestId) || "").trim()
+        var approvalWorkspaceId = String((receivedApproval && receivedApproval.workspaceId) || "").trim()
         for (var key in source) {
             if (Object.prototype.hasOwnProperty.call(source, key)) {
                 var row = root.copyMap(source[key])
@@ -1059,6 +1068,7 @@ QtObject {
                 row.deliveryHasAddress = String(row.deliveryPeerEndpoint || "").trim().length > 0
                 row.sourceLabel = root.joinRequestSourceLabel(row)
                 row.status = String(row.status || "ready_to_send").trim()
+                row.reminderHidden = row.reminderHidden === true
                 var secureClaim = String(row.sourceType || "").trim()
                     === "invite_claim"
                 var badgeLabels = {
@@ -1103,7 +1113,11 @@ QtObject {
                         unverified_response: "Unverified response"
                     }
                 }
-                if (row.key === root.pendingAccessRequestSendingKey) {
+                if (approvalRequestId.length > 0
+                        && approvalWorkspaceId === String(row.workspaceId || "").trim()
+                        && approvalRequestId === String(row.requestId || row.key).trim()) {
+                    row.status = "approved"
+                } else if (row.key === root.pendingAccessRequestSendingKey) {
                     row.status = "sending"
                 } else if (row.key === root.pendingAccessRequestSentUnpersistedKey
                            && (row.status === "ready_to_send"

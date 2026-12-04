@@ -359,6 +359,7 @@ qt_add_qml_module(ChaftDesktop
         qml/Chaft/features/onboarding/WorkspaceEntryDialog.qml
         qml/Chaft/features/onboarding/WorkspaceEntryJoinRequestStep.qml
         qml/Chaft/features/onboarding/WorkspaceEntryLogic.qml
+        qml/Chaft/features/onboarding/WorkspaceRequestList.qml
         qml/Chaft/features/palette/CommandPalette.qml
         qml/Chaft/features/palette/ShortcutOverlay.qml
         qml/Chaft/features/setup/SetupAccessLogic.qml
