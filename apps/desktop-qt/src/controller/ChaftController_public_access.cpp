@@ -728,6 +728,33 @@ void ChaftController::clearRuntimeUnlock() {
     setSyncStatus(QStringLiteral("workspace locked"));
   }
 
+void ChaftController::syncDefaultPeerEndpointForWorkspace(
+    const QString &workspaceId) {
+  const auto normalizedWorkspaceId = workspaceId.trimmed();
+  QString nextEndpoint = qEnvironmentVariable("CHAFT_PEER_ENDPOINT").trimmed();
+  if (nextEndpoint.isEmpty() && !normalizedWorkspaceId.isEmpty()) {
+    nextEndpoint =
+        m_defaultPeerEndpointsByWorkspace.value(normalizedWorkspaceId)
+            .toString()
+            .trimmed();
+  }
+  QString peerEndpointError;
+  if (!nextEndpoint.isEmpty() &&
+      !validatePeerEndpointForUse(nextEndpoint, &peerEndpointError)) {
+    const auto route = supportedPeerEndpointRoute(nextEndpoint);
+    if (route == PeerEndpointRoute::NativeIrohRelay ||
+        route == PeerEndpointRoute::NativeIrohDiscovery) {
+      setSyncStatus(peerEndpointError);
+    }
+    nextEndpoint.clear();
+  }
+  if (m_defaultPeerEndpoint == nextEndpoint) {
+    return;
+  }
+  m_defaultPeerEndpoint = nextEndpoint;
+  emit defaultPeerEndpointChanged();
+}
+
 void ChaftController::setDefaultPeerEndpoint(const QString &peerEndpoint) {
     const auto normalized = peerEndpoint.trimmed();
     if (!normalized.isEmpty()) {
@@ -737,13 +764,27 @@ void ChaftController::setDefaultPeerEndpoint(const QString &peerEndpoint) {
         return;
       }
     }
-    if (m_defaultPeerEndpoint == normalized) {
+    const auto workspaceId = m_workspaceId.trimmed();
+    auto mapChanged = false;
+    if (!workspaceId.isEmpty()) {
+      if (normalized.isEmpty()) {
+        mapChanged = m_defaultPeerEndpointsByWorkspace.remove(workspaceId) > 0;
+      } else if (m_defaultPeerEndpointsByWorkspace.value(workspaceId)
+                     .toString() != normalized) {
+        m_defaultPeerEndpointsByWorkspace.insert(workspaceId, normalized);
+        mapChanged = true;
+      }
+    }
+    if (m_defaultPeerEndpoint == normalized && !mapChanged) {
       return;
     }
 
+    const auto endpointChanged = m_defaultPeerEndpoint != normalized;
     m_defaultPeerEndpoint = normalized;
     persistDesktopConfig();
-    emit defaultPeerEndpointChanged();
+    if (endpointChanged) {
+      emit defaultPeerEndpointChanged();
+    }
   }
 
 void ChaftController::setAutoBackupEnabled(bool autoBackupEnabled) {

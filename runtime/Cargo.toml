@@ -6,6 +6,9 @@ repository.workspace = true
 rust-version.workspace = true
 version.workspace = true
 
+[features]
+formal-trace = []
+
 [dependencies]
 chaft-app = { path = "../application/view-model" }
 chaft-core = { path = "../domain/core" }

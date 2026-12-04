@@ -1,0 +1,349 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 64 and seed -5394094325758303325 with 10 workers on 10 cores with 3641MB heap and 64MB offheap memory [pid: 49756] (Mac OS X 26.5.1 aarch64, Amazon.com Inc. 21.0.13.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file <repo>/formal/tla/p0/OpenMlsLifecycleAndRevocation.tla
+Parsing file <tmp>/Naturals.tla
+Parsing file <tmp>/FiniteSets.tla
+Parsing file <tmp>/Sequences.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module OpenMlsLifecycleAndRevocation
+Starting... (2026-12-02 22:34:33)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-02 22:34:33.
+Error: Invariant Inv_RUN02_NoUnrelatedChannelBlock is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ removedDevices = {}
+/\ compromised = {}
+/\ rbacRole = [alice |-> "Owner", bob |-> "Admin", eve |-> "None"]
+/\ pcsBlocked = FALSE
+/\ channelMembers = [c1 |-> {"alice", "bob"}, c2 |-> {"alice"}]
+/\ wsForked = FALSE
+/\ mlsLeaves = [alice |-> 1, bob |-> 0, eve |-> 0]
+/\ channelForked = [c1 |-> FALSE, c2 |-> FALSE]
+/\ mlsEpoch = 1
+/\ unauthorizedCommitApplied = FALSE
+/\ revocationBlocked = FALSE
+/\ inFlightCommit = [ active |-> FALSE,
+  outerAuthor |-> "alice",
+  innerSender |-> "alice",
+  kind |-> "None",
+  target |-> "alice" ]
+
+State 2: <AddMlsMember line 94, col 5 to line 106, col 9 of module OpenMlsLifecycleAndRevocation>
+/\ removedDevices = {}
+/\ compromised = {}
+/\ rbacRole = [alice |-> "Owner", bob |-> "Admin", eve |-> "None"]
+/\ pcsBlocked = FALSE
+/\ channelMembers = [c1 |-> {"alice", "bob"}, c2 |-> {"alice"}]
+/\ wsForked = FALSE
+/\ mlsLeaves = [alice |-> 1, bob |-> 1, eve |-> 0]
+/\ channelForked = [c1 |-> FALSE, c2 |-> FALSE]
+/\ mlsEpoch = 2
+/\ unauthorizedCommitApplied = FALSE
+/\ revocationBlocked = FALSE
+/\ inFlightCommit = [ active |-> FALSE,
+  outerAuthor |-> "alice",
+  innerSender |-> "alice",
+  kind |-> "None",
+  target |-> "alice" ]
+
+State 3: <AddMlsMember line 94, col 5 to line 106, col 9 of module OpenMlsLifecycleAndRevocation>
+/\ removedDevices = {}
+/\ compromised = {}
+/\ rbacRole = [alice |-> "Owner", bob |-> "Admin", eve |-> "None"]
+/\ pcsBlocked = FALSE
+/\ channelMembers = [c1 |-> {"alice", "bob"}, c2 |-> {"alice"}]
+/\ wsForked = FALSE
+/\ mlsLeaves = [alice |-> 1, bob |-> 2, eve |-> 0]
+/\ channelForked = [c1 |-> FALSE, c2 |-> FALSE]
+/\ mlsEpoch = 3
+/\ unauthorizedCommitApplied = FALSE
+/\ revocationBlocked = FALSE
+/\ inFlightCommit = [ active |-> FALSE,
+  outerAuthor |-> "alice",
+  innerSender |-> "alice",
+  kind |-> "None",
+  target |-> "alice" ]
+
+State 4: <CompromiseDevice line 258, col 5 to line 266, col 9 of module OpenMlsLifecycleAndRevocation>
+/\ removedDevices = {}
+/\ compromised = {"bob"}
+/\ rbacRole = [alice |-> "Owner", bob |-> "Admin", eve |-> "None"]
+/\ pcsBlocked = FALSE
+/\ channelMembers = [c1 |-> {"alice", "bob"}, c2 |-> {"alice"}]
+/\ wsForked = FALSE
+/\ mlsLeaves = [alice |-> 1, bob |-> 2, eve |-> 0]
+/\ channelForked = [c1 |-> FALSE, c2 |-> FALSE]
+/\ mlsEpoch = 3
+/\ unauthorizedCommitApplied = FALSE
+/\ revocationBlocked = FALSE
+/\ inFlightCommit = [ active |-> FALSE,
+  outerAuthor |-> "alice",
+  innerSender |-> "alice",
+  kind |-> "None",
+  target |-> "alice" ]
+
+State 5: <ForkUnrelatedChannel line 246, col 5 to line 255, col 9 of module OpenMlsLifecycleAndRevocation>
+/\ removedDevices = {}
+/\ compromised = {"bob"}
+/\ rbacRole = [alice |-> "Owner", bob |-> "Admin", eve |-> "None"]
+/\ pcsBlocked = FALSE
+/\ channelMembers = [c1 |-> {"alice", "bob"}, c2 |-> {"alice"}]
+/\ wsForked = FALSE
+/\ mlsLeaves = [alice |-> 1, bob |-> 2, eve |-> 0]
+/\ channelForked = [c1 |-> FALSE, c2 |-> TRUE]
+/\ mlsEpoch = 3
+/\ unauthorizedCommitApplied = FALSE
+/\ revocationBlocked = FALSE
+/\ inFlightCommit = [ active |-> FALSE,
+  outerAuthor |-> "alice",
+  innerSender |-> "alice",
+  kind |-> "None",
+  target |-> "alice" ]
+
+State 6: <AttemptBlockedRemoval line 138, col 5 to line 149, col 9 of module OpenMlsLifecycleAndRevocation>
+/\ removedDevices = {}
+/\ compromised = {"bob"}
+/\ rbacRole = [alice |-> "Owner", bob |-> "Admin", eve |-> "None"]
+/\ pcsBlocked = FALSE
+/\ channelMembers = [c1 |-> {"alice", "bob"}, c2 |-> {"alice"}]
+/\ wsForked = FALSE
+/\ mlsLeaves = [alice |-> 1, bob |-> 2, eve |-> 0]
+/\ channelForked = [c1 |-> FALSE, c2 |-> TRUE]
+/\ mlsEpoch = 3
+/\ unauthorizedCommitApplied = FALSE
+/\ revocationBlocked = TRUE
+/\ inFlightCommit = [ active |-> FALSE,
+  outerAuthor |-> "alice",
+  innerSender |-> "alice",
+  kind |-> "None",
+  target |-> "alice" ]
+
+1888 states generated, 606 distinct states found, 376 states left on queue.
+The depth of the complete state graph search is 7.
+The average outdegree of the complete state graph is 3 (minimum is 0, the maximum 11 and the 95th percentile is 7).
+Finished in 00s at (2026-12-02 22:34:33)
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 107 and seed 8176677304809643658 with 10 workers on 10 cores with 3641MB heap and 64MB offheap memory [pid: 49710] (Mac OS X 26.5.1 aarch64, Amazon.com Inc. 21.0.13.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file <repo>/formal/tla/p0/OpenMlsLifecycleAndRevocation.tla
+Parsing file <tmp>/Naturals.tla
+Parsing file <tmp>/FiniteSets.tla
+Parsing file <tmp>/Sequences.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module OpenMlsLifecycleAndRevocation
+Starting... (2026-12-02 22:34:32)
+Implied-temporal checking--satisfiability problem has 3 branches.
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-02 22:34:32.
+Progress(14) at 2026-12-02 22:34:32: 28,690 states generated, 4,641 distinct states found, 0 states left on queue.
+Checking 3 branches of temporal properties for the complete state space with 13923 total distinct states at (2026-12-02 22:34:32)
+Error: Temporal properties were violated.
+
+Error: The following behavior constitutes a counter-example:
+
+State 1: <Initial predicate>
+/\ removedDevices = {}
+/\ compromised = {}
+/\ rbacRole = [alice |-> "Owner", bob |-> "Admin", eve |-> "None"]
+/\ pcsBlocked = FALSE
+/\ channelMembers = [c1 |-> {"alice", "bob"}, c2 |-> {"alice"}]
+/\ wsForked = FALSE
+/\ mlsLeaves = [alice |-> 1, bob |-> 0, eve |-> 0]
+/\ channelForked = [c1 |-> FALSE, c2 |-> FALSE]
+/\ mlsEpoch = 1
+/\ unauthorizedCommitApplied = FALSE
+/\ revocationBlocked = FALSE
+/\ inFlightCommit = [ active |-> FALSE,
+  outerAuthor |-> "alice",
+  innerSender |-> "alice",
+  kind |-> "None",
+  target |-> "alice" ]
+
+State 2: <ForkUnrelatedChannel line 246, col 5 to line 255, col 9 of module OpenMlsLifecycleAndRevocation>
+/\ removedDevices = {}
+/\ compromised = {}
+/\ rbacRole = [alice |-> "Owner", bob |-> "Admin", eve |-> "None"]
+/\ pcsBlocked = FALSE
+/\ channelMembers = [c1 |-> {"alice", "bob"}, c2 |-> {"alice"}]
+/\ wsForked = FALSE
+/\ mlsLeaves = [alice |-> 1, bob |-> 0, eve |-> 0]
+/\ channelForked = [c1 |-> TRUE, c2 |-> FALSE]
+/\ mlsEpoch = 1
+/\ unauthorizedCommitApplied = FALSE
+/\ revocationBlocked = FALSE
+/\ inFlightCommit = [ active |-> FALSE,
+  outerAuthor |-> "alice",
+  innerSender |-> "alice",
+  kind |-> "None",
+  target |-> "alice" ]
+
+State 3: <CompromiseDevice line 258, col 5 to line 266, col 9 of module OpenMlsLifecycleAndRevocation>
+/\ removedDevices = {}
+/\ compromised = {"bob"}
+/\ rbacRole = [alice |-> "Owner", bob |-> "Admin", eve |-> "None"]
+/\ pcsBlocked = FALSE
+/\ channelMembers = [c1 |-> {"alice", "bob"}, c2 |-> {"alice"}]
+/\ wsForked = FALSE
+/\ mlsLeaves = [alice |-> 1, bob |-> 0, eve |-> 0]
+/\ channelForked = [c1 |-> TRUE, c2 |-> FALSE]
+/\ mlsEpoch = 1
+/\ unauthorizedCommitApplied = FALSE
+/\ revocationBlocked = FALSE
+/\ inFlightCommit = [ active |-> FALSE,
+  outerAuthor |-> "alice",
+  innerSender |-> "alice",
+  kind |-> "None",
+  target |-> "alice" ]
+
+State 4: <AddMlsMember line 94, col 5 to line 106, col 9 of module OpenMlsLifecycleAndRevocation>
+/\ removedDevices = {}
+/\ compromised = {"bob"}
+/\ rbacRole = [alice |-> "Owner", bob |-> "Admin", eve |-> "None"]
+/\ pcsBlocked = FALSE
+/\ channelMembers = [c1 |-> {"alice", "bob"}, c2 |-> {"alice"}]
+/\ wsForked = FALSE
+/\ mlsLeaves = [alice |-> 1, bob |-> 1, eve |-> 0]
+/\ channelForked = [c1 |-> TRUE, c2 |-> FALSE]
+/\ mlsEpoch = 2
+/\ unauthorizedCommitApplied = FALSE
+/\ revocationBlocked = FALSE
+/\ inFlightCommit = [ active |-> FALSE,
+  outerAuthor |-> "alice",
+  innerSender |-> "alice",
+  kind |-> "None",
+  target |-> "alice" ]
+
+State 5: <PublishMismatchedCommit line 155, col 5 to line 170, col 9 of module OpenMlsLifecycleAndRevocation>
+/\ removedDevices = {}
+/\ compromised = {"bob"}
+/\ rbacRole = [alice |-> "Owner", bob |-> "Admin", eve |-> "None"]
+/\ pcsBlocked = FALSE
+/\ channelMembers = [c1 |-> {"alice", "bob"}, c2 |-> {"alice"}]
+/\ wsForked = FALSE
+/\ mlsLeaves = [alice |-> 1, bob |-> 1, eve |-> 0]
+/\ channelForked = [c1 |-> TRUE, c2 |-> FALSE]
+/\ mlsEpoch = 2
+/\ unauthorizedCommitApplied = FALSE
+/\ revocationBlocked = FALSE
+/\ inFlightCommit = [ active |-> TRUE,
+  outerAuthor |-> "alice",
+  innerSender |-> "bob",
+  kind |-> "Add",
+  target |-> "eve" ]
+
+State 6: <ConcurrentCommitsAtSameEpoch line 225, col 5 to line 240, col 9 of module OpenMlsLifecycleAndRevocation>
+/\ removedDevices = {}
+/\ compromised = {"bob"}
+/\ rbacRole = [alice |-> "Owner", bob |-> "Admin", eve |-> "None"]
+/\ pcsBlocked = FALSE
+/\ channelMembers = [c1 |-> {"alice", "bob"}, c2 |-> {"alice"}]
+/\ wsForked = TRUE
+/\ mlsLeaves = [alice |-> 1, bob |-> 1, eve |-> 0]
+/\ channelForked = [c1 |-> TRUE, c2 |-> FALSE]
+/\ mlsEpoch = 3
+/\ unauthorizedCommitApplied = FALSE
+/\ revocationBlocked = FALSE
+/\ inFlightCommit = [ active |-> TRUE,
+  outerAuthor |-> "alice",
+  innerSender |-> "bob",
+  kind |-> "Add",
+  target |-> "eve" ]
+
+State 7: <AddMlsMember line 94, col 5 to line 106, col 9 of module OpenMlsLifecycleAndRevocation>
+/\ removedDevices = {}
+/\ compromised = {"bob"}
+/\ rbacRole = [alice |-> "Owner", bob |-> "Admin", eve |-> "None"]
+/\ pcsBlocked = FALSE
+/\ channelMembers = [c1 |-> {"alice", "bob"}, c2 |-> {"alice"}]
+/\ wsForked = TRUE
+/\ mlsLeaves = [alice |-> 1, bob |-> 2, eve |-> 0]
+/\ channelForked = [c1 |-> TRUE, c2 |-> FALSE]
+/\ mlsEpoch = 4
+/\ unauthorizedCommitApplied = FALSE
+/\ revocationBlocked = FALSE
+/\ inFlightCommit = [ active |-> TRUE,
+  outerAuthor |-> "alice",
+  innerSender |-> "bob",
+  kind |-> "Add",
+  target |-> "eve" ]
+
+State 8: <AttemptBlockedRemoval line 138, col 5 to line 149, col 9 of module OpenMlsLifecycleAndRevocation>
+/\ removedDevices = {}
+/\ compromised = {"bob"}
+/\ rbacRole = [alice |-> "Owner", bob |-> "Admin", eve |-> "None"]
+/\ pcsBlocked = FALSE
+/\ channelMembers = [c1 |-> {"alice", "bob"}, c2 |-> {"alice"}]
+/\ wsForked = TRUE
+/\ mlsLeaves = [alice |-> 1, bob |-> 2, eve |-> 0]
+/\ channelForked = [c1 |-> TRUE, c2 |-> FALSE]
+/\ mlsEpoch = 4
+/\ unauthorizedCommitApplied = FALSE
+/\ revocationBlocked = TRUE
+/\ inFlightCommit = [ active |-> TRUE,
+  outerAuthor |-> "alice",
+  innerSender |-> "bob",
+  kind |-> "Add",
+  target |-> "eve" ]
+
+State 9: <ApplyGroupCommit line 173, col 5 to line 203, col 17 of module OpenMlsLifecycleAndRevocation>
+/\ removedDevices = {}
+/\ compromised = {"bob"}
+/\ rbacRole = [alice |-> "Owner", bob |-> "Admin", eve |-> "None"]
+/\ pcsBlocked = FALSE
+/\ channelMembers = [c1 |-> {"alice", "bob"}, c2 |-> {"alice"}]
+/\ wsForked = TRUE
+/\ mlsLeaves = [alice |-> 1, bob |-> 2, eve |-> 1]
+/\ channelForked = [c1 |-> TRUE, c2 |-> FALSE]
+/\ mlsEpoch = 5
+/\ unauthorizedCommitApplied = TRUE
+/\ revocationBlocked = TRUE
+/\ inFlightCommit = [ active |-> FALSE,
+  outerAuthor |-> "alice",
+  innerSender |-> "alice",
+  kind |-> "None",
+  target |-> "alice" ]
+
+State 10: <PublishMismatchedCommit line 155, col 5 to line 170, col 9 of module OpenMlsLifecycleAndRevocation>
+/\ removedDevices = {}
+/\ compromised = {"bob"}
+/\ rbacRole = [alice |-> "Owner", bob |-> "Admin", eve |-> "None"]
+/\ pcsBlocked = FALSE
+/\ channelMembers = [c1 |-> {"alice", "bob"}, c2 |-> {"alice"}]
+/\ wsForked = TRUE
+/\ mlsLeaves = [alice |-> 1, bob |-> 2, eve |-> 1]
+/\ channelForked = [c1 |-> TRUE, c2 |-> FALSE]
+/\ mlsEpoch = 5
+/\ unauthorizedCommitApplied = TRUE
+/\ revocationBlocked = TRUE
+/\ inFlightCommit = [ active |-> TRUE,
+  outerAuthor |-> "alice",
+  innerSender |-> "eve",
+  kind |-> "Add",
+  target |-> "eve" ]
+
+State 11: <ForkUnrelatedChannel line 246, col 5 to line 255, col 9 of module OpenMlsLifecycleAndRevocation>
+/\ removedDevices = {}
+/\ compromised = {"bob"}
+/\ rbacRole = [alice |-> "Owner", bob |-> "Admin", eve |-> "None"]
+/\ pcsBlocked = FALSE
+/\ channelMembers = [c1 |-> {"alice", "bob"}, c2 |-> {"alice"}]
+/\ wsForked = TRUE
+/\ mlsLeaves = [alice |-> 1, bob |-> 2, eve |-> 1]
+/\ channelForked = [c1 |-> TRUE, c2 |-> TRUE]
+/\ mlsEpoch = 5
+/\ unauthorizedCommitApplied = TRUE
+/\ revocationBlocked = TRUE
+/\ inFlightCommit = [ active |-> TRUE,
+  outerAuthor |-> "alice",
+  innerSender |-> "eve",
+  kind |-> "Add",
+  target |-> "eve" ]
+
+State 12: Stuttering
+Finished checking temporal properties in 00s at 2026-12-02 22:34:32
+28690 states generated, 4641 distinct states found, 0 states left on queue.
+Finished in 00s at (2026-12-02 22:34:32)

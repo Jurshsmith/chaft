@@ -16,7 +16,8 @@ Rectangle {
     height: 24
     radius: Tokens.radiusSm
     color: hovered ? (destructive ? Tokens.warningSurface : Tokens.secureSurface) : Tokens.surfaceRaised
-    border.color: Tokens.borderSubtle
+    border.width: activeFocus ? 2 : 1
+    border.color: activeFocus ? Tokens.accent : Tokens.borderSubtle
     activeFocusOnTab: actionable
 
     Accessible.role: Accessible.Button

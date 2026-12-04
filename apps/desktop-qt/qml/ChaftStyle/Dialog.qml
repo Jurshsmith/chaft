@@ -14,32 +14,38 @@ T.Dialog {
                              + (implicitHeaderHeight > 0 ? implicitHeaderHeight + spacing : 0)
                              + (implicitFooterHeight > 0 ? implicitFooterHeight + spacing : 0))
 
-    padding: 20
-    spacing: 12
+    padding: Tokens.space5
+    spacing: Tokens.space3
+    margins: Tokens.space4
 
     background: Rectangle {
         radius: Tokens.radiusLg
         color: Tokens.surfaceRaised
         border.width: 1
         border.color: Tokens.cardBorder
+        clip: true
+        Accessible.role: Accessible.Pane
+        Accessible.name: control.title
     }
 
     header: Text {
         text: control.title
         visible: control.title.length > 0
-        elide: Text.ElideRight
+        wrapMode: Text.WordWrap
         font.pixelSize: Tokens.fontSizeLg
         font.weight: Font.Bold
         color: Tokens.textStrong
-        padding: 20
+        leftPadding: Tokens.space5
+        rightPadding: Tokens.space5
+        topPadding: Tokens.space5
         bottomPadding: 0
     }
 
     T.Overlay.modal: Rectangle {
-        color: Qt.rgba(0, 0, 0, 0.45)
+        color: Tokens.modalScrim
     }
 
     T.Overlay.modeless: Rectangle {
-        color: Qt.rgba(0, 0, 0, 0.25)
+        color: Qt.rgba(0, 0, 0, 0.25) // style-lint-allow
     }
 }

@@ -50,4 +50,15 @@ TestCase {
         compare(toastHost.entries[0].actionId,
                 "review-workspace-export:wrk_previous")
     }
+
+    function test_evicts_oldest_toast_when_max_visible_exceeded_and_wraps_narrow() {
+        toastHost.width = 240
+        for (var i = 1; i <= toastHost.maxVisible + 2; ++i) {
+            toastHost.show("info", "Toast item number " + i + " with longer descriptive copy that wraps cleanly", "", "", 5000)
+        }
+        wait(0)
+        compare(toastHost.entries.length, toastHost.maxVisible)
+        compare(toastHost.entries[0].message.indexOf("Toast item number 3") >= 0, true)
+        verify(toastHost.implicitHeight > 0)
+    }
 }

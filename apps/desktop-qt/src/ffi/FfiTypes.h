@@ -271,8 +271,8 @@ constexpr qint64 kOpenMlsAccessOwnWriteQuietPeriodMs = 1000;
 constexpr qint64 kPeerUpdateFinishedNotifyIntervalMs = 30 * 1000;
 constexpr qsizetype kMaxMutedChannels = 128;
 constexpr qsizetype kMaxMutedChannelKeyBytes = 320;
-constexpr int kMinDesktopWindowWidth = 1040;
-constexpr int kMinDesktopWindowHeight = 640;
+constexpr int kMinDesktopWindowWidth = 860;
+constexpr int kMinDesktopWindowHeight = 560;
 constexpr int kMaxDesktopWindowWidth = 7680;
 constexpr int kMaxDesktopWindowHeight = 4320;
 

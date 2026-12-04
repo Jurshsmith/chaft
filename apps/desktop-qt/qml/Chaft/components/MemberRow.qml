@@ -37,14 +37,10 @@ Rectangle {
             : (value.length > 0 ? value : "Unnamed teammate")
     }
     readonly property string metadataLabel: {
-        var parts = []
         if (!root.showRoleEditor && String(root.roleLabel || "").trim().length > 0) {
-            parts.push(String(root.roleLabel).trim())
+            return String(root.roleLabel).trim()
         }
-        if (root.shortDeviceLabel.length > 0) {
-            parts.push("Support code " + root.shortDeviceLabel)
-        }
-        return parts.join(" · ")
+        return ""
     }
 
     function roleOptionIndex(role) {
@@ -54,7 +50,7 @@ Rectangle {
                 return i
             }
         }
-        return root.roleOptions.length > 0 ? 0 : -1
+        return -1
     }
 
     width: parent ? parent.width : 320
@@ -133,7 +129,7 @@ Rectangle {
         }
 
         ComboBox {
-            visible: root.showRoleEditor
+            visible: root.showRoleEditor && root.canChangeRole
             enabled: root.canChangeRole
             Layout.preferredWidth: 104
             Layout.preferredHeight: 30
@@ -151,15 +147,61 @@ Rectangle {
                 if (nextRole.length > 0 && nextRole !== String(root.roleValue || "").trim().toLowerCase()) {
                     root.roleChangeRequested(root.deviceId, nextRole)
                 }
+                currentIndex = Qt.binding(function () {
+                    return root.roleOptionIndex(root.roleValue)
+                })
             }
             ToolTip.visible: hovered && !enabled
             ToolTip.text: root.roleUnavailableReason
         }
 
+        Rectangle {
+            visible: (!root.showRoleEditor || !root.canChangeRole)
+                && String(root.roleLabel || "").trim().length > 0
+            Layout.preferredWidth: Math.max(64, rolePillText.implicitWidth + 16)
+            Layout.preferredHeight: 26
+            radius: Tokens.radiusSm
+            color: root.owner ? Tokens.accentSoft : Tokens.surfaceRaised
+            border.width: 1
+            border.color: root.owner ? Tokens.accentBorder : Tokens.borderSubtle
+
+            Accessible.role: Accessible.StaticText
+            Accessible.name: root.roleLabel
+            Accessible.description: root.showRoleEditor && !root.canChangeRole
+                ? root.roleUnavailableReason
+                : root.roleLabel
+
+            HoverHandler {
+                id: rolePillHover
+            }
+
+            ToolTip.visible: rolePillHover.hovered && root.showRoleEditor && !root.canChangeRole
+            ToolTip.text: root.roleUnavailableReason
+
+            Text {
+                id: rolePillText
+                anchors.centerIn: parent
+                text: String(root.roleLabel || "").trim()
+                color: root.owner ? Tokens.accent : Tokens.textMuted
+                font.pixelSize: Tokens.fontSizeXs
+                font.weight: Font.DemiBold
+            }
+        }
+
+        Button {
+            visible: root.canMessage
+            text: root.localDevice ? "Notes" : "Message"
+            flat: true
+            Layout.preferredHeight: 30
+            Accessible.name: root.localDevice
+                ? "Message yourself (" + root.friendlyDisplayLabel + ")"
+                : "Message " + root.friendlyDisplayLabel
+            onClicked: root.messageRequested(root.deviceId, root.displayLabel)
+        }
+
         Button {
             id: actionsButton
-            visible: root.canMessage || (!root.localDevice
-                && (root.showRemoveAction || root.deviceId.length > 0))
+            visible: root.deviceId.length > 0 || root.showRemoveAction
             text: "⋯"
             Layout.preferredWidth: 34
             Layout.preferredHeight: 30
@@ -173,24 +215,24 @@ Rectangle {
                 y: actionsButton.height
 
                 MenuItem {
-                    text: root.localDevice ? "Message yourself" : "Message"
-                    visible: root.canMessage
-                    onTriggered: root.messageRequested(root.deviceId, root.displayLabel)
-                }
-
-                MenuItem {
-                    text: "Copy support code"
+                    text: "Copy device ID"
+                    visible: root.deviceId.length > 0
                     onTriggered: root.copyDeviceRequested(root.deviceId)
                 }
 
                 MenuSeparator {
-                    visible: root.showRemoveAction
+                    visible: root.deviceId.length > 0 && root.showRemoveAction
                 }
 
                 MenuItem {
                     text: "Remove from workspace"
                     visible: root.showRemoveAction
                     enabled: root.canRemove
+                    Accessible.description: root.canRemove
+                        ? "Remove " + root.friendlyDisplayLabel + " from this workspace"
+                        : root.removeUnavailableReason
+                    ToolTip.visible: hovered && !enabled && root.removeUnavailableReason.length > 0
+                    ToolTip.text: root.removeUnavailableReason
                     onTriggered: root.removeRequested(root.deviceId, root.displayLabel)
                 }
             }

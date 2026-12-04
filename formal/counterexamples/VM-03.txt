@@ -1,0 +1,35 @@
+# Bug ID: VM-03 (WorkspaceSnapshot leaks private-channel gaps and invalid_signatures to non-member reader)
+# Lean Spec: formal/lean/ChaftFormal/ViewModelProjection.lean (CurrentModel)
+# Falsification Proofs: formal/lean/ChaftFormal/RedCounterexamplesDomainVM.lean
+# Theorem:
+#   - ChaftFormal.RedCounterexamplesDomainVM.vm03_snapshot_leaks_private_channel_gaps_and_invalid_sigs_to_non_member
+# Build Command:
+#   cd formal/lean && PATH="$HOME/.elan/bin:$PATH" lake build ChaftFormal.DomainCoreAuth ChaftFormal.ViewModelProjection ChaftFormal.RedCounterexamplesDomainVM
+
+--- Witness: Non-member "bob" receives private channel "ch_priv" gap and invalid-signature metadata ---
+Events `vm03Events`:
+  [ dom01Root      ("evt_root",       author="alice", parents=[],                   WorkspaceCreated "Chaft"),
+    dom01InviteBob ("evt_invite_bob", author="alice", parents=["evt_root"],         MemberInvited "bob" Member),
+    vm01PrivCh     ("evt_priv_ch",    author="alice", parents=["evt_root"],         ChannelCreated "ch_priv" "secret" true),
+    vm03PrivGapEv  ("evt_priv_gap",   author="alice", parents=["evt_missing_priv"], channelId=some "ch_priv", MessageCreated "m_priv_gap" "secret gap") ]
+Invalid signature `vm03PrivInvalid`:
+  { eventId := "evt_priv_invalid", channelId := some "ch_priv", authorDeviceId := "alice", physicalMs := 6000, reason := "invalid signature" }
+
+Reader: some "bob" (NOT a member of private channel "ch_priv")
+
+Observed Lean Kernel Witness Evaluation:
+  (stateChannelAccessibleTo st "ch_priv" "bob", snap.channels, snap.gapCount, snap.gaps, snap.invalidSignatureCount, snap.invalidSignatures):
+    Except.ok (false,
+     [],
+     1,
+     [{ eventId := "evt_priv_gap", missingParentIds := ["evt_missing_priv"] }],
+     1,
+     [{ eventId := "evt_priv_invalid",
+        channelId := some "ch_priv",
+        authorDeviceId := "alice",
+        physicalMs := 6000,
+        reason := "invalid signature" }])
+
+--- Lean 4 Verification Output ---
+'ChaftFormal.RedCounterexamplesDomainVM.vm03_snapshot_leaks_private_channel_gaps_and_invalid_sigs_to_non_member' does not depend on any axioms
+Build completed successfully.

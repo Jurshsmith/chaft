@@ -37,7 +37,7 @@ jobs:
           persist-credentials: false
 
       - name: Install pnpm
-        uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 11.17.0
 
@@ -110,7 +110,7 @@ jobs:
 
       - name: Upload common Preview QA evidence
         if: ${{ always() && steps.preview.outcome == 'success' }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: chaft-preview-qa-${{ steps.preview.outputs.slot }}-${{ github.sha }}
           path: |
@@ -147,7 +147,7 @@ jobs:
 
       - name: Upload immutable Preview artifact
         id: upload
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ steps.preview.outputs.artifact_name }}
           path: ${{ runner.temp }}/chaft-preview-artifact/

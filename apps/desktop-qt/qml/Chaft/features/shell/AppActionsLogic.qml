@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import Chaft
 
 QtObject {
@@ -26,22 +27,21 @@ QtObject {
     }
 
     function openPostCreateCheckpointIfReady() {
-        var workspaceId = root.currentWorkspaceId()
-        var immediateReminder = root.pendingPostCreateExport
-            && workspaceId.length > 0
-            && workspaceId === root.pendingPostCreateWorkspaceId
-        if ((!immediateReminder
-                && !root.keyKitReminderPending(workspaceId))
-                || !root.runtimeWorkReady
-                || workspaceId.length === 0
-                || root.workspaceOperationInFlight
-                || root.pendingEntryDisplayNameUpdateInFlight
-                || root.postCreateExportDialog.visible) {
-            return false
-        }
-        if (immediateReminder) {
+        // Non-blocking onboarding: the inline banner in ConversationPane
+        // reads keyKitReminderPending() without interrupting the user with
+        // an unrequested modal on workspace creation.
+        if (root.pendingPostCreateExport) {
             root.pendingPostCreateExport = false
             root.pendingPostCreateWorkspaceId = ""
+        }
+        return false
+    }
+
+    function openPostCreateBackupPrompt() {
+        var workspaceId = root.currentWorkspaceId()
+        if (!root.runtimeWorkReady || workspaceId.length === 0
+                || root.postCreateExportDialog.visible) {
+            return false
         }
         root.postCreateExportDialog.workspaceId = workspaceId
         root.postCreateExportDialog.openedForNewWorkspace = true
@@ -252,8 +252,13 @@ QtObject {
         if (root.selectedChannelId !== normalizedChannelId) {
             root.selectedChannelId = normalizedChannelId
             root.cancelReplyMessage()
-        } else if (focusDraft) {
-            root.focusComposer()
+        }
+        if (focusDraft) {
+            Qt.callLater(function() {
+                if (root.conversationDestination && root.hasWorkspaceContent) {
+                    root.focusComposer()
+                }
+            })
         }
         root.requestChannelPageForId(normalizedChannelId)
         root.requestChannelTimelineForId(normalizedChannelId)
@@ -299,16 +304,16 @@ QtObject {
             return false
         }
         root.saveCurrentDraft()
-        root.mainDestination = "conversation"
-        if (root.editingMessageId.length > 0) {
-            root.editingMessageId = ""
-        }
-        root.cancelReplyMessage()
         root.pendingDraftRestoreWorkspaceId = normalizedWorkspaceId
         if (!chaftController.selectWorkspace(normalizedWorkspaceId)) {
             root.pendingDraftRestoreWorkspaceId = ""
             return false
         }
+        root.mainDestination = "conversation"
+        if (root.editingMessageId.length > 0) {
+            root.editingMessageId = ""
+        }
+        root.cancelReplyMessage()
         return true
     }
 
@@ -356,11 +361,56 @@ QtObject {
         return false
     }
 
+    function hasOpenModalDialog() {
+        var dialogs = [
+            root.workspaceEntryDialog,
+            root.confirmDialog,
+            root.externalLinkDialog,
+            root.infoDialog,
+            root.postCreateExportDialog,
+            root.workspaceCredentialDialog,
+            root.setupPanel ? root.setupPanel.invitePeopleDialog : null,
+            root.setupPanel ? root.setupPanel.reviewAccessRequestDialog : null
+        ]
+        for (var i = 0; i < dialogs.length; i += 1) {
+            var dlg = dialogs[i]
+            if (dlg && dlg.opened) {
+                return dlg
+            }
+        }
+        return null
+    }
+
     function dismissFocusedState() {
+        var openModal = hasOpenModalDialog()
+        if (openModal) {
+            if ((openModal.closePolicy & Popup.CloseOnEscape) !== 0
+                    && typeof openModal.close === "function") {
+                openModal.close()
+            }
+            return true
+        }
+        if (root.commandPalette && root.commandPalette.opened) {
+            root.commandPalette.close()
+            return true
+        }
+        if (root.shortcutOverlay && root.shortcutOverlay.opened) {
+            root.shortcutOverlay.close()
+            return true
+        }
+        if (root.syncDrawerOpen) {
+            root.syncDrawerOpen = false
+            return true
+        }
+        if (!root.pinnedInspectorAvailable && root.compactInspectorOpen) {
+            root.compactInspectorOpen = false
+            return true
+        }
         if (!root.conversationDestination) {
             return root.closeMainDestination(true)
         }
         if (root.composer.cancelEdit()) {
+            root.focusComposer()
             return true
         }
         if (root.cancelReplyMessage()) {
@@ -582,10 +632,10 @@ QtObject {
                 : "access request"
         }
         if (root.keyTransferIsWorkspaceCard()) {
-            return "request card"
+            return "workspace request link"
         }
         if (root.keyTransferIsRecoveryBundle()) {
-            return "decryption key kit"
+            return "recovery key backup"
         }
         if (root.keyTransferIsAccessFile()) {
             return "access file"
@@ -768,10 +818,10 @@ QtObject {
                 : [ "Chaft access requests (*.chaftrequest)", olderSupportFilter, "All files (*)" ]
         }
         if (extension === ".chaftworkspace") {
-            return [ "Chaft request cards (*.chaftworkspace)", olderSupportFilter, "All files (*)" ]
+            return [ "Chaft workspace request links (*.chaftworkspace)", olderSupportFilter, "All files (*)" ]
         }
         if (extension === ".chaftrecovery") {
-            return [ "Chaft decryption key kits (*.chaftrecovery)", olderSupportFilter, "All files (*)" ]
+            return [ "Chaft recovery key backups (*.chaftrecovery)", olderSupportFilter, "All files (*)" ]
         }
         if (extension === ".chaftaccess") {
             return [ "Chaft access files (*.chaftaccess)", olderSupportFilter, "All files (*)" ]
@@ -784,7 +834,7 @@ QtObject {
         var olderSupportFilter = "Older support files (*.json)"
         if (restoreMode) {
             return [
-                "Chaft decryption key kits (*.chaftrecovery)",
+                "Chaft recovery key backups (*.chaftrecovery)",
                 allChaft,
                 olderSupportFilter,
                 "All files (*)"
@@ -793,9 +843,9 @@ QtObject {
         return [
             allChaft,
             "Chaft invites (*.chaftinvite)",
-            "Chaft request cards (*.chaftworkspace)",
+            "Chaft workspace request links (*.chaftworkspace)",
             "Chaft access requests (*.chaftrequest)",
-            "Chaft decryption key kits (*.chaftrecovery)",
+            "Chaft recovery key backups (*.chaftrecovery)",
             "Chaft access files (*.chaftaccess)",
             olderSupportFilter,
             "All files (*)"

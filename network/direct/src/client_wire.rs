@@ -4,10 +4,10 @@ use chaft_media::{
     BlobDescriptor, blob_hash, validate_blob_availability, validate_blob_descriptor,
 };
 use chaft_net::{NetError, PeerAddress};
-use chaft_types::{EventId, SignedEvent, is_canonical_event_id_str};
+use chaft_types::{EventId, SignedEvent, WorkspaceId, is_canonical_event_id_str};
 use chaft_wire::{
-    WireBlobEnvelope, WireSyncRequest, WireSyncRequestKind, WireSyncResponse, decode_sync_response,
-    encode_sync_request,
+    WireBlobEnvelope, WireRbsrRange, WireSyncRequest, WireSyncRequestKind, WireSyncResponse,
+    decode_sync_response, encode_sync_request,
 };
 use prost::Message as _;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -83,10 +83,22 @@ pub fn validate_inventory_response(response: &WireSyncResponse) -> Result<(), Ne
         AllowedResponseFields {
             event_ids: true,
             inventory_total_count: true,
+            inventory_next_cursor: true,
             ..AllowedResponseFields::empty()
         },
     )?;
     validate_inventory_event_ids(&response.event_ids)
+}
+
+pub fn validate_rbsr_reconcile_response(response: &WireSyncResponse) -> Result<(), NetError> {
+    validate_response_shape(
+        response,
+        "unexpected rbsr-reconcile",
+        AllowedResponseFields {
+            rbsr_results: true,
+            ..AllowedResponseFields::empty()
+        },
+    )
 }
 
 pub fn validate_inventory_page_response(
@@ -143,6 +155,8 @@ pub(crate) struct AllowedResponseFields {
     blob_availability: bool,
     event_envelopes: bool,
     inventory_total_count: bool,
+    inventory_next_cursor: bool,
+    rbsr_results: bool,
 }
 
 impl AllowedResponseFields {
@@ -155,6 +169,8 @@ impl AllowedResponseFields {
             blob_availability: false,
             event_envelopes: false,
             inventory_total_count: false,
+            inventory_next_cursor: false,
+            rbsr_results: false,
         }
     }
 }
@@ -185,6 +201,12 @@ pub(crate) fn validate_response_shape(
     }
     if !allowed.inventory_total_count && response.inventory_total_count.is_some() {
         fields.push("inventory_total_count");
+    }
+    if !allowed.inventory_next_cursor && response.inventory_next_cursor.is_some() {
+        fields.push("inventory_next_cursor");
+    }
+    if !allowed.rbsr_results && !response.rbsr_results.is_empty() {
+        fields.push("rbsr_results");
     }
 
     if fields.is_empty() {
@@ -291,6 +313,8 @@ pub(crate) fn put_blob_envelopes_request(blobs: Vec<WireBlobEnvelope>) -> WireSy
         authorization_snapshot_envelopes: Vec::new(),
         inventory_start_index: None,
         inventory_limit: None,
+        inventory_after_rowid: None,
+        rbsr_ranges: Vec::new(),
     }
 }
 
@@ -313,6 +337,9 @@ pub(crate) async fn fetch_blobs_responses_batched(
                 let mid = batch.len() / 2;
                 pending.push(batch[mid..].to_vec());
                 pending.push(batch[..mid].to_vec());
+            }
+            Err(error) if batch.len() == 1 && response_error_may_be_oversized_response(&error) => {
+                continue;
             }
             Err(error) => return Err(error),
         }
@@ -340,6 +367,9 @@ pub(crate) async fn fetch_blob_availability_responses_batched(
                 let mid = batch.len() / 2;
                 pending.push(batch[mid..].to_vec());
                 pending.push(batch[..mid].to_vec());
+            }
+            Err(error) if batch.len() == 1 && response_error_may_be_oversized_response(&error) => {
+                continue;
             }
             Err(error) => return Err(error),
         }
@@ -418,6 +448,8 @@ pub(crate) async fn fetch_blobs_response_once(
             blob_availability: Vec::new(),
             event_envelopes: Vec::new(),
             inventory_total_count: None,
+            inventory_next_cursor: None,
+            rbsr_results: Vec::new(),
         });
     }
 
@@ -443,6 +475,8 @@ pub(crate) async fn fetch_blob_availability_response_once(
             blob_availability: Vec::new(),
             event_envelopes: Vec::new(),
             inventory_total_count: None,
+            inventory_next_cursor: None,
+            rbsr_results: Vec::new(),
         });
     }
 
@@ -608,6 +642,8 @@ pub(crate) fn fetch_blobs_request(hashes: Vec<String>) -> WireSyncRequest {
         authorization_snapshot_envelopes: Vec::new(),
         inventory_start_index: None,
         inventory_limit: None,
+        inventory_after_rowid: None,
+        rbsr_ranges: Vec::new(),
     }
 }
 
@@ -627,6 +663,8 @@ pub(crate) fn fetch_blob_availability_request(hashes: Vec<String>) -> WireSyncRe
         authorization_snapshot_envelopes: Vec::new(),
         inventory_start_index: None,
         inventory_limit: None,
+        inventory_after_rowid: None,
+        rbsr_ranges: Vec::new(),
     }
 }
 
@@ -646,6 +684,32 @@ pub(crate) fn fetch_events_request(event_ids: Vec<EventId>) -> WireSyncRequest {
         authorization_snapshot_envelopes: Vec::new(),
         inventory_start_index: None,
         inventory_limit: None,
+        inventory_after_rowid: None,
+        rbsr_ranges: Vec::new(),
+    }
+}
+
+pub fn rbsr_reconcile_request(
+    workspace_id: Option<&WorkspaceId>,
+    rbsr_ranges: Vec<WireRbsrRange>,
+) -> WireSyncRequest {
+    WireSyncRequest {
+        kind: WireSyncRequestKind::RbsrReconcile as i32,
+        event_ids: Vec::new(),
+        events: Vec::new(),
+        authorization_events: Vec::new(),
+        authorization_snapshots: Vec::new(),
+        blob_hashes: Vec::new(),
+        blobs: Vec::new(),
+        blob_descriptors: Vec::new(),
+        workspace_id: workspace_id.map(|id| id.0.clone()),
+        event_envelopes: Vec::new(),
+        authorization_event_envelopes: Vec::new(),
+        authorization_snapshot_envelopes: Vec::new(),
+        inventory_start_index: None,
+        inventory_limit: None,
+        inventory_after_rowid: None,
+        rbsr_ranges,
     }
 }
 

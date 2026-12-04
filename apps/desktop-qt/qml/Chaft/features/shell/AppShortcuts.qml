@@ -5,60 +5,81 @@ Item {
     required property var root
     visible: false
 
-    Shortcut {
-        sequences: ["Ctrl+K", "Meta+K"]
-        context: Qt.ApplicationShortcut
-        onActivated: root.commandPalette.open()
+    function focusInTextInput() {
+        var f = root.activeFocusItem
+        return f !== null
+            && (f.cursorPosition !== undefined
+                || f.echoMode !== undefined
+                || f.selectByMouse !== undefined)
     }
 
     Shortcut {
-        sequences: ["Ctrl+F", "Meta+F"]
+        sequence: "Ctrl+K"
+        context: Qt.ApplicationShortcut
+        onActivated: root.commandPalette.opened
+            ? root.commandPalette.close()
+            : root.commandPalette.open()
+    }
+
+    Shortcut {
+        sequence: "Ctrl+F"
         context: Qt.ApplicationShortcut
         enabled: root.hasWorkspaceContent
         onActivated: root.focusSearch()
     }
 
     Shortcut {
-        sequences: ["Ctrl+/", "Meta+/"]
+        sequence: "Ctrl+/"
         context: Qt.ApplicationShortcut
-        onActivated: root.shortcutOverlay.open()
+        onActivated: root.shortcutOverlay.opened
+            ? root.shortcutOverlay.close()
+            : root.shortcutOverlay.open()
     }
 
     Shortcut {
-        sequences: ["Ctrl+M", "Meta+M"]
+        sequence: "?"
+        context: Qt.ApplicationShortcut
+        enabled: !focusInTextInput()
+        onActivated: root.shortcutOverlay.opened
+            ? root.shortcutOverlay.close()
+            : root.shortcutOverlay.open()
+    }
+
+    Shortcut {
+        sequence: "Ctrl+Shift+M"
         context: Qt.ApplicationShortcut
         enabled: root.runtimeWorkReady
         onActivated: root.focusComposer()
     }
 
     Shortcut {
-        sequence: "Alt+Up"
+        sequence: "Ctrl+Alt+Up"
         context: Qt.ApplicationShortcut
         enabled: root.hasWorkspaceContent
         onActivated: root.selectChannelByOffset(-1)
     }
 
     Shortcut {
-        sequence: "Alt+Down"
+        sequence: "Ctrl+Alt+Down"
         context: Qt.ApplicationShortcut
         enabled: root.hasWorkspaceContent
         onActivated: root.selectChannelByOffset(1)
     }
 
     Shortcut {
-        sequence: "Alt+Left"
+        sequence: "Ctrl+Shift+["
         context: Qt.ApplicationShortcut
         onActivated: root.selectWorkspaceByOffset(-1)
     }
 
     Shortcut {
-        sequence: "Alt+Right"
+        sequence: "Ctrl+Shift+]"
         context: Qt.ApplicationShortcut
         onActivated: root.selectWorkspaceByOffset(1)
     }
 
     Shortcut {
-        sequences: ["Ctrl+O", "Meta+O"]
+        sequence: "Ctrl+O"
         context: Qt.ApplicationShortcut
         enabled: root.runtimeWorkReady && root.editingMessageId.length === 0
         onActivated: root.composer.attachDraft()
@@ -79,7 +100,7 @@ Item {
     }
 
     Shortcut {
-        sequences: ["Ctrl+Shift+C", "Meta+Shift+C"]
+        sequence: "Ctrl+Shift+C"
         context: Qt.ApplicationShortcut
         enabled: root.inspectorBodyCopyText().length > 0
         onActivated: root.copyInspectorBody()

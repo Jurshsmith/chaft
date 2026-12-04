@@ -5,6 +5,7 @@ use std::{
 };
 
 use serde::Serialize;
+use zeroize::Zeroizing;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -85,10 +86,10 @@ where
     T: Serialize,
 {
     catch_unwind(AssertUnwindSafe(|| {
-        match serde_json::to_string(value)
-            .ok()
-            .and_then(|json| CString::new(json).ok())
-        {
+        let Some(json) = serde_json::to_string(value).ok().map(Zeroizing::new) else {
+            return ptr::null_mut();
+        };
+        match CString::new(json.as_str()).ok() {
             Some(value) => value.into_raw(),
             None => ptr::null_mut(),
         }

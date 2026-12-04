@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 use chaft_core::WorkspaceState;
 use chaft_types::{ChannelId, DeviceId, EventBody, WorkspaceId};
@@ -49,6 +49,8 @@ impl LocalRuntime {
         }
 
         let index = OpenMlsAutoProvisionIndex::from_events(&events);
+        let pending_join_key_package_refs =
+            self.pending_join_key_package_refs(&workspace_id, &events);
         let pending_private_group_count = state
             .channels
             .values()
@@ -74,10 +76,22 @@ impl LocalRuntime {
                     protocol,
                     key_package,
                 } if event.event.author_device_id == *self.identity.device_id()
-                    && protocol == OPENMLS_KEY_PACKAGE_PROTOCOL
-                    && !index.key_package_is_used(key_package_id) =>
+                    && protocol == OPENMLS_KEY_PACKAGE_PROTOCOL =>
                 {
-                    Some(key_package)
+                    if index.key_package_is_used(key_package_id) {
+                        if let Ok(public) = chaft_mls::validate_key_package(key_package)
+                            && !pending_join_key_package_refs.contains(&public.key_package_ref)
+                        {
+                            let used_path = self
+                                .openmls_key_package_path(&workspace_id, &public.key_package_ref);
+                            if used_path.exists() {
+                                let _ = remove_secret_file(&used_path);
+                            }
+                        }
+                        None
+                    } else {
+                        Some(key_package)
+                    }
                 }
                 _ => None,
             })
@@ -244,12 +258,13 @@ impl LocalRuntime {
         if state.apply_batch(&events).is_err() {
             return Vec::new();
         }
-        let Some(_) = state.members.get(self.identity.device_id()) else {
+        let Some(member) = state.members.get(self.identity.device_id()) else {
             return Vec::new();
         };
-        if workspace_creator_device_id_from_events(&events).as_ref()
-            != Some(self.identity.device_id())
-        {
+        if !matches!(
+            member.role,
+            chaft_types::WorkspaceRole::Owner | chaft_types::WorkspaceRole::Admin
+        ) {
             return Vec::new();
         }
 
@@ -278,6 +293,15 @@ impl LocalRuntime {
         let mut state = WorkspaceState::new(workspace_id.clone());
         state.apply_batch(events)?;
         let mut provision_index = OpenMlsAutoProvisionIndex::from_events(events);
+        let is_workspace_admin = state
+            .members
+            .get(self.identity.device_id())
+            .is_some_and(|m| {
+                matches!(
+                    m.role,
+                    chaft_types::WorkspaceRole::Owner | chaft_types::WorkspaceRole::Admin
+                )
+            });
         let mut channel_ids = state
             .channels
             .values()
@@ -287,7 +311,10 @@ impl LocalRuntime {
                 let local_is_creator =
                     private_channel_creator_device_id_from_events(events, channel_id).as_ref()
                         == Some(self.identity.device_id());
-                local_is_creator
+                let has_local_group = self
+                    .openmls_channel_group_path(workspace_id, channel_id)
+                    .exists();
+                (local_is_creator || (has_local_group && is_workspace_admin))
                     && state.channel_accessible_to(channel_id, self.identity.device_id())
             })
             .collect::<Vec<_>>();
@@ -742,5 +769,65 @@ impl LocalRuntime {
             .collect::<Vec<_>>();
         channel_ids.sort_by(|left, right| left.0.cmp(&right.0));
         Ok(channel_ids)
+    }
+
+    fn pending_join_key_package_refs(
+        &self,
+        workspace_id: &WorkspaceId,
+        events: &[SignedEvent],
+    ) -> BTreeSet<String> {
+        let mut pending = BTreeSet::new();
+        let own_device_id = self.identity.device_id();
+        let mut pending_ws_refs: BTreeSet<String> = BTreeSet::new();
+        let mut pending_chan_refs: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+
+        for event in events {
+            match &event.event.body {
+                EventBody::OpenMlsWorkspaceGroupMemberAdded {
+                    invitee_device_id,
+                    invitee_key_package_ref,
+                    ..
+                } if invitee_device_id == own_device_id => {
+                    pending_ws_refs.insert(invitee_key_package_ref.clone());
+                }
+                EventBody::OpenMlsWorkspaceGroupMemberRemoved {
+                    removed_device_id, ..
+                } if removed_device_id == own_device_id => {
+                    pending_ws_refs.clear();
+                }
+                EventBody::OpenMlsChannelGroupMemberAdded {
+                    channel_id,
+                    invitee_device_id,
+                    invitee_key_package_ref,
+                    ..
+                } if invitee_device_id == own_device_id => {
+                    pending_chan_refs
+                        .entry(channel_id.0.clone())
+                        .or_default()
+                        .insert(invitee_key_package_ref.clone());
+                }
+                EventBody::OpenMlsChannelGroupMemberRemoved {
+                    channel_id,
+                    removed_device_id,
+                    ..
+                } if removed_device_id == own_device_id => {
+                    pending_chan_refs.remove(&channel_id.0);
+                }
+                _ => {}
+            }
+        }
+
+        if !self.openmls_workspace_group_path(workspace_id).exists() {
+            pending.extend(pending_ws_refs);
+        }
+        for (channel_id, chan_refs) in pending_chan_refs {
+            if !self
+                .openmls_channel_group_path(workspace_id, &ChannelId(channel_id))
+                .exists()
+            {
+                pending.extend(chan_refs);
+            }
+        }
+        pending
     }
 }

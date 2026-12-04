@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeSet, HashMap, VecDeque},
+    collections::{BTreeSet, HashMap},
     env, fmt,
     sync::{Arc, Mutex as StdMutex, OnceLock},
 };
@@ -14,82 +14,34 @@ use chaft_net_direct::{
     AccessEnvelopeTransport, AuthorizedPublishTransport, BlobSyncTransport, DirectTransport,
     MAX_BLOB_UPLOAD_ENVELOPES_PER_REQUEST, MAX_CHUNK_UPLOAD_BATCH_BYTES,
     MAX_FETCH_BLOB_HASHES_PER_REQUEST, MAX_FETCH_EVENT_IDS_PER_REQUEST, MAX_FRAME_LEN,
-    MAX_INVENTORY_EVENT_IDS_PER_RESPONSE, MAX_WHOLE_BLOB_UPLOAD_BATCH_BYTES,
-    PreparedAccessEnvelopeExchange, build_publish_events_requests, prepare_join_request_fetch,
-    prepare_join_request_submission, prepare_join_response_fetch, prepare_join_response_submission,
-    prepare_scoped_join_response_fetch, request_sync_stream,
+    MAX_INVENTORY_EVENT_IDS_PER_PULL, MAX_INVENTORY_EVENT_IDS_PER_RESPONSE,
+    MAX_WHOLE_BLOB_UPLOAD_BATCH_BYTES, PreparedAccessEnvelopeExchange, RbsrTransport,
+    build_publish_events_requests, prepare_join_request_fetch, prepare_join_request_submission,
+    prepare_join_response_fetch, prepare_join_response_submission,
+    prepare_scoped_join_response_fetch, rbsr_reconcile_request, request_sync_stream,
     response_error_may_be_oversized_response, validate_empty_ack_response,
     validate_fetch_blob_availability_response, validate_fetch_blobs_response,
     validate_fetch_events_response, validate_fetch_events_wire_response,
     validate_inventory_page_response, validate_inventory_response, validate_inventory_total_count,
-    validate_request_blob_hashes, validate_request_event_ids, validate_wire_workspace_id,
+    validate_rbsr_reconcile_response, validate_request_blob_hashes, validate_request_event_ids,
+    validate_wire_workspace_id,
 };
 use chaft_types::{
     EventId, SignedEvent, SignedTrustSnapshot, WorkspaceId,
     direct_tcp_peer_endpoint_address_is_valid,
 };
-use chaft_wire::{WireBlobEnvelope, WireSyncRequest, WireSyncResponse, encode_sync_request};
+use chaft_wire::{
+    WireBlobEnvelope, WireRbsrRange, WireRbsrRangeResult, WireSyncRequest, WireSyncResponse,
+    encode_sync_request,
+};
 use iroh::{Endpoint, endpoint::Connection};
-use tokio::{io::AsyncWriteExt, sync::Mutex, time::timeout};
+use tokio::{
+    io::AsyncWriteExt,
+    sync::{Mutex, Semaphore},
+    time::timeout,
+};
 
-use crate::{server::*, *};
-
-#[derive(Default)]
-pub(crate) struct NativeConnectionCache {
-    pub(crate) connections: HashMap<String, Connection>,
-    order: VecDeque<String>,
-}
-
-impl NativeConnectionCache {
-    fn live_connection(&mut self, endpoint: &str) -> (Option<Connection>, bool) {
-        let Some(connection) = self.connections.get(endpoint) else {
-            return (None, false);
-        };
-        if connection.close_reason().is_none() {
-            let connection = connection.clone();
-            self.touch(endpoint);
-            return (Some(connection), false);
-        }
-
-        self.remove(endpoint);
-        (None, true)
-    }
-
-    fn insert(
-        &mut self,
-        endpoint: String,
-        connection: Connection,
-        max_cached_connections: usize,
-    ) -> Vec<String> {
-        self.remove(&endpoint);
-        self.connections.insert(endpoint.clone(), connection);
-        self.order.push_back(endpoint);
-
-        let mut evicted = Vec::new();
-        while self.connections.len() > max_cached_connections {
-            let Some(candidate) = self.order.pop_front() else {
-                break;
-            };
-            if let Some(connection) = self.connections.remove(&candidate) {
-                connection.close(0u8.into(), b"cache evicted");
-                evicted.push(candidate);
-            }
-        }
-        evicted
-    }
-
-    fn remove(&mut self, endpoint: &str) {
-        if let Some(connection) = self.connections.remove(endpoint) {
-            connection.close(0u8.into(), b"connection removed");
-        }
-        self.order.retain(|candidate| candidate != endpoint);
-    }
-
-    fn touch(&mut self, endpoint: &str) {
-        self.order.retain(|candidate| candidate != endpoint);
-        self.order.push_back(endpoint.to_owned());
-    }
-}
+use crate::{pool::*, server::*, *};
 
 impl IrohTransport {
     pub fn new(config: IrohTransportConfig) -> Self {
@@ -183,6 +135,7 @@ impl IrohTransport {
             IrohEndpointRoute::DirectTcp { address } => self.direct_tcp_peer(peer, &address),
             IrohEndpointRoute::NativeIroh { endpoint } => {
                 let native_peer = parse_native_endpoint(&endpoint, &self.config)?;
+                verify_peer_id_matches_endpoint_id(peer, native_peer.addr.id)?;
                 Ok(ResolvedPeer::NativeIroh {
                     endpoint: native_peer.endpoint,
                 })
@@ -237,8 +190,10 @@ impl IrohTransport {
 
     pub(crate) async fn native_client_endpoint(&self) -> Result<Endpoint, NetError> {
         let mut endpoint = self.native_client_endpoint.lock().await;
-        if let Some(endpoint) = endpoint.as_ref() {
-            return Ok(endpoint.clone());
+        if let Some(existing) = endpoint.as_ref()
+            && !existing.is_closed()
+        {
+            return Ok(existing.clone());
         }
 
         let bound = bind_native_endpoint(&self.config).await?;
@@ -253,45 +208,81 @@ impl IrohTransport {
     ) -> Result<WireSyncResponse, NetError> {
         let parsed = parse_native_endpoint(endpoint, &self.config)?;
         let endpoint_key = parsed.endpoint.clone();
-        let connection = self.native_connection(parsed).await?;
+        let (connection, stream_semaphore) = self.native_connection_and_semaphore(parsed).await?;
         let response = self
-            .request_native_connection_stream(&connection, request)
+            .request_native_connection_stream(&connection, &stream_semaphore, request)
             .await;
-        if response.is_err() {
-            self.remove_native_connection(&endpoint_key).await;
+        if let Err(error) = &response
+            && should_evict_cached_connection_on_error(&connection, error)
+        {
+            self.remove_native_connection_if_same(&endpoint_key, connection.stable_id())
+                .await;
         }
         response
     }
 
-    async fn native_connection(
+    async fn native_connection_and_semaphore(
         &self,
         parsed: ParsedNativeEndpoint,
-    ) -> Result<Connection, NetError> {
-        self.native_connection_with_cache_limit(parsed, MAX_CACHED_IROH_PEER_CONNECTIONS)
+    ) -> Result<(Connection, Arc<Semaphore>), NetError> {
+        self.native_connection_with_semaphore_and_limit(parsed, MAX_CACHED_IROH_PEER_CONNECTIONS)
             .await
     }
 
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) async fn native_connection_with_cache_limit(
         &self,
         parsed: ParsedNativeEndpoint,
         max_cached_connections: usize,
     ) -> Result<Connection, NetError> {
+        self.native_connection_with_semaphore_and_limit(parsed, max_cached_connections)
+            .await
+            .map(|(connection, _)| connection)
+    }
+
+    async fn native_connection_with_semaphore_and_limit(
+        &self,
+        parsed: ParsedNativeEndpoint,
+        max_cached_connections: usize,
+    ) -> Result<(Connection, Arc<Semaphore>), NetError> {
         if max_cached_connections == 0 {
             return Err(NetError::Protocol(
                 "native Iroh connection cache limit must be greater than zero".to_owned(),
             ));
         }
 
-        if let Some(connection) = self.cached_live_native_connection(&parsed.endpoint).await {
-            return Ok(connection);
+        let expected_id = parsed.addr.id;
+        if let Some((connection, semaphore)) =
+            self.cached_live_native_connection(&parsed.endpoint).await
+        {
+            #[cfg(feature = "formal-trace")]
+            crate::formal_trace::emit_start_request(&parsed.endpoint, true);
+            verify_connection_remote_id(&connection, expected_id)?;
+            return Ok((connection, semaphore));
         }
+        #[cfg(feature = "formal-trace")]
+        crate::formal_trace::emit_start_request(&parsed.endpoint, false);
 
         let endpoint_key = parsed.endpoint.clone();
-        let connection_gate = self.native_connection_gate(&endpoint_key).await;
-        let _connection_guard = connection_gate.lock().await;
-        if let Some(connection) = self.cached_live_native_connection(&endpoint_key).await {
-            return Ok(connection);
+        let mut _gate_guard = ConnectionGateGuard::acquire(
+            endpoint_key.clone(),
+            self.native_connection_gates.clone(),
+            self.native_connections.clone(),
+        )
+        .await;
+        if let Some((connection, semaphore)) =
+            self.cached_live_native_connection(&endpoint_key).await
+        {
+            #[cfg(feature = "formal-trace")]
+            {
+                _gate_guard.disarm_trace();
+                crate::formal_trace::emit_acquire_gate(&endpoint_key, true);
+            }
+            verify_connection_remote_id(&connection, expected_id)?;
+            return Ok((connection, semaphore));
         }
+        #[cfg(feature = "formal-trace")]
+        crate::formal_trace::emit_acquire_gate(&endpoint_key, false);
 
         let local = self.native_client_endpoint().await?;
         let connection = match timeout(
@@ -302,52 +293,79 @@ impl IrohTransport {
         {
             Ok(Ok(connection)) => connection,
             Ok(Err(error)) => {
-                self.remove_native_connection_gate_if_uncontended(&endpoint_key, &connection_gate)
-                    .await;
+                #[cfg(feature = "formal-trace")]
+                {
+                    _gate_guard.disarm_trace();
+                    crate::formal_trace::emit_connect_fail(&endpoint_key);
+                }
                 return Err(NetError::Io(error.to_string()));
             }
             Err(_) => {
-                self.remove_native_connection_gate_if_uncontended(&endpoint_key, &connection_gate)
-                    .await;
+                #[cfg(feature = "formal-trace")]
+                {
+                    _gate_guard.disarm_trace();
+                    crate::formal_trace::emit_connect_fail(&endpoint_key);
+                }
                 return Err(native_iroh_timeout_error("connect"));
             }
         };
+        if let Err(error) = verify_connection_remote_id(&connection, expected_id) {
+            #[cfg(feature = "formal-trace")]
+            {
+                _gate_guard.disarm_trace();
+                crate::formal_trace::emit_connect_fail(&endpoint_key);
+            }
+            connection.close(0u8.into(), b"remote id mismatch");
+            return Err(error);
+        }
 
-        let evicted_endpoints = {
+        let (semaphore, evicted_endpoints) = {
             let mut connections = self.native_connections.lock().await;
-            connections.insert(endpoint_key, connection.clone(), max_cached_connections)
+            connections.insert(
+                endpoint_key.clone(),
+                connection.clone(),
+                max_cached_connections,
+            )
         };
+        #[cfg(feature = "formal-trace")]
+        {
+            _gate_guard.disarm_trace();
+            crate::formal_trace::emit_connect_success(
+                &endpoint_key,
+                connection.stable_id(),
+                &evicted_endpoints,
+            );
+        }
         for endpoint in evicted_endpoints {
             self.remove_native_connection_gate(&endpoint).await;
         }
-        Ok(connection)
+        Ok((connection, semaphore))
     }
 
-    async fn cached_live_native_connection(&self, endpoint: &str) -> Option<Connection> {
-        let (connection, remove_gate) = {
+    async fn cached_live_native_connection(
+        &self,
+        endpoint: &str,
+    ) -> Option<(Connection, Arc<Semaphore>)> {
+        let (entry, remove_gate) = {
             let mut connections = self.native_connections.lock().await;
             connections.live_connection(endpoint)
         };
         if remove_gate {
             self.remove_native_connection_gate(endpoint).await;
         }
-        connection
+        entry
     }
 
-    async fn native_connection_gate(&self, endpoint: &str) -> Arc<Mutex<()>> {
-        let mut gates = self.native_connection_gates.lock().await;
-        gates
-            .entry(endpoint.to_owned())
-            .or_insert_with(|| Arc::new(Mutex::new(())))
-            .clone()
-    }
-
-    async fn remove_native_connection(&self, endpoint: &str) {
-        {
+    pub(crate) async fn remove_native_connection_if_same(&self, endpoint: &str, stable_id: usize) {
+        let removed = {
             let mut connections = self.native_connections.lock().await;
-            connections.remove(endpoint);
+            connections.remove_if_stable_id(endpoint, stable_id)
+        };
+        #[cfg(feature = "formal-trace")]
+        crate::formal_trace::emit_remove_if_same(endpoint, stable_id, removed);
+        if removed {
+            self.remove_native_connection_gate(endpoint).await;
         }
-        self.remove_native_connection_gate(endpoint).await;
     }
 
     async fn remove_native_connection_gate(&self, endpoint: &str) {
@@ -359,38 +377,74 @@ impl IrohTransport {
         }
     }
 
-    async fn remove_native_connection_gate_if_uncontended(
-        &self,
-        endpoint: &str,
-        expected: &Arc<Mutex<()>>,
-    ) {
-        let mut gates = self.native_connection_gates.lock().await;
-        if let Some(gate) = gates.get(endpoint)
-            && Arc::ptr_eq(gate, expected)
-            && Arc::strong_count(gate) <= 2
-        {
-            gates.remove(endpoint);
-        }
-    }
-
-    async fn request_native_connection_stream(
+    pub(crate) async fn request_native_connection_stream(
         &self,
         connection: &Connection,
+        stream_semaphore: &Arc<Semaphore>,
         request: WireSyncRequest,
     ) -> Result<WireSyncResponse, NetError> {
-        let (send, recv) = timeout(NATIVE_IROH_HANDSHAKE_TIMEOUT, connection.open_bi())
+        let result = async {
+            let _stream_permit = timeout(
+                NATIVE_IROH_HANDSHAKE_TIMEOUT,
+                stream_semaphore.clone().acquire_owned(),
+            )
             .await
-            .map_err(|_| native_iroh_timeout_error("open bidirectional stream"))?
+            .map_err(|_| native_iroh_timeout_error("acquire stream permit"))?
             .map_err(|error| NetError::Io(error.to_string()))?;
-        let mut stream = IrohBiStream::new(send, recv);
-        let response = request_sync_stream(&mut stream, request).await;
-        if response.is_ok() {
-            stream
-                .shutdown()
+
+            let (send, recv) = timeout(NATIVE_IROH_HANDSHAKE_TIMEOUT, connection.open_bi())
                 .await
+                .map_err(|_| native_iroh_timeout_error("open bidirectional stream"))?
                 .map_err(|error| NetError::Io(error.to_string()))?;
+            let mut stream = IrohBiStream::new(send, recv);
+            let response = request_sync_stream(&mut stream, request).await;
+            if response.is_ok() {
+                stream
+                    .shutdown()
+                    .await
+                    .map_err(|error| NetError::Io(error.to_string()))?;
+            }
+            response
         }
-        response
+        .await;
+        #[cfg(feature = "formal-trace")]
+        crate::formal_trace::emit_stream_outcome(connection.stable_id(), result.is_ok());
+        result
+    }
+
+    #[cfg(feature = "formal-trace")]
+    pub async fn trace_acquire_connection(
+        &self,
+        endpoint: &str,
+        max_cached_connections: usize,
+    ) -> Result<crate::formal_trace::TraceConnectionHandle, NetError> {
+        let parsed = parse_native_endpoint(endpoint, &self.config)?;
+        let ep = parsed.endpoint.clone();
+        let (conn, sem) = self
+            .native_connection_with_semaphore_and_limit(parsed, max_cached_connections)
+            .await?;
+        Ok(crate::formal_trace::TraceConnectionHandle {
+            conn,
+            sem,
+            endpoint: ep,
+        })
+    }
+
+    #[cfg(feature = "formal-trace")]
+    pub async fn trace_request_inventory_on_connection(
+        &self,
+        handle: &crate::formal_trace::TraceConnectionHandle,
+    ) -> Result<Vec<String>, NetError> {
+        let req = inventory_after_rowid_request(None, 0, 10);
+        self.request_native_connection_stream(&handle.conn, &handle.sem, req)
+            .await
+            .map(|resp| resp.event_ids)
+    }
+
+    #[cfg(feature = "formal-trace")]
+    pub async fn trace_remove_connection_if_same(&self, endpoint: &str, stable_id: usize) {
+        self.remove_native_connection_if_same(endpoint, stable_id)
+            .await;
     }
 
     async fn native_fetch_inventory_paged(
@@ -403,20 +457,24 @@ impl IrohTransport {
         }
 
         let mut start_index = 0usize;
+        let mut cursor: Option<u64> = Some(0);
         let mut event_ids = Vec::new();
         let mut seen = BTreeSet::new();
 
         loop {
-            let mut response = self
-                .native_request(
-                    endpoint,
-                    inventory_request(
-                        workspace_id,
-                        Some(start_index),
-                        Some(MAX_INVENTORY_EVENT_IDS_PER_RESPONSE),
-                    ),
-                )
-                .await?;
+            let request = match cursor {
+                Some(after_rowid) => inventory_after_rowid_request(
+                    workspace_id,
+                    after_rowid,
+                    MAX_INVENTORY_EVENT_IDS_PER_RESPONSE,
+                ),
+                None => inventory_request(
+                    workspace_id,
+                    Some(start_index),
+                    Some(MAX_INVENTORY_EVENT_IDS_PER_RESPONSE),
+                ),
+            };
+            let mut response = self.native_request(endpoint, request).await?;
             response_error(response.error.take())?;
             validate_inventory_response(&response)?;
             let Some(total_count) = response.inventory_total_count else {
@@ -424,10 +482,19 @@ impl IrohTransport {
             };
             let total_count = validate_inventory_total_count(total_count)?;
             validate_inventory_page_response(&response, MAX_INVENTORY_EVENT_IDS_PER_RESPONSE)?;
-            if start_index.saturating_add(response.event_ids.len()) > total_count {
+            if cursor.is_none()
+                && start_index.saturating_add(response.event_ids.len()) > total_count
+            {
                 return Err(NetError::Protocol(
                     "peer returned inventory page past total count".to_owned(),
                 ));
+            }
+            if event_ids.len().saturating_add(response.event_ids.len())
+                > MAX_INVENTORY_EVENT_IDS_PER_PULL
+            {
+                return Err(NetError::Protocol(format!(
+                    "peer returned inventory exceeding max pull budget {MAX_INVENTORY_EVENT_IDS_PER_PULL}"
+                )));
             }
 
             let page_len = response.event_ids.len();
@@ -440,7 +507,32 @@ impl IrohTransport {
                 event_ids.push(EventId(event_id));
             }
 
+            if let Some(next_cursor) = response.inventory_next_cursor {
+                if page_len == 0 {
+                    return Err(NetError::Protocol(
+                        "peer returned empty inventory page with next cursor".to_owned(),
+                    ));
+                }
+                if let Some(prev_cursor) = cursor
+                    && next_cursor <= prev_cursor
+                {
+                    return Err(NetError::Protocol(
+                        "peer returned non-advancing inventory cursor".to_owned(),
+                    ));
+                }
+                cursor = Some(next_cursor);
+                continue;
+            }
+
             if event_ids.len() >= total_count {
+                return Ok(event_ids);
+            }
+            if cursor == Some(0) && page_len > 0 {
+                cursor = None;
+                start_index = page_len;
+                continue;
+            }
+            if cursor.is_some() {
                 return Ok(event_ids);
             }
             if page_len == 0 {
@@ -581,6 +673,13 @@ impl IrohTransport {
                     pending.push(batch[mid..].to_vec());
                     pending.push(batch[..mid].to_vec());
                 }
+                Err(error)
+                    if batch.len() == 1 && response_error_may_be_oversized_response(&error) =>
+                {
+                    // Single oversized whole blob: let chunked blob fetch handle it without
+                    // dropping the other blobs in this batch.
+                    continue;
+                }
                 Err(error) => return Err(error),
             }
         }
@@ -603,6 +702,8 @@ impl IrohTransport {
                 blob_availability: Vec::new(),
                 event_envelopes: Vec::new(),
                 inventory_total_count: None,
+                inventory_next_cursor: None,
+                rbsr_results: Vec::new(),
             });
         }
 
@@ -642,6 +743,13 @@ impl IrohTransport {
                     pending.push(batch[mid..].to_vec());
                     pending.push(batch[..mid].to_vec());
                 }
+                Err(error)
+                    if batch.len() == 1 && response_error_may_be_oversized_response(&error) =>
+                {
+                    // Single oversized whole blob: let chunked blob fetch handle it without
+                    // dropping the other blobs in this batch.
+                    continue;
+                }
                 Err(error) => return Err(error),
             }
         }
@@ -664,6 +772,8 @@ impl IrohTransport {
                 blob_availability: Vec::new(),
                 event_envelopes: Vec::new(),
                 inventory_total_count: None,
+                inventory_next_cursor: None,
+                rbsr_results: Vec::new(),
             });
         }
 
@@ -1338,6 +1448,36 @@ impl BlobSyncTransport for IrohTransport {
                 validate_reassembled_blob(&descriptor, &bytes)
                     .map_err(|error| NetError::Protocol(error.to_string()))?;
                 Ok(Some(bytes))
+            }
+        }
+    }
+}
+
+#[async_trait]
+impl RbsrTransport for IrohTransport {
+    async fn reconcile_rbsr_ranges(
+        &self,
+        peer: &PeerAddress,
+        workspace_id: Option<&WorkspaceId>,
+        ranges: Vec<WireRbsrRange>,
+    ) -> Result<Vec<WireRbsrRangeResult>, NetError> {
+        chaft_net_direct::validate_rbsr_request_ranges(&ranges)?;
+        match self.resolve_peer(peer)? {
+            ResolvedPeer::DirectTcp(peer) => {
+                self.direct
+                    .reconcile_rbsr_ranges(&peer, workspace_id, ranges)
+                    .await
+            }
+            ResolvedPeer::NativeIroh { endpoint } => {
+                if let Some(workspace_id) = workspace_id {
+                    validate_wire_workspace_id("rbsr-reconcile", &workspace_id.0)?;
+                }
+                let mut response = self
+                    .native_request(&endpoint, rbsr_reconcile_request(workspace_id, ranges))
+                    .await?;
+                response_error(response.error.take())?;
+                validate_rbsr_reconcile_response(&response)?;
+                Ok(response.rbsr_results)
             }
         }
     }

@@ -1193,3 +1193,126 @@ fn runtime_join_request_outbound_ffi_rejects_invalid_identity_and_workspace_befo
             .exists()
     );
 }
+
+#[test]
+fn runtime_outbox_ffi_requeue_resets_terminal_status_and_mark_refuses_ack_resurrection() {
+    let outbox_dir = tempfile::tempdir().unwrap();
+    let outbox_dir_c = CString::new(outbox_dir.path().to_string_lossy().as_bytes()).unwrap();
+    let endpoint = CString::new("direct+tcp://127.0.0.1:7777").unwrap();
+    let workspace_id = CString::new("wrk_ffi01_requeue").unwrap();
+    let entry_id = CString::new("req_ffi01_requeue").unwrap();
+    let delivered = CString::new("delivered").unwrap();
+
+    let req_payload = CString::new(
+        serde_json::to_string(&json!({
+            "kind": "chaft.workspace-join-request.v1",
+            "schemaVersion": 1,
+            "requestId": "req_ffi01_requeue",
+            "workspaceId": "wrk_ffi01_requeue",
+            "deviceId": "dev_ffi01_requeue",
+            "displayName": "FFI01 Person"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let queued = parse_ffi_json(unsafe {
+        chaft_runtime_queue_join_request_outbox_result_json(
+            outbox_dir_c.as_ptr(),
+            endpoint.as_ptr(),
+            workspace_id.as_ptr(),
+            req_payload.as_ptr(),
+        )
+    });
+    assert_eq!(queued["ok"], true);
+    assert_eq!(queued["value"]["entry"]["status"], "pending");
+
+    let marked = parse_ffi_json(unsafe {
+        chaft_runtime_mark_join_request_outbox_entry_result_json(
+            outbox_dir_c.as_ptr(),
+            entry_id.as_ptr(),
+            delivered.as_ptr(),
+            std::ptr::null(),
+        )
+    });
+    assert_eq!(marked["ok"], true);
+    assert_eq!(marked["value"]["entry"]["status"], "delivered");
+
+    // Re-queueing after Delivered must reset status back to Pending (FFI-01).
+    let requeued = parse_ffi_json(unsafe {
+        chaft_runtime_queue_join_request_outbox_result_json(
+            outbox_dir_c.as_ptr(),
+            endpoint.as_ptr(),
+            workspace_id.as_ptr(),
+            req_payload.as_ptr(),
+        )
+    });
+    assert_eq!(requeued["ok"], true);
+    assert_eq!(requeued["value"]["entry"]["status"], "pending");
+
+    let due = parse_ffi_json(unsafe {
+        chaft_runtime_list_due_join_request_outbox_result_json(outbox_dir_c.as_ptr(), 10)
+    });
+    assert_eq!(due["ok"], true);
+    assert_eq!(due["value"]["entries"].as_array().unwrap().len(), 1);
+
+    // Ack removes entry; subsequent mark must fail and must NOT resurrect it.
+    let acked = parse_ffi_json(unsafe {
+        chaft_runtime_ack_join_request_outbox_entry_result_json(
+            outbox_dir_c.as_ptr(),
+            entry_id.as_ptr(),
+        )
+    });
+    assert_eq!(acked["ok"], true);
+
+    let resurrected = parse_ffi_json(unsafe {
+        chaft_runtime_mark_join_request_outbox_entry_result_json(
+            outbox_dir_c.as_ptr(),
+            entry_id.as_ptr(),
+            delivered.as_ptr(),
+            std::ptr::null(),
+        )
+    });
+    assert_eq!(resurrected["ok"], false);
+
+    let listed = parse_ffi_json(unsafe {
+        chaft_runtime_list_join_request_outbox_result_json(outbox_dir_c.as_ptr(), 10)
+    });
+    assert_eq!(listed["ok"], true);
+    assert!(listed["value"]["entries"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn runtime_ffi_rejects_oversized_inputs_across_newly_bounded_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    let dir_c = CString::new(dir.path().to_string_lossy().as_bytes()).unwrap();
+    let ws_c = CString::new("wrk_bounds").unwrap();
+
+    let oversized_response = CString::new("r".repeat(256 * 1024 + 1)).unwrap();
+    let staged = parse_ffi_json(unsafe {
+        chaft_runtime_stage_join_response_inbox_result_json(
+            dir_c.as_ptr(),
+            ws_c.as_ptr(),
+            oversized_response.as_ptr(),
+        )
+    });
+    assert_eq!(staged["ok"], false);
+    assert_eq!(staged["error"]["code"], "join_response_too_large");
+
+    let oversized_artifact = CString::new("a".repeat(64 * 1024 + 1)).unwrap();
+    let name_c = CString::new("Alice").unwrap();
+    let note_c = CString::new("hi").unwrap();
+    let ep_c = CString::new("direct+tcp://127.0.0.1:7777").unwrap();
+    let prep = parse_ffi_json(unsafe {
+        chaft_runtime_prepare_workspace_invite_claim_result_json(
+            dir_c.as_ptr(),
+            std::ptr::null(),
+            oversized_artifact.as_ptr(),
+            name_c.as_ptr(),
+            note_c.as_ptr(),
+            ep_c.as_ptr(),
+        )
+    });
+    assert_eq!(prep["ok"], false);
+    assert_eq!(prep["error"]["code"], "artifact_json_too_large");
+}

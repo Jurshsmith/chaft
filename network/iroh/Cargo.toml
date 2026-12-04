@@ -6,6 +6,9 @@ repository.workspace = true
 rust-version.workspace = true
 version.workspace = true
 
+[features]
+formal-trace = []
+
 [dependencies]
 async-trait.workspace = true
 chaft-net = { path = "../transport" }
@@ -13,7 +16,7 @@ chaft-net-direct = { path = "../direct" }
 chaft-wire = { path = "../wire" }
 chaft-types = { path = "../../domain/types" }
 chaft-media = { path = "../../storage/media" }
-iroh = "1.0.0"
+iroh.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 

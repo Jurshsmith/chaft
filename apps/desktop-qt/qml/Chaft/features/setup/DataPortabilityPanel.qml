@@ -124,6 +124,7 @@ Item {
     }
 
     ScrollView {
+        id: portabilityScroll
         anchors.fill: parent
         clip: true
         contentWidth: availableWidth
@@ -133,9 +134,9 @@ Item {
 
         ColumnLayout {
             id: panelColumn
-            x: Tokens.space2
-            y: Tokens.space2
-            width: Math.max(0, parent.width - Tokens.space4)
+            x: Tokens.space4
+            y: Tokens.space4
+            width: Math.max(0, portabilityScroll.availableWidth - Tokens.space4 * 2)
             spacing: Tokens.space4
 
             ColumnLayout {
@@ -230,7 +231,9 @@ Item {
                         Layout.fillWidth: true
                         text: root.runtimeLocked
                             ? "Unlock Chaft to export this workspace."
-                            : "Update Chaft to export workspace data."
+                            : (root.controller && root.controller.hasRuntimeWorkspace === false
+                                ? "Open a workspace to export its data."
+                                : "Update Chaft to export workspace data.")
                         color: Tokens.textMuted
                         font.pixelSize: Tokens.fontSizeXs
                         wrapMode: Text.WordWrap
@@ -265,13 +268,46 @@ Item {
                         Layout.fillWidth: true
                         spacing: Tokens.space2
 
-                        BusyIndicator {
+                        Item {
                             objectName: "workspaceCopyBusyIndicator"
+                            property bool running: root.exportRunning
                             visible: root.exportRunning
-                            running: root.exportRunning
-                            implicitWidth: 24
-                            implicitHeight: 24
+                            implicitWidth: 22
+                            implicitHeight: 22
+                            Layout.preferredWidth: 22
+                            Layout.preferredHeight: 22
+                            Accessible.role: Accessible.Indicator
                             Accessible.name: "Exporting workspace"
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: width / 2
+                                color: "transparent"
+                                border.width: 2
+                                border.color: Tokens.borderSubtle
+                            }
+
+                            Item {
+                                id: spinnerRotor
+                                anchors.fill: parent
+
+                                Rectangle {
+                                    width: 6
+                                    height: 6
+                                    radius: width / 2
+                                    anchors.top: parent.top
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    color: Tokens.accent
+                                }
+
+                                RotationAnimator on rotation {
+                                    from: 0
+                                    to: 360
+                                    duration: 900
+                                    loops: Animation.Infinite
+                                    running: root.exportRunning && Tokens.motionEnabled
+                                }
+                            }
                         }
 
                         Text {

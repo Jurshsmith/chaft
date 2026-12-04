@@ -45,10 +45,22 @@ QtObject {
     readonly property color warningSurface: activeTheme.warningSurface
     readonly property color warningText: activeTheme.warningText
     readonly property bool isDark: activeTheme.dark === true
+    readonly property color danger: isDark ? "#f07178" : "#c62828"
+    readonly property color dangerHover: isDark ? "#f4898f" : "#b02020"
+    readonly property color dangerSurface: isDark ? Qt.rgba(0.94, 0.44, 0.47, 0.16) : Qt.rgba(0.78, 0.16, 0.16, 0.10)
+    readonly property color dangerText: isDark ? "#ffb4b8" : "#961c1c"
+    readonly property int controlHeightMd: 34
+    readonly property int controlHeightSm: 28
+    readonly property color modalScrim: isDark ? Qt.rgba(0, 0, 0, 0.72) : Qt.rgba(0, 0, 0, 0.48)
     readonly property color hairlineBorder: Qt.rgba(borderSubtle.r, borderSubtle.g, borderSubtle.b, isDark ? 0.52 : 0.72)
     readonly property color cardBorder: Qt.rgba(borderSubtle.r, borderSubtle.g, borderSubtle.b, isDark ? 0.68 : 0.86)
+    readonly property color controlFill: Qt.rgba(textStrong.r, textStrong.g, textStrong.b, isDark ? 0.06 : 0.04)
+    readonly property color controlFillHover: Qt.rgba(textStrong.r, textStrong.g, textStrong.b, isDark ? 0.12 : 0.08)
+    readonly property color controlFillPressed: pressedWash
     readonly property color hoverWash: Qt.rgba(textStrong.r, textStrong.g, textStrong.b, isDark ? 0.06 : 0.05)
     readonly property color pressedWash: Qt.rgba(textStrong.r, textStrong.g, textStrong.b, isDark ? 0.12 : 0.09)
+    readonly property color accentHover: Qt.lighter(accent, 1.07)
+    readonly property color accentPressed: Qt.darker(accent, 1.12)
     readonly property color accentSoft: Qt.rgba(accent.r, accent.g, accent.b, isDark ? 0.15 : 0.11)
     readonly property color accentBorder: Qt.rgba(accent.r, accent.g, accent.b, isDark ? 0.48 : 0.56)
     readonly property color sidebarDivider: Qt.rgba(sidebarTextMuted.r, sidebarTextMuted.g, sidebarTextMuted.b, 0.24)

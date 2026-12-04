@@ -1,4 +1,4 @@
-use std::sync::Mutex;
+use std::{fs, path::Path, sync::Mutex};
 
 use chaft_types::{EventId, WorkspaceId};
 use serde::{Deserialize, Serialize};
@@ -87,9 +87,7 @@ impl LocalRuntime {
         &self,
         workspace_id: &WorkspaceId,
     ) -> Result<Vec<EventId>, RuntimeError> {
-        let mut event_ids = self
-            .store
-            .list_servable_event_ids_for_workspace(&workspace_id.0)?;
+        let mut event_ids = self.store.list_event_ids_for_workspace(&workspace_id.0)?;
         event_ids.sort_unstable();
         Ok(event_ids)
     }
@@ -164,16 +162,24 @@ impl LocalRuntime {
             cache.workspaces.remove(0);
         };
 
+        let path = self.materialization_health_cache_path();
+        if !is_regular_or_absent_health_cache(&path) {
+            return;
+        }
         // This is a derived cache. If persistence is unavailable, the next
         // sync performs a fresh health scan and still returns truthful gaps.
-        let _ = write_derived_cache_file(&self.materialization_health_cache_path(), &bytes);
+        let _ = write_derived_cache_file(&path, &bytes);
     }
 
     fn read_materialization_health_cache(
         &self,
     ) -> Result<MaterializationHealthCache, RuntimeError> {
+        let path = self.materialization_health_cache_path();
+        if !is_regular_or_absent_health_cache(&path) {
+            return Ok(MaterializationHealthCache::default());
+        }
         let Some(bytes) = read_local_metadata_file_with_limit(
-            &self.materialization_health_cache_path(),
+            &path,
             MATERIALIZATION_HEALTH_CACHE_MAX_BYTES,
             "materialization health cache",
         )?
@@ -199,6 +205,13 @@ impl LocalRuntime {
 
     fn materialization_health_cache_path(&self) -> std::path::PathBuf {
         self.paths.data_dir.join(MATERIALIZATION_HEALTH_CACHE_FILE)
+    }
+}
+
+fn is_regular_or_absent_health_cache(path: &Path) -> bool {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => !metadata.file_type().is_symlink() && metadata.file_type().is_file(),
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
     }
 }
 

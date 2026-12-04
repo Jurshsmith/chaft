@@ -19,6 +19,8 @@ message EventEnvelope {
   optional uint32 schema_version = 12;
   // Optional canonical signable bytes for forward-compatible verification.
   optional bytes raw_signable_bytes = 13;
+  optional uint64 author_seq = 14;
+  optional string author_prev_event_id = 15;
 }
 
 enum WorkspaceRole {
@@ -346,6 +348,52 @@ message ReadMarkerUpdated {
   string event_id = 2;
 }
 
+message TransferRootOwnershipAction {
+  string new_owner_device_id = 1;
+}
+
+message EmergencyGuardianRecoveryAction {
+  string target_device_id = 1;
+  bytes recovery_public_key = 2;
+}
+
+message ThresholdGovernanceAction {
+  oneof kind {
+    TransferRootOwnershipAction transfer_root_ownership = 1;
+    EmergencyGuardianRecoveryAction emergency_guardian_recovery = 2;
+  }
+}
+
+message ThresholdGovernancePolicyConfigured {
+  string policy_id = 1;
+  uint32 threshold = 2;
+  repeated string guardian_device_ids = 3;
+  bytes group_verifying_key = 4;
+  repeated bytes guardian_public_shares = 5;
+  uint64 governance_epoch = 6;
+}
+
+message ThresholdGovernanceProposalCreated {
+  string proposal_id = 1;
+  ThresholdGovernanceAction action = 2;
+  uint64 governance_epoch = 3;
+  int64 expires_at_ms = 4;
+}
+
+message ThresholdGovernanceShareSubmitted {
+  string proposal_id = 1;
+  string guardian_device_id = 2;
+  bytes commitment_and_share = 3;
+  uint64 governance_epoch = 4;
+}
+
+message ThresholdGovernanceFinalized {
+  string proposal_id = 1;
+  ThresholdGovernanceAction action = 2;
+  bytes aggregate_signature = 3;
+  uint64 governance_epoch = 4;
+}
+
 message EventBody {
   oneof kind {
     WorkspaceCreated workspace_created = 1;
@@ -386,6 +434,10 @@ message EventBody {
     PersonProfileUpdated person_profile_updated = 36;
     WorkspaceInviteCapabilityCreated workspace_invite_capability_created = 37;
     WorkspaceInviteClaimed workspace_invite_claimed = 38;
+    ThresholdGovernancePolicyConfigured threshold_governance_policy_configured = 39;
+    ThresholdGovernanceProposalCreated threshold_governance_proposal_created = 40;
+    ThresholdGovernanceShareSubmitted threshold_governance_share_submitted = 41;
+    ThresholdGovernanceFinalized threshold_governance_finalized = 42;
   }
 }
 
@@ -417,6 +469,49 @@ message TrustSnapshotPersonDeviceLink {
   string device_id = 2;
 }
 
+message TrustSnapshotInvite {
+  string invite_id = 1;
+  uint32 max_claims = 2;
+  uint32 claim_count = 3;
+  bool revoked = 4;
+  optional string invitee_device_id = 5;
+  repeated string claimed_device_ids = 6;
+  repeated string claimed_request_ids = 7;
+}
+
+message TrustSnapshotJoinRequest {
+  string request_id = 1;
+  string requester_device_id = 2;
+  optional WorkspaceJoinRequestResolution resolved = 3;
+}
+
+message TrustSnapshotThresholdPolicy {
+  string policy_id = 1;
+  uint32 threshold = 2;
+  repeated string guardian_device_ids = 3;
+  bytes group_verifying_key = 4;
+  repeated bytes guardian_public_shares = 5;
+}
+
+message TrustSnapshotThresholdShare {
+  string guardian_device_id = 1;
+  bytes commitment_and_share = 2;
+}
+
+message TrustSnapshotThresholdProposal {
+  string proposal_id = 1;
+  ThresholdGovernanceAction action = 2;
+  uint64 governance_epoch = 3;
+  int64 expires_at_ms = 4;
+  repeated TrustSnapshotThresholdShare submitted_shares = 5;
+  bool finalized = 6;
+}
+
+message TrustSnapshotThresholdRecovery {
+  string target_device_id = 1;
+  bytes recovery_public_key = 2;
+}
+
 message TrustSnapshot {
   uint32 schema_version = 1;
   string workspace_id = 2;
@@ -427,6 +522,15 @@ message TrustSnapshot {
   repeated TrustSnapshotMessage messages = 7;
   repeated TrustSnapshotEventChannel event_channels = 8;
   repeated TrustSnapshotPersonDeviceLink person_device_links = 9;
+  repeated TrustSnapshotInvite invites = 10;
+  repeated TrustSnapshotJoinRequest join_requests = 11;
+  repeated string removed_device_ids = 12;
+  optional string effective_root_owner_device_id = 13;
+  optional uint64 snapshot_sequence = 14;
+  optional uint64 threshold_governance_epoch = 15;
+  optional TrustSnapshotThresholdPolicy threshold_governance_policy = 16;
+  repeated TrustSnapshotThresholdProposal threshold_governance_proposals = 17;
+  repeated TrustSnapshotThresholdRecovery threshold_recovery_authorizations = 18;
 }
 
 message SignedTrustSnapshot {
@@ -448,6 +552,7 @@ enum SyncRequestKind {
   SYNC_REQUEST_KIND_SUBMIT_JOIN_RESPONSE = 8;
   SYNC_REQUEST_KIND_FETCH_JOIN_REQUESTS = 9;
   SYNC_REQUEST_KIND_FETCH_JOIN_RESPONSES = 10;
+  SYNC_REQUEST_KIND_RBSR_RECONCILE = 11;
 }
 
 message BlobEnvelope {
@@ -470,6 +575,28 @@ message BlobAvailability {
   repeated string missing_chunk_hashes = 5;
 }
 
+message RbsrBound {
+  int64 physical_ms = 1;
+  string event_id = 2;
+}
+
+message RbsrRange {
+  optional RbsrBound lower_bound = 1;
+  optional RbsrBound upper_bound = 2;
+  bytes fingerprint = 3;
+  uint64 count = 4;
+}
+
+message RbsrRangeResult {
+  optional RbsrBound lower_bound = 1;
+  optional RbsrBound upper_bound = 2;
+  bool matched = 3;
+  bytes fingerprint = 4;
+  uint64 count = 5;
+  repeated RbsrRange subranges = 6;
+  repeated string event_ids = 7;
+}
+
 message SyncRequest {
   SyncRequestKind kind = 1;
   repeated string event_ids = 2;
@@ -488,6 +615,8 @@ message SyncRequest {
   repeated SignedTrustSnapshot authorization_snapshot_envelopes = 12;
   optional uint64 inventory_start_index = 13;
   optional uint64 inventory_limit = 14;
+  optional uint64 inventory_after_rowid = 15;
+  repeated RbsrRange rbsr_ranges = 16;
 }
 
 message SyncResponse {
@@ -500,4 +629,6 @@ message SyncResponse {
   repeated BlobAvailability blob_availability = 6;
   repeated EventEnvelope event_envelopes = 7;
   optional uint64 inventory_total_count = 8;
+  optional uint64 inventory_next_cursor = 9;
+  repeated RbsrRangeResult rbsr_results = 10;
 }

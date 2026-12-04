@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use crate::access_index::*;
 use crate::authorize::*;
 use crate::state::*;
+use crate::state_views::*;
 use crate::validation::*;
 use chaft_types::*;
 
@@ -324,6 +325,15 @@ fn sample_trust_snapshot() -> TrustSnapshot {
             channel_id,
         }],
         person_device_links: Vec::new(),
+        invites: Vec::new(),
+        join_requests: Vec::new(),
+        removed_device_ids: Vec::new(),
+        effective_root_owner_device_id: None,
+        snapshot_sequence: None,
+        threshold_governance_epoch: None,
+        threshold_governance_policy: None,
+        threshold_governance_proposals: Vec::new(),
+        threshold_recovery_authorizations: Vec::new(),
     }
 }
 
@@ -339,3 +349,5 @@ mod suite_02;
 mod suite_03;
 mod suite_04;
 mod suite_05;
+mod suite_06_bec;
+mod suite_07_threshold_governance;

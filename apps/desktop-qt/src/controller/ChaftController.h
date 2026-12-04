@@ -13,6 +13,7 @@
 #include <QMutex>
 #include <QObject>
 #include <QPointer>
+#include <QSet>
 #include <QString>
 #include <QStringList>
 #include <QSystemTrayIcon>
@@ -138,6 +139,8 @@ class ChaftController : public QObject {
                  keyTransferFromJoinResponseInbox NOTIFY keyTransferJsonChanged)
   Q_PROPERTY(bool keyTransferInFlight READ keyTransferInFlight NOTIFY
                  keyTransferInFlightChanged)
+  Q_PROPERTY(bool searchReindexInFlight READ searchReindexInFlight NOTIFY
+                 searchReindexInFlightChanged)
   Q_PROPERTY(bool joinRequestSubmitInFlight READ joinRequestSubmitInFlight
                  NOTIFY joinRequestSubmitInFlightChanged)
   Q_PROPERTY(bool joinRequestInboxInFlight READ joinRequestInboxInFlight
@@ -211,6 +214,7 @@ public:
   QString keyTransferJson() const;
   bool keyTransferFromJoinResponseInbox() const;
   bool keyTransferInFlight() const;
+  bool searchReindexInFlight() const;
   bool joinRequestSubmitInFlight() const;
   bool joinRequestInboxInFlight() const;
   bool accessEnvelopePullInFlight() const;
@@ -228,6 +232,7 @@ public:
                                 const QString &label = QString());
   Q_INVOKABLE bool exportWorkspaceArchive(const QString &outputPath);
   Q_INVOKABLE bool openContainingFolder(const QString &filePath);
+  Q_INVOKABLE bool switchRuntimeDirAndRestart(const QString &targetDir);
   Q_INVOKABLE bool updateWorkspaceInvitePeerEndpoint(
       const QString &peerEndpoint);
   Q_INVOKABLE void clearKeyTransferJson();
@@ -509,6 +514,7 @@ signals:
   void runtimeUnlockChanged();
   void keyTransferJsonChanged();
   void keyTransferInFlightChanged();
+  void searchReindexInFlightChanged();
   void joinRequestSubmitInFlightChanged();
   void joinRequestInboxInFlightChanged();
   void accessEnvelopePullInFlightChanged();
@@ -889,6 +895,7 @@ private:
   void setMemberPageInFlight(bool memberPageInFlight);
   void setPeerHostingInFlight(bool peerHostingInFlight);
   void setKeyTransferInFlight(bool keyTransferInFlight);
+  void setSearchReindexInFlight(bool searchReindexInFlight);
   void setJoinRequestSubmitInFlight(bool joinRequestSubmitInFlight);
   void setJoinRequestOutboxInFlight(bool joinRequestOutboxInFlight);
   void setJoinRequestInboxInFlight(bool joinRequestInboxInFlight);
@@ -902,6 +909,7 @@ private:
   void setKeyTransferJson(const QString &keyTransferJson);
   void setRuntimeUnlockRequired(bool runtimeUnlockRequired);
   void setSyncStatus(const QString &syncStatus);
+  void syncDefaultPeerEndpointForWorkspace(const QString &workspaceId);
   void setLastRecoveryImportedChannelCount(int count);
   void setPublishQueue(const QVariantMap &publishQueue);
   void setWorkspaceStorageHealth(const QVariantMap &workspaceStorageHealth);
@@ -1119,6 +1127,8 @@ private:
   bool m_joinResponseOutboxInFlight = false;
   bool m_accessEnvelopePullInFlight = false;
   bool m_keyTransferInFlight = false;
+  bool m_searchReindexInFlight = false;
+  int m_attachmentSaveInFlightCount = 0;
   int m_lastRecoveryImportedChannelCount = 0;
   bool m_autoBackupEnabled = false;
   bool m_inspectorPinned = false;
@@ -1149,6 +1159,7 @@ private:
   QString m_eventStorePath;
   QString m_workspaceId;
   QString m_defaultPeerEndpoint;
+  QVariantMap m_defaultPeerEndpointsByWorkspace;
   QStringList m_backupPeerEndpoints;
   QVariantMap m_backupPeerStatuses;
   QString m_deviceId;
@@ -1185,6 +1196,10 @@ private:
   quint64 m_timelineLoadOperationGeneration = 0;
   quint64 m_deviceProfileUpdateOperationGeneration = 0;
   quint64 m_runtimeSnapshotReconcileOperationGeneration = 0;
+  QSet<quint64> m_activeSyncOperations;
+  QSet<quint64> m_activeTimelineLoadOperations;
+  QSet<quint64> m_activeDeviceProfileUpdateOperations;
+  QSet<quint64> m_activeRuntimeSnapshotReconcileOperations;
   quint64 m_workspaceSnapshotRevision = 0;
   bool m_runtimeSnapshotReconcileInFlight = false;
   bool m_hostedStoreRefreshPending = false;

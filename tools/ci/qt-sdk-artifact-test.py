@@ -13,6 +13,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 
 
 SCRIPT = Path(__file__).with_name("qt-sdk-artifact.py")
@@ -277,6 +278,23 @@ class SDKProducerTrustTests(unittest.TestCase):
         for name in ("../repo", "owner/repo\n", "owner/repo/extra"):
             with self.assertRaises(ValueError):
                 artifact.lookup(name, self.manifest, TARGET, contract(), self.api)
+
+    def test_gh_api_retries_transient_errors_before_succeeding(self):
+        responses = [
+            subprocess.CalledProcessError(1, ["gh", "api"], stderr="HTTP 502"),
+            mock.Mock(stdout="{not-json"),
+            mock.Mock(stdout='{"ok": true}'),
+        ]
+        sleeps = []
+        with mock.patch.object(artifact.subprocess, "run", side_effect=responses) as run_mock, \
+             mock.patch.object(artifact.time, "sleep", side_effect=sleeps.append), \
+             mock.patch.object(artifact, "sys") as sys_mock:
+            sys_mock.stderr = io.StringIO()
+            result = artifact.gh_api("repos/example/chaft")
+        self.assertEqual(result, {"ok": True})
+        self.assertEqual(run_mock.call_count, 3)
+        self.assertEqual(run_mock.call_args.kwargs.get("encoding"), "utf-8")
+        self.assertEqual(sleeps, [2, 4])
 
 
 if __name__ == "__main__":

@@ -1,0 +1,41 @@
+# Bug ID: DOM-02 (trust_snapshot_for_events omits ChannelCreated.channel_id and existing PersonDeviceLinked peer)
+# Lean Spec: formal/lean/ChaftFormal/DomainCoreAuth.lean (CurrentModel)
+# Falsification Proofs: formal/lean/ChaftFormal/RedCounterexamplesDomainVM.lean
+# Theorems:
+#   - ChaftFormal.RedCounterexamplesDomainVM.dom02_partA_duplicate_channel_bypasses_pruned_snapshot
+#   - ChaftFormal.RedCounterexamplesDomainVM.dom02_partB_person_already_linked_bypasses_pruned_snapshot
+# Build Command:
+#   cd formal/lean && PATH="$HOME/.elan/bin:$PATH" lake build ChaftFormal.DomainCoreAuth ChaftFormal.ViewModelProjection ChaftFormal.RedCounterexamplesDomainVM
+
+--- Part A: Duplicate ChannelCreated bypasses pruned TrustSnapshot ---
+History `dom02ChHistory`:
+  [ dom01Root ("evt_root", author="alice", parents=[],           WorkspaceCreated "Chaft"),
+    dom02Ch1  ("evt_ch1",  author="alice", parents=["evt_root"], ChannelCreated "ch1" "secret" true) ]
+Target event `dom02DupCh1`:
+  ("evt_dup_ch1", author="alice", channelId=none, parents=["evt_ch1"], ChannelCreated "ch1" "public" false)
+
+Observed Lean Kernel Witness Evaluation:
+  authorizeEventWithHistory(dom02ChHistory, dom02DupCh1):
+    Except.error (ChaftFormal.DomainCoreAuth.AuthorizationError.ChannelAlreadyCreated "ch1")
+  trustSnapshotForEvents(snap, [dom02DupCh1]) -> (pruned.channels, authorizeEventWithTrustSnapshot(pruned, dom02DupCh1)):
+    Except.ok ([], Except.ok ())
+
+--- Part B: PersonAlreadyLinked bypasses pruned TrustSnapshot ---
+History `dom02LinkHistory`:
+  [ dom01Root       ("evt_root",         author="alice", parents=[],                 WorkspaceCreated "Chaft"),
+    dom02InviteBob  ("evt_invite_bob",   author="alice", parents=["evt_root"],         MemberInvited "bob" Member),
+    dom02InviteCarol("evt_invite_carol", author="alice", parents=["evt_root"],         MemberInvited "carol" Member),
+    dom02LinkCarol  ("evt_link_carol",   author="carol", parents=["evt_invite_carol"], PersonDeviceLinked "person1" "carol") ]
+Target event `dom02LinkBobSamePerson`:
+  ("evt_link_bob", author="bob", parents=["evt_invite_bob", "evt_link_carol"], PersonDeviceLinked "person1" "bob")
+
+Observed Lean Kernel Witness Evaluation:
+  authorizeEventWithHistory(dom02LinkHistory, dom02LinkBobSamePerson):
+    Except.error (ChaftFormal.DomainCoreAuth.AuthorizationError.PersonAlreadyLinked "person1" "carol" "bob")
+  trustSnapshotForEvents(snap, [dom02LinkBobSamePerson]) -> (pruned.personDeviceLinks, authorizeEventWithTrustSnapshot(pruned, dom02LinkBobSamePerson)):
+    Except.ok ([], Except.ok ())
+
+--- Lean 4 Verification Output ---
+'ChaftFormal.RedCounterexamplesDomainVM.dom02_partA_duplicate_channel_bypasses_pruned_snapshot' does not depend on any axioms
+'ChaftFormal.RedCounterexamplesDomainVM.dom02_partB_person_already_linked_bypasses_pruned_snapshot' does not depend on any axioms
+Build completed successfully.

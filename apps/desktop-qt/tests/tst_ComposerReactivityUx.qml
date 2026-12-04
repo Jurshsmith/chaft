@@ -28,11 +28,23 @@ TestCase {
         signalName: "blockedActionRequested"
     }
 
+    SignalSpy {
+        id: cancelReplySpy
+        signalName: "cancelReplyRequested"
+    }
+
+    SignalSpy {
+        id: cancelEditSpy
+        signalName: "cancelEditRequested"
+    }
+
     function init() {
         composer = composerComponent.createObject(testCase)
         verify(composer !== null)
         sendSpy.target = composer
         blockedActionSpy.target = composer
+        cancelReplySpy.target = composer
+        cancelEditSpy.target = composer
     }
 
     function cleanup() {
@@ -40,6 +52,10 @@ TestCase {
         sendSpy.target = null
         blockedActionSpy.clear()
         blockedActionSpy.target = null
+        cancelReplySpy.clear()
+        cancelReplySpy.target = null
+        cancelEditSpy.clear()
+        cancelEditSpy.target = null
         composer.destroy()
         composer = null
     }
@@ -84,5 +100,24 @@ TestCase {
         compare(action.text, "Check for key")
         action.clicked()
         compare(blockedActionSpy.count, 1)
+    }
+
+    function test_escape_cancels_reply_or_edit_and_field_exposes_a11y_role() {
+        var field = findChild(composer, "composerMessageField")
+        verify(field !== null)
+        compare(field.Accessible.role, Accessible.EditableText)
+
+        composer.replyMode = true
+        composer.focusDraft()
+        wait(0)
+        keyClick(Qt.Key_Escape)
+        compare(cancelReplySpy.count, 1)
+
+        composer.replyMode = false
+        composer.editMode = true
+        composer.focusDraft()
+        wait(0)
+        keyClick(Qt.Key_Escape)
+        compare(cancelEditSpy.count, 1)
     }
 }

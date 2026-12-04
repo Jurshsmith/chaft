@@ -5,7 +5,7 @@ fn snapshot_contains_channels_and_encrypted_timeline_rows() {
     let workspace_id = WorkspaceId::new();
     let channel_id = ChannelId::new();
     let message_id = MessageId::new();
-    let device_id = DeviceId("dev_test".to_owned());
+    let device_id = test_device("dev_test");
     let workspace = signed(SignableEvent::new(
         workspace_id.clone(),
         None,
@@ -62,7 +62,7 @@ fn snapshot_includes_reply_context_on_timeline_rows() {
     let channel_id = ChannelId::new();
     let parent_message_id = MessageId::new();
     let reply_message_id = MessageId::new();
-    let device_id = DeviceId("dev_mira".to_owned());
+    let device_id = test_device("dev_mira");
     let workspace = signed(SignableEvent::new(
         workspace_id.clone(),
         None,
@@ -148,7 +148,7 @@ fn snapshot_bounds_thread_reply_previews_to_latest_rows() {
     let workspace_id = WorkspaceId::new();
     let channel_id = ChannelId::new();
     let parent_message_id = MessageId::new();
-    let device_id = DeviceId("dev_mira".to_owned());
+    let device_id = test_device("dev_mira");
     let workspace = signed(SignableEvent::new(
         workspace_id.clone(),
         None,
@@ -265,7 +265,7 @@ fn body_override_selection_bounds_thread_preview_plaintext() {
     let workspace_id = WorkspaceId::new();
     let channel_id = ChannelId::new();
     let parent_message_id = MessageId::new();
-    let device_id = DeviceId("dev_mira".to_owned());
+    let device_id = test_device("dev_mira");
     let workspace = signed(SignableEvent::new(
         workspace_id.clone(),
         None,
@@ -340,7 +340,7 @@ fn snapshot_sorts_channels_by_latest_activity_and_includes_preview() {
     let workspace_id = WorkspaceId::new();
     let alpha_id = ChannelId::new();
     let beta_id = ChannelId::new();
-    let device_id = DeviceId("dev_test".to_owned());
+    let device_id = test_device("dev_test");
     let workspace = signed(SignableEvent::new(
         workspace_id.clone(),
         None,
@@ -421,7 +421,7 @@ fn snapshot_sorts_channels_by_latest_activity_and_includes_preview() {
 fn snapshot_latest_window_keeps_tail_rows_and_reports_total() {
     let workspace_id = WorkspaceId::new();
     let channel_id = ChannelId::new();
-    let device_id = DeviceId("dev_test".to_owned());
+    let device_id = test_device("dev_test");
     let workspace = signed(SignableEvent::new(
         workspace_id.clone(),
         None,
@@ -515,7 +515,7 @@ fn snapshot_options_cap_explicit_timeline_windows() {
 fn snapshot_window_keeps_requested_rows_and_reports_edges() {
     let workspace_id = WorkspaceId::new();
     let channel_id = ChannelId::new();
-    let device_id = DeviceId("dev_test".to_owned());
+    let device_id = test_device("dev_test");
     let workspace = signed(SignableEvent::new(
         workspace_id.clone(),
         None,
@@ -569,7 +569,7 @@ fn snapshot_window_keeps_requested_rows_and_reports_edges() {
 fn snapshot_empty_timeline_windows_preserve_total_counts() {
     let workspace_id = WorkspaceId::new();
     let channel_id = ChannelId::new();
-    let device_id = DeviceId("dev_test".to_owned());
+    let device_id = test_device("dev_test");
     let workspace = signed(SignableEvent::new(
         workspace_id.clone(),
         None,
@@ -634,7 +634,7 @@ fn snapshot_channel_window_counts_only_selected_channel_rows() {
     let workspace_id = WorkspaceId::new();
     let alpha_id = ChannelId("chn_alpha".to_owned());
     let beta_id = ChannelId("chn_beta".to_owned());
-    let device_id = DeviceId("dev_test".to_owned());
+    let device_id = test_device("dev_test");
     let workspace = signed(SignableEvent::new(
         workspace_id.clone(),
         None,
@@ -733,7 +733,7 @@ fn snapshot_window_counts_messages_gaps_and_invalid_signatures() {
     let workspace_id = WorkspaceId::new();
     let channel_id = ChannelId::new();
     let identity = DeviceIdentity::generate();
-    let owner = identity.device_id().clone();
+    let owner = register_identity(&identity);
     let workspace = signed(SignableEvent::new(
         workspace_id.clone(),
         None,
@@ -818,7 +818,7 @@ fn snapshot_caps_diagnostic_arrays_and_preserves_total_counts() {
     let workspace_id = WorkspaceId::new();
     let channel_id = ChannelId::new();
     let identity = DeviceIdentity::generate();
-    let owner = identity.device_id().clone();
+    let owner = register_identity(&identity);
     let workspace = signed(SignableEvent::new(
         workspace_id.clone(),
         None,
@@ -929,7 +929,7 @@ fn snapshot_projects_device_profiles_onto_timeline_authors() {
     let workspace_id = WorkspaceId::new();
     let channel_id = ChannelId::new();
     let message_id = MessageId::new();
-    let device_id = DeviceId("dev_mira".to_owned());
+    let device_id = test_device("dev_mira");
     let workspace = signed(SignableEvent::new(
         workspace_id.clone(),
         None,
@@ -986,7 +986,7 @@ fn snapshot_projects_device_profiles_onto_timeline_authors() {
 #[test]
 fn snapshot_includes_signed_person_identity_evidence() {
     let workspace_id = WorkspaceId::new();
-    let device_id = DeviceId("dev_mira".to_owned());
+    let device_id = test_device("dev_mira");
     let person_id = chaft_types::PersonId("person_mira".to_owned());
     let workspace = signed(SignableEvent::new(
         workspace_id.clone(),
@@ -1052,7 +1052,7 @@ fn snapshot_includes_signed_person_identity_evidence() {
 #[test]
 fn snapshot_caps_channel_rows_after_sorting_while_preserving_total_count() {
     let workspace_id = WorkspaceId("wrk_capped_channels".to_owned());
-    let owner = DeviceId("dev_owner".to_owned());
+    let owner = test_device("dev_owner");
     let workspace = signed(SignableEvent::new(
         workspace_id.clone(),
         None,
@@ -1101,7 +1101,7 @@ fn snapshot_caps_channel_rows_after_sorting_while_preserving_total_count() {
 #[test]
 fn workspace_channel_page_returns_exact_sorted_window() {
     let workspace_id = WorkspaceId("wrk_channel_page".to_owned());
-    let owner = DeviceId("dev_owner".to_owned());
+    let owner = test_device("dev_owner");
     let workspace = signed(SignableEvent::new(
         workspace_id.clone(),
         None,

@@ -1,0 +1,63 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 122 and seed -3676874350322487162 with 10 workers on 10 cores with 3641MB heap and 64MB offheap memory [pid: 47586] (Mac OS X 26.5.1 aarch64, Amazon.com Inc. 21.0.13.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file <repo>/formal/tla/p0/IrohConnectionPool.tla
+Parsing file <tmp>/Naturals.tla
+Parsing file <tmp>/Sequences.tla
+Parsing file <tmp>/FiniteSets.tla
+Parsing file <tmp>/TLC.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module IrohConnectionPool
+Starting... (2026-12-02 22:31:19)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-02 22:31:20.
+Error: Invariant NoOrphanedConnectionGate is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ nextConnId = 1
+/\ killedByEviction = FALSE
+/\ taskGateRef = [t1 |-> "NONE", t2 |-> "NONE"]
+/\ connClosed = <<FALSE, FALSE, FALSE, FALSE>>
+/\ gates = [ep1 |-> FALSE, ep2 |-> FALSE]
+/\ taskPc = [t1 |-> "idle", t2 |-> "idle"]
+/\ gateOwner = [ep1 |-> "NONE", ep2 |-> "NONE"]
+/\ toctouClosedMismatch = FALSE
+/\ taskEp = [t1 |-> "NONE", t2 |-> "NONE"]
+/\ lruOrder = <<>>
+/\ cache = [ep1 |-> 0, ep2 |-> 0]
+/\ taskConn = [t1 |-> 0, t2 |-> 0]
+
+State 2: <StartRequest line 94, col 5 to line 116, col 67 of module IrohConnectionPool>
+/\ nextConnId = 1
+/\ killedByEviction = FALSE
+/\ taskGateRef = [t1 |-> "ep1", t2 |-> "NONE"]
+/\ connClosed = <<FALSE, FALSE, FALSE, FALSE>>
+/\ gates = [ep1 |-> TRUE, ep2 |-> FALSE]
+/\ taskPc = [t1 |-> "wait_gate", t2 |-> "idle"]
+/\ gateOwner = [ep1 |-> "NONE", ep2 |-> "NONE"]
+/\ toctouClosedMismatch = FALSE
+/\ taskEp = [t1 |-> "ep1", t2 |-> "NONE"]
+/\ lruOrder = <<>>
+/\ cache = [ep1 |-> 0, ep2 |-> 0]
+/\ taskConn = [t1 |-> 0, t2 |-> 0]
+
+State 3: <AsyncCancel line 221, col 5 to line 234, col 62 of module IrohConnectionPool>
+/\ nextConnId = 1
+/\ killedByEviction = FALSE
+/\ taskGateRef = [t1 |-> "NONE", t2 |-> "NONE"]
+/\ connClosed = <<FALSE, FALSE, FALSE, FALSE>>
+/\ gates = [ep1 |-> TRUE, ep2 |-> FALSE]
+/\ taskPc = [t1 |-> "idle", t2 |-> "idle"]
+/\ gateOwner = [ep1 |-> "NONE", ep2 |-> "NONE"]
+/\ toctouClosedMismatch = FALSE
+/\ taskEp = [t1 |-> "NONE", t2 |-> "NONE"]
+/\ lruOrder = <<>>
+/\ cache = [ep1 |-> 0, ep2 |-> 0]
+/\ taskConn = [t1 |-> 0, t2 |-> 0]
+
+94 states generated, 53 distinct states found, 20 states left on queue.
+The depth of the complete state graph search is 6.
+The average outdegree of the complete state graph is 2 (minimum is 0, the maximum 4 and the 95th percentile is 4).
+Finished in 00s at (2026-12-02 22:31:20)

@@ -1,0 +1,43 @@
+$ ./tools/formal/run-tlc.sh -cleanup -workers auto -config formal/tla/p1/SearchIndexConsistency_Red.cfg formal/tla/p1/SearchIndexConsistency.tla
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 24 and seed -5027294892302145867 with 10 workers on 10 cores with 3641MB heap and 64MB offheap memory [pid: 48813] (Mac OS X 26.5.1 aarch64, Amazon.com Inc. 21.0.13.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file <repo>/formal/tla/p1/SearchIndexConsistency.tla
+Parsing file <tmp>/Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module SearchIndexConsistency
+Starting... (2026-12-02 22:33:14)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-02 22:33:15.
+Error: Invariant SearchConsistentWithStore is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ storeWatermark = 0
+/\ searchReturned = {}
+/\ workspaceIndexedFlag = TRUE
+/\ indexWatermark = 0
+/\ storeMessages = [m1 |-> "Absent", m2 |-> "Absent"]
+/\ searchPerformed = FALSE
+/\ ftsIndexed = [m1 |-> "Absent", m2 |-> "Absent"]
+
+State 2: <PeerPushNewMessage line 91, col 5 to line 95, col 85 of module SearchIndexConsistency>
+/\ storeWatermark = 1
+/\ searchReturned = {}
+/\ workspaceIndexedFlag = TRUE
+/\ indexWatermark = 0
+/\ storeMessages = [m1 |-> "Absent", m2 |-> "Live"]
+/\ searchPerformed = FALSE
+/\ ftsIndexed = [m1 |-> "Absent", m2 |-> "Absent"]
+
+State 3: <SearchWorkspaceMessages line 114, col 5 to line 140, col 76 of module SearchIndexConsistency>
+/\ storeWatermark = 1
+/\ searchReturned = {}
+/\ workspaceIndexedFlag = TRUE
+/\ indexWatermark = 0
+/\ storeMessages = [m1 |-> "Absent", m2 |-> "Live"]
+/\ searchPerformed = TRUE
+/\ ftsIndexed = [m1 |-> "Absent", m2 |-> "Absent"]
+
+62 states generated, 44 distinct states found, 15 states left on queue.
+The depth of the complete state graph search is 5.
+The average outdegree of the complete state graph is 2 (minimum is 0, the maximum 5 and the 95th percentile is 5).
+Finished in 00s at (2026-12-02 22:33:15)

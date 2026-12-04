@@ -376,7 +376,7 @@ fn snapshot_reports_missing_history_as_timeline_gap() {
     let mut message = SignableEvent::new(
         workspace_id.clone(),
         Some(channel_id),
-        DeviceId("dev_test".to_owned()),
+        test_device("dev_test"),
         EventBody::MessageCreatedEncrypted {
             message_id,
             sealed_markdown: sealed_payload(),
@@ -406,8 +406,8 @@ fn snapshot_reports_missing_history_as_timeline_gap() {
 fn snapshot_reports_unauthorized_ready_event_as_gap_without_rendering_message() {
     let workspace_id = WorkspaceId::new();
     let channel_id = ChannelId::new();
-    let owner = DeviceId("dev_owner".to_owned());
-    let outsider = DeviceId("dev_outsider".to_owned());
+    let owner = test_device("dev_owner");
+    let outsider = test_device("dev_outsider");
     let message_id = MessageId::new();
     let workspace = signed(SignableEvent::new(
         workspace_id.clone(),
@@ -458,7 +458,7 @@ fn snapshot_reports_invalid_signature_without_rendering_forged_message() {
     let workspace_id = WorkspaceId::new();
     let channel_id = ChannelId::new();
     let identity = DeviceIdentity::generate();
-    let owner = identity.device_id().clone();
+    let owner = register_identity(&identity);
     let workspace = signed(SignableEvent::new(
         workspace_id.clone(),
         None,
@@ -516,7 +516,7 @@ fn snapshot_reports_invalid_signature_without_rendering_forged_message() {
 fn snapshot_groups_same_author_rows_within_five_minutes() {
     let workspace_id = WorkspaceId::new();
     let channel_id = ChannelId::new();
-    let author = DeviceId("dev_author".to_owned());
+    let author = test_device("dev_author");
     let mut events = workspace_with_channel(&workspace_id, &channel_id, &author);
     events.push(timestamped_message(
         &workspace_id,
@@ -546,8 +546,8 @@ fn snapshot_groups_same_author_rows_within_five_minutes() {
 fn snapshot_breaks_row_grouping_on_author_change() {
     let workspace_id = WorkspaceId::new();
     let channel_id = ChannelId::new();
-    let owner = DeviceId("dev_owner".to_owned());
-    let other = DeviceId("dev_other".to_owned());
+    let owner = test_device("dev_owner");
+    let other = test_device("dev_other");
     let mut events = workspace_with_channel(&workspace_id, &channel_id, &owner);
     events.push(signed(SignableEvent::new(
         workspace_id.clone(),
@@ -584,7 +584,7 @@ fn snapshot_breaks_row_grouping_on_author_change() {
 fn snapshot_breaks_row_grouping_after_five_minute_gap() {
     let workspace_id = WorkspaceId::new();
     let channel_id = ChannelId::new();
-    let author = DeviceId("dev_author".to_owned());
+    let author = test_device("dev_author");
     let mut events = workspace_with_channel(&workspace_id, &channel_id, &author);
     events.push(timestamped_message(
         &workspace_id,
@@ -612,7 +612,7 @@ fn snapshot_breaks_row_grouping_after_five_minute_gap() {
 fn snapshot_marks_day_boundary_on_utc_day_change() {
     let workspace_id = WorkspaceId::new();
     let channel_id = ChannelId::new();
-    let author = DeviceId("dev_author".to_owned());
+    let author = test_device("dev_author");
     let utc_midnight_ms = 19_676 * MS_PER_UTC_DAY;
     let mut events = workspace_with_channel(&workspace_id, &channel_id, &author);
     events.push(timestamped_message(
@@ -652,7 +652,7 @@ fn snapshot_never_groups_gap_or_invalid_signature_rows() {
     let workspace_id = WorkspaceId::new();
     let channel_id = ChannelId::new();
     let identity = DeviceIdentity::generate();
-    let owner = identity.device_id().clone();
+    let owner = register_identity(&identity);
     let mut events = workspace_with_channel(&workspace_id, &channel_id, &owner);
     events.push(timestamped_message(
         &workspace_id,
@@ -724,7 +724,7 @@ fn snapshot_never_groups_gap_or_invalid_signature_rows() {
 fn snapshot_breaks_row_grouping_across_deleted_message_tombstones() {
     let workspace_id = WorkspaceId::new();
     let channel_id = ChannelId::new();
-    let author = DeviceId("dev_author".to_owned());
+    let author = test_device("dev_author");
     let deleted_message_id = MessageId::new();
     let mut events = workspace_with_channel(&workspace_id, &channel_id, &author);
     events.push(timestamped_message(
@@ -779,7 +779,7 @@ fn snapshot_breaks_row_grouping_across_deleted_message_tombstones() {
 fn snapshot_window_pages_group_against_row_before_window() {
     let workspace_id = WorkspaceId::new();
     let channel_id = ChannelId::new();
-    let author = DeviceId("dev_author".to_owned());
+    let author = test_device("dev_author");
     let mut events = workspace_with_channel(&workspace_id, &channel_id, &author);
     for index in 0..4 {
         events.push(timestamped_message(
@@ -820,4 +820,608 @@ fn snapshot_window_pages_group_against_row_before_window() {
     assert_eq!(latest_page.timeline.len(), 2);
     assert!(latest_page.timeline[0].grouped_with_previous);
     assert!(!latest_page.timeline[0].day_boundary);
+}
+
+#[test]
+fn access_history_excludes_unapplied_gaps_and_invalid_signature_events() {
+    let workspace_id = WorkspaceId("wrk_vm01_access_history".to_owned());
+    let private_channel_id = ChannelId("chn_priv_vm01".to_owned());
+    let public_channel_id = ChannelId("chn_pub_vm01".to_owned());
+    let owner_identity = DeviceIdentity::generate();
+    let owner = register_identity(&owner_identity);
+    let mallory_identity = DeviceIdentity::generate();
+    let mallory = register_identity(&mallory_identity);
+
+    let workspace = timestamped_event(
+        SignableEvent::new(
+            workspace_id.clone(),
+            None,
+            owner.clone(),
+            EventBody::WorkspaceCreated {
+                name: "VM01".to_owned(),
+            },
+        ),
+        1_000,
+    );
+    let invite_mallory = timestamped_event(
+        SignableEvent::new(
+            workspace_id.clone(),
+            None,
+            owner.clone(),
+            EventBody::MemberInvited {
+                invitee_device_id: mallory.clone(),
+                role: WorkspaceRole::Member,
+            },
+        ),
+        1_050,
+    );
+    let public_channel = timestamped_event(
+        SignableEvent::new(
+            workspace_id.clone(),
+            None,
+            owner.clone(),
+            EventBody::ChannelCreated {
+                channel_id: public_channel_id.clone(),
+                name: "general".to_owned(),
+                is_private: false,
+            },
+        ),
+        1_075,
+    );
+    let private_channel = timestamped_event(
+        SignableEvent::new(
+            workspace_id.clone(),
+            None,
+            owner.clone(),
+            EventBody::ChannelCreated {
+                channel_id: private_channel_id.clone(),
+                name: "secret".to_owned(),
+                is_private: true,
+            },
+        ),
+        1_100,
+    );
+
+    // Same physical_ms, distinct logical counters to verify logical tie-breaking.
+    let mut key_epoch_0 = SignableEvent::new(
+        workspace_id.clone(),
+        Some(private_channel_id.clone()),
+        owner.clone(),
+        EventBody::ContentKeyEpochPublished {
+            scope: ContentKeyScope::Channel {
+                channel_id: private_channel_id.clone(),
+            },
+            epoch: 1,
+            key_id: "k1".to_owned(),
+            previous_key_id: None,
+            algorithm: "xchacha20poly1305".to_owned(),
+        },
+    );
+    key_epoch_0.timestamp = HybridTimestamp {
+        physical_ms: 1_200,
+        logical: 1,
+    };
+    let key_epoch_0 = signed(key_epoch_0);
+
+    let mut key_epoch_1 = SignableEvent::new(
+        workspace_id.clone(),
+        Some(private_channel_id.clone()),
+        owner.clone(),
+        EventBody::ContentKeyEpochPublished {
+            scope: ContentKeyScope::Channel {
+                channel_id: private_channel_id.clone(),
+            },
+            epoch: 2,
+            key_id: "k2".to_owned(),
+            previous_key_id: Some("k1".to_owned()),
+            algorithm: "xchacha20poly1305".to_owned(),
+        },
+    );
+    key_epoch_1.timestamp = HybridTimestamp {
+        physical_ms: 1_200,
+        logical: 2,
+    };
+    let key_epoch_1 = signed(key_epoch_1);
+
+    // Unapplied gap access event (missing parent) must NEVER appear in access_history.
+    let mut gap_grant = SignableEvent::new(
+        workspace_id.clone(),
+        Some(private_channel_id.clone()),
+        owner.clone(),
+        EventBody::ChannelMemberAdded {
+            channel_id: private_channel_id.clone(),
+            member_device_id: mallory.clone(),
+        },
+    );
+    gap_grant.parents = vec![EventId("evt_missing_parent".to_owned())];
+    gap_grant.timestamp = HybridTimestamp {
+        physical_ms: 1_300,
+        logical: 0,
+    };
+    let gap_grant = signed(gap_grant);
+
+    // Forged invalid-signature access event must NEVER appear in access_history.
+    let mut forged_grant = SignableEvent::new(
+        workspace_id.clone(),
+        Some(private_channel_id.clone()),
+        owner,
+        EventBody::ChannelMemberAdded {
+            channel_id: private_channel_id.clone(),
+            member_device_id: mallory,
+        },
+    );
+    forged_grant.timestamp = HybridTimestamp {
+        physical_ms: 1_400,
+        logical: 0,
+    };
+    let mut forged_grant = owner_identity.sign_event(forged_grant);
+    forged_grant.signature[0] ^= 0xff;
+
+    let snapshot = WorkspaceSnapshot::from_events(
+        workspace_id,
+        &[
+            workspace,
+            invite_mallory,
+            public_channel,
+            private_channel,
+            key_epoch_0.clone(),
+            key_epoch_1.clone(),
+            gap_grant.clone(),
+            forged_grant.clone(),
+        ],
+    )
+    .unwrap();
+
+    let priv_snap = snapshot
+        .channels
+        .iter()
+        .find(|ch| ch.channel_id == private_channel_id.0)
+        .unwrap();
+    let pub_snap = snapshot
+        .channels
+        .iter()
+        .find(|ch| ch.channel_id == public_channel_id.0)
+        .unwrap();
+
+    assert!(pub_snap.access_history.is_empty());
+    let history_ids = priv_snap
+        .access_history
+        .iter()
+        .map(|row| row.event_id.as_str())
+        .collect::<Vec<_>>();
+    assert!(!history_ids.contains(&gap_grant.event_id.0.as_str()));
+    assert!(!history_ids.contains(&forged_grant.event_id.0.as_str()));
+    // Highest logical (2) comes before logical (1) when physical_ms ties at 1_200.
+    assert_eq!(history_ids[0], key_epoch_1.event_id.0);
+    assert_eq!(history_ids[1], key_epoch_0.event_id.0);
+}
+
+#[test]
+fn from_state_report_filters_invalid_signatures_from_applied_events() {
+    let workspace_id = WorkspaceId("wrk_vm01_raw_report".to_owned());
+    let channel_id = ChannelId("chn_priv_raw".to_owned());
+    let owner_identity = DeviceIdentity::generate();
+    let owner = register_identity(&owner_identity);
+
+    let workspace = timestamped_event(
+        SignableEvent::new(
+            workspace_id.clone(),
+            None,
+            owner.clone(),
+            EventBody::WorkspaceCreated {
+                name: "Raw Report".to_owned(),
+            },
+        ),
+        1_000,
+    );
+    let channel = timestamped_event(
+        SignableEvent::new(
+            workspace_id.clone(),
+            None,
+            owner.clone(),
+            EventBody::ChannelCreated {
+                channel_id: channel_id.clone(),
+                name: "secret".to_owned(),
+                is_private: true,
+            },
+        ),
+        1_100,
+    );
+    let valid_msg = timestamped_message(&workspace_id, &channel_id, &owner, "legitimate", 1_200);
+    let mut forged_msg = owner_identity.sign_event(SignableEvent::new(
+        workspace_id.clone(),
+        Some(channel_id.clone()),
+        owner.clone(),
+        EventBody::MessageCreated {
+            message_id: MessageId::new(),
+            markdown: "forged applied".to_owned(),
+            attachments: Vec::new(),
+        },
+    ));
+    forged_msg.signature[0] ^= 0xff;
+
+    // Even if a caller passes raw events AND a permissive state/report that included forged_msg:
+    let raw_events = vec![workspace, channel, valid_msg.clone(), forged_msg.clone()];
+    let mut state = WorkspaceState::new(workspace_id.clone());
+    let report = state.apply_batch(&raw_events).unwrap();
+
+    let snapshot = WorkspaceSnapshot::from_state_report_for_device_and_body_overrides(
+        workspace_id,
+        &state,
+        &report,
+        &raw_events,
+        &owner,
+        &HashMap::new(),
+    );
+
+    assert_eq!(snapshot.invalid_signature_count, 1);
+    assert_eq!(
+        snapshot.invalid_signatures[0].event_id,
+        forged_msg.event_id.0
+    );
+    assert_eq!(snapshot.timeline.len(), 2);
+    assert_eq!(snapshot.timeline[0].kind, TimelineItemKind::Message);
+    assert_eq!(snapshot.timeline[0].body, "legitimate");
+    assert_eq!(
+        snapshot.timeline[1].kind,
+        TimelineItemKind::InvalidSignature
+    );
+    assert_eq!(snapshot.timeline[1].event_id, forged_msg.event_id.0);
+}
+
+#[test]
+fn timeline_window_pagination_matches_full_slice_across_gaps_and_day_boundaries() {
+    let workspace_id = WorkspaceId("wrk_vm02_pagination".to_owned());
+    let channel_id = ChannelId("chn_vm02".to_owned());
+    let owner_identity = DeviceIdentity::generate();
+    let owner = register_identity(&owner_identity);
+    let day_1 = 19_700 * MS_PER_UTC_DAY;
+    let day_2 = day_1 + MS_PER_UTC_DAY;
+
+    let mut events = workspace_with_channel(&workspace_id, &channel_id, &owner);
+    // Day 1 messages
+    events.push(timestamped_message(
+        &workspace_id,
+        &channel_id,
+        &owner,
+        "day1 a",
+        day_1 + 10_000,
+    ));
+    events.push(timestamped_message(
+        &workspace_id,
+        &channel_id,
+        &owner,
+        "day1 b",
+        day_1 + 20_000,
+    ));
+    // Day 2 message
+    events.push(timestamped_message(
+        &workspace_id,
+        &channel_id,
+        &owner,
+        "day2 c",
+        day_2 + 10_000,
+    ));
+    // Gap row (always ordered after applied messages, physical_ms = None)
+    let mut gap = SignableEvent::new(
+        workspace_id.clone(),
+        Some(channel_id.clone()),
+        owner.clone(),
+        EventBody::MessageCreated {
+            message_id: MessageId::new(),
+            markdown: "gap".to_owned(),
+            attachments: Vec::new(),
+        },
+    );
+    gap.parents = vec![EventId("evt_missing".to_owned())];
+    gap.timestamp = HybridTimestamp {
+        physical_ms: day_1 + 30_000,
+        logical: 0,
+    };
+    events.push(signed(gap));
+    // Invalid signature on Day 2 (ordered after gap!)
+    let mut forged = SignableEvent::new(
+        workspace_id.clone(),
+        Some(channel_id),
+        owner,
+        EventBody::MessageCreated {
+            message_id: MessageId::new(),
+            markdown: "forged".to_owned(),
+            attachments: Vec::new(),
+        },
+    );
+    forged.timestamp = HybridTimestamp {
+        physical_ms: day_2 + 20_000,
+        logical: 0,
+    };
+    let mut forged = owner_identity.sign_event(forged);
+    forged.signature[0] ^= 0xff;
+    events.push(forged);
+
+    let full = WorkspaceSnapshot::from_events(workspace_id.clone(), &events).unwrap();
+    let total = full.timeline.len();
+    assert_eq!(total, 5);
+    assert_eq!(full.timeline[3].kind, TimelineItemKind::MissingHistoryGap);
+    assert!(!full.timeline[3].day_boundary);
+    assert_eq!(full.timeline[4].kind, TimelineItemKind::InvalidSignature);
+    // Day 2 was already reached at index 2 ("day2 c"), so index 4 (same day 2 after gap) has day_boundary == false!
+    assert!(!full.timeline[4].day_boundary);
+
+    for start in 0..=total {
+        for limit in 0..=total {
+            let page = WorkspaceSnapshot::from_events_with_options(
+                workspace_id.clone(),
+                &events,
+                &WorkspaceSnapshotOptions::window(start, limit),
+            )
+            .unwrap();
+            let end = (start + limit).min(total);
+            assert_eq!(
+                page.timeline,
+                full.timeline[start..end],
+                "window({start}, {limit}) diverged from full.timeline[{start}..{end}]"
+            );
+        }
+    }
+
+    for limit in 0..=total {
+        let latest = WorkspaceSnapshot::from_events_with_options(
+            workspace_id.clone(),
+            &events,
+            &WorkspaceSnapshotOptions::latest(limit),
+        )
+        .unwrap();
+        let start = total.saturating_sub(limit);
+        assert_eq!(
+            latest.timeline,
+            full.timeline[start..],
+            "latest({limit}) diverged from full.timeline[{start}..]"
+        );
+    }
+
+    // Leading gap only timeline never sets day_boundary = true.
+    let ws2 = WorkspaceId("wrk_vm02_leading_gap".to_owned());
+    let ch2 = ChannelId("chn_vm02_gap".to_owned());
+    let owner2 = test_device("owner_gap_only");
+    let mut gap_only_events = workspace_with_channel(&ws2, &ch2, &owner2);
+    let mut lead_gap = SignableEvent::new(
+        ws2.clone(),
+        Some(ch2),
+        owner2,
+        EventBody::MessageCreated {
+            message_id: MessageId::new(),
+            markdown: "gap".to_owned(),
+            attachments: Vec::new(),
+        },
+    );
+    lead_gap.parents = vec![EventId("evt_missing_lead".to_owned())];
+    gap_only_events.push(signed(lead_gap));
+    let gap_snap = WorkspaceSnapshot::from_events(ws2, &gap_only_events).unwrap();
+    assert_eq!(gap_snap.timeline.len(), 1);
+    assert_eq!(
+        gap_snap.timeline[0].kind,
+        TimelineItemKind::MissingHistoryGap
+    );
+    assert!(!gap_snap.timeline[0].day_boundary);
+}
+
+#[test]
+fn reader_snapshot_hides_private_channel_gaps_and_invalid_signatures() {
+    let workspace_id = WorkspaceId("wrk_vm03_non_interference".to_owned());
+    let public_ch = ChannelId("chn_pub_vm03".to_owned());
+    let private_ch = ChannelId("chn_priv_vm03".to_owned());
+    let alice_identity = DeviceIdentity::generate();
+    let alice = register_identity(&alice_identity);
+    let bob = test_device("bob_vm03");
+
+    let workspace = signed(SignableEvent::new(
+        workspace_id.clone(),
+        None,
+        alice.clone(),
+        EventBody::WorkspaceCreated {
+            name: "VM03".to_owned(),
+        },
+    ));
+    let invite_bob = signed(SignableEvent::new(
+        workspace_id.clone(),
+        None,
+        alice.clone(),
+        EventBody::MemberInvited {
+            invitee_device_id: bob.clone(),
+            role: WorkspaceRole::Member,
+        },
+    ));
+    let pub_create = signed(SignableEvent::new(
+        workspace_id.clone(),
+        None,
+        alice.clone(),
+        EventBody::ChannelCreated {
+            channel_id: public_ch.clone(),
+            name: "general".to_owned(),
+            is_private: false,
+        },
+    ));
+    let priv_create = signed(SignableEvent::new(
+        workspace_id.clone(),
+        None,
+        alice.clone(),
+        EventBody::ChannelCreated {
+            channel_id: private_ch.clone(),
+            name: "secret".to_owned(),
+            is_private: true,
+        },
+    ));
+    let pub_msg = signed(SignableEvent::new(
+        workspace_id.clone(),
+        Some(public_ch.clone()),
+        alice.clone(),
+        EventBody::MessageCreated {
+            message_id: MessageId::new(),
+            markdown: "hello public".to_owned(),
+            attachments: Vec::new(),
+        },
+    ));
+
+    // Private gap via outer channel_id
+    let mut priv_outer_gap = SignableEvent::new(
+        workspace_id.clone(),
+        Some(private_ch.clone()),
+        alice.clone(),
+        EventBody::MessageCreated {
+            message_id: MessageId::new(),
+            markdown: "secret gap".to_owned(),
+            attachments: Vec::new(),
+        },
+    );
+    priv_outer_gap.parents = vec![EventId("evt_missing_priv_outer".to_owned())];
+    let priv_outer_gap = signed(priv_outer_gap);
+
+    // Private gap via body-only channel_id (outer channel_id = None!)
+    let mut priv_body_gap = SignableEvent::new(
+        workspace_id.clone(),
+        None,
+        alice.clone(),
+        EventBody::ChannelMemberAdded {
+            channel_id: private_ch.clone(),
+            member_device_id: bob.clone(),
+        },
+    );
+    priv_body_gap.parents = vec![EventId("evt_missing_priv_body".to_owned())];
+    let priv_body_gap = signed(priv_body_gap);
+
+    // Private invalid signature with spoofed public outer channel_id and private body channel_id!
+    let mut priv_spoofed_inv = alice_identity.sign_event(SignableEvent::new(
+        workspace_id.clone(),
+        Some(public_ch.clone()),
+        alice.clone(),
+        EventBody::ChannelMemberAdded {
+            channel_id: private_ch.clone(),
+            member_device_id: bob.clone(),
+        },
+    ));
+    priv_spoofed_inv.signature[0] ^= 0xff;
+
+    // Public gap & public invalid signature
+    let mut pub_gap = SignableEvent::new(
+        workspace_id.clone(),
+        Some(public_ch.clone()),
+        alice.clone(),
+        EventBody::MessageCreated {
+            message_id: MessageId::new(),
+            markdown: "public gap".to_owned(),
+            attachments: Vec::new(),
+        },
+    );
+    pub_gap.parents = vec![EventId("evt_missing_pub".to_owned())];
+    let pub_gap = signed(pub_gap);
+
+    let mut pub_inv = alice_identity.sign_event(SignableEvent::new(
+        workspace_id.clone(),
+        Some(public_ch.clone()),
+        alice.clone(),
+        EventBody::MessageCreated {
+            message_id: MessageId::new(),
+            markdown: "public invalid".to_owned(),
+            attachments: Vec::new(),
+        },
+    ));
+    pub_inv.signature[0] ^= 0xff;
+
+    // Workspace-global gap & invalid signature (no channel ID)
+    let mut global_gap = SignableEvent::new(
+        workspace_id.clone(),
+        None,
+        alice.clone(),
+        EventBody::DeviceProfileUpdated {
+            display_name: "Alice".to_owned(),
+            avatar_id: String::new(),
+        },
+    );
+    global_gap.parents = vec![EventId("evt_missing_global".to_owned())];
+    let global_gap = signed(global_gap);
+
+    let mut global_inv = alice_identity.sign_event(SignableEvent::new(
+        workspace_id.clone(),
+        None,
+        alice.clone(),
+        EventBody::DeviceProfileUpdated {
+            display_name: "Forged".to_owned(),
+            avatar_id: String::new(),
+        },
+    ));
+    global_inv.signature[0] ^= 0xff;
+
+    let events = vec![
+        workspace,
+        invite_bob,
+        pub_create,
+        priv_create,
+        pub_msg,
+        priv_outer_gap,
+        priv_body_gap,
+        priv_spoofed_inv,
+        pub_gap.clone(),
+        pub_inv.clone(),
+        global_gap,
+        global_inv,
+    ];
+
+    let bob_snap =
+        WorkspaceSnapshot::from_events_for_device(workspace_id.clone(), &events, &bob).unwrap();
+    assert_eq!(bob_snap.channels.len(), 1);
+    assert_eq!(bob_snap.channels[0].channel_id, public_ch.0);
+    // Bob sees ONLY public + global gaps/invalid_sigs, NEVER private ones.
+    assert_eq!(bob_snap.gap_count, 2);
+    assert_eq!(bob_snap.invalid_signature_count, 2);
+
+    // Channel-filtered timeline for #general shows ONLY public items (no global gap/inv, no private).
+    let bob_pub_timeline = WorkspaceSnapshot::from_events_for_device_with_options(
+        workspace_id.clone(),
+        &events,
+        &bob,
+        &WorkspaceSnapshotOptions::latest_for_channel(public_ch, 50),
+    )
+    .unwrap();
+    assert_eq!(bob_pub_timeline.timeline.len(), 3);
+    assert_eq!(bob_pub_timeline.timeline[0].body, "hello public");
+    assert_eq!(bob_pub_timeline.timeline[1].event_id, pub_gap.event_id.0);
+    assert_eq!(bob_pub_timeline.timeline[2].event_id, pub_inv.event_id.0);
+
+    // Alice (member of private_ch) sees all 4 gaps and 3 invalid signatures.
+    let alice_snap =
+        WorkspaceSnapshot::from_events_for_device(workspace_id, &events, &alice).unwrap();
+    assert_eq!(alice_snap.gap_count, 4);
+    assert_eq!(alice_snap.invalid_signature_count, 3);
+}
+
+#[test]
+fn empty_author_public_key_is_rejected_as_invalid_signature() {
+    let workspace_id = WorkspaceId("wrk_vm03_empty_pubkey".to_owned());
+    let channel_id = ChannelId("chn_vm03_empty_pubkey".to_owned());
+    let owner = test_device("owner_empty_pubkey");
+    let mut events = workspace_with_channel(&workspace_id, &channel_id, &owner);
+    let unsigned_like = SignedEvent::from_signed_bytes(
+        SignableEvent::new(
+            workspace_id.clone(),
+            Some(channel_id),
+            owner,
+            EventBody::MessageCreated {
+                message_id: MessageId::new(),
+                markdown: "empty pubkey".to_owned(),
+                attachments: Vec::new(),
+            },
+        ),
+        vec![1, 2, 3],
+    );
+    let bad_id = unsigned_like.event_id.clone();
+    events.push(unsigned_like);
+
+    let snapshot = WorkspaceSnapshot::from_events(workspace_id, &events).unwrap();
+    assert_eq!(snapshot.invalid_signature_count, 1);
+    assert_eq!(snapshot.invalid_signatures[0].event_id, bad_id.0);
+    assert_eq!(snapshot.timeline.len(), 1);
+    assert_eq!(
+        snapshot.timeline[0].kind,
+        TimelineItemKind::InvalidSignature
+    );
 }

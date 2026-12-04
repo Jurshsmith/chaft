@@ -29,7 +29,7 @@ import sys
 from pathlib import Path
 
 QML_ROOT = Path("apps") / "desktop-qt" / "qml"
-EXCLUDED_SUBTREES = (("Chaft", "tokens"), ("ChaftStyle",))
+EXCLUDED_SUBTREES = (("Chaft", "tokens"),)
 ALLOW_MARKER = "// style-lint-allow"
 
 HEX_COLOR = re.compile(r'"#[0-9a-fA-F]{3,8}"')

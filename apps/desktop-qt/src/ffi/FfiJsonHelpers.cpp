@@ -2,11 +2,14 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QJsonObject>
 #include <QStandardPaths>
 #include <QUrl>
+#include <QUuid>
 
 #include <algorithm>
 #include <cstdio>
@@ -818,11 +821,37 @@ void loadDesktopQml(QQmlApplicationEngine *engine) {
   std::_Exit(code);
 }
 
+QString activeRuntimeDirPointerPath() {
+  const auto appDataDir =
+      QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+  if (!desktopPathWithinLimit(appDataDir)) {
+    return {};
+  }
+  const auto pointerPath =
+      QDir(appDataDir).filePath(QStringLiteral("active-runtime-dir.json"));
+  return desktopPathWithinLimit(pointerPath) ? pointerPath : QString();
+}
+
 QString defaultRuntimeDir() {
   const auto configuredRuntimeDir =
       normalizedEnvironmentPath(qEnvironmentVariable("CHAFT_RUNTIME_DIR"));
   if (!configuredRuntimeDir.isEmpty()) {
     return configuredRuntimeDir;
+  }
+
+  const auto pointerPath = activeRuntimeDirPointerPath();
+  if (!pointerPath.isEmpty() && QFileInfo::exists(pointerPath)) {
+    QFile pointerFile(pointerPath);
+    if (pointerFile.open(QIODevice::ReadOnly) && pointerFile.size() <= 8192) {
+      const auto doc = QJsonDocument::fromJson(pointerFile.readAll());
+      if (doc.isObject()) {
+        const auto pointedDir = normalizedDesktopPath(
+            doc.object().value(QStringLiteral("runtimeDir")).toString());
+        if (!pointedDir.isEmpty() && QDir(pointedDir).exists()) {
+          return pointedDir;
+        }
+      }
+    }
   }
 
   const auto appDataDir =
@@ -876,7 +905,109 @@ QString friendlyRuntimeStatusText(const QString &status) {
         "This workspace is still waiting for its message key. Check for "
         "updates from a teammate, then try again.");
   }
+  if (normalized.contains(QStringLiteral("database is locked")) ||
+      normalized.contains(QStringLiteral("sqlite_busy"))) {
+    return QStringLiteral(
+        "Local storage is briefly busy. Please try again in a moment.");
+  }
+  if (normalized.contains(QStringLiteral("connection refused"))) {
+    return QStringLiteral(
+        "Could not reach that teammate address right now. Make sure their app "
+        "is open and reachable.");
+  }
+  if (normalized.contains(QStringLiteral("timed out")) ||
+      normalized.contains(QStringLiteral("timeout"))) {
+    return QStringLiteral(
+        "The connection timed out before the teammate responded.");
+  }
+  if (normalized.contains(QStringLiteral("wrong passphrase")) ||
+      normalized.contains(QStringLiteral("incorrect passphrase")) ||
+      normalized.contains(QStringLiteral("invalid passphrase")) ||
+      normalized.contains(QStringLiteral("aead")) ||
+      normalized.contains(QStringLiteral("decryption failed"))) {
+    return QStringLiteral(
+        "Passphrase did not unlock this encrypted file.");
+  }
+  if (normalized.contains(QStringLiteral("trailing bytes")) ||
+      normalized.contains(QStringLiteral("expected eof")) ||
+      normalized.contains(QStringLiteral("serde_json"))) {
+    return QStringLiteral(
+        "The selected file or pasted text is malformed or incomplete.");
+  }
   return trimmed;
+}
+
+bool replaceTargetWithStagedFile(const QString &stagedPath,
+                                 const QString &targetPath,
+                                 const QString &suffix, QString *error) {
+  if (QDir::cleanPath(stagedPath) == QDir::cleanPath(targetPath)) {
+    const QFileInfo targetInfo(targetPath);
+    if (targetInfo.exists() || targetInfo.isSymLink()) {
+      return true;
+    }
+    if (error != nullptr) {
+      *error = QStringLiteral("could not save the updated export file");
+    }
+    return false;
+  }
+
+  const QFileInfo targetInfo(targetPath);
+  const bool targetExists = targetInfo.exists() || targetInfo.isSymLink();
+  const auto targetDir = targetInfo.dir();
+  QString backupPath;
+  if (targetExists) {
+    QString candidateToken = suffix.trimmed().left(8);
+    for (int attempt = 0; attempt < 8; ++attempt) {
+      if (candidateToken.isEmpty()) {
+        candidateToken = QUuid::createUuid().toString(QUuid::Id128).left(8);
+      }
+      const auto candidate = targetDir.filePath(
+          QStringLiteral(".chaft-export-%1.bak").arg(candidateToken));
+      const QFileInfo candidateInfo(candidate);
+      if (!candidateInfo.exists() && !candidateInfo.isSymLink() &&
+          QDir::cleanPath(candidate) != QDir::cleanPath(stagedPath) &&
+          QDir::cleanPath(candidate) != QDir::cleanPath(targetPath)) {
+        backupPath = candidate;
+        break;
+      }
+      candidateToken.clear();
+    }
+    if (backupPath.isEmpty()) {
+      QFile::remove(stagedPath);
+      if (error != nullptr) {
+        *error = QStringLiteral("could not replace the existing export file");
+      }
+      return false;
+    }
+  }
+
+  bool movedTargetToBackup = false;
+  if (targetExists) {
+    if (!QFile::rename(targetPath, backupPath)) {
+      QFile::remove(stagedPath);
+      if (error != nullptr) {
+        *error = QStringLiteral("could not replace the existing export file");
+      }
+      return false;
+    }
+    movedTargetToBackup = true;
+  }
+
+  if (!QFile::rename(stagedPath, targetPath)) {
+    if (movedTargetToBackup) {
+      QFile::rename(backupPath, targetPath);
+    }
+    QFile::remove(stagedPath);
+    if (error != nullptr) {
+      *error = QStringLiteral("could not save the updated export file");
+    }
+    return false;
+  }
+
+  if (movedTargetToBackup) {
+    QFile::remove(backupPath);
+  }
+  return true;
 }
 
 } // namespace chaft::desktop

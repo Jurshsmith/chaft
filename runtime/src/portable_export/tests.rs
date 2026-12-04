@@ -1147,7 +1147,14 @@ fn archive_entry_names(path: &Path) -> Vec<String> {
     let file = fs::File::open(path).unwrap();
     let mut archive = ZipArchive::new(file).unwrap();
     (0..archive.len())
-        .map(|index| archive.by_index(index).unwrap().name().to_owned())
+        .map(|index| {
+            archive
+                .by_index(index)
+                .unwrap()
+                .name()
+                .unwrap()
+                .into_owned()
+        })
         .collect()
 }
 

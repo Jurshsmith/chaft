@@ -30,13 +30,13 @@ DUPLICATE_CHECK = Path(__file__).with_name("check-yaml-duplicates.rb")
 REQUIRED_CHECK = Path(__file__).with_name("required-check.py")
 RELEASE_TARGETS_PATH = ROOT / "tools" / "desktop" / "release_targets.py"
 RUST_CACHE_ACTION = (
-    "Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4"
+    "Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0"
 )
 QT_CACHE_ACTION = (
-    "actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae"
+    "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
 )
 QT_CACHE_RESTORE_ACTION = (
-    "actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae"
+    "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
 )
 QT_CACHE_KEY = "chaft-qt-sdk-${{ steps.qt-sdk.outputs.identity }}"
 QT_COMPATIBILITY_TOOL = "tools/ci/qt-toolchain-compatibility.py"

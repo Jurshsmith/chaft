@@ -1,0 +1,65 @@
+# Bug ID: NET-03 (Viral unauthorized event persistence on Pull)
+# Spec: formal/tla/p0/TrustSnapshotAndSync.tla (MODE = "RED", INVARIANT: TypeOK, InvNET03)
+# Command: ./tools/formal/run-tlc.sh -cleanup -workers auto -config formal/tla/p0/TrustSnapshotAndSync_Red.cfg formal/tla/p0/TrustSnapshotAndSync.tla
+
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 12 and seed -2921957928773756549 with 10 workers on 10 cores with 3641MB heap and 64MB offheap memory [pid: 47379] (Mac OS X 26.5.1 aarch64, Amazon.com Inc. 21.0.13.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file <repo>/formal/tla/p0/TrustSnapshotAndSync.tla
+Parsing file <tmp>/Integers.tla
+Parsing file <tmp>/Sequences.tla
+Parsing file <tmp>/FiniteSets.tla
+Parsing file <tmp>/Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module Integers
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TrustSnapshotAndSync
+Starting... (2026-12-02 22:30:44)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-02 22:30:44.
+Error: Invariant InvNET03 is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ observedRowIds = <<>>
+/\ serverEvents = {"e_root", "e_invite_m"}
+/\ alwaysServable = {1, 3, 4, 5}
+/\ pageDone = FALSE
+/\ pageCursor = 0
+/\ rowServable = <<TRUE, FALSE, TRUE, TRUE, TRUE>>
+/\ peerServable = [ PeerA |-> {"e_sync_root"},
+  PeerB |-> {"e_sync_root", "e_unauth_bad"},
+  PeerC |-> {"e_sync_root"} ]
+/\ forgedSnapshotMinted = FALSE
+/\ pageOffset = 0
+
+State 2: <PullPeerAFromPeerB line 183, col 5 to line 187, col 83 of module TrustSnapshotAndSync>
+/\ observedRowIds = <<>>
+/\ serverEvents = {"e_root", "e_invite_m"}
+/\ alwaysServable = {1, 3, 4, 5}
+/\ pageDone = FALSE
+/\ pageCursor = 0
+/\ rowServable = <<TRUE, FALSE, TRUE, TRUE, TRUE>>
+/\ peerServable = [ PeerA |-> {"e_sync_root", "e_unauth_bad"},
+  PeerB |-> {"e_sync_root", "e_unauth_bad"},
+  PeerC |-> {"e_sync_root"} ]
+/\ forgedSnapshotMinted = FALSE
+/\ pageOffset = 0
+
+State 3: <PullPeerCFromPeerA line 193, col 5 to line 197, col 83 of module TrustSnapshotAndSync>
+/\ observedRowIds = <<>>
+/\ serverEvents = {"e_root", "e_invite_m"}
+/\ alwaysServable = {1, 3, 4, 5}
+/\ pageDone = FALSE
+/\ pageCursor = 0
+/\ rowServable = <<TRUE, FALSE, TRUE, TRUE, TRUE>>
+/\ peerServable = [ PeerA |-> {"e_sync_root", "e_unauth_bad"},
+  PeerB |-> {"e_sync_root", "e_unauth_bad"},
+  PeerC |-> {"e_sync_root", "e_unauth_bad"} ]
+/\ forgedSnapshotMinted = FALSE
+/\ pageOffset = 0
+
+148 states generated, 92 distinct states found, 55 states left on queue.
+The depth of the complete state graph search is 6.
+The average outdegree of the complete state graph is 4 (minimum is 2, the maximum 6 and the 95th percentile is 6).
+Finished in 00s at (2026-12-02 22:30:44)
+TLC_EXIT_CODE=12

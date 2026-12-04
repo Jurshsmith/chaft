@@ -1,0 +1,44 @@
+$ ./tools/formal/run-tlc.sh -cleanup -workers auto -config formal/tla/p1/IdentityPersistenceAndCache_Red.cfg formal/tla/p1/IdentityPersistenceAndCache.tla
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 6 and seed 4038973303550493687 with 10 workers on 10 cores with 3641MB heap and 64MB offheap memory [pid: 48798] (Mac OS X 26.5.1 aarch64, Amazon.com Inc. 21.0.13.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file <repo>/formal/tla/p1/IdentityPersistenceAndCache.tla
+Parsing file <tmp>/Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module IdentityPersistenceAndCache
+Starting... (2026-12-02 22:33:13)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-02 22:33:14.
+Error: Invariant NoStaleKeySurvivesWipe is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ cacheEntryEpoch = [k1 |-> 0]
+/\ clearCompletedEpoch = 0
+/\ cache = {}
+/\ tState = [ t1 |-> [op |-> "Idle", key |-> "none", startedEpoch |-> 0],
+  t2 |-> [op |-> "Idle", key |-> "none", startedEpoch |-> 0] ]
+
+State 2: <StartDeriveMiss line 59, col 5 to line 66, col 64 of module IdentityPersistenceAndCache>
+/\ cacheEntryEpoch = [k1 |-> 0]
+/\ clearCompletedEpoch = 0
+/\ cache = {}
+/\ tState = [ t1 |-> [op |-> "Idle", key |-> "none", startedEpoch |-> 0],
+  t2 |-> [op |-> "DerivingKdf", key |-> "k1", startedEpoch |-> 0] ]
+
+State 3: <ClearKdfCache line 92, col 5 to line 96, col 44 of module IdentityPersistenceAndCache>
+/\ cacheEntryEpoch = [k1 |-> 0]
+/\ clearCompletedEpoch = 1
+/\ cache = {}
+/\ tState = [ t1 |-> [op |-> "Idle", key |-> "none", startedEpoch |-> 0],
+  t2 |-> [op |-> "DerivingKdf", key |-> "k1", startedEpoch |-> 0] ]
+
+State 4: <FinishDeriveInsert line 75, col 5 to line 85, col 39 of module IdentityPersistenceAndCache>
+/\ cacheEntryEpoch = [k1 |-> 0]
+/\ clearCompletedEpoch = 1
+/\ cache = {"k1"}
+/\ tState = [ t1 |-> [op |-> "Idle", key |-> "none", startedEpoch |-> 0],
+  t2 |-> [op |-> "Idle", key |-> "none", startedEpoch |-> 0] ]
+
+65 states generated, 43 distinct states found, 8 states left on queue.
+The depth of the complete state graph search is 6.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 3 and the 95th percentile is 3).
+Finished in 00s at (2026-12-02 22:33:14)

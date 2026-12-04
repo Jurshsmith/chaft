@@ -26,9 +26,11 @@ Rectangle {
     }
     signal saveRequested(string messageId, var attachment)
     signal copyRequested(var attachment)
+    signal jumpToMessageRequested(string messageId)
 
     width: parent ? parent.width : 320
-    height: 58
+    implicitHeight: Math.max(58, attachmentRowLayout.implicitHeight + 16)
+    height: implicitHeight
     radius: Tokens.radiusSm
     color: Tokens.surfaceBase
     border.color: missingLocalBlob ? Tokens.warning : Tokens.borderSubtle
@@ -38,6 +40,7 @@ Rectangle {
     Accessible.description: detailText.length > 0 ? detailText + ". " + availabilityLabel : availabilityLabel
 
     RowLayout {
+        id: attachmentRowLayout
         anchors.fill: parent
         anchors.margins: 8
         spacing: 8
@@ -72,20 +75,38 @@ Rectangle {
             Accessible.description: enabled ? "Save attachment to disk" : root.saveBlockedReason
             onClicked: root.saveRequested(root.messageId, root.attachment)
 
-            ToolTip.visible: hovered
+            HoverHandler {
+                id: saveButtonHover
+            }
+
+            ToolTip.visible: saveButtonHover.hovered
             ToolTip.text: enabled ? "Save attachment" : root.saveBlockedReason
         }
 
         Button {
-            text: "Copy support"
-            Layout.preferredWidth: 92
-            enabled: root.selector.length > 0
-            Accessible.name: root.copyActionLabel + " for " + root.displayName
-            Accessible.description: enabled ? root.copyActionLabel : "File has no support ID"
-            onClicked: root.copyRequested(root.attachment)
+            id: moreAttachmentButton
+            text: "⋯"
+            Layout.preferredWidth: 34
+            visible: root.messageId.length > 0 || root.selector.length > 0
+            Accessible.name: "More options for " + root.displayName
+            onClicked: attachmentActionsMenu.open()
 
-            ToolTip.visible: hovered
-            ToolTip.text: enabled ? root.copyActionLabel : "No file support ID"
+            Menu {
+                id: attachmentActionsMenu
+                y: moreAttachmentButton.height
+
+                MenuItem {
+                    text: "Jump to message"
+                    visible: root.messageId.length > 0
+                    onTriggered: root.jumpToMessageRequested(root.messageId)
+                }
+
+                MenuItem {
+                    text: root.copyActionLabel
+                    enabled: root.selector.length > 0
+                    onTriggered: root.copyRequested(root.attachment)
+                }
+            }
         }
     }
 }

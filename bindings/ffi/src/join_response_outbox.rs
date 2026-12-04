@@ -1,12 +1,12 @@
 use std::{
     ffi::c_char,
-    fs,
-    io::Write,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use chaft_access_queue::{
+    AccessOutbox, AccessOutboxConfig, AccessQueueError, OutboxRecord, OutboxStatus,
+};
 use chaft_net_direct::MAX_JOIN_RESPONSE_SUBMISSION_BYTES;
 use chaft_net_iroh::IrohTransport;
 use chaft_types::WorkspaceId;
@@ -18,7 +18,10 @@ use crate::{
     input::{
         KEY_TRANSFER_JSON_MAX_BYTES, optional_c_string, read_c_string, read_c_string_with_max_bytes,
     },
-    join_response_inbox::{validate_join_response_entry_id, validate_join_response_payload},
+    join_response_inbox::{
+        JOIN_RESPONSE_INBOX_ENTRY_ID_MAX_BYTES, validate_join_response_entry_id,
+        validate_join_response_payload,
+    },
     peer_endpoint::direct_peer_address,
     worker::{run_network_future, run_on_worker_thread},
 };
@@ -28,18 +31,8 @@ const JOIN_RESPONSE_OUTBOX_SCHEMA_VERSION: u32 = 1;
 const JOIN_RESPONSE_OUTBOX_ENTRY_MAX_BYTES: usize = KEY_TRANSFER_JSON_MAX_BYTES + 4096;
 const JOIN_RESPONSE_OUTBOX_ERROR_MAX_BYTES: usize = 512;
 const JOIN_RESPONSE_OUTBOX_LIST_MAX_ENTRIES: usize = 100;
+const JOIN_RESPONSE_OUTBOX_MAX_ENTRIES: usize = 1024;
 const JOIN_RESPONSE_OUTBOX_MAX_RETRY_DELAY_MS: u64 = 5 * 60 * 1000;
-
-static JOIN_RESPONSE_OUTBOX_SEQUENCE: AtomicU64 = AtomicU64::new(1);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum JoinResponseOutboxStatus {
-    Pending,
-    Delivered,
-    Failed,
-    Acknowledged,
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -60,10 +53,36 @@ pub(crate) struct JoinResponseOutboxEntry {
     attempt_count: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     next_attempt_after_unix_ms: Option<u64>,
-    status: JoinResponseOutboxStatus,
+    status: OutboxStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
     response_text: String,
+}
+
+impl OutboxRecord for JoinResponseOutboxEntry {
+    fn entry_id(&self) -> &str {
+        &self.entry_id
+    }
+
+    fn status(&self) -> OutboxStatus {
+        self.status
+    }
+
+    fn set_status(&mut self, status: OutboxStatus) {
+        self.status = status;
+    }
+
+    fn created_at_unix_ms(&self) -> u64 {
+        self.created_at_unix_ms
+    }
+
+    fn updated_at_unix_ms(&self) -> u64 {
+        self.updated_at_unix_ms
+    }
+
+    fn is_due(&self, now_unix_ms: u64) -> bool {
+        is_join_response_outbox_entry_due(self, now_unix_ms)
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -121,10 +140,16 @@ pub(crate) fn runtime_queue_join_response_outbox_result(
             "join response",
         )?;
         let metadata = validate_join_response_payload(&response_text)?;
-        let workspace_id = workspace_id
-            .or(metadata.workspace_id)
-            .map(direct_workspace_id_arg)
-            .transpose()?;
+        let workspace_id = match (workspace_id, metadata.workspace_id) {
+            (Some(expected), Some(payload)) if expected != payload => {
+                return Err(ffi_error(
+                    "join_response_outbox_workspace_id_mismatch",
+                    "join response payload workspace ID does not match outbox workspace ID",
+                ));
+            }
+            (Some(id), _) | (None, Some(id)) => Some(direct_workspace_id_arg(id)?),
+            (None, None) => None,
+        };
         let entry = queue_join_response_outbox_entry(
             &data_dir,
             peer_endpoint,
@@ -147,7 +172,10 @@ pub(crate) fn runtime_list_join_response_outbox_result(
         } else {
             max_entries.min(JOIN_RESPONSE_OUTBOX_LIST_MAX_ENTRIES)
         };
-        let entries = list_join_response_outbox_entries(&data_dir, max_entries)?;
+        let outbox = open_join_response_outbox(&data_dir, "join_response_outbox_read_failed")?;
+        let entries = outbox
+            .list(max_entries, validate_for_queue)
+            .map_err(|error| map_queue_error(error, "join_response_outbox_read_failed"))?;
         Ok(JoinResponseOutboxEntries { entries })
     })
 }
@@ -164,20 +192,10 @@ pub(crate) fn runtime_list_due_join_response_outbox_result(
             max_entries.min(JOIN_RESPONSE_OUTBOX_LIST_MAX_ENTRIES)
         };
         let now = current_unix_ms();
-        // Terminal entries must not consume the scan window and starve newer
-        // pending work. The public result is still bounded below.
-        let mut entries = Vec::new();
-        for entry in list_join_response_outbox_entries(&data_dir, usize::MAX)? {
-            if is_join_response_outbox_entry_terminal(&entry) {
-                // Survive a crash between a successful submit and the desktop
-                // ACK, and clean up entries created by older clients.
-                let _ = fs::remove_file(outbox_entry_path(&data_dir, &entry.entry_id));
-                continue;
-            }
-            if entries.len() < max_entries && is_join_response_outbox_entry_due(&entry, now) {
-                entries.push(entry);
-            }
-        }
+        let outbox = open_join_response_outbox(&data_dir, "join_response_outbox_read_failed")?;
+        let entries = outbox
+            .list_due(now, max_entries, validate_for_queue)
+            .map_err(|error| map_queue_error(error, "join_response_outbox_read_failed"))?;
         Ok(JoinResponseOutboxEntries { entries })
     })
 }
@@ -194,7 +212,7 @@ pub(crate) fn runtime_mark_join_response_outbox_entry_result(
         validate_join_response_entry_id(&entry_id)?;
         let status = outbox_status_arg(&read_c_string(status, "status")?)?;
         let error = optional_outbox_error(error)?;
-        let entry = mark_join_response_outbox_entry(&data_dir, &entry_id, status, error)?;
+        let entry = mark_join_response_outbox_entry(&data_dir, &entry_id, None, status, error)?;
         Ok(MarkedJoinResponseOutboxEntry { entry })
     })
 }
@@ -207,7 +225,18 @@ pub(crate) fn runtime_submit_join_response_outbox_entry_direct_result(
         let data_dir = PathBuf::from(read_c_string(data_dir, "data_dir")?);
         let entry_id = read_c_string(entry_id, "entry_id")?;
         validate_join_response_entry_id(&entry_id)?;
-        let entry = read_join_response_outbox_entry(&data_dir, &entry_id)?;
+        let outbox = open_join_response_outbox(&data_dir, "join_response_outbox_read_failed")?;
+        let with_gen = outbox
+            .read_with_gen(&entry_id, validate_for_queue)
+            .map_err(|error| map_queue_error(error, "join_response_outbox_read_failed"))?;
+        let entry = with_gen.entry;
+        let payload_gen = with_gen.payload_gen;
+        if entry.status == OutboxStatus::Acknowledged {
+            return Err(ffi_error(
+                "join_response_outbox_entry_acknowledged",
+                "join response outbox entry is already acknowledged",
+            ));
+        }
         let peer = direct_peer_address(entry.peer_endpoint.clone())?;
         let workspace_id = entry.workspace_id.clone().map(WorkspaceId);
         let response_bytes = entry.response_text.clone().into_bytes();
@@ -223,7 +252,8 @@ pub(crate) fn runtime_submit_join_response_outbox_entry_direct_result(
                 Ok(()) => mark_join_response_outbox_entry(
                     &data_dir,
                     &entry_id,
-                    JoinResponseOutboxStatus::Delivered,
+                    Some(payload_gen),
+                    OutboxStatus::Delivered,
                     None,
                 )?,
                 Err(error) => {
@@ -231,7 +261,8 @@ pub(crate) fn runtime_submit_join_response_outbox_entry_direct_result(
                     let _ = mark_join_response_outbox_entry(
                         &data_dir,
                         &entry_id,
-                        JoinResponseOutboxStatus::Failed,
+                        Some(payload_gen),
+                        OutboxStatus::Failed,
                         Some(message.clone()),
                     );
                     return Err(ffi_error("runtime_submit_join_response_failed", message));
@@ -250,18 +281,29 @@ pub(crate) fn runtime_ack_join_response_outbox_entry_result(
         let data_dir = PathBuf::from(read_c_string(data_dir, "data_dir")?);
         let entry_id = read_c_string(entry_id, "entry_id")?;
         validate_join_response_entry_id(&entry_id)?;
-        match fs::remove_file(outbox_entry_path(&data_dir, &entry_id)) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(ffi_error(
-                    "join_response_outbox_ack_failed",
-                    format!("could not acknowledge join response outbox entry: {error}"),
-                ));
-            }
-        }
+        let outbox = open_join_response_outbox(&data_dir, "join_response_outbox_ack_failed")?;
+        outbox
+            .ack(&entry_id)
+            .map_err(|error| map_queue_error(error, "join_response_outbox_ack_failed"))?;
         Ok(AcknowledgedJoinResponseOutboxEntry { entry_id })
     })
+}
+
+fn open_join_response_outbox(
+    data_dir: &Path,
+    io_code: &'static str,
+) -> Result<AccessOutbox, FfiError> {
+    AccessOutbox::new(
+        data_dir,
+        AccessOutboxConfig {
+            dir_name: JOIN_RESPONSE_OUTBOX_DIR,
+            max_entries: JOIN_RESPONSE_OUTBOX_MAX_ENTRIES,
+            max_entry_bytes: JOIN_RESPONSE_OUTBOX_ENTRY_MAX_BYTES,
+            max_entry_id_bytes: JOIN_RESPONSE_INBOX_ENTRY_ID_MAX_BYTES,
+            quarantine_invalid: true,
+        },
+    )
+    .map_err(|error| map_queue_error(error, io_code))
 }
 
 fn queue_join_response_outbox_entry(
@@ -272,186 +314,117 @@ fn queue_join_response_outbox_entry(
     response_text: String,
 ) -> Result<JoinResponseOutboxEntry, FfiError> {
     validate_join_response_entry_id(&request_id)?;
+    let outbox = open_join_response_outbox(data_dir, "join_response_outbox_write_failed")?;
     let now = current_unix_ms();
-    let existing = read_join_response_outbox_entry(data_dir, &request_id).ok();
-    let entry = JoinResponseOutboxEntry {
-        schema_version: JOIN_RESPONSE_OUTBOX_SCHEMA_VERSION,
-        entry_id: request_id.clone(),
-        request_id,
-        workspace_id,
-        peer_endpoint,
-        created_at_unix_ms: existing
-            .as_ref()
-            .map(|entry| entry.created_at_unix_ms)
-            .unwrap_or(now),
-        updated_at_unix_ms: now,
-        last_attempt_at_unix_ms: existing
-            .as_ref()
-            .and_then(|entry| entry.last_attempt_at_unix_ms),
-        delivered_at_unix_ms: existing
-            .as_ref()
-            .and_then(|entry| entry.delivered_at_unix_ms),
-        attempt_count: existing
-            .as_ref()
-            .map(|entry| entry.attempt_count)
-            .unwrap_or(0),
-        next_attempt_after_unix_ms: existing
-            .as_ref()
-            .and_then(|entry| entry.next_attempt_after_unix_ms),
-        status: existing
-            .as_ref()
-            .map(|entry| entry.status)
-            .unwrap_or(JoinResponseOutboxStatus::Pending),
-        error: existing.and_then(|entry| entry.error),
-        response_text,
-    };
-    write_join_response_outbox_entry(data_dir, &entry)?;
-    Ok(entry)
-}
-
-fn list_join_response_outbox_entries(
-    data_dir: &Path,
-    max_entries: usize,
-) -> Result<Vec<JoinResponseOutboxEntry>, FfiError> {
-    let outbox_dir = outbox_dir(data_dir);
-    let paths = match fs::read_dir(&outbox_dir) {
-        Ok(entries) => entries
-            .filter_map(Result::ok)
-            .map(|entry| entry.path())
-            .filter(|path| {
-                path.extension()
-                    .is_some_and(|extension| extension == "json")
-            })
-            .collect::<Vec<_>>(),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(error) => {
-            return Err(ffi_error(
-                "join_response_outbox_read_failed",
-                format!("could not read join response outbox: {error}"),
-            ));
-        }
-    };
-    let mut entries = Vec::new();
-    for path in paths {
-        entries.push(read_join_response_outbox_entry_path(&path)?);
-    }
-    entries.sort_by(|left, right| {
-        left.created_at_unix_ms
-            .cmp(&right.created_at_unix_ms)
-            .then_with(|| left.entry_id.cmp(&right.entry_id))
-    });
-    entries.truncate(max_entries);
-    Ok(entries)
+    let queued = outbox
+        .queue(
+            &request_id,
+            |existing| {
+                Ok(JoinResponseOutboxEntry {
+                    schema_version: JOIN_RESPONSE_OUTBOX_SCHEMA_VERSION,
+                    entry_id: request_id.clone(),
+                    request_id: request_id.clone(),
+                    workspace_id,
+                    peer_endpoint,
+                    created_at_unix_ms: existing
+                        .map(|entry| entry.created_at_unix_ms)
+                        .unwrap_or(now),
+                    updated_at_unix_ms: now,
+                    last_attempt_at_unix_ms: None,
+                    delivered_at_unix_ms: None,
+                    attempt_count: 0,
+                    next_attempt_after_unix_ms: None,
+                    status: OutboxStatus::Pending,
+                    error: None,
+                    response_text,
+                })
+            },
+            validate_for_queue,
+        )
+        .map_err(|error| map_queue_error(error, "join_response_outbox_write_failed"))?;
+    Ok(queued.entry)
 }
 
 fn mark_join_response_outbox_entry(
     data_dir: &Path,
     entry_id: &str,
-    status: JoinResponseOutboxStatus,
+    expected_gen: Option<u64>,
+    status: OutboxStatus,
     error: Option<String>,
 ) -> Result<JoinResponseOutboxEntry, FfiError> {
-    let mut entry = read_join_response_outbox_entry(data_dir, entry_id)?;
+    let outbox = open_join_response_outbox(data_dir, "join_response_outbox_write_failed")?;
     let now = current_unix_ms();
-    entry.status = status;
-    entry.updated_at_unix_ms = now;
-    if matches!(
-        status,
-        JoinResponseOutboxStatus::Delivered | JoinResponseOutboxStatus::Failed
-    ) {
-        entry.attempt_count = entry.attempt_count.saturating_add(1);
-        entry.last_attempt_at_unix_ms = Some(now);
-    }
-    if status == JoinResponseOutboxStatus::Delivered {
-        entry.delivered_at_unix_ms = Some(now);
-        entry.next_attempt_after_unix_ms = None;
-        entry.error = None;
-    } else if status == JoinResponseOutboxStatus::Failed {
-        entry.next_attempt_after_unix_ms =
-            Some(now.saturating_add(join_response_retry_delay_ms(entry.attempt_count)));
-        entry.error = error;
-    } else {
-        entry.next_attempt_after_unix_ms = None;
-        entry.error = None;
-    }
-    write_join_response_outbox_entry(data_dir, &entry)?;
-    Ok(entry)
+    let marked = outbox
+        .mark(
+            entry_id,
+            expected_gen,
+            |entry: &mut JoinResponseOutboxEntry| {
+                entry.status = status;
+                entry.updated_at_unix_ms = now;
+                if matches!(status, OutboxStatus::Delivered | OutboxStatus::Failed) {
+                    entry.attempt_count = entry.attempt_count.saturating_add(1);
+                    entry.last_attempt_at_unix_ms = Some(now);
+                }
+                if status == OutboxStatus::Delivered {
+                    entry.delivered_at_unix_ms = Some(now);
+                    entry.next_attempt_after_unix_ms = None;
+                    entry.error = None;
+                } else if status == OutboxStatus::Failed {
+                    entry.next_attempt_after_unix_ms =
+                        Some(now.saturating_add(join_response_retry_delay_ms(entry.attempt_count)));
+                    entry.error = error;
+                } else {
+                    entry.next_attempt_after_unix_ms = None;
+                    entry.error = None;
+                }
+                Ok(())
+            },
+            validate_for_queue,
+        )
+        .map_err(|error| map_queue_error(error, "join_response_outbox_write_failed"))?;
+    Ok(marked.entry)
 }
 
-fn read_join_response_outbox_entry(
-    data_dir: &Path,
-    entry_id: &str,
-) -> Result<JoinResponseOutboxEntry, FfiError> {
-    validate_join_response_entry_id(entry_id)?;
-    read_join_response_outbox_entry_path(&outbox_entry_path(data_dir, entry_id))
-}
-
-fn read_join_response_outbox_entry_path(path: &Path) -> Result<JoinResponseOutboxEntry, FfiError> {
-    let metadata = fs::metadata(path).map_err(|error| {
-        ffi_error(
-            "join_response_outbox_read_failed",
-            format!("could not inspect join response outbox entry: {error}"),
-        )
-    })?;
-    if metadata.len() as usize > JOIN_RESPONSE_OUTBOX_ENTRY_MAX_BYTES {
-        return Err(ffi_error(
-            "join_response_outbox_entry_too_large",
-            format!("join response outbox entry {} is too large", path.display()),
-        ));
-    }
-    let text = fs::read_to_string(path).map_err(|error| {
-        ffi_error(
-            "join_response_outbox_read_failed",
-            format!("could not read join response outbox entry: {error}"),
-        )
-    })?;
-    let entry: JoinResponseOutboxEntry = serde_json::from_str(&text).map_err(|error| {
-        ffi_error(
-            "join_response_outbox_read_failed",
-            format!("could not parse join response outbox entry: {error}"),
-        )
-    })?;
-    validate_join_response_outbox_entry(&entry)?;
-    Ok(entry)
-}
-
-fn write_join_response_outbox_entry(
-    data_dir: &Path,
-    entry: &JoinResponseOutboxEntry,
-) -> Result<(), FfiError> {
-    validate_join_response_outbox_entry(entry)?;
-    let outbox_dir = outbox_dir(data_dir);
-    fs::create_dir_all(&outbox_dir).map_err(|error| {
-        ffi_error(
-            "join_response_outbox_write_failed",
-            format!("could not create join response outbox: {error}"),
-        )
-    })?;
-    let bytes = serde_json::to_vec_pretty(entry).map_err(|error| {
-        ffi_error(
-            "join_response_outbox_write_failed",
-            format!("could not encode join response outbox entry: {error}"),
-        )
-    })?;
-    if bytes.len() > JOIN_RESPONSE_OUTBOX_ENTRY_MAX_BYTES {
-        return Err(ffi_error(
-            "join_response_outbox_entry_too_large",
-            format!(
-                "join response outbox entry is too large: {} bytes",
-                bytes.len()
-            ),
-        ));
-    }
-    let sequence = JOIN_RESPONSE_OUTBOX_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    let temp_path = outbox_dir.join(format!(".{}.{}.tmp", entry.entry_id, sequence));
-    let final_path = outbox_entry_path(data_dir, &entry.entry_id);
-    write_private_file(&temp_path, &bytes)?;
-    fs::rename(&temp_path, &final_path).map_err(|error| {
-        let _ = fs::remove_file(&temp_path);
-        ffi_error(
-            "join_response_outbox_write_failed",
-            format!("could not commit join response outbox entry: {error}"),
-        )
+fn validate_for_queue(entry: &JoinResponseOutboxEntry) -> Result<(), AccessQueueError> {
+    validate_join_response_outbox_entry(entry).map_err(|error| AccessQueueError::InvalidEntry {
+        code: error.code,
+        message: error.message,
     })
+}
+
+fn map_queue_error(error: AccessQueueError, default_code: &'static str) -> FfiError {
+    match error {
+        AccessQueueError::EmptyEntryId => ffi_error(
+            "join_response_entry_id_required",
+            "join response entry ID is required",
+        ),
+        AccessQueueError::InvalidEntryId => ffi_error(
+            "join_response_entry_id_invalid",
+            "join response entry ID is invalid",
+        ),
+        AccessQueueError::EntryNotFound { .. } => ffi_error(
+            "join_response_outbox_read_failed",
+            "join response outbox entry was not found",
+        ),
+        AccessQueueError::EntryAlreadyAcknowledged { .. } => ffi_error(
+            "join_response_outbox_entry_acknowledged",
+            "join response outbox entry is already acknowledged",
+        ),
+        AccessQueueError::StaleGeneration { .. } => ffi_error(
+            "join_response_outbox_entry_stale",
+            "join response outbox entry was superseded before delivery completed",
+        ),
+        AccessQueueError::QueueFull { .. } => ffi_error(
+            "join_response_outbox_full",
+            "join response outbox is full of active entries",
+        ),
+        AccessQueueError::EntryTooLarge { actual_bytes, .. } => ffi_error(
+            "join_response_outbox_entry_too_large",
+            format!("join response outbox entry is too large: {actual_bytes} bytes"),
+        ),
+        AccessQueueError::InvalidEntry { code, message } => ffi_error(code, message),
+        other => ffi_error(default_code, other.to_string()),
+    }
 }
 
 fn validate_join_response_outbox_entry(entry: &JoinResponseOutboxEntry) -> Result<(), FfiError> {
@@ -480,6 +453,14 @@ fn validate_join_response_outbox_entry(entry: &JoinResponseOutboxEntry) -> Resul
         validate_outbox_error(error)?;
     }
     let metadata = validate_join_response_payload(&entry.response_text)?;
+    if let (Some(expected), Some(payload)) = (&entry.workspace_id, &metadata.workspace_id)
+        && expected != payload
+    {
+        return Err(ffi_error(
+            "join_response_outbox_workspace_id_mismatch",
+            "join response payload workspace ID must match the outbox entry",
+        ));
+    }
     if metadata.request_id != entry.request_id {
         return Err(ffi_error(
             "join_response_outbox_payload_id_mismatch",
@@ -500,10 +481,7 @@ fn is_join_response_outbox_entry_due(entry: &JoinResponseOutboxEntry, now_unix_m
     if entry.peer_endpoint.trim().is_empty() {
         return false;
     }
-    if matches!(
-        entry.status,
-        JoinResponseOutboxStatus::Delivered | JoinResponseOutboxStatus::Acknowledged
-    ) {
+    if entry.status.is_terminal() {
         return false;
     }
     entry
@@ -512,19 +490,12 @@ fn is_join_response_outbox_entry_due(entry: &JoinResponseOutboxEntry, now_unix_m
         .unwrap_or(true)
 }
 
-fn is_join_response_outbox_entry_terminal(entry: &JoinResponseOutboxEntry) -> bool {
-    matches!(
-        entry.status,
-        JoinResponseOutboxStatus::Delivered | JoinResponseOutboxStatus::Acknowledged
-    )
-}
-
-fn outbox_status_arg(status: &str) -> Result<JoinResponseOutboxStatus, FfiError> {
+fn outbox_status_arg(status: &str) -> Result<OutboxStatus, FfiError> {
     match status.trim() {
-        "pending" => Ok(JoinResponseOutboxStatus::Pending),
-        "delivered" => Ok(JoinResponseOutboxStatus::Delivered),
-        "failed" => Ok(JoinResponseOutboxStatus::Failed),
-        "acknowledged" => Ok(JoinResponseOutboxStatus::Acknowledged),
+        "pending" => Ok(OutboxStatus::Pending),
+        "delivered" => Ok(OutboxStatus::Delivered),
+        "failed" => Ok(OutboxStatus::Failed),
+        "acknowledged" => Ok(OutboxStatus::Acknowledged),
         _ => Err(ffi_error(
             "join_response_outbox_status_invalid",
             "join response outbox status must be pending, delivered, failed, or acknowledged",
@@ -552,14 +523,6 @@ fn validate_outbox_error(error: &str) -> Result<(), FfiError> {
     Ok(())
 }
 
-fn outbox_dir(data_dir: &Path) -> PathBuf {
-    data_dir.join(JOIN_RESPONSE_OUTBOX_DIR)
-}
-
-fn outbox_entry_path(data_dir: &Path, entry_id: &str) -> PathBuf {
-    outbox_dir(data_dir).join(format!("{entry_id}.json"))
-}
-
 fn current_unix_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -567,32 +530,4 @@ fn current_unix_ms() -> u64 {
         .as_millis()
         .try_into()
         .unwrap_or(u64::MAX)
-}
-
-fn write_private_file(path: &Path, bytes: &[u8]) -> Result<(), FfiError> {
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(path).map_err(|error| {
-        ffi_error(
-            "join_response_outbox_write_failed",
-            format!("could not create join response outbox entry: {error}"),
-        )
-    })?;
-    file.write_all(bytes).map_err(|error| {
-        ffi_error(
-            "join_response_outbox_write_failed",
-            format!("could not write join response outbox entry: {error}"),
-        )
-    })?;
-    file.sync_all().map_err(|error| {
-        ffi_error(
-            "join_response_outbox_write_failed",
-            format!("could not flush join response outbox entry: {error}"),
-        )
-    })
 }

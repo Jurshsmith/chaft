@@ -83,9 +83,10 @@ void ChaftController::queueStoreSnapshotHydration() {
 bool ChaftController::persistDesktopConfig() {
     return saveDesktopConfig(
         m_runtimeDir, m_workspaceId, m_defaultPeerEndpoint,
-        m_backupPeerEndpoints, m_backupPeerStatuses, m_autoBackupEnabled,
-        m_themeId, m_themeMode, m_darkThemeId, m_lightThemeId,
-        m_inspectorPinned, m_reducedMotionEnabled, m_notificationsEnabled,
+        m_defaultPeerEndpointsByWorkspace, m_backupPeerEndpoints,
+        m_backupPeerStatuses, m_autoBackupEnabled, m_themeId, m_themeMode,
+        m_darkThemeId, m_lightThemeId, m_inspectorPinned,
+        m_reducedMotionEnabled, m_notificationsEnabled,
         m_notificationSoundEnabled, m_notificationPreviewEnabled,
         m_externalLinkConfirmationEnabled, m_mutedChannels, m_composerDrafts,
         m_keyKitReminders, m_pendingJoinRequests, m_windowGeometry);
@@ -118,7 +119,8 @@ void ChaftController::recordBackupResult(const QString &peerEndpoint, bool succe
     auto status = m_backupPeerStatuses.value(peerEndpoint).toMap();
     const auto now = QDateTime::currentDateTimeUtc();
     const auto nowTimestamp = now.toString(Qt::ISODateWithMs);
-    status.insert(QStringLiteral("lastMessage"), message);
+    status.insert(QStringLiteral("lastMessage"),
+                  friendlyRuntimeStatusText(message));
     if (success) {
       const auto remainingSuspectScore =
           qMax(0, backupPeerSuspectScore(status) - 1);
@@ -414,21 +416,10 @@ void ChaftController::runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
                                QStringLiteral("missingBlobHashes"));
       const auto pulledGapCount = jsonCountOrArraySize(
           pulledValue, QStringLiteral("gapCount"), QStringLiteral("gaps"));
-      const auto openMlsCatchup =
-          pulledValue.value(QStringLiteral("openmlsCatchup")).toObject();
-      const auto openMlsCatchupCount =
-          openMlsCatchupEventCountFromJson(openMlsCatchup);
       const auto compromiseResponse =
           pulledValue.value(QStringLiteral("compromiseResponse"));
       const auto compromiseSummary =
           compromiseResponseSummaryText(compromiseResponse);
-      const auto inviteProfileEventCount = jsonCountOrArraySize(
-          pulledValue, QStringLiteral("inviteProfileEventCount"),
-          QStringLiteral("inviteProfileEventIds"));
-      const auto localGeneratedCount =
-          openMlsCatchupLocalGeneratedCountFromJson(openMlsCatchup) +
-          compromiseResponseLocalGeneratedCount(compromiseResponse) +
-          inviteProfileEventCount;
       QJsonObject snapshotValue;
       QString snapshotError;
       if (!value.isEmpty() && updatesRuntime) {
@@ -445,9 +436,8 @@ void ChaftController::runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
           [guard, value, snapshotValue, publishedCount, publishedBlobCount,
            publishedMissingBlobCount, publishedSkippedGapCount, fetchedCount,
            appliedCount, fetchedBlobCount, pulledMissingBlobCount,
-           pulledGapCount, openMlsCatchupCount, localGeneratedCount,
-           compromiseSummary, error, errorCode, snapshotError, mode,
-           peerEndpoint, workspaceId, generation, updatesRuntime,
+           pulledGapCount, compromiseSummary, error, errorCode, snapshotError,
+           mode, peerEndpoint, workspaceId, generation, updatesRuntime,
            operationId]() {
             if (guard.isNull()) {
               return;
@@ -514,68 +504,138 @@ void ChaftController::runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
                 guard->m_lastAppliedRuntimeWriteGeneration = generation;
               }
             }
+            const auto countPhrase = [](std::size_t count, const QString &singular,
+                                        const QString &plural) {
+              return QStringLiteral("%1 %2").arg(count).arg(
+                  count == 1 ? singular : plural);
+            };
+            const auto appendPositive = [](QStringList &parts, std::size_t count,
+                                           const QString &text) {
+              if (count > 0) {
+                parts.append(text);
+              }
+            };
             if (mode == DirectSyncMode::Publish) {
+              QStringList parts;
+              appendPositive(
+                  parts, publishedCount,
+                  countPhrase(publishedCount, QStringLiteral("update"),
+                              QStringLiteral("updates")));
+              appendPositive(parts, publishedBlobCount,
+                             countPhrase(publishedBlobCount,
+                                         QStringLiteral("file"),
+                                         QStringLiteral("files")));
+              appendPositive(parts, publishedMissingBlobCount,
+                             QStringLiteral("%1 retrying")
+                                 .arg(publishedMissingBlobCount));
+              appendPositive(parts, publishedSkippedGapCount,
+                             QStringLiteral("%1 history item%2 pending")
+                                 .arg(publishedSkippedGapCount)
+                                 .arg(publishedSkippedGapCount == 1
+                                          ? QString()
+                                          : QStringLiteral("s")));
               guard->setSyncStatus(
-                  QStringLiteral(
-                      "shared %1 update(s), %2 file(s), %3 file(s) to retry, "
-                      "%4 history item(s) to fetch")
-                      .arg(publishedCount)
-                      .arg(publishedBlobCount)
-                      .arg(publishedMissingBlobCount)
-                      .arg(publishedSkippedGapCount));
+                  parts.isEmpty()
+                      ? QStringLiteral("Everything is already shared")
+                      : QStringLiteral("Shared %1").arg(
+                            parts.join(QStringLiteral(" · "))));
             } else if (mode == DirectSyncMode::Backup) {
+              QStringList parts;
+              appendPositive(
+                  parts, publishedCount,
+                  countPhrase(publishedCount, QStringLiteral("update"),
+                              QStringLiteral("updates")));
+              appendPositive(parts, publishedBlobCount,
+                             countPhrase(publishedBlobCount,
+                                         QStringLiteral("file"),
+                                         QStringLiteral("files")));
+              appendPositive(parts, publishedMissingBlobCount,
+                             QStringLiteral("%1 retrying")
+                                 .arg(publishedMissingBlobCount));
+              appendPositive(parts, publishedSkippedGapCount,
+                             QStringLiteral("%1 history item%2 pending")
+                                 .arg(publishedSkippedGapCount)
+                                 .arg(publishedSkippedGapCount == 1
+                                          ? QString()
+                                          : QStringLiteral("s")));
               const auto message =
-                  QStringLiteral(
-                      "backed up %1 update(s), %2 file(s), %3 file(s) to "
-                      "retry, %4 history item(s) to fetch")
-                      .arg(publishedCount)
-                      .arg(publishedBlobCount)
-                      .arg(publishedMissingBlobCount)
-                      .arg(publishedSkippedGapCount);
+                  parts.isEmpty()
+                      ? QStringLiteral("Backup is up to date")
+                      : QStringLiteral("Backed up %1").arg(
+                            parts.join(QStringLiteral(" · ")));
               guard->recordBackupResult(
                   peerEndpoint, true, message,
                   static_cast<int>(publishedMissingBlobCount),
                   static_cast<int>(publishedSkippedGapCount));
               guard->setSyncStatus(message);
             } else if (mode == DirectSyncMode::Pull) {
+              QStringList parts;
+              const auto newMessages =
+                  appliedCount > 0 ? appliedCount : fetchedCount;
+              appendPositive(
+                  parts, newMessages,
+                  countPhrase(newMessages, QStringLiteral("update"),
+                              QStringLiteral("updates")));
+              appendPositive(parts, fetchedBlobCount,
+                             countPhrase(fetchedBlobCount,
+                                         QStringLiteral("file"),
+                                         QStringLiteral("files")));
+              appendPositive(parts, pulledMissingBlobCount,
+                             QStringLiteral("%1 file%2 retrying")
+                                 .arg(pulledMissingBlobCount)
+                                 .arg(pulledMissingBlobCount == 1
+                                          ? QString()
+                                          : QStringLiteral("s")));
+              appendPositive(parts, pulledGapCount,
+                             QStringLiteral("%1 history item%2 pending")
+                                 .arg(pulledGapCount)
+                                 .arg(pulledGapCount == 1
+                                          ? QString()
+                                          : QStringLiteral("s")));
               auto message =
-                  QStringLiteral("fetched %1 update(s), %2 file(s), %3 "
-                                 "file(s) to retry, %4 history item(s) to "
-                                 "fetch, %5 access item(s), %6 update(s) in "
-                                 "the local view, %7 local follow-up(s)")
-                      .arg(fetchedCount)
-                      .arg(fetchedBlobCount)
-                      .arg(pulledMissingBlobCount)
-                      .arg(pulledGapCount)
-                      .arg(openMlsCatchupCount)
-                      .arg(appliedCount)
-                      .arg(localGeneratedCount);
+                  parts.isEmpty()
+                      ? QStringLiteral("Up to date")
+                      : QStringLiteral("Fetched %1").arg(
+                            parts.join(QStringLiteral(" · ")));
               if (!compromiseSummary.isEmpty()) {
-                message += QStringLiteral(", ") + compromiseSummary;
+                message += QStringLiteral(" · ") +
+                           friendlyRuntimeStatusText(compromiseSummary);
               }
               guard->setSyncStatus(message);
             } else {
+              QStringList parts;
+              appendPositive(
+                  parts, publishedCount,
+                  QStringLiteral("shared %1")
+                      .arg(countPhrase(publishedCount, QStringLiteral("update"),
+                                       QStringLiteral("updates"))));
+              const auto receivedCount =
+                  appliedCount > 0 ? appliedCount : fetchedCount;
+              appendPositive(
+                  parts, receivedCount,
+                  QStringLiteral("received %1")
+                      .arg(countPhrase(receivedCount, QStringLiteral("update"),
+                                       QStringLiteral("updates"))));
+              const auto totalFiles = publishedBlobCount + fetchedBlobCount;
+              appendPositive(
+                  parts, totalFiles,
+                  countPhrase(totalFiles, QStringLiteral("file"),
+                              QStringLiteral("files")));
+              const auto pendingItems = publishedMissingBlobCount +
+                                        pulledMissingBlobCount +
+                                        publishedSkippedGapCount +
+                                        pulledGapCount;
+              appendPositive(
+                  parts, pendingItems,
+                  QStringLiteral("%1 still catching up").arg(pendingItems));
               auto message =
-                  QStringLiteral("synced %1 update(s), %2 file(s), %3 "
-                                 "file(s) to retry, %4 history item(s) to "
-                                 "fetch shared / %5 update(s), %6 file(s), "
-                                 "%7 file(s) to retry, %8 history item(s) "
-                                 "to fetch, %9 access item(s) fetched, %10 "
-                                 "update(s) in the local view, %11 local "
-                                 "follow-up(s)")
-                      .arg(publishedCount)
-                      .arg(publishedBlobCount)
-                      .arg(publishedMissingBlobCount)
-                      .arg(publishedSkippedGapCount)
-                      .arg(fetchedCount)
-                      .arg(fetchedBlobCount)
-                      .arg(pulledMissingBlobCount)
-                      .arg(pulledGapCount)
-                      .arg(openMlsCatchupCount)
-                      .arg(appliedCount)
-                      .arg(localGeneratedCount);
+                  parts.isEmpty()
+                      ? QStringLiteral("Up to date")
+                      : QStringLiteral("Synced — %1").arg(
+                            parts.join(QStringLiteral(" · ")));
               if (!compromiseSummary.isEmpty()) {
-                message += QStringLiteral(", ") + compromiseSummary;
+                message += QStringLiteral(" · ") +
+                           friendlyRuntimeStatusText(compromiseSummary);
               }
               guard->setSyncStatus(message);
             }
@@ -1107,11 +1167,6 @@ void ChaftController::runRuntimeHydration(quint64 generation, quint64 summariesG
             if (guard.isNull()) {
               return;
             }
-            if (guard->m_workspaceId != requestedWorkspaceId ||
-                generation < guard->m_lastAppliedRuntimeWriteGeneration) {
-              return;
-            }
-
             if (!deviceValue.isEmpty()) {
               const auto deviceId =
                   deviceValue.value(QStringLiteral("deviceId")).toString();
@@ -1122,13 +1177,23 @@ void ChaftController::runRuntimeHydration(quint64 generation, quint64 summariesG
             }
             guard->startRuntimeBackgroundServices();
 
+            const auto hydrationStillCurrent =
+                guard->m_workspaceId == requestedWorkspaceId &&
+                generation >= guard->m_lastAppliedRuntimeWriteGeneration;
+
             if (guard->m_workspaceSummariesGeneration == summariesGeneration) {
               if (!summariesError.isEmpty()) {
-                guard->setSyncStatus(summariesError);
+                if (hydrationStillCurrent) {
+                  guard->setSyncStatus(summariesError);
+                }
               } else if (summaries != guard->m_workspaceSummaries) {
                 guard->m_workspaceSummaries = summaries;
                 emit guard->workspaceSummariesChanged();
               }
+            }
+
+            if (!hydrationStillCurrent) {
+              return;
             }
 
             if (guard->m_workspaceId.isEmpty() &&
@@ -1137,6 +1202,7 @@ void ChaftController::runRuntimeHydration(quint64 generation, quint64 summariesG
               guard->persistDesktopConfig();
               emit guard->selectedWorkspaceChanged();
               emit guard->runtimeWorkspaceChanged();
+              guard->syncDefaultPeerEndpointForWorkspace(selectedWorkspaceId);
             }
 
             if (!snapshotValue.isEmpty()) {
@@ -1144,10 +1210,11 @@ void ChaftController::runRuntimeHydration(quint64 generation, quint64 summariesG
               guard->m_lastAppliedRuntimeWriteGeneration = generation;
               if (!compromiseSummary.isEmpty()) {
                 guard->setSyncStatus(QStringLiteral("messages ready, ") +
-                                     compromiseSummary);
+                                     friendlyRuntimeStatusText(compromiseSummary));
               } else if (!compromiseError.isEmpty()) {
-                guard->setSyncStatus(QStringLiteral("security check failed: ") +
-                                     compromiseError);
+                guard->setSyncStatus(
+                    QStringLiteral("Security check issue: ") +
+                    friendlyRuntimeStatusText(compromiseError));
               }
               guard->queueJoinRequestInboxRefresh(false);
               return;
@@ -1207,7 +1274,8 @@ void ChaftController::runPublishQueueRefresh(quint64 generation, const QString &
               QVariantMap queue;
               queue.insert(QStringLiteral("workspaceId"), workspaceId);
               if (!error.isEmpty()) {
-                queue.insert(QStringLiteral("error"), error);
+                queue.insert(QStringLiteral("error"),
+                             friendlyRuntimeStatusText(error));
               }
               guard->setPublishQueue(queue);
               return;

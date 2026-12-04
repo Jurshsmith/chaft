@@ -29,7 +29,10 @@ Item {
         ? root.personalCategories.concat(root.workspaceCategories)
         : (root.hasDevice
             ? root.personalCategories.concat([{ id: "backup", label: "Backup" }])
-            : [{ id: "backup", label: "Backup" }])
+            : [
+                { id: "preferences", label: "Preferences" },
+                { id: "backup", label: "Backup" }
+            ])
 
     signal closeRequested
     signal categoryRequested(string categoryId)
@@ -121,15 +124,14 @@ Item {
 
                 Button {
                     flat: true
-                    text: "Close"
-                    implicitWidth: 68
+                    text: "← Back to chat"
                     implicitHeight: 34
                     Accessible.name: root.settingsDestination
-                        ? "Close settings"
-                        : "Close People & Access"
+                        ? "Back to chat from settings"
+                        : "Back to chat from People & Access"
                     onClicked: root.closeRequested()
                     ToolTip.visible: hovered
-                    ToolTip.text: Accessible.name
+                    ToolTip.text: "Back to chat (Esc)"
                 }
             }
 
@@ -168,9 +170,13 @@ Item {
                         delegate: ColumnLayout {
                             id: categoryGroup
                             required property var modelData
+                            required property int index
+                            readonly property bool isWorkspaceFirst: root.hasWorkspace
+                                ? String(categoryGroup.modelData.id || "") === "workspace"
+                                : String(categoryGroup.modelData.id || "") === "backup"
 
                             Layout.fillWidth: true
-                            Layout.topMargin: String(categoryGroup.modelData.id || "") === "workspace"
+                            Layout.topMargin: categoryGroup.isWorkspaceFirst
                                 ? Tokens.space4
                                 : 0
                             spacing: Tokens.space1
@@ -179,9 +185,9 @@ Item {
                                 Layout.fillWidth: true
                                 Layout.leftMargin: Tokens.space2
                                 Layout.bottomMargin: 2
-                                visible: String(categoryGroup.modelData.id || "") === "profile"
-                                    || String(categoryGroup.modelData.id || "") === "workspace"
-                                text: String(categoryGroup.modelData.id || "") === "workspace"
+                                visible: categoryGroup.index === 0
+                                    || categoryGroup.isWorkspaceFirst
+                                text: categoryGroup.isWorkspaceFirst
                                     ? "Workspace"
                                     : "Personal"
                                 color: Tokens.textMuted

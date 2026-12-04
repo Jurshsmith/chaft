@@ -20,12 +20,13 @@ Rectangle {
     readonly property bool blocked: blockedReason.trim().length > 0
     signal sendRequested(string text)
     signal attachRequested(string text)
+    signal fileDropped(url fileUrl, string text)
     signal saveEditRequested(string text)
     signal cancelEditRequested()
     signal cancelReplyRequested()
     signal draftChanged(string text)
     signal blockedActionRequested()
-    readonly property int inputHeight: Math.min(92, Math.max(40, messageField.contentHeight + 12))
+    readonly property int inputHeight: Math.min(112, Math.max(40, messageField.contentHeight + 16))
 
     function clearDraft() {
         messageField.text = ""
@@ -80,8 +81,9 @@ Rectangle {
         return true
     }
 
-    height: ((root.editMode || root.replyMode) ? 74 : 56) + root.inputHeight
-        + (root.blocked ? 34 : 0)
+    implicitHeight: composerCardColumn.implicitHeight + 34
+    height: implicitHeight
+    clip: true
     color: Tokens.surfaceBase
 
     Rectangle {
@@ -97,32 +99,48 @@ Rectangle {
         anchors.fill: parent
         anchors.topMargin: 12
         anchors.bottomMargin: 14
-        anchors.leftMargin: 18
-        anchors.rightMargin: 18
+        anchors.leftMargin: 14
+        anchors.rightMargin: 14
+        clip: true
         radius: Tokens.radiusLg
         color: Tokens.surfaceRaised
-        border.width: messageField.activeFocus ? 2 : 1
+        border.width: messageField.activeFocus || composerDropArea.containsDrag ? 2 : 1
         border.color: root.blocked
             ? Tokens.warning
-            : (messageField.activeFocus ? Tokens.accent : Tokens.cardBorder)
+            : (composerDropArea.containsDrag || messageField.activeFocus ? Tokens.accent : Tokens.cardBorder)
 
         Behavior on border.color {
             enabled: Tokens.motionEnabled
             ColorAnimation { duration: Tokens.motionQuickMs; easing.type: Easing.OutCubic }
         }
 
-        ColumnLayout {
+        DropArea {
+            id: composerDropArea
             anchors.fill: parent
-            anchors.leftMargin: 14
+            keys: ["text/uri-list"]
+            onDropped: function (drop) {
+                if (!drop.hasUrls || drop.urls.length === 0
+                        || !root.enabled || root.blocked || root.editMode || root.operationPending) {
+                    return
+                }
+                root.fileDropped(drop.urls[0], messageField.text)
+                drop.acceptProposedAction()
+            }
+        }
+
+        ColumnLayout {
+            id: composerCardColumn
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.leftMargin: 12
             anchors.rightMargin: 10
-            anchors.topMargin: 4
-            anchors.bottomMargin: 4
+            anchors.topMargin: 6
             spacing: 4
 
             RowLayout {
                 visible: root.blocked
                 Layout.fillWidth: true
-                Layout.preferredHeight: visible ? 30 : 0
                 spacing: 8
 
                 Text {
@@ -132,8 +150,6 @@ Rectangle {
                     color: Tokens.warningText
                     font.pixelSize: Tokens.fontSizeSm
                     wrapMode: Text.WordWrap
-                    maximumLineCount: 2
-                    elide: Text.ElideRight
                     Accessible.role: Accessible.AlertMessage
                     Accessible.name: text
                 }
@@ -142,7 +158,8 @@ Rectangle {
                     objectName: "composerBlockedAction"
                     visible: root.blockedActionLabel.length > 0
                     text: root.blockedActionLabel
-                    implicitWidth: 108
+                    implicitWidth: Math.max(88, implicitContentWidth + leftPadding + rightPadding)
+                    Layout.minimumWidth: implicitWidth
                     enabled: root.enabled && !root.operationPending
                     onClicked: root.blockedActionRequested()
                 }
@@ -188,53 +205,86 @@ Rectangle {
 
             RowLayout {
                 Layout.fillWidth: true
+                spacing: 6
 
                 ScrollView {
                     id: messageScroll
                     Layout.fillWidth: true
+                    Layout.minimumWidth: 0
                     Layout.preferredHeight: root.inputHeight
                     clip: true
                     contentWidth: availableWidth
-                    contentHeight: messageField.height
+                    contentHeight: Math.max(root.inputHeight, messageField.contentHeight + 16)
                     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-                    ScrollBar.vertical.policy: messageField.contentHeight > root.inputHeight
+                    ScrollBar.vertical.policy: messageField.contentHeight + 16 > root.inputHeight
                         ? ScrollBar.AsNeeded
                         : ScrollBar.AlwaysOff
 
-                    TextArea {
-                        id: messageField
-                        objectName: "composerMessageField"
+                    Item {
                         width: messageScroll.availableWidth
-                        height: Math.max(root.inputHeight, contentHeight)
-                        placeholderText: root.editMode
-                            ? "Edit message"
-                            : "Message " + (root.directMessage ? "@" : "#") + root.channelName
-                        color: Tokens.textStrong
-                        placeholderTextColor: Tokens.textMuted
-                        // A missing private-room key blocks delivery, not
-                        // drafting. Keep the local draft fully editable.
-                        enabled: root.enabled
-                        wrapMode: TextEdit.Wrap
-                        selectByMouse: true
-                        padding: 0
-                        topPadding: 9
-                        bottomPadding: 7
-                        background: Item {}
-                        onTextChanged: root.draftChanged(text)
-                        Keys.onReturnPressed: function(event) {
-                            if (event.modifiers & Qt.ShiftModifier) {
-                                event.accepted = false
-                            } else {
-                                root.submitDraft()
-                                event.accepted = true
-                            }
+                        height: Math.max(root.inputHeight, messageField.contentHeight + 16)
+
+                        Text {
+                            id: composerPlaceholderText
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.topMargin: 9
+                            visible: messageField.text.length === 0
+                            text: root.editMode
+                                ? "Edit message"
+                                : "Message " + (root.directMessage ? "@" : "#") + root.channelName
+                            color: Tokens.textMuted
+                            font.pixelSize: Tokens.fontSizeMd
+                            elide: Text.ElideRight
                         }
-                        Keys.onEnterPressed: function(event) {
-                            if (event.modifiers & Qt.ShiftModifier) {
-                                event.accepted = false
-                            } else {
-                                root.submitDraft()
-                                event.accepted = true
+
+                        TextEdit {
+                            id: messageField
+                            objectName: "composerMessageField"
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.top: parent.top
+                            anchors.topMargin: 9
+                            anchors.bottomMargin: 7
+                            height: Math.max(root.inputHeight - 16, contentHeight)
+                            color: Tokens.textStrong
+                            font.pixelSize: Tokens.fontSizeMd
+                            // A missing private-room key blocks delivery, not
+                            // drafting. Keep the local draft fully editable.
+                            enabled: root.enabled
+                            wrapMode: TextEdit.Wrap
+                            selectByMouse: true
+                            selectByKeyboard: true
+                            activeFocusOnTab: true
+                            Accessible.role: Accessible.EditableText
+                            Accessible.name: composerPlaceholderText.text
+                            Accessible.editable: root.enabled
+                            onTextChanged: root.draftChanged(text)
+                            Keys.onEscapePressed: function(event) {
+                                if (root.editMode) {
+                                    root.cancelEdit()
+                                    event.accepted = true
+                                } else if (root.replyMode) {
+                                    root.cancelReplyRequested()
+                                    event.accepted = true
+                                }
+                            }
+                            Keys.onReturnPressed: function(event) {
+                                if (event.modifiers & Qt.ShiftModifier) {
+                                    event.accepted = false
+                                } else {
+                                    root.submitDraft()
+                                    event.accepted = true
+                                }
+                            }
+                            Keys.onEnterPressed: function(event) {
+                                if (event.modifiers & Qt.ShiftModifier) {
+                                    event.accepted = false
+                                } else {
+                                    root.submitDraft()
+                                    event.accepted = true
+                                }
                             }
                         }
                     }
@@ -243,9 +293,10 @@ Rectangle {
                 Button {
                     visible: root.editMode
                     text: "Cancel"
-                    implicitWidth: 76
+                    Layout.minimumWidth: implicitWidth
                     enabled: !root.operationPending
                     Layout.alignment: Qt.AlignBottom
+                    Layout.bottomMargin: 3
                     onClicked: root.cancelEdit()
                 }
 
@@ -254,15 +305,22 @@ Rectangle {
                     flat: true
                     visible: !root.editMode
                     text: "Attach"
-                    implicitWidth: 68
+                    Layout.minimumWidth: implicitWidth
                     enabled: root.enabled && !root.blocked && !root.operationPending
                     Layout.alignment: Qt.AlignBottom
                     Layout.bottomMargin: 3
                     Accessible.name: "Attach file"
                     Accessible.description: "Choose a file to attach to this draft"
                     onClicked: root.attachDraft()
-                    ToolTip.visible: hovered
-                    ToolTip.text: "Attach a file"
+
+                    HoverHandler {
+                        id: attachHover
+                    }
+
+                    ToolTip.visible: attachHover.hovered
+                    ToolTip.text: root.blocked
+                        ? root.blockedReason
+                        : "Attach a file (or drop a file here)"
                 }
 
                 Button {
@@ -271,7 +329,7 @@ Rectangle {
                     text: root.operationPending
                         ? (root.editMode ? "Saving..." : "Sending...")
                         : (root.editMode ? "Save" : "Send")
-                    implicitWidth: root.operationPending ? 92 : 76
+                    Layout.minimumWidth: implicitWidth
                     enabled: root.enabled && !root.blocked && !root.operationPending
                         && messageField.text.trim().length > 0
                     Layout.alignment: Qt.AlignBottom
@@ -281,9 +339,30 @@ Rectangle {
                         ? "Save changes to this message"
                         : "Send this message"
                     onClicked: root.submitDraft()
-                    ToolTip.visible: hovered
-                    ToolTip.text: root.editMode ? "Save message" : "Send message"
+
+                    HoverHandler {
+                        id: submitHover
+                    }
+
+                    ToolTip.visible: submitHover.hovered
+                    ToolTip.text: root.blocked
+                        ? root.blockedReason
+                        : (messageField.text.trim().length === 0
+                            ? "Type a message first"
+                            : (root.editMode ? "Save message (Enter)" : "Send message (Enter)"))
                 }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                Layout.bottomMargin: 4
+                visible: messageField.activeFocus || messageField.text.length > 0 || composerDropArea.containsDrag
+                text: composerDropArea.containsDrag
+                    ? "Drop file to attach and send"
+                    : "Enter to send · Shift+Enter for new line"
+                color: composerDropArea.containsDrag ? Tokens.accent : Tokens.textMuted
+                font.pixelSize: Tokens.fontSizeXs
+                elide: Text.ElideRight
             }
         }
     }

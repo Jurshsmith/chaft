@@ -188,8 +188,15 @@ QtObject {
     }
 
     function workspaceInitial(workspace) {
-        var name = String(workspace.name || workspace.workspaceId || "C").trim()
-        return name.length > 0 ? name.slice(0, 1).toUpperCase() : "C"
+        var name = String((workspace && (workspace.name || workspace.workspaceId)) || "C").trim()
+        if (name.length === 0) {
+            return "C"
+        }
+        var words = name.split(/[\s_-]+/).filter(function(part) { return part.length > 0 })
+        if (words.length >= 2) {
+            return (words[0].charAt(0) + words[1].charAt(0)).toUpperCase()
+        }
+        return name.slice(0, name.length >= 2 ? 2 : 1).toUpperCase()
     }
 
     function workspaceDisplayName(workspace) {
@@ -569,7 +576,7 @@ QtObject {
         if (parsed === null) {
             return ({
                 title: "This does not look like a Chaft file",
-                message: "Open or paste an invite, request link, decryption key kit, or access file.",
+                message: "Open or paste an invite, workspace request link, recovery key backup, or access file.",
                 rows: [],
                 canImport: false,
                 warning: true
@@ -791,7 +798,7 @@ QtObject {
                     : "Enter the passphrase used when this kit was saved. Keep the kit private; it is not an invite or an access approval.",
                 rows: rows,
                 canImport: String(passphrase || "").trim().length > 0,
-                warning: String(passphrase || "").trim().length === 0
+                warning: false
             })
         }
 
@@ -820,7 +827,7 @@ QtObject {
 
         return ({
             title: "Unknown Chaft file",
-            message: "This file is valid, but it is not an invite, request link, decryption key kit, or access file.",
+            message: "This file is valid, but it is not an invite, workspace request link, recovery key backup, or access file.",
             rows: [],
             canImport: false,
             warning: true
@@ -845,21 +852,21 @@ QtObject {
             || normalized.indexOf("passphrase") >= 0
         if (recovery && passphraseLike) {
             return ({
-                title: "Couldn't import key kit",
-                message: "The passphrase may be wrong. Re-enter it, or open a newer decryption key kit.",
+                title: "Couldn't restore recovery key backup",
+                message: "The passphrase may be wrong. Re-enter it, or open a newer recovery key backup.",
                 detail: detail
             })
         }
         if (recovery) {
             return ({
-                title: "Couldn't import key kit",
-                message: "Open the decryption key kit again. If access is also missing, ask an admin for a new invite.",
+                title: "Couldn't restore recovery key backup",
+                message: "Open the recovery key backup again. If access is also missing, ask an admin for a new invite.",
                 detail: detail
             })
         }
         return ({
             title: "Couldn't join workspace",
-            message: "Open the latest invite, request link, or access file. Ask an admin for a new invite if it still fails.",
+            message: "Open the latest invite, workspace request link, or access file. Ask an admin for a new invite if it still fails.",
             detail: detail
         })
     }
@@ -997,8 +1004,7 @@ QtObject {
         root.workspaceEntryDialog.credentialsText = normalized
         root.rebindWorkspaceEntryIdentity(normalized)
         var endpoint = root.credentialPeerEndpoint(normalized)
-        if (endpoint.length > 0
-                && root.workspaceEntryDialog.peerEndpointText.trim().length === 0) {
+        if (endpoint.length > 0) {
             root.workspaceEntryDialog.peerEndpointText = endpoint
         }
         return true
@@ -1023,6 +1029,9 @@ QtObject {
         }
         if (root.localDeviceDisplayName().trim().length === 0
                 && root.workspaceEntryDialog.displayNameText.trim().length === 0) {
+            root.workspaceEntryDialog.createOperationError =
+                "Enter your name before creating a workspace."
+            root.workspaceEntryDialog.displayNameField.forceFieldFocus()
             return false
         }
         var displayNameError = chaftController.deviceDisplayNameValidationError(

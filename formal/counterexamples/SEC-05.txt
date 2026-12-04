@@ -1,0 +1,26 @@
+$ cd formal/lean && PATH="$HOME/.elan/bin:$PATH" lake build ChaftFormal.CryptoDomainSeparation ChaftFormal.RedCounterexamplesWireMediaCrypto
+Build completed successfully.
+
+$ cd formal/lean && PATH="$HOME/.elan/bin:$PATH" lake env lean --stdin (SEC-05 witness & axiom check)
+'ChaftFormal.RedCounterexamplesWireMediaCrypto.sec05_message_markdown_aad_collision' does not depend on any axioms
+'ChaftFormal.RedCounterexamplesWireMediaCrypto.sec05_attachment_blob_aad_collision' does not depend on any axioms
+'ChaftFormal.RedCounterexamplesWireMediaCrypto.sec05_open_aes_256_gcm_siv_self_aad_bypass' depends on axioms: [propext,
+ Quot.sound,
+ ChaftFormal.CryptoAxioms.aead_roundtrip]
+("chaft:v1:message_markdown:a:b:c:d", "chaft:v1:message_markdown:a:b:c:d")
+("chaft:v1:attachment_blob:a:b:c:d:0", "chaft:v1:attachment_blob:a:b:c:d:0")
+
+Summary (SEC-05 Red Falsifications in ChaftFormal.RedCounterexamplesWireMediaCrypto):
+1. Colon-Delimited `message_markdown_aad` Collision (`security/crypto/src/lib.rs:136-146`):
+   - Distinct tuples `("a:b", "c", "d") ≠ ("a", "b:c", "d")` both map to
+     `"chaft:v1:message_markdown:a:b:c:d"`.
+   - Theorem: `sec05_message_markdown_aad_collision`.
+2. Colon-Delimited `attachment_blob_aad` Collision (`security/crypto/src/lib.rs:179-190`):
+   - Distinct tuples `("a:b", "c", "d", 0) ≠ ("a", "b:c", "d", 0)` both map to
+     `"chaft:v1:attachment_blob:a:b:c:d:0"`.
+   - Theorem: `sec05_attachment_blob_aad_collision`.
+3. `open_aes_256_gcm_siv` Self-AAD Bypass (`security/crypto/src/lib.rs:101-106`):
+   - `open_aes_256_gcm_siv(key, payload)` calls `open_aes_256_gcm_siv_with_aad(key, payload, &payload.aad)`.
+   - Any payload sealed with `aadChannelA` opens cleanly (`= .ok pt`) under `openAes256GcmSiv`, even when
+     `aadChannelA ≠ expectedAadChannelB` (where `openAes256GcmSivWithAad` rejects with `.AssociatedDataMismatch`).
+   - Theorem: `sec05_open_aes_256_gcm_siv_self_aad_bypass`.

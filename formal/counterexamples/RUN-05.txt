@@ -1,0 +1,161 @@
+=== Part 1: StorageUpgradeAndMigrations (Pre-upgrade snapshot eviction) ===
+$ ./tools/formal/run-tlc.sh -cleanup -workers auto -config formal/tla/p1/StorageUpgradeAndMigrations_Red.cfg formal/tla/p1/StorageUpgradeAndMigrations.tla
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 66 and seed 1812768687725275827 with 10 workers on 10 cores with 3641MB heap and 64MB offheap memory [pid: 48774] (Mac OS X 26.5.1 aarch64, Amazon.com Inc. 21.0.13.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file <repo>/formal/tla/p1/StorageUpgradeAndMigrations.tla
+Parsing file <tmp>/Naturals.tla
+Parsing file <tmp>/Sequences.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module StorageUpgradeAndMigrations
+Starting... (2026-12-02 22:33:11)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-02 22:33:11.
+Error: Invariant GenuinePreMigrationSnapshotPreserved is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ envelopeFormatVersion = 1
+/\ dbSchema = 1
+/\ nextSnapId = 1
+/\ snapshots = <<>>
+/\ retryCount = 0
+/\ dbDataTag = "genuine_v1"
+/\ phase = "Idle"
+/\ genuineSnapshotCreated = FALSE
+
+State 2: <PrepareAndGuard line 91, col 5 to line 125, col 82 of module StorageUpgradeAndMigrations>
+/\ envelopeFormatVersion = 1
+/\ dbSchema = 1
+/\ nextSnapId = 2
+/\ snapshots = <<[id |-> 1, tag |-> "genuine_v1"]>>
+/\ retryCount = 0
+/\ dbDataTag = "genuine_v1"
+/\ phase = "Prepared"
+/\ genuineSnapshotCreated = TRUE
+
+State 3: <RunDbMigration line 132, col 5 to line 137, col 55 of module StorageUpgradeAndMigrations>
+/\ envelopeFormatVersion = 1
+/\ dbSchema = 1
+/\ nextSnapId = 2
+/\ snapshots = <<[id |-> 1, tag |-> "genuine_v1"]>>
+/\ retryCount = 0
+/\ dbDataTag = "migrated_or_partial"
+/\ phase = "MigratingDb"
+/\ genuineSnapshotCreated = TRUE
+
+State 4: <CrashBeforeCommit line 144, col 5 to line 149, col 66 of module StorageUpgradeAndMigrations>
+/\ envelopeFormatVersion = 1
+/\ dbSchema = 1
+/\ nextSnapId = 2
+/\ snapshots = <<[id |-> 1, tag |-> "genuine_v1"]>>
+/\ retryCount = 1
+/\ dbDataTag = "migrated_or_partial"
+/\ phase = "Crashed"
+/\ genuineSnapshotCreated = TRUE
+
+State 5: <PrepareAndGuard line 91, col 5 to line 125, col 82 of module StorageUpgradeAndMigrations>
+/\ envelopeFormatVersion = 1
+/\ dbSchema = 1
+/\ nextSnapId = 3
+/\ snapshots = <<[id |-> 1, tag |-> "genuine_v1"], [id |-> 2, tag |-> "post_attempt"]>>
+/\ retryCount = 1
+/\ dbDataTag = "migrated_or_partial"
+/\ phase = "Prepared"
+/\ genuineSnapshotCreated = TRUE
+
+State 6: <RunDbMigration line 132, col 5 to line 137, col 55 of module StorageUpgradeAndMigrations>
+/\ envelopeFormatVersion = 1
+/\ dbSchema = 1
+/\ nextSnapId = 3
+/\ snapshots = <<[id |-> 1, tag |-> "genuine_v1"], [id |-> 2, tag |-> "post_attempt"]>>
+/\ retryCount = 1
+/\ dbDataTag = "migrated_or_partial"
+/\ phase = "MigratingDb"
+/\ genuineSnapshotCreated = TRUE
+
+State 7: <CrashBeforeCommit line 144, col 5 to line 149, col 66 of module StorageUpgradeAndMigrations>
+/\ envelopeFormatVersion = 1
+/\ dbSchema = 1
+/\ nextSnapId = 3
+/\ snapshots = <<[id |-> 1, tag |-> "genuine_v1"], [id |-> 2, tag |-> "post_attempt"]>>
+/\ retryCount = 2
+/\ dbDataTag = "migrated_or_partial"
+/\ phase = "Crashed"
+/\ genuineSnapshotCreated = TRUE
+
+State 8: <PrepareAndGuard line 91, col 5 to line 125, col 82 of module StorageUpgradeAndMigrations>
+/\ envelopeFormatVersion = 1
+/\ dbSchema = 1
+/\ nextSnapId = 4
+/\ snapshots = << [id |-> 1, tag |-> "genuine_v1"],
+   [id |-> 2, tag |-> "post_attempt"],
+   [id |-> 3, tag |-> "post_attempt"] >>
+/\ retryCount = 2
+/\ dbDataTag = "migrated_or_partial"
+/\ phase = "Prepared"
+/\ genuineSnapshotCreated = TRUE
+
+State 9: <CrashBeforeCommit line 144, col 5 to line 149, col 66 of module StorageUpgradeAndMigrations>
+/\ envelopeFormatVersion = 1
+/\ dbSchema = 1
+/\ nextSnapId = 4
+/\ snapshots = << [id |-> 1, tag |-> "genuine_v1"],
+   [id |-> 2, tag |-> "post_attempt"],
+   [id |-> 3, tag |-> "post_attempt"] >>
+/\ retryCount = 3
+/\ dbDataTag = "migrated_or_partial"
+/\ phase = "Crashed"
+/\ genuineSnapshotCreated = TRUE
+
+State 10: <PrepareAndGuard line 91, col 5 to line 125, col 82 of module StorageUpgradeAndMigrations>
+/\ envelopeFormatVersion = 1
+/\ dbSchema = 1
+/\ nextSnapId = 5
+/\ snapshots = << [id |-> 2, tag |-> "post_attempt"],
+   [id |-> 3, tag |-> "post_attempt"],
+   [id |-> 4, tag |-> "post_attempt"] >>
+/\ retryCount = 3
+/\ dbDataTag = "migrated_or_partial"
+/\ phase = "Prepared"
+/\ genuineSnapshotCreated = TRUE
+
+136 states generated, 89 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 13.
+The average outdegree of the complete state graph is 1 (minimum is 0, the maximum 3 and the 95th percentile is 3).
+Finished in 00s at (2026-12-02 22:33:11)
+
+=== Part 2: BackupRestoreAtomicity (Target swap remove_dir + rename crash window) ===
+$ ./tools/formal/run-tlc.sh -cleanup -workers auto -config formal/tla/p1/BackupRestoreAtomicity_Red.cfg formal/tla/p1/BackupRestoreAtomicity.tla
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 50 and seed 4262853578586192223 with 10 workers on 10 cores with 3641MB heap and 64MB offheap memory [pid: 48779] (Mac OS X 26.5.1 aarch64, Amazon.com Inc. 21.0.13.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file <repo>/formal/tla/p1/BackupRestoreAtomicity.tla
+Parsing file <tmp>/Naturals.tla
+Semantic processing of module Naturals
+Semantic processing of module BackupRestoreAtomicity
+Starting... (2026-12-02 22:33:11)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-02 22:33:12.
+Error: Invariant NoTargetAbsenceCrashWindow is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ restorePhase = "Idle"
+/\ targetExists = TRUE
+/\ stagingState = "None"
+/\ targetContent = "Empty"
+
+State 2: <CreateAndVerifyStaging line 48, col 5 to line 51, col 48 of module BackupRestoreAtomicity>
+/\ restorePhase = "VerifiedStaging"
+/\ targetExists = TRUE
+/\ stagingState = "Verified"
+/\ targetContent = "Empty"
+
+State 3: <RemoveEmptyTargetDir line 58, col 5 to line 65, col 29 of module BackupRestoreAtomicity>
+/\ restorePhase = "TargetRemoved"
+/\ targetExists = FALSE
+/\ stagingState = "Verified"
+/\ targetContent = "None"
+
+3 states generated, 3 distinct states found, 0 states left on queue.
+The depth of the complete state graph search is 3.
+The average outdegree of the complete state graph is 1 (minimum is 1, the maximum 1 and the 95th percentile is 1).
+Finished in 00s at (2026-12-02 22:33:12)

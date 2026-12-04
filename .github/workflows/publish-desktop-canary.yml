@@ -260,7 +260,7 @@ jobs:
         run: cat build/canary-release-context.json
 
       - name: Upload validated canary context
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: canary-context-${{ steps.release.outputs.distribution_version }}-${{ steps.release.outputs.commit }}
           path: build/canary-release-context.json
@@ -307,7 +307,7 @@ jobs:
           echo "bundle_sha256=${bundle_sha256}" >> "${GITHUB_OUTPUT}"
 
       - name: Upload source evidence
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: canary-qt-source-${{ needs.preflight.outputs.distribution_version }}-${{ needs.preflight.outputs.commit }}
           path: |
@@ -353,7 +353,7 @@ jobs:
           rustup default 1.97.1
 
       - name: Cache cargo registry and build output
-        uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: desktop
           save-if: "false"
@@ -377,7 +377,7 @@ jobs:
         run: choco install ninja --no-progress -y
 
       - name: Set up Python for deterministic Qt tooling
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13.3"
 
@@ -442,7 +442,7 @@ jobs:
       - name: Restore reviewed Qt SDK
         if: steps.reuse.outputs.found != 'true'
         id: qt-cache
-        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/chaft-qt-sdk
           key: chaft-qt-sdk-${{ steps.qt-sdk.outputs.identity }}
@@ -531,7 +531,7 @@ jobs:
             --require-clean
 
       - name: Upload non-publishing canary input
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ (matrix.target == 'linux-x86_64' || (matrix.package-platform == 'macOS' && needs.preflight.outputs.sign_macos_effective == 'true')) && 'canary-unsigned' || 'canary' }}-${{ matrix.target }}-${{ needs.preflight.outputs.distribution_version }}-${{ needs.preflight.outputs.commit }}
           path: build/desktop-release/package/*
@@ -562,7 +562,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Python for signing policy
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13.3"
 
@@ -607,7 +607,7 @@ jobs:
             --require-clean
 
       - name: Upload signed and notarized macOS input
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: canary-${{ matrix.target }}-${{ needs.preflight.outputs.distribution_version }}-${{ needs.preflight.outputs.commit }}
           path: build/macos-signing/*
@@ -646,7 +646,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Python for signing policy
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13.3"
 
@@ -687,7 +687,7 @@ jobs:
           cp "${RUNNER_TEMP}/chaft-linux-release-signing-key.gpg" build/linux-signing/
 
       - name: Upload final Linux release input
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: canary-linux-x86_64-${{ needs.preflight.outputs.distribution_version }}-${{ needs.preflight.outputs.commit }}
           path: build/linux-signing/*
@@ -859,7 +859,7 @@ jobs:
             --commit "${{ needs.preflight.outputs.commit }}"
 
       - name: Upload audited base namespace
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: canary-base-${{ needs.preflight.outputs.distribution_version }}-${{ needs.preflight.outputs.commit }}
           path: build/canary-base/*
@@ -1059,7 +1059,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Python for receipt generation
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13.3"
 
@@ -1217,7 +1217,7 @@ jobs:
             --smoke-command "${{ matrix.smoke-command }}"
 
       - name: Upload native draft-download receipt
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: canary-${{ matrix.target }}-receipt-${{ needs.preflight.outputs.distribution_version }}
           path: build/canary-receipt/chaft-desktop-${{ matrix.target }}-verification.json

@@ -1,0 +1,274 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import Chaft
+
+ColumnLayout {
+    id: panel
+    required property var root
+
+    Layout.fillWidth: true
+    spacing: Tokens.space3
+
+    Rectangle {
+        Layout.fillWidth: true
+        Layout.preferredHeight: inspectorCardContent.implicitHeight + 20
+        visible: panel.root.timelineItemKey(panel.root.inspectorItem).length > 0
+        radius: Tokens.radiusSm
+        color: Tokens.surfaceBase
+        border.width: 1
+        border.color: Tokens.borderSubtle
+
+        ColumnLayout {
+            id: inspectorCardContent
+            anchors.fill: parent
+            anchors.margins: 10
+            spacing: 8
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                AvatarMark {
+                    Layout.preferredWidth: 32
+                    Layout.preferredHeight: 32
+                    warning: panel.root.inspectorItem.kind === "missing_history_gap"
+                        || panel.root.inspectorItem.kind === "invalid_signature"
+                    avatarId: String(panel.root.inspectorItem.authorAvatarId || "")
+                    workspaceId: panel.root.currentWorkspaceId()
+                    identityId: String(panel.root.inspectorItem.authorDeviceId || "")
+                    displayName: panel.root.itemAuthorLabel(panel.root.inspectorItem)
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 2
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: panel.root.inspectorItem.kind === "missing_history_gap"
+                            ? "History missing"
+                            : panel.root.inspectorItem.kind === "invalid_signature"
+                                ? "Security check failed"
+                                : panel.root.itemAuthorLabel(panel.root.inspectorItem)
+                        color: Tokens.textStrong
+                        font.pixelSize: Tokens.fontSizeSm
+                        font.weight: Font.DemiBold
+                        elide: Text.ElideRight
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: panel.root.timelineKindLabel(panel.root.inspectorItem)
+                        color: (panel.root.inspectorItem.kind === "missing_history_gap"
+                            || panel.root.inspectorItem.kind === "invalid_signature")
+                            ? Tokens.warningText
+                            : Tokens.textMuted
+                        font.pixelSize: Tokens.fontSizeXs
+                        elide: Text.ElideRight
+                    }
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: panel.root.inspectorItem.body || ""
+                color: (panel.root.inspectorItem.kind === "missing_history_gap"
+                    || panel.root.inspectorItem.kind === "invalid_signature")
+                    ? Tokens.warningText
+                    : Tokens.textStrong
+                font.pixelSize: Tokens.fontSizeSm
+                wrapMode: Text.Wrap
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Tokens.space2
+
+                Button {
+                    text: panel.root.inspectorItem.bodyTruncated ? "Copy preview" : "Copy text"
+                    Layout.fillWidth: true
+                    enabled: panel.root.inspectorBodyCopyText().length > 0
+                    onClicked: panel.root.copyInspectorBody()
+                }
+
+                Button {
+                    text: panel.root.inspectorDetailsOpen ? "Hide details" : "Details"
+                    flat: true
+                    onClicked: panel.root.inspectorDetailsOpen = !panel.root.inspectorDetailsOpen
+                }
+            }
+
+            GridLayout {
+                Layout.fillWidth: true
+                visible: panel.root.inspectorDetailsOpen
+                columns: 2
+                columnSpacing: 10
+                rowSpacing: 4
+
+                Text {
+                    text: "Support ID"
+                    color: Tokens.textMuted
+                    font.pixelSize: Tokens.fontSizeXs
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: String(panel.root.inspectorItem.eventId || "")
+                    color: Tokens.textMuted
+                    font.family: Tokens.fontMono
+                    font.pixelSize: Tokens.fontSizeXs
+                    elide: Text.ElideMiddle
+                }
+
+                Text {
+                    visible: String(panel.root.inspectorItem.messageId || "").length > 0
+                    text: "Message ID"
+                    color: Tokens.textMuted
+                    font.pixelSize: Tokens.fontSizeXs
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    visible: String(panel.root.inspectorItem.messageId || "").length > 0
+                    text: String(panel.root.inspectorItem.messageId || "")
+                    color: Tokens.textMuted
+                    font.family: Tokens.fontMono
+                    font.pixelSize: Tokens.fontSizeXs
+                    elide: Text.ElideMiddle
+                }
+
+                Text {
+                    text: "Files"
+                    color: Tokens.textMuted
+                    font.pixelSize: Tokens.fontSizeXs
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: String((panel.root.inspectorItem.attachments || []).length)
+                    color: Tokens.textMuted
+                    font.pixelSize: Tokens.fontSizeXs
+                }
+
+                Text {
+                    text: "Reactions"
+                    color: Tokens.textMuted
+                    font.pixelSize: Tokens.fontSizeXs
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: String(panel.root.reactionDistinctCountForItem(panel.root.inspectorItem))
+                    color: Tokens.textMuted
+                    font.pixelSize: Tokens.fontSizeXs
+                }
+            }
+
+            RowLayout {
+                visible: panel.root.inspectorDetailsOpen
+                Layout.fillWidth: true
+                spacing: Tokens.space2
+
+                Button {
+                    text: "Copy support ID"
+                    Layout.fillWidth: true
+                    enabled: String(panel.root.inspectorItem.eventId || "").length > 0
+                    onClicked: panel.root.copyInspectorEventId()
+                }
+
+                Button {
+                    text: "Copy message ID"
+                    Layout.fillWidth: true
+                    visible: String(panel.root.inspectorItem.messageId || "").length > 0
+                    enabled: String(panel.root.inspectorItem.messageId || "").length > 0
+                    onClicked: panel.root.copyInspectorMessageId()
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: panel.root.inspectorAttachmentCount > 0
+                spacing: 6
+
+                Repeater {
+                    model: panel.root.inspectorAttachmentPreviews
+
+                    delegate: AttachmentRow {
+                        Layout.fillWidth: true
+                        attachment: modelData
+                        detailText: panel.root.attachmentDetailLabel(modelData)
+                        messageId: String(panel.root.inspectorItem.messageId || "")
+                        selector: panel.root.attachmentSelectorFor(modelData)
+                        runtimeReady: panel.root.runtimeWorkReady
+                        onSaveRequested: function(messageId, attachment) {
+                            panel.root.openSaveAttachmentDialog(messageId, attachment)
+                        }
+                        onCopyRequested: function(attachment) {
+                            panel.root.copyAttachmentSelector(attachment)
+                        }
+                        onJumpToMessageRequested: function(messageId) {
+                            panel.root.openTimelineMessageById(messageId)
+                        }
+                    }
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    visible: panel.root.inspectorAttachmentOverflowLabel.length > 0
+                    text: panel.root.inspectorAttachmentOverflowLabel
+                    color: Tokens.textMuted
+                    font.pixelSize: Tokens.fontSizeXs
+                    elide: Text.ElideRight
+                }
+            }
+        }
+    }
+
+    InspectorThreadPanel {
+        Layout.fillWidth: true
+        workspaceId: panel.root.currentWorkspaceId()
+        replyCount: panel.root.inspectorThreadReplyCount
+        replyPreviews: panel.root.inspectorThreadReplyPreviews
+        runtimeReady: panel.root.runtimeWorkReady
+        operationPending: panel.root.composerOperationPending
+        replyBlocked: panel.root.selectedChannelKeyPending
+        messageId: String(panel.root.inspectorItem.messageId || "")
+        messageDeleted: Boolean(panel.root.inspectorItem.deleted)
+        onReplySelected: function(messageId) {
+            panel.root.openTimelineMessageById(messageId)
+        }
+        onLoadOlderRepliesRequested: {
+            panel.root.timelineView.prepareForPrepend()
+            var started = panel.root.selectedChannelTimelineReady
+                ? chaftController.loadOlderChannelTimeline(panel.root.selectedChannel.channelId)
+                : chaftController.loadOlderTimeline()
+            if (!started) {
+                panel.root.timelineView.cancelPrepend()
+            }
+        }
+        sendThreadReplyHandler: function(messageId, text) {
+            if (panel.root.composerOperationPending || panel.root.selectedChannelKeyPending) {
+                return false
+            }
+            var workspaceId = panel.root.currentWorkspaceId()
+            var channelId = String(
+                panel.root.inspectorItem.channelId || panel.root.selectedChannelKey || "")
+            if (channelId.length === 0) {
+                return false
+            }
+            if (chaftController.sendMessageReply(channelId, messageId, text)) {
+                panel.root.beginComposerOperation(
+                    "message",
+                    workspaceId,
+                    channelId,
+                    messageId,
+                    "",
+                    text,
+                    "")
+                return true
+            }
+            return false
+        }
+    }
+}

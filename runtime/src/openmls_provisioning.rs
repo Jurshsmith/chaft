@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use chaft_mls::OPENMLS_KEY_PACKAGE_PROTOCOL;
 use chaft_types::{ChannelId, DeviceId, DeviceKeyPackageId, EventBody, SignedEvent};
@@ -116,17 +116,75 @@ pub(crate) struct OpenMlsAutoProvisionIndex {
     workspace_group_member_ids_by_group_id: BTreeMap<String, BTreeSet<String>>,
     channel_group_member_ids_by_channel_and_group_id:
         BTreeMap<String, BTreeMap<String, BTreeSet<String>>>,
-    workspace_commit_event_id_by_group_epoch: BTreeMap<(String, u64), String>,
-    channel_commit_event_id_by_channel_group_epoch: BTreeMap<(String, String, u64), String>,
+    workspace_commits_by_group_epoch: BTreeMap<(String, u64), Vec<String>>,
+    channel_commits_by_channel_group_epoch: BTreeMap<(String, String, u64), Vec<String>>,
     forked_workspace_group_ids: BTreeSet<String>,
     forked_channel_group_ids: BTreeSet<(String, String)>,
     workspace_revoked_device_ids: BTreeSet<String>,
     channel_revoked_device_ids_by_channel_id: BTreeMap<String, BTreeSet<String>>,
 }
 
+fn collect_event_ancestors<'a>(
+    events_by_id: &HashMap<&'a str, &'a SignedEvent>,
+    cache: &mut HashMap<&'a str, HashSet<&'a str>>,
+    event_id: &'a str,
+) -> HashSet<&'a str> {
+    if let Some(existing) = cache.get(event_id) {
+        return existing.clone();
+    }
+    let mut ancestors = HashSet::new();
+    let mut stack = vec![event_id];
+    while let Some(current) = stack.pop() {
+        if !ancestors.insert(current) {
+            continue;
+        }
+        if let Some(event) = events_by_id.get(current) {
+            for parent in &event.event.parents {
+                if !ancestors.contains(parent.0.as_str()) {
+                    stack.push(parent.0.as_str());
+                }
+            }
+        }
+    }
+    cache.insert(event_id, ancestors.clone());
+    ancestors
+}
+
+fn fork_epoch_is_resolved<'a>(
+    fork_epoch: u64,
+    conflicting_event_ids: &[String],
+    all_group_epochs: &[(&u64, &Vec<String>)],
+    events_by_id: &HashMap<&'a str, &'a SignedEvent>,
+    ancestor_cache: &mut HashMap<&'a str, HashSet<&'a str>>,
+) -> bool {
+    for (epoch, later_ids) in all_group_epochs {
+        if **epoch <= fork_epoch {
+            continue;
+        }
+        for later_id in *later_ids {
+            let Some((later_key, _)) = events_by_id.get_key_value(later_id.as_str()) else {
+                continue;
+            };
+            let ancestors = collect_event_ancestors(events_by_id, ancestor_cache, later_key);
+            if conflicting_event_ids
+                .iter()
+                .all(|conflict_id| ancestors.contains(conflict_id.as_str()))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 impl OpenMlsAutoProvisionIndex {
     pub(crate) fn from_events(events: &[SignedEvent]) -> Self {
         let mut index = Self::default();
+        let events_by_id = events
+            .iter()
+            .map(|event| (event.event_id.0.as_str(), event))
+            .collect::<HashMap<_, _>>();
+
         for event in events {
             match &event.event.body {
                 EventBody::OpenMlsWorkspaceGroupMemberAdded {
@@ -138,13 +196,12 @@ impl OpenMlsAutoProvisionIndex {
                 | EventBody::OpenMlsWorkspaceGroupSelfUpdated {
                     group_id, epoch, ..
                 } => {
-                    let key = (group_id.clone(), *epoch);
-                    if index
-                        .workspace_commit_event_id_by_group_epoch
-                        .insert(key, event.event_id.0.clone())
-                        .is_some_and(|existing| existing != event.event_id.0)
-                    {
-                        index.forked_workspace_group_ids.insert(group_id.clone());
+                    let commits = index
+                        .workspace_commits_by_group_epoch
+                        .entry((group_id.clone(), *epoch))
+                        .or_default();
+                    if !commits.contains(&event.event_id.0) {
+                        commits.push(event.event_id.0.clone());
                     }
                 }
                 EventBody::OpenMlsChannelGroupMemberAdded {
@@ -165,15 +222,12 @@ impl OpenMlsAutoProvisionIndex {
                     epoch,
                     ..
                 } => {
-                    let key = (channel_id.0.clone(), group_id.clone(), *epoch);
-                    if index
-                        .channel_commit_event_id_by_channel_group_epoch
-                        .insert(key, event.event_id.0.clone())
-                        .is_some_and(|existing| existing != event.event_id.0)
-                    {
-                        index
-                            .forked_channel_group_ids
-                            .insert((channel_id.0.clone(), group_id.clone()));
+                    let commits = index
+                        .channel_commits_by_channel_group_epoch
+                        .entry((channel_id.0.clone(), group_id.clone(), *epoch))
+                        .or_default();
+                    if !commits.contains(&event.event_id.0) {
+                        commits.push(event.event_id.0.clone());
                     }
                 }
                 _ => {}
@@ -280,6 +334,53 @@ impl OpenMlsAutoProvisionIndex {
                 _ => {}
             }
         }
+
+        let mut ancestor_cache = HashMap::new();
+        for ((group_id, epoch), commit_ids) in &index.workspace_commits_by_group_epoch {
+            if commit_ids.len() <= 1 {
+                continue;
+            }
+            let group_epochs = index
+                .workspace_commits_by_group_epoch
+                .iter()
+                .filter(|((gid, _), _)| gid == group_id)
+                .map(|((_, ep), ids)| (ep, ids))
+                .collect::<Vec<_>>();
+            if !fork_epoch_is_resolved(
+                *epoch,
+                commit_ids,
+                &group_epochs,
+                &events_by_id,
+                &mut ancestor_cache,
+            ) {
+                index.forked_workspace_group_ids.insert(group_id.clone());
+            }
+        }
+        for ((channel_id, group_id, epoch), commit_ids) in
+            &index.channel_commits_by_channel_group_epoch
+        {
+            if commit_ids.len() <= 1 {
+                continue;
+            }
+            let group_epochs = index
+                .channel_commits_by_channel_group_epoch
+                .iter()
+                .filter(|((cid, gid, _), _)| cid == channel_id && gid == group_id)
+                .map(|((_, _, ep), ids)| (ep, ids))
+                .collect::<Vec<_>>();
+            if !fork_epoch_is_resolved(
+                *epoch,
+                commit_ids,
+                &group_epochs,
+                &events_by_id,
+                &mut ancestor_cache,
+            ) {
+                index
+                    .forked_channel_group_ids
+                    .insert((channel_id.clone(), group_id.clone()));
+            }
+        }
+
         index
     }
 
@@ -387,14 +488,30 @@ impl OpenMlsAutoProvisionIndex {
             .map(|(channel_id, _)| ChannelId(channel_id.clone()))
     }
 
+    #[allow(dead_code)]
+    pub(crate) fn first_forked_channel_id_for_device(
+        &self,
+        device_id: &DeviceId,
+    ) -> Option<ChannelId> {
+        let member_channels = self
+            .channel_group_ids_for_device(device_id)
+            .into_iter()
+            .map(|cid| cid.0)
+            .collect::<BTreeSet<_>>();
+        self.forked_channel_group_ids
+            .iter()
+            .find(|(channel_id, _)| member_channels.contains(channel_id))
+            .map(|(channel_id, _)| ChannelId(channel_id.clone()))
+    }
+
     pub(crate) fn channel_group_has_events(&self, channel_id: &ChannelId) -> bool {
-        self.channel_commit_event_id_by_channel_group_epoch
+        self.channel_commits_by_channel_group_epoch
             .keys()
             .any(|(event_channel_id, _, _)| event_channel_id == &channel_id.0)
     }
 
     pub(crate) fn workspace_group_has_events(&self) -> bool {
-        !self.workspace_commit_event_id_by_group_epoch.is_empty()
+        !self.workspace_commits_by_group_epoch.is_empty()
     }
 
     pub(crate) fn channel_group_ids_for_device(&self, device_id: &DeviceId) -> Vec<ChannelId> {

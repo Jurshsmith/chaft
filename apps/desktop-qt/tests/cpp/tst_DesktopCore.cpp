@@ -56,7 +56,7 @@ private slots:
 
     QVERIFY(saveDesktopConfig(
         tempDir.path(), QStringLiteral("wrk_updated"),
-        QStringLiteral("direct+tcp://127.0.0.1:4100"), {}, {}, true,
+        QStringLiteral("direct+tcp://127.0.0.1:4100"), {}, {}, {}, true,
         QStringLiteral("midnight"), QStringLiteral("manual"),
         QStringLiteral("midnight"), QStringLiteral("paper"), false, false, true,
         true, false, true, {}, {}, {}, {}, {}));
@@ -438,6 +438,212 @@ private slots:
     QVERIFY(updater.latestDownloadUrl().isEmpty());
     QVERIFY(updater.latestReleasePageUrl().isEmpty());
     QVERIFY(updater.latestSha256().isEmpty());
+  }
+
+  void windowGeometrySanitizerClampsBoundsAndPerWorkspaceEndpointsPersist() {
+    const auto undersized = sanitizedWindowGeometry(
+        {{QStringLiteral("width"), 320},
+         {QStringLiteral("height"), 240},
+         {QStringLiteral("x"), 100},
+         {QStringLiteral("y"), 120}});
+    QVERIFY(!undersized.contains(QStringLiteral("width")));
+    QVERIFY(!undersized.contains(QStringLiteral("height")));
+    QCOMPARE(undersized.value(QStringLiteral("x")).toInt(), 100);
+
+    const auto outOfScreen = sanitizedWindowGeometry(
+        {{QStringLiteral("width"), 1280},
+         {QStringLiteral("height"), 720},
+         {QStringLiteral("x"), 999999},
+         {QStringLiteral("y"), 40}});
+    QCOMPARE(outOfScreen.value(QStringLiteral("width")).toInt(), 1280);
+    QCOMPARE(outOfScreen.value(QStringLiteral("height")).toInt(), 720);
+    QVERIFY(!outOfScreen.contains(QStringLiteral("x")));
+
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    const QVariantMap workspaceEndpoints{
+        {QStringLiteral("wrk_alpha"),
+         QStringLiteral("direct+tcp://127.0.0.1:4101")},
+        {QStringLiteral("wrk_beta"),
+         QStringLiteral("direct+tcp://127.0.0.1:4102")},
+    };
+    QVERIFY(saveDesktopConfig(
+        tempDir.path(), QStringLiteral("wrk_alpha"),
+        QStringLiteral("direct+tcp://127.0.0.1:4101"), workspaceEndpoints, {},
+        {}, false, QStringLiteral("chaft-signal"), QStringLiteral("manual"),
+        QStringLiteral("chaft-signal"), QStringLiteral("chaft-canvas"), false,
+        false, true, true, false, true, {}, {}, {}, {}, {}));
+    const auto snapshot = loadDesktopConfigSnapshot(tempDir.path());
+    QCOMPARE(snapshot.defaultPeerEndpointsByWorkspace
+                 .value(QStringLiteral("wrk_alpha"))
+                 .toString(),
+             QStringLiteral("direct+tcp://127.0.0.1:4101"));
+    QCOMPARE(snapshot.defaultPeerEndpointsByWorkspace
+                 .value(QStringLiteral("wrk_beta"))
+                 .toString(),
+             QStringLiteral("direct+tcp://127.0.0.1:4102"));
+  }
+
+  void peerEndpointValidationDistinguishesPolicyFromUnsupportedSyntax() {
+    const auto prevRelays = qEnvironmentVariable("CHAFT_IROH_ALLOW_PUBLIC_RELAYS");
+    qputenv("CHAFT_IROH_ALLOW_PUBLIC_RELAYS", "0");
+    QString policyErr;
+    QVERIFY(!validatePeerEndpointForUse(
+        QStringLiteral("iroh://0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef?relay=https://relay.example"),
+        &policyErr));
+    QVERIFY(policyErr.contains(QStringLiteral("policy"), Qt::CaseInsensitive));
+
+    QString syntaxErr;
+    QVERIFY(!validatePeerEndpointForUse(QStringLiteral("ftp://bad.host"),
+                                        &syntaxErr));
+    QVERIFY(syntaxErr.contains(QStringLiteral("not supported"),
+                               Qt::CaseInsensitive));
+
+    if (prevRelays.isEmpty()) {
+      qunsetenv("CHAFT_IROH_ALLOW_PUBLIC_RELAYS");
+    } else {
+      qputenv("CHAFT_IROH_ALLOW_PUBLIC_RELAYS", prevRelays.toUtf8());
+    }
+  }
+
+  void updateControllerClearMetadataResetsCachedUpdate() {
+    UpdateController updater;
+    const auto target = updater.releaseTarget();
+    const auto channel = updater.releaseChannel();
+    const QJsonObject validEntry{
+        {QStringLiteral("version"), QStringLiteral("9.9.9")},
+        {QStringLiteral("signingStatus"), QStringLiteral("notarized")},
+        {QStringLiteral("downloadUrl"),
+         QStringLiteral("https://chaft.ai/releases/download/v9.9.9/Chaft.dmg")},
+    };
+    const auto payload =
+        QJsonDocument(QJsonObject{
+                          {QStringLiteral("schemaVersion"), 1},
+                          {QStringLiteral("channel"), channel},
+                          {QStringLiteral("targets"),
+                           QJsonObject{{target, validEntry}}}})
+            .toJson(QJsonDocument::Compact);
+    QString parseError;
+    QVERIFY(updater.applyUpdateFeedPayload(payload, &parseError));
+    QVERIFY(updater.updateAvailable());
+    QCOMPARE(updater.latestVersion(), QStringLiteral("9.9.9"));
+
+    updater.clearLatestReleaseMetadata();
+    QVERIFY(!updater.updateAvailable());
+    QVERIFY(updater.latestVersion().isEmpty());
+    QVERIFY(updater.latestDownloadUrl().isEmpty());
+  }
+
+  void updateControllerInvalidFeedUrlClearsCachedUpdate() {
+    const auto prevOverride = qEnvironmentVariable("CHAFT_UPDATE_FEED_URL");
+    qputenv("CHAFT_UPDATE_FEED_URL", "http://untrusted.example.com/feed.json");
+    UpdateController updater;
+    const auto target = updater.releaseTarget();
+    const auto channel = updater.releaseChannel();
+    const QJsonObject validEntry{
+        {QStringLiteral("version"), QStringLiteral("9.9.9")},
+        {QStringLiteral("signingStatus"), QStringLiteral("notarized")},
+        {QStringLiteral("downloadUrl"),
+         QStringLiteral("https://chaft.ai/releases/download/v9.9.9/Chaft.dmg")},
+    };
+    const auto payload =
+        QJsonDocument(QJsonObject{
+                          {QStringLiteral("schemaVersion"), 1},
+                          {QStringLiteral("channel"), channel},
+                          {QStringLiteral("targets"),
+                           QJsonObject{{target, validEntry}}}})
+            .toJson(QJsonDocument::Compact);
+    QString parseError;
+    QVERIFY(updater.applyUpdateFeedPayload(payload, &parseError));
+    QVERIFY(updater.updateAvailable());
+
+    updater.checkForUpdates();
+    QVERIFY(!updater.checking());
+    QVERIFY(!updater.updateAvailable());
+    QVERIFY(updater.latestVersion().isEmpty());
+    QVERIFY(updater.latestDownloadUrl().isEmpty());
+
+    if (prevOverride.isEmpty()) {
+      qunsetenv("CHAFT_UPDATE_FEED_URL");
+    } else {
+      qputenv("CHAFT_UPDATE_FEED_URL", prevOverride.toUtf8());
+    }
+  }
+
+  void replaceTargetWithStagedFileEdgeCases() {
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    const QDir dir(tempDir.path());
+
+    // 1. Long filename near NAME_MAX does not overflow with suffix
+    const QString longName = QString(240, QLatin1Char('a')) + QStringLiteral(".json");
+    const QString targetPath = dir.filePath(longName);
+    const QString stagedPath = dir.filePath(QStringLiteral(".chaft-export-abc12345.tmp"));
+    {
+      QFile existing(targetPath);
+      QVERIFY(existing.open(QIODevice::WriteOnly));
+      existing.write("old");
+    }
+    {
+      QFile staged(stagedPath);
+      QVERIFY(staged.open(QIODevice::WriteOnly));
+      staged.write("new");
+    }
+    QString err;
+    QVERIFY(replaceTargetWithStagedFile(stagedPath, targetPath,
+                                        QStringLiteral("abc12345"), &err));
+    QVERIFY(err.isEmpty());
+    {
+      QFile readBack(targetPath);
+      QVERIFY(readBack.open(QIODevice::ReadOnly));
+      QCOMPARE(readBack.readAll(), QByteArray("new"));
+    }
+
+    // 2. stagedPath == targetPath is a safe no-op
+    QVERIFY(replaceTargetWithStagedFile(targetPath, targetPath,
+                                        QStringLiteral("deadbeef"), &err));
+    QVERIFY(QFileInfo::exists(targetPath));
+
+    // 3. Pre-existing unrelated backup with matching token is never overwritten
+    const QString conflictingBak =
+        dir.filePath(QStringLiteral(".chaft-export-deadbeef.bak"));
+    {
+      QFile bak(conflictingBak);
+      QVERIFY(bak.open(QIODevice::WriteOnly));
+      bak.write("unrelated");
+    }
+    const QString stagedPath2 = dir.filePath(QStringLiteral(".chaft-export-deadbeef.tmp"));
+    {
+      QFile staged(stagedPath2);
+      QVERIFY(staged.open(QIODevice::WriteOnly));
+      staged.write("newer");
+    }
+    QVERIFY(replaceTargetWithStagedFile(stagedPath2, targetPath,
+                                        QStringLiteral("deadbeef"), &err));
+    {
+      QFile bakRead(conflictingBak);
+      QVERIFY(bakRead.open(QIODevice::ReadOnly));
+      QCOMPARE(bakRead.readAll(), QByteArray("unrelated"));
+    }
+
+    // 4. Dangling symlink target is safely replaced
+    const QString symlinkTarget = dir.filePath(QStringLiteral("dangling.json"));
+    QVERIFY(QFile::link(dir.filePath(QStringLiteral("nonexistent-target.json")),
+                        symlinkTarget));
+    const QString stagedPath3 = dir.filePath(QStringLiteral(".chaft-export-11223344.tmp"));
+    {
+      QFile staged(stagedPath3);
+      QVERIFY(staged.open(QIODevice::WriteOnly));
+      staged.write("from-symlink");
+    }
+    QVERIFY(replaceTargetWithStagedFile(stagedPath3, symlinkTarget,
+                                        QStringLiteral("11223344"), &err));
+    QVERIFY(!QFileInfo(symlinkTarget).isSymLink());
+    {
+      QFile readSym(symlinkTarget);
+      QVERIFY(readSym.open(QIODevice::ReadOnly));
+      QCOMPARE(readSym.readAll(), QByteArray("from-symlink"));
+    }
   }
 };
 

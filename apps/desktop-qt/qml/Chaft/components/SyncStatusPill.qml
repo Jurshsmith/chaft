@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 import Chaft
 
 Rectangle {
@@ -12,6 +13,7 @@ Rectangle {
 
     implicitHeight: 28
     implicitWidth: pillRow.implicitWidth + 22
+    clip: true
     radius: Tokens.radiusPill
     color: pillMouse.containsMouse
         ? Qt.rgba(tone.r, tone.g, tone.b, 0.22)
@@ -36,29 +38,33 @@ Rectangle {
     Accessible.description: (expanded ? "Hide" : "Show") + " sharing controls. " + detail
     Accessible.onPressAction: root.toggled()
 
-    Row {
+    RowLayout {
         id: pillRow
-        anchors.centerIn: parent
+        anchors.fill: parent
+        anchors.leftMargin: 11
+        anchors.rightMargin: 11
         spacing: 6
 
         Rectangle {
-            anchors.verticalCenter: parent.verticalCenter
-            width: 8
-            height: 8
+            Layout.alignment: Qt.AlignVCenter
+            Layout.preferredWidth: 8
+            Layout.preferredHeight: 8
             radius: width / 2
             color: root.tone
         }
 
         Text {
-            anchors.verticalCenter: parent.verticalCenter
+            Layout.fillWidth: true
+            Layout.alignment: Qt.AlignVCenter
             text: root.label
             color: Tokens.textStrong
             font.pixelSize: Tokens.fontSizeSm
             font.weight: Font.Medium
+            elide: Text.ElideRight
         }
 
         Text {
-            anchors.verticalCenter: parent.verticalCenter
+            Layout.alignment: Qt.AlignVCenter
             text: root.expanded ? "▴" : "▾"
             color: Tokens.textMuted
             font.pixelSize: Tokens.fontSizeXs

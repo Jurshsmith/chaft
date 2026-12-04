@@ -66,6 +66,7 @@ bool ChaftController::selectWorkspace(const QString &workspaceId) {
     m_channelSearchQuery.clear();
     m_channelSearchResults.clear();
     clearWorkspaceStorageHealth();
+    syncDefaultPeerEndpointForWorkspace(normalizedWorkspaceId);
     emit channelSearchChanged();
     if (!m_rawEventStoreMode) {
       persistDesktopConfig();
@@ -821,8 +822,8 @@ bool ChaftController::saveAttachment(const QString &messageId,
     if (!ensureRuntimeWorkspace()) {
       return false;
     }
-    if (workspaceOperationInFlight()) {
-      setSyncStatus(QStringLiteral("operation already running"));
+    if (m_attachmentSaveInFlightCount > 0) {
+      setSyncStatus(QStringLiteral("file save already in progress"));
       return false;
     }
 

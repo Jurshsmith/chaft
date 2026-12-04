@@ -20,50 +20,52 @@ RowLayout {
     Accessible.name: "Backup address"
     Accessible.description: statusText + ". " + supportDetailText
 
+    readonly property string shortEndpointLabel: {
+        var trimmed = String(endpoint || "").trim()
+        if (trimmed.length <= 36) {
+            return trimmed
+        }
+        return trimmed.slice(0, 18) + "..." + trimmed.slice(trimmed.length - 12)
+    }
+
     ColumnLayout {
         Layout.fillWidth: true
-        spacing: 1
+        spacing: 2
 
         Text {
             Layout.fillWidth: true
-            text: "Backup destination"
+            text: root.shortEndpointLabel.length > 0
+                ? root.shortEndpointLabel
+                : "Backup destination"
             color: Tokens.textStrong
             font.pixelSize: Tokens.fontSizeSm
             font.weight: Font.DemiBold
-            elide: Text.ElideRight
-        }
-
-        Text {
-            Layout.fillWidth: true
-            visible: false
-            text: root.supportDetailText
-            color: Tokens.textMuted
-            font.family: Tokens.fontMono
-            font.pixelSize: Tokens.fontSizeXs
             elide: Text.ElideMiddle
         }
 
         Text {
             Layout.fillWidth: true
+            visible: root.statusText.length > 0
             text: root.statusText.length > 0
                 ? root.statusText.charAt(0).toUpperCase() + root.statusText.slice(1)
                 : ""
             color: Tokens.textMuted
-            opacity: 0.72
             font.pixelSize: Tokens.fontSizeXs
             elide: Text.ElideRight
         }
     }
 
     Button {
+        id: backupMoreButton
         text: "⋯"
-        implicitWidth: 42
+        Layout.minimumWidth: 36
         Accessible.name: "More backup destination actions"
         onClicked: backupActionsMenu.open()
 
         Menu {
             id: backupActionsMenu
-            y: parent.height
+            x: backupMoreButton.width - width
+            y: backupMoreButton.height
 
             MenuItem {
                 text: "Copy support address"

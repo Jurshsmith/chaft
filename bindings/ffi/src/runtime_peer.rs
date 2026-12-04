@@ -11,6 +11,7 @@ use chaft_net_iroh::{IrohSyncPeer, IrohTransportConfig};
 use chaft_runtime::PEER_ENDPOINT_MAX_BYTES;
 use chaft_store::EventStore;
 use tokio::sync::oneshot;
+use zeroize::Zeroizing;
 
 use crate::{
     envelope::{FfiResult, ffi_error, result_envelope},
@@ -20,7 +21,8 @@ use crate::{
     open_runtime_from_ffi, open_runtime_from_paths,
     peer_endpoint::{validate_direct_listen_endpoint_text, validate_peer_endpoint_text},
     peer_host::{
-        HostedPeer, StoppedPeer, next_hosted_peer_id, register_hosted_peer, stop_hosted_peer,
+        HostedPeer, StoppedPeer, acquire_hosted_peer_slot, next_hosted_peer_id,
+        register_hosted_peer, stop_hosted_peer,
     },
 };
 
@@ -45,6 +47,7 @@ pub(crate) fn runtime_start_direct_peer_result(
         validate_peer_endpoint_text(&listen, "listen")?;
         validate_direct_listen_endpoint_text(&listen)?;
         let runtime = open_runtime_from_paths(&data_dir, identity_file)?;
+        let slot = acquire_hosted_peer_slot("runtime_direct_peer_limit_reached")?;
         let paths = runtime.paths().clone();
         let peer_id = next_hosted_peer_id("direct-peer");
         let (shutdown_tx, shutdown_rx) = oneshot::channel();
@@ -122,6 +125,7 @@ pub(crate) fn runtime_start_direct_peer_result(
             endpoint,
             shutdown_tx,
             thread,
+            slot,
             "runtime_direct_peer_registry_failed",
         )
     })
@@ -163,7 +167,8 @@ where
     result_envelope(|| {
         let config = build_config();
         let runtime = open_runtime_from_ffi(data_dir, identity_file)?;
-        let iroh_secret_key = runtime.iroh_endpoint_secret_key_bytes();
+        let slot = acquire_hosted_peer_slot("runtime_iroh_peer_limit_reached")?;
+        let iroh_secret_key = Zeroizing::new(runtime.iroh_endpoint_secret_key_bytes());
         let paths = runtime.paths().clone();
         let peer_id = next_hosted_peer_id("iroh-peer");
         let (shutdown_tx, shutdown_rx) = oneshot::channel();
@@ -202,7 +207,7 @@ where
                 let server = match IrohSyncPeer::bind_with_secret_key_bytes(
                     sync_store,
                     config,
-                    iroh_secret_key,
+                    *iroh_secret_key,
                 )
                 .await
                 {
@@ -236,6 +241,7 @@ where
             endpoint,
             shutdown_tx,
             thread,
+            slot,
             "runtime_iroh_peer_registry_failed",
         )
     })

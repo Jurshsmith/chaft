@@ -69,11 +69,13 @@ Canvas {
         interval: 40
         repeat: true
         running: root.visible && Tokens.motionEnabled
+            && Qt.application.state === Qt.ApplicationActive
         onTriggered: root.stepNodes()
     }
 
     SequentialAnimation on pulsePhase {
         running: root.visible && Tokens.motionEnabled
+            && Qt.application.state === Qt.ApplicationActive
         loops: Animation.Infinite
         NumberAnimation { from: 0; to: 1; duration: 1700; easing.type: Easing.InOutSine }
         NumberAnimation { from: 1; to: 0; duration: 1700; easing.type: Easing.InOutSine }

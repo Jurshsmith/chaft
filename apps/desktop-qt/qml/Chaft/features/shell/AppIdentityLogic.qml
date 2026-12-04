@@ -90,7 +90,7 @@ QtObject {
 
     function channelMatchesSearch(channel) {
         return String(channel.name || "").toLowerCase().indexOf(root.normalizedSearchQuery) !== -1
-            || String(channel.channelId || "").toLowerCase().indexOf(root.normalizedSearchQuery) !== -1
+            || String(channel.topic || "").toLowerCase().indexOf(root.normalizedSearchQuery) !== -1
     }
 
     function filteredChannelRows() {

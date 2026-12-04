@@ -19,11 +19,16 @@ Rectangle {
             : "Add a teammate address, then fetch history")
     signal repairRequested
 
-    width: 108
-    height: 24
+    implicitWidth: Math.max(96, repairText.implicitWidth + 18)
+    implicitHeight: 24
+    width: implicitWidth
+    height: implicitHeight
     radius: Tokens.radiusSm
     color: repairMouse.containsMouse && repairEnabled ? Tokens.secureSurface : Tokens.surfaceRaised
-    border.color: repairEnabled ? Tokens.borderSubtle : Tokens.warning
+    border.width: root.activeFocus ? 2 : 1
+    border.color: root.activeFocus
+        ? Tokens.accent
+        : (repairEnabled ? Tokens.borderSubtle : Tokens.warning)
     opacity: repairEnabled ? 1.0 : 0.72
     activeFocusOnTab: visible && repairEnabled
 
@@ -39,6 +44,7 @@ Rectangle {
     }
 
     Text {
+        id: repairText
         anchors.centerIn: parent
         text: root.actionLabel
         color: root.repairEnabled ? Tokens.textMuted : Tokens.warningText

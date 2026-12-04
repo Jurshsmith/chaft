@@ -46,7 +46,7 @@ Rectangle {
             id: sectionHeader
             visible: root.title.length > 0 || root.badgeText.length > 0 || root.collapsible
             Layout.fillWidth: true
-            implicitHeight: visible ? 28 : 0
+            implicitHeight: visible ? Math.max(28, headerRow.implicitHeight + 4) : 0
             radius: Tokens.radiusSm
             color: root.collapsible && headerMouse.containsMouse
                 ? Tokens.hoverWash
@@ -73,6 +73,7 @@ Rectangle {
             }
 
             RowLayout {
+                id: headerRow
                 anchors.fill: parent
                 anchors.leftMargin: root.collapsible ? Tokens.space1 : 0
                 anchors.rightMargin: root.collapsible ? Tokens.space1 : 0
@@ -86,6 +87,7 @@ Rectangle {
                 }
 
                 Text {
+                    Layout.fillWidth: true
                     text: root.title
                     color: root.danger ? Tokens.warningText : Tokens.textStrong
                     font.pixelSize: Tokens.fontSizeLg
@@ -111,10 +113,6 @@ Rectangle {
                         font.pixelSize: Tokens.fontSizeXs
                         font.weight: Font.DemiBold
                     }
-                }
-
-                Item {
-                    Layout.fillWidth: true
                 }
             }
 

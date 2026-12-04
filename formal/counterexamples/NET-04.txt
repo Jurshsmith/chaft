@@ -1,0 +1,31 @@
+$ cd formal/lean && PATH="$HOME/.elan/bin:$PATH" lake build ChaftFormal.WireCodecBijection ChaftFormal.RedCounterexamplesWireMediaCrypto
+Build completed successfully.
+
+$ cd formal/lean && PATH="$HOME/.elan/bin:$PATH" lake env lean --stdin (NET-04 witness & axiom check)
+'ChaftFormal.RedCounterexamplesWireMediaCrypto.net04_encoded_starts_with_0x0A_0x7B' depends on axioms: [propext]
+'ChaftFormal.RedCounterexamplesWireMediaCrypto.net04_looks_like_json_misclassifies_protobuf' depends on axioms: [propext]
+'ChaftFormal.RedCounterexamplesWireMediaCrypto.net04_trust_snapshot_roundtrip_fails' depends on axioms: [propext]
+'ChaftFormal.RedCounterexamplesWireMediaCrypto.net04_peer_endpoint_trim_breaks_roundtrip' does not depend on any axioms
+[10, 123, 8, 8]
+true
+Except.ok { endpointId := "ep_01",
+  endpoint := "https://peer.example:8443",
+  transport := "quic",
+  isBackupPeer := true,
+  expiresAtMs := none,
+  replicaStorageClass := none,
+  replicaRetentionHint := none }
+
+Summary (NET-04 Red Falsifications in ChaftFormal.RedCounterexamplesWireMediaCrypto):
+1. TrustSnapshot 0x0A 0x7B looks_like_json misclassification (`network/wire/src/codec.rs:1138-1182`):
+   - Witness `net04SnapshotWitness`: protobuf `WireSignedTrustSnapshot` with field-1 (`snapshot`)
+     payload length = 123 bytes (`0x7B`).
+   - Encoded wire prefix: `[0x0A, 0x7B, 0x08, 0x08, ...]` (`[10, 123, 8, 8]`).
+   - `looks_like_json` treats `0x0A` (`'\n'`) as ASCII whitespace and checks the next byte `0x7B` (`'{'`),
+     returning `true` and dispatching protobuf bytes to `serde_json::from_slice`, breaking `decode(encode(s)) = ok s`.
+   - Theorems: `net04_encoded_starts_with_0x0A_0x7B`, `net04_looks_like_json_misclassifies_protobuf`,
+     `net04_trust_snapshot_roundtrip_fails`.
+2. PeerEndpointPublished `.trim().is_empty()` mutation (`network/wire/src/codec.rs:748-767`):
+   - Witness `net04PeerEndpointWitness`: `replicaRetentionHint := some "   "`.
+   - `CurrentModel.decodePeerEndpoint` drops `some "   "` to `none`, breaking `decode(encode(e)) = ok e`.
+   - Theorem: `net04_peer_endpoint_trim_breaks_roundtrip`.

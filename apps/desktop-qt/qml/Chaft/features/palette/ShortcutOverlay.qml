@@ -10,15 +10,35 @@ Popup {
 
     // Shortcut registry rows: { label, keys }. Set by App.qml from the single
     // shortcutRows source shared with the command palette labels.
+    property var app: null
     property var rows: []
+    property var previousFocusItem: null
 
-    width: Math.min(440, parent ? parent.width - Tokens.space4 * 2 : 440)
+    width: Math.min(460, parent ? Math.max(260, parent.width - Tokens.space4 * 2) : 460)
+    height: Math.min(
+        overlayColumn.implicitHeight + padding * 2,
+        parent ? Math.max(220, parent.height - Tokens.space4 * 2) : 480)
     x: parent ? Math.round((parent.width - width) / 2) : 0
-    y: parent ? Math.round((parent.height - height) / 2) : 0
+    y: parent ? Math.max(Tokens.space2, Math.round((parent.height - height) / 2)) : 0
     modal: true
     focus: true
     padding: Tokens.space3
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+    onOpened: {
+        overlay.previousFocusItem = overlay.app ? overlay.app.activeFocusItem : null
+        shortcutScroll.forceActiveFocus()
+    }
+
+    onClosed: {
+        if (overlay.previousFocusItem && overlay.previousFocusItem.forceActiveFocus) {
+            var target = overlay.previousFocusItem
+            Qt.callLater(function() {
+                target.forceActiveFocus()
+            })
+        }
+        overlay.previousFocusItem = null
+    }
 
     background: Rectangle {
         radius: Tokens.radiusMd
@@ -28,6 +48,7 @@ Popup {
     }
 
     contentItem: ColumnLayout {
+        id: overlayColumn
         spacing: Tokens.space2
 
         Text {
@@ -42,33 +63,65 @@ Popup {
             Accessible.name: "Keyboard shortcuts"
         }
 
-        Repeater {
-            model: overlay.rows
+        ScrollView {
+            id: shortcutScroll
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.preferredHeight: shortcutRowsColumn.implicitHeight
+            clip: true
+            contentWidth: availableWidth
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            ScrollBar.vertical.policy: ScrollBar.AsNeeded
 
-            delegate: RowLayout {
-                id: shortcutRow
-                required property var modelData
+            Accessible.role: Accessible.List
+            Accessible.name: "Keyboard shortcuts list"
 
-                Layout.fillWidth: true
-                spacing: Tokens.space2
+            ColumnLayout {
+                id: shortcutRowsColumn
+                width: shortcutScroll.availableWidth
+                spacing: Tokens.space1
 
-                Accessible.role: Accessible.StaticText
-                Accessible.name: shortcutRow.modelData.label + ", "
-                    + shortcutRow.modelData.keys
+                Repeater {
+                    model: overlay.rows
 
-                Text {
-                    Layout.fillWidth: true
-                    text: shortcutRow.modelData.label
-                    color: Tokens.textStrong
-                    font.pixelSize: Tokens.fontSizeSm
-                    elide: Text.ElideRight
-                }
+                    delegate: RowLayout {
+                        id: shortcutRow
+                        required property var modelData
 
-                Text {
-                    text: shortcutRow.modelData.keys
-                    color: Tokens.textMuted
-                    font.family: Tokens.fontMono
-                    font.pixelSize: Tokens.fontSizeSm
+                        Layout.fillWidth: true
+                        Layout.minimumHeight: 28
+                        spacing: Tokens.space2
+
+                        Accessible.role: Accessible.ListItem
+                        Accessible.name: shortcutRow.modelData.label + ", "
+                            + shortcutRow.modelData.keys
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: shortcutRow.modelData.label
+                            color: Tokens.textStrong
+                            font.pixelSize: Tokens.fontSizeSm
+                            elide: Text.ElideRight
+                        }
+
+                        Rectangle {
+                            implicitWidth: keyLabel.implicitWidth + 12
+                            implicitHeight: 22
+                            radius: Tokens.radiusXs
+                            color: Tokens.surfaceBase
+                            border.width: 1
+                            border.color: Tokens.borderSubtle
+
+                            Text {
+                                id: keyLabel
+                                anchors.centerIn: parent
+                                text: shortcutRow.modelData.keys
+                                color: Tokens.textStrong
+                                font.family: Tokens.fontMono
+                                font.pixelSize: Tokens.fontSizeXs
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -76,7 +129,7 @@ Popup {
         Text {
             Layout.fillWidth: true
             Layout.topMargin: Tokens.space1
-            text: "Esc closes this overlay"
+            text: "Press Esc, ?, or " + (Qt.platform.os === "osx" ? "⌘" : "Ctrl+") + "/ to close"
             color: Tokens.textMuted
             font.pixelSize: Tokens.fontSizeXs
             elide: Text.ElideRight

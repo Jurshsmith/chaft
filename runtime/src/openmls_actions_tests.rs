@@ -1,6 +1,6 @@
 use std::{fs, path::Path};
 
-use chaft_types::WorkspaceRole;
+use chaft_types::{ChannelId, WorkspaceRole};
 
 use super::*;
 
@@ -72,7 +72,7 @@ fn generic_openmls_publish_rejects_malformed_and_copied_packages() {
         .publish_device_key_package(
             workspace_id.clone(),
             OPENMLS_KEY_PACKAGE_PROTOCOL,
-            copied.key_package,
+            copied.key_package.clone(),
         )
         .unwrap_err();
     assert!(matches!(
@@ -122,7 +122,7 @@ fn openmls_group_add_revalidates_recorded_package_protocol_identity_and_bytes() 
         &alice,
         &workspace_id,
         OPENMLS_KEY_PACKAGE_PROTOCOL,
-        copied.key_package,
+        copied.key_package.clone(),
     );
     for result in [
         alice
@@ -148,7 +148,7 @@ fn openmls_group_add_revalidates_recorded_package_protocol_identity_and_bytes() 
         &alice,
         &workspace_id,
         "openmls/key-package",
-        valid_but_wrong_protocol.key_package,
+        valid_but_wrong_protocol.key_package.clone(),
     );
     assert!(matches!(
         alice.add_openmls_workspace_group_member(

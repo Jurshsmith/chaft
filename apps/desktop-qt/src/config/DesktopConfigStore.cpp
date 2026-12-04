@@ -622,6 +622,17 @@ QVariantMap sanitizedWindowGeometry(const QVariantMap &geometry) {
   if (height >= kMinDesktopWindowHeight && height <= kMaxDesktopWindowHeight) {
     sanitized.insert(QStringLiteral("height"), height);
   }
+  if (geometry.contains(QStringLiteral("x")) &&
+      geometry.contains(QStringLiteral("y"))) {
+    bool xOk = false;
+    bool yOk = false;
+    const auto x = geometry.value(QStringLiteral("x")).toInt(&xOk);
+    const auto y = geometry.value(QStringLiteral("y")).toInt(&yOk);
+    if (xOk && yOk && x >= -16384 && x <= 16384 && y >= -16384 && y <= 16384) {
+      sanitized.insert(QStringLiteral("x"), x);
+      sanitized.insert(QStringLiteral("y"), y);
+    }
+  }
   return sanitized;
 }
 
@@ -632,8 +643,23 @@ QVariantMap loadWindowGeometry(const QString &runtimeDir) {
                                      .toVariantMap());
 }
 
+QVariantMap sanitizedDefaultPeerEndpointsByWorkspace(const QVariantMap &endpoints) {
+  QVariantMap sanitized;
+  for (auto it = endpoints.constBegin(); it != endpoints.constEnd(); ++it) {
+    const auto workspaceId = normalizedSelectedWorkspaceId(it.key());
+    const auto endpoint = it.value().toString().trimmed();
+    if (workspaceId.isEmpty() || endpoint.isEmpty() ||
+        endpoint.toUtf8().size() > kMaxPeerEndpointBytes) {
+      continue;
+    }
+    sanitized.insert(workspaceId, endpoint);
+  }
+  return sanitized;
+}
+
 bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId,
                        const QString &defaultPeerEndpoint,
+                       const QVariantMap &defaultPeerEndpointsByWorkspace,
                        const QStringList &backupPeerEndpoints,
                        const QVariantMap &backupPeerStatuses,
                        bool autoBackupEnabled, const QString &themeId,
@@ -664,6 +690,7 @@ bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId,
       QStringLiteral("schemaVersion"),
       QStringLiteral("workspaceId"),
       QStringLiteral("defaultPeerEndpoint"),
+      QStringLiteral("defaultPeerEndpoints"),
       QStringLiteral("backupPeerEndpoints"),
       QStringLiteral("backupPeerStatuses"),
       QStringLiteral("autoBackupEnabled"),
@@ -693,6 +720,12 @@ bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId,
   }
   if (!defaultPeerEndpoint.isEmpty()) {
     config.insert(QStringLiteral("defaultPeerEndpoint"), defaultPeerEndpoint);
+  }
+  const auto sanitizedWorkspaceEndpoints =
+      sanitizedDefaultPeerEndpointsByWorkspace(defaultPeerEndpointsByWorkspace);
+  if (!sanitizedWorkspaceEndpoints.isEmpty()) {
+    config.insert(QStringLiteral("defaultPeerEndpoints"),
+                  QJsonObject::fromVariantMap(sanitizedWorkspaceEndpoints));
   }
   const auto normalizedBackupPeers =
       normalizedBackupPeerEndpoints(backupPeerEndpoints);
@@ -810,6 +843,11 @@ DesktopConfigSnapshot loadDesktopConfigSnapshot(const QString &runtimeDir) {
       config.value(QStringLiteral("workspaceId")).toString());
   snapshot.defaultPeerEndpoint =
       config.value(QStringLiteral("defaultPeerEndpoint")).toString();
+  snapshot.defaultPeerEndpointsByWorkspace =
+      sanitizedDefaultPeerEndpointsByWorkspace(
+          config.value(QStringLiteral("defaultPeerEndpoints"))
+              .toObject()
+              .toVariantMap());
 
   QStringList rawBackupPeers;
   const auto backupValues =

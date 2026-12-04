@@ -34,6 +34,8 @@ mod compromise;
 mod compromise_runtime;
 mod content_keys;
 mod error;
+#[cfg(feature = "formal-trace")]
+pub mod formal_trace;
 mod full_backup;
 mod local_file_io;
 mod local_secret;
@@ -55,6 +57,7 @@ mod storage_diagnostics;
 mod storage_format;
 mod sync_results;
 mod sync_runtime;
+mod threshold_governance;
 mod trust_snapshot;
 mod workspace_actions;
 mod workspace_invites;
@@ -181,6 +184,11 @@ pub(crate) use sync_results::merge_published_workspace;
 pub use sync_results::{
     PublishedWorkspace, PulledOpenMlsCatchup, PulledOpenMlsChannelCatchup, PulledWorkspace,
     PulledWorkspaceGap, SyncedWorkspace,
+};
+pub use threshold_governance::{
+    ConfiguredThresholdGovernancePolicy, CreatedThresholdGovernanceProposal,
+    FinalizedThresholdGovernanceProposal, SubmittedThresholdGovernanceShare,
+    ThresholdGovernanceStateSummary,
 };
 pub use workspace_actions::{
     AddedChannelMember, AddedReaction, CreatedChannel, CreatedMessage, CreatedWorkspace,
@@ -1018,20 +1026,153 @@ impl LocalRuntime {
     where
         F: FnOnce(&Self) -> Result<(), RuntimeError>,
     {
+        self.sign_authorize_save_key_with_event_id_and_append_with_history(
+            event,
+            history,
+            target_key_path,
+            |runtime, _| save_key(runtime),
+        )
+    }
+
+    fn sign_authorize_save_key_with_event_id_and_append_with_history<F>(
+        &self,
+        event: SignableEvent,
+        history: &[SignedEvent],
+        target_key_path: &Path,
+        save_key: F,
+    ) -> Result<SignedEvent, RuntimeError>
+    where
+        F: FnOnce(&Self, &EventId) -> Result<(), RuntimeError>,
+    {
+        self.sign_authorize_save_key_with_optional_lock(
+            None,
+            event,
+            history,
+            target_key_path,
+            save_key,
+        )
+    }
+
+    fn sign_authorize_save_key_locked_and_append_with_history<F>(
+        &self,
+        commit_lock: &pending_commit::WorkspaceCommitLock,
+        event: SignableEvent,
+        history: &[SignedEvent],
+        target_key_path: &Path,
+        save_key: F,
+    ) -> Result<SignedEvent, RuntimeError>
+    where
+        F: FnOnce(&Self) -> Result<(), RuntimeError>,
+    {
+        self.sign_authorize_save_key_with_optional_lock(
+            Some(commit_lock),
+            event,
+            history,
+            target_key_path,
+            |runtime, _| save_key(runtime),
+        )
+    }
+
+    fn sign_authorize_save_key_with_optional_lock<F>(
+        &self,
+        commit_lock: Option<&pending_commit::WorkspaceCommitLock>,
+        event: SignableEvent,
+        history: &[SignedEvent],
+        target_key_path: &Path,
+        save_key: F,
+    ) -> Result<SignedEvent, RuntimeError>
+    where
+        F: FnOnce(&Self, &EventId) -> Result<(), RuntimeError>,
+    {
         let signed = self.identity.sign_event(event);
         authorize_event_with_history(history, &signed)?;
-        let guard = pending_commit::PendingKeyCommitGuard::begin(
-            &self.paths,
-            &signed.event_id,
-            target_key_path,
-        )?;
-        if let Err(error) = save_key(self) {
+        enum Guard<'a> {
+            Owned(pending_commit::PendingKeyCommitGuard),
+            Locked(pending_commit::LockedPendingKeyCommitGuard<'a>),
+        }
+        impl Guard<'_> {
+            fn rollback(self) {
+                match self {
+                    Self::Owned(g) => g.rollback(),
+                    Self::Locked(g) => g.rollback(),
+                }
+            }
+            fn rollback_if_uncommitted(self, store: &chaft_store::EventStore) {
+                match self {
+                    Self::Owned(g) => g.rollback_if_uncommitted(store),
+                    Self::Locked(g) => g.rollback_if_uncommitted(store),
+                }
+            }
+            fn commit(self) {
+                match self {
+                    Self::Owned(g) => g.commit(),
+                    Self::Locked(g) => g.commit(),
+                }
+            }
+            #[cfg(feature = "formal-trace")]
+            fn trace_context(&self) -> (&str, u64) {
+                match self {
+                    Self::Owned(g) => g.trace_context(),
+                    Self::Locked(g) => g.trace_context(),
+                }
+            }
+        }
+        let guard = match commit_lock {
+            Some(lock) => Guard::Locked(lock.begin_key_commit(
+                &self.paths,
+                &signed.event_id,
+                target_key_path,
+            )?),
+            None => Guard::Owned(pending_commit::PendingKeyCommitGuard::begin(
+                &self.paths,
+                &signed.event_id,
+                target_key_path,
+            )?),
+        };
+        if let Err(error) = save_key(self, &signed.event_id) {
             guard.rollback();
             return Err(error);
         }
+        #[cfg(feature = "formal-trace")]
+        let trace_epoch = {
+            let (writer, op_id) = guard.trace_context();
+            let raw_epoch = match &signed.event.body {
+                EventBody::ContentKeyEpochPublished { epoch, .. } => *epoch,
+                _ => 1,
+            };
+            let norm_epoch =
+                crate::formal_trace::normalize_epoch_for_target(target_key_path, raw_epoch);
+            crate::formal_trace::emit(&serde_json::json!({
+                "action": "WriteKeyFile",
+                "writer": writer,
+                "op": op_id,
+                "epoch": norm_epoch,
+                "rawEpoch": raw_epoch,
+            }));
+            norm_epoch
+        };
         if let Err(error) = self.store.append_event(&signed) {
-            guard.rollback();
+            #[cfg(feature = "formal-trace")]
+            {
+                let (writer, op_id) = guard.trace_context();
+                crate::formal_trace::emit(&serde_json::json!({
+                    "action": "AppendEventFail",
+                    "writer": writer,
+                    "op": op_id,
+                }));
+            }
+            guard.rollback_if_uncommitted(&self.store);
             return Err(error.into());
+        }
+        #[cfg(feature = "formal-trace")]
+        {
+            let (writer, op_id) = guard.trace_context();
+            crate::formal_trace::emit(&serde_json::json!({
+                "action": "AppendEventSuccess",
+                "writer": writer,
+                "op": op_id,
+                "epoch": trace_epoch,
+            }));
         }
         guard.commit();
         Ok(signed)

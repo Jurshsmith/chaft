@@ -75,6 +75,25 @@ if state_requested default; then
   CHAFT_DESKTOP_SMOKE_CAPTURE_TIMEOUT_MS="${CHAFT_DESKTOP_SMOKE_CAPTURE_TIMEOUT_MS:-$default_screenshot_timeout_ms}" \
     "$script_dir/smoke.sh" "$profile"
 
+  if [ -n "${CHAFT_SMOKE_VIEWPORTS:-}" ]; then
+    output_dir="$(dirname "$output_path")"
+    output_stem="$(basename "$output_path" .png)"
+    for viewport in $(printf '%s' "$CHAFT_SMOKE_VIEWPORTS" | tr ',' ' '); do
+      vp_width="${viewport%x*}"
+      vp_height="${viewport#*x}"
+      vp_output="$output_dir/${output_stem}-${vp_width}x${vp_height}.png"
+      rm -f "$vp_output"
+      CHAFT_DESKTOP_SMOKE_WINDOW_WIDTH="$vp_width" \
+      CHAFT_DESKTOP_SMOKE_WINDOW_HEIGHT="$vp_height" \
+      CHAFT_DESKTOP_SMOKE_SCREENSHOT="$vp_output" \
+      CHAFT_DESKTOP_SMOKE_SCREENSHOT_DELAY_MS="${CHAFT_DESKTOP_SMOKE_SCREENSHOT_DELAY_MS:-1500}" \
+      CHAFT_DESKTOP_SMOKE_TIMEOUT_MS="$default_screenshot_timeout_ms" \
+      CHAFT_DESKTOP_SMOKE_CAPTURE_TIMEOUT_MS="${CHAFT_DESKTOP_SMOKE_CAPTURE_TIMEOUT_MS:-$default_screenshot_timeout_ms}" \
+        "$script_dir/smoke.sh" "$profile"
+      printf 'screenshot viewport verified: %sx%s at %s\n' "$vp_width" "$vp_height" "$vp_output"
+    done
+  fi
+
   "$python_bin" - "$output_path" <<'PY'
 import os
 import struct

@@ -21,8 +21,12 @@ use zip::{CompressionMethod, ZipWriter, write::SimpleFileOptions};
 
 use crate::{LocalRuntime, RuntimeError, WorkspaceKey, validate_runtime_path};
 
+mod publish;
 mod render;
+mod schema;
+use publish::*;
 use render::*;
+use schema::*;
 
 pub const PORTABLE_EXPORT_SCHEMA_VERSION: u32 = 2;
 pub const PORTABLE_EXPORT_KIND: &str = "chaft.portable-workspace.v2";
@@ -402,10 +406,13 @@ impl ArchiveBuilder {
     where
         F: FnOnce(&mut CheckedEntryWriter<'_>) -> Result<(), RuntimeError>,
     {
-        if path == "SHA256SUMS" || self.checksums.contains_key(path) {
+        if path == "SHA256SUMS"
+            || self.checksums.contains_key(path)
+            || !is_safe_archive_relative_path(path)
+        {
             return Err(RuntimeError::Io(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
-                format!("duplicate or reserved portable export archive path: {path}"),
+                format!("duplicate, unsafe, or reserved portable export archive path: {path}"),
             )));
         }
         let options = SimpleFileOptions::default()
@@ -932,6 +939,10 @@ impl LocalRuntime {
         for event in &applied_events {
             if let EventBody::MessageEdited { message_id, .. }
             | EventBody::MessageEditedEncrypted { message_id, .. } = &event.event.body
+                && state
+                    .messages
+                    .get(message_id)
+                    .is_some_and(|message| readable_channel_ids.contains(&message.channel_id))
             {
                 latest_edits.insert(message_id.clone(), event);
             }

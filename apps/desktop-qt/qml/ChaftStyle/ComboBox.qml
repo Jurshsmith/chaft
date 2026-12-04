@@ -16,30 +16,50 @@ T.ComboBox {
     rightPadding: 26
     font.pixelSize: Tokens.fontSizeSm
     hoverEnabled: true
+    Accessible.role: Accessible.ComboBox
+    Accessible.name: control.displayText
 
     delegate: T.ItemDelegate {
         id: delegateItem
         required property var model
         required property int index
 
-        width: ListView.view.width
+        width: ListView.view ? ListView.view.width : control.width - 10
         padding: 6
         leftPadding: 10
+        rightPadding: 10
         highlighted: control.highlightedIndex === index
         hoverEnabled: true
 
-        contentItem: Text {
-            text: model[control.textRole.length > 0 ? control.textRole : "modelData"]
-            font.pixelSize: Tokens.fontSizeSm
-            color: Tokens.textStrong
-            elide: Text.ElideRight
-            verticalAlignment: Text.AlignVCenter
+        contentItem: Row {
+            spacing: Tokens.space2
+
+            Text {
+                width: Math.max(0, delegateItem.width - delegateItem.leftPadding - delegateItem.rightPadding - 18)
+                anchors.verticalCenter: parent.verticalCenter
+                text: model[control.textRole.length > 0 ? control.textRole : "modelData"]
+                font.pixelSize: Tokens.fontSizeSm
+                font.weight: delegateItem.index === control.currentIndex ? Font.DemiBold : Font.Normal
+                color: Tokens.textStrong
+                elide: Text.ElideRight
+                verticalAlignment: Text.AlignVCenter
+            }
+
+            Text {
+                width: 12
+                anchors.verticalCenter: parent.verticalCenter
+                text: delegateItem.index === control.currentIndex ? "✓" : ""
+                font.pixelSize: Tokens.fontSizeXs
+                font.weight: Font.Bold
+                color: Tokens.accent
+                horizontalAlignment: Text.AlignRight
+            }
         }
 
         background: Rectangle {
             radius: Tokens.radiusXs
             color: delegateItem.highlighted
-                ? Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.22)
+                ? Tokens.accentSoft
                 : "transparent"
         }
     }
@@ -48,7 +68,7 @@ T.ComboBox {
         x: control.width - width - 8
         y: control.topPadding + (control.availableHeight - height) / 2
         text: "▾"
-        color: Tokens.textMuted
+        color: control.enabled ? Tokens.textMuted : Tokens.hairlineBorder
         font.pixelSize: Tokens.fontSizeSm
     }
 
@@ -62,15 +82,17 @@ T.ComboBox {
 
     background: Rectangle {
         implicitWidth: 100
-        implicitHeight: 34
+        implicitHeight: Tokens.controlHeightMd
         radius: Tokens.radiusSm
-        color: control.down || control.popup.visible
-            ? Tokens.pressedWash
-            : control.hovered
-                ? Qt.rgba(Tokens.textStrong.r, Tokens.textStrong.g, Tokens.textStrong.b, Tokens.isDark ? 0.11 : 0.07)
-                : Qt.rgba(Tokens.textStrong.r, Tokens.textStrong.g, Tokens.textStrong.b, Tokens.isDark ? 0.06 : 0.04)
+        color: !control.enabled
+            ? Tokens.controlFill
+            : (control.down || control.popup.visible
+                ? Tokens.controlFillPressed
+                : (control.hovered ? Tokens.controlFillHover : Tokens.controlFill))
         border.width: control.visualFocus ? 2 : 1
-        border.color: control.visualFocus ? Tokens.accent : Tokens.cardBorder
+        border.color: control.visualFocus
+            ? Tokens.accent
+            : (!control.enabled ? Tokens.hairlineBorder : Tokens.cardBorder)
 
         Behavior on color {
             enabled: Tokens.motionEnabled
@@ -85,7 +107,7 @@ T.ComboBox {
     popup: T.Popup {
         y: control.height + 4
         width: control.width
-        implicitHeight: contentItem.implicitHeight + topPadding + bottomPadding
+        implicitHeight: Math.min(260, contentItem.implicitHeight + topPadding + bottomPadding)
         padding: 5
 
         contentItem: ListView {
@@ -93,6 +115,9 @@ T.ComboBox {
             implicitHeight: contentHeight
             model: control.popup.visible ? control.delegateModel : null
             currentIndex: control.highlightedIndex
+            T.ScrollBar.vertical: ScrollBar {
+                policy: T.ScrollBar.AsNeeded
+            }
         }
 
         background: Rectangle {

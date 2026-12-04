@@ -496,6 +496,15 @@ class CiWorkflowContractTests(unittest.TestCase):
         self.assertIn("cargo clippy -p chaft-benchmarks", benchmark)
         self.assertIn("cargo bench -p chaft-benchmarks", benchmark)
 
+    def test_formal_verification_job_is_pinned_and_runs_formal_ci(self) -> None:
+        formal = job_block(self.ci, "formal_verification")
+        self.assertIn("needs: classify", formal)
+        self.assertIn("if: needs.classify.outputs.formal == 'true'", formal)
+        self.assertIn("tlaplus/tlaplus/releases/download/", formal)
+        self.assertIn("leanprover/elan/releases/download/", formal)
+        self.assertEqual(formal.count("sha256sum -c -"), 2)
+        self.assertIn("tools/formal/run-formal-ci.sh", formal)
+
     def test_rust_caches_share_stable_families_with_single_main_writers(
         self,
     ) -> None:
@@ -517,6 +526,10 @@ class CiWorkflowContractTests(unittest.TestCase):
                 "save-if": '"false"',
             },
             "rust_smokes": {
+                "shared-key": "rust",
+                "save-if": '"false"',
+            },
+            "formal_verification": {
                 "shared-key": "rust",
                 "save-if": '"false"',
             },
@@ -547,7 +560,7 @@ class CiWorkflowContractTests(unittest.TestCase):
             path.read_text(encoding="utf-8")
             for path in sorted(WORKFLOWS.glob("*.yml"))
         )
-        self.assertEqual(all_workflows.count(f"uses: {RUST_CACHE_ACTION}"), 10)
+        self.assertEqual(all_workflows.count(f"uses: {RUST_CACHE_ACTION}"), 11)
         self.assertEqual(self.ci.count(f"save-if: {MAIN_CACHE_WRITER}"), 1)
         self.assertEqual(self.platform.count(f"save-if: {MAIN_CACHE_WRITER}"), 1)
         for job, save in (("debug", '\"false\"'), ("package", MAIN_CACHE_WRITER)):
@@ -562,6 +575,7 @@ class CiWorkflowContractTests(unittest.TestCase):
             "rust_tests_runtime",
             "rust_tests_workspace",
             "rust_smokes",
+            "formal_verification",
             "benchmark_compile",
             "desktop_package",
             "build",
@@ -865,6 +879,16 @@ class CiWorkflowContractTests(unittest.TestCase):
         self.assertIn("archive: true", producer)
         self.assertIn("digest-mismatch: error", consumer)
         self.assertIn("sha256sum --check SHA256SUMS", consumer)
+
+    def test_formal_verification_pins_and_verifies_remote_toolchains(self) -> None:
+        formal = job_block(self.ci, "formal_verification")
+        self.assertNotIn("elan-init.sh", formal)
+        self.assertNotIn("raw.githubusercontent.com/leanprover/elan/master", formal)
+        self.assertNotIn("/tmp/", formal)
+        self.assertIn("tla2tools.jar", formal)
+        self.assertIn("elan-x86_64-unknown-linux-gnu.tar.gz", formal)
+        self.assertGreaterEqual(formal.count("sha256sum -c -"), 2)
+        self.assertIn("tools/formal/run-formal-ci.sh", formal)
 
 
 class DesktopGateScriptContractTests(unittest.TestCase):

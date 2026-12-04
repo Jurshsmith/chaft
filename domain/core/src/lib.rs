@@ -3,20 +3,25 @@ use thiserror::Error;
 
 mod access_index;
 mod authorize;
+mod bec;
 mod state;
+mod state_views;
+mod threshold_governance;
 mod validation;
 
 pub use access_index::WorkspaceAccessIndex;
 pub use authorize::{
     authorize_event_with_history, authorize_event_with_trust_snapshot,
-    trust_snapshot_for_event_from_events, trust_snapshot_for_events_from_events,
-    trust_snapshot_from_events,
+    authorize_event_with_trust_snapshot_and_history, trust_snapshot_for_event_from_events,
+    trust_snapshot_for_events_from_events, trust_snapshot_from_events,
 };
-pub use state::{
-    ChannelView, DeviceKeyPackageView, DeviceProfileView, MaterializationReport, MessageView,
-    MissingHistoryGap, PeerEndpointView, PersonDeviceLinkView, PersonProfileView,
+pub use state::WorkspaceState;
+pub use state_views::{
+    ChannelView, DeviceKeyPackageView, DeviceProfileView, EquivocationEvidence,
+    MaterializationReport, MessageView, MissingHistoryGap, PeerEndpointView, PersonDeviceLinkView,
+    PersonProfileView, ThresholdGovernancePolicyView, ThresholdGovernanceProposalView,
     WorkspaceInviteStatus, WorkspaceInviteView, WorkspaceJoinRequestStatus,
-    WorkspaceJoinRequestView, WorkspaceMemberView, WorkspaceState,
+    WorkspaceJoinRequestView, WorkspaceMemberView,
 };
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -42,6 +47,8 @@ pub enum AuthorizationError {
     MissingWorkspaceRoot,
     #[error("workspace root already exists")]
     WorkspaceAlreadyCreated,
+    #[error("device {device_id:?} is already a workspace member")]
+    MemberAlreadyExists { device_id: DeviceId },
     #[error("event is missing a channel context")]
     MissingChannelContext,
     #[error("channel {channel_id:?} is not authorized by workspace history")]
@@ -58,21 +65,12 @@ pub enum AuthorizationError {
         channel_id: ChannelId,
         device_id: DeviceId,
     },
-    #[error("device {device_id:?} is not the workspace OpenMLS committer {creator_device_id:?}")]
-    WorkspaceOpenMlsCommitterDenied {
-        device_id: DeviceId,
-        creator_device_id: DeviceId,
-    },
-    #[error(
-        "device {device_id:?} is not the OpenMLS committer {creator_device_id:?} for channel {channel_id:?}"
-    )]
-    ChannelOpenMlsCommitterDenied {
-        channel_id: ChannelId,
-        device_id: DeviceId,
-        creator_device_id: DeviceId,
-    },
     #[error("message {message_id:?} is not authorized by workspace history")]
     MessageNotFound { message_id: MessageId },
+    #[error("message {message_id:?} is already defined by workspace history")]
+    MessageAlreadyCreated { message_id: MessageId },
+    #[error("message {message_id:?} cannot reply to itself")]
+    SelfReplyNotAllowed { message_id: MessageId },
     #[error(
         "device {device_id:?} cannot modify message {message_id:?} authored by {author_device_id:?}"
     )]
@@ -92,12 +90,34 @@ pub enum AuthorizationError {
     ReadMarkerTargetNotFound { event_id: EventId },
     #[error("join request {request_id:?} is not authorized by workspace history")]
     JoinRequestNotFound { request_id: String },
+    #[error("join request {request_id:?} is already defined by workspace history")]
+    JoinRequestAlreadyCreated { request_id: String },
+    #[error("join request {request_id:?} has already been resolved")]
+    JoinRequestAlreadyResolved { request_id: String },
     #[error("invite {invite_id:?} is not authorized by workspace history")]
     InviteNotFound { invite_id: String },
+    #[error("invite {invite_id:?} is already defined by workspace history")]
+    InviteAlreadyCreated { invite_id: String },
     #[error("invite {invite_id:?} has been revoked")]
     InviteRevoked { invite_id: String },
+    #[error("invite {invite_id:?} has already been accepted")]
+    InviteAlreadyAccepted { invite_id: String },
     #[error("invite {invite_id:?} has no claims remaining")]
     InviteExhausted { invite_id: String },
+    #[error("invite {invite_id:?} is targeted at {expected_device_id:?}, not {actual_device_id:?}")]
+    InviteTargetMismatch {
+        invite_id: String,
+        expected_device_id: DeviceId,
+        actual_device_id: DeviceId,
+    },
+    #[error(
+        "invite {invite_id:?} was already claimed by device {invitee_device_id:?} or request {request_id:?}"
+    )]
+    InviteAlreadyClaimed {
+        invite_id: String,
+        invitee_device_id: DeviceId,
+        request_id: String,
+    },
     #[error("device {device_id:?} is not a workspace member")]
     NotAMember { device_id: DeviceId },
     #[error("device {device_id:?} cannot edit person profile {person_id:?}")]
@@ -145,6 +165,13 @@ pub enum AuthorizationError {
     },
     #[error("event {label} is required")]
     EventPayloadRequired { label: &'static str },
+    #[error("event {field} has invalid identifier characters ({reason})")]
+    InvalidIdentifier {
+        field: &'static str,
+        reason: &'static str,
+    },
+    #[error("event schema version {version} is invalid")]
+    InvalidSchemaVersion { version: u32 },
     #[error("event avatar ID is invalid")]
     InvalidAvatarId,
     #[error("event peer endpoint uses an unsupported P2P route")]
@@ -159,6 +186,51 @@ pub enum AuthorizationError {
         actual_count: usize,
         max_count: usize,
     },
+    #[error("no active threshold governance policy is configured")]
+    ThresholdGovernancePolicyMissing,
+    #[error("invalid threshold {threshold} for {guardian_count} guardians")]
+    ThresholdGovernanceInvalidThreshold {
+        threshold: u32,
+        guardian_count: usize,
+    },
+    #[error("duplicate guardian device {device_id:?} in threshold governance policy")]
+    ThresholdGovernanceDuplicateGuardian { device_id: DeviceId },
+    #[error("invalid threshold governance cryptographic material: {label}")]
+    ThresholdGovernanceInvalidCryptographicMaterial { label: &'static str },
+    #[error(
+        "threshold governance epoch {actual} is invalid or stale (expected {expected_min_or_exact})"
+    )]
+    ThresholdGovernanceEpochStaleOrInvalid {
+        expected_min_or_exact: u64,
+        actual: u64,
+    },
+    #[error("device {device_id:?} is not authorized for this threshold governance action")]
+    ThresholdGovernanceUnauthorizedActor { device_id: DeviceId },
+    #[error("threshold governance proposal {proposal_id:?} already exists")]
+    ThresholdGovernanceProposalAlreadyExists { proposal_id: String },
+    #[error("threshold governance proposal {proposal_id:?} was not found")]
+    ThresholdGovernanceProposalNotFound { proposal_id: String },
+    #[error("threshold governance proposal {proposal_id:?} is already finalized")]
+    ThresholdGovernanceProposalAlreadyFinalized { proposal_id: String },
+    #[error("threshold governance proposal {proposal_id:?} has expired or has invalid expiry")]
+    ThresholdGovernanceProposalExpired { proposal_id: String },
+    #[error("threshold governance proposal {proposal_id:?} action does not match creation")]
+    ThresholdGovernanceProposalActionMismatch { proposal_id: String },
+    #[error(
+        "guardian {guardian_device_id:?} already submitted a share for proposal {proposal_id:?}"
+    )]
+    ThresholdGovernanceDuplicateShare {
+        proposal_id: String,
+        guardian_device_id: DeviceId,
+    },
+    #[error("threshold governance proposal {proposal_id:?} has {actual} shares, needs {required}")]
+    ThresholdGovernanceInsufficientShares {
+        proposal_id: String,
+        actual: usize,
+        required: u32,
+    },
+    #[error("threshold governance aggregate signature is invalid for proposal {proposal_id:?}")]
+    ThresholdGovernanceInvalidAggregateSignature { proposal_id: String },
 }
 
 #[cfg(test)]

@@ -569,23 +569,26 @@ void ChaftController::runDeviceProfileUpdate(const QString &displayName,
             if (generation < guard->m_lastAppliedRuntimeWriteGeneration) {
               guard->queueRuntimeSnapshotRefreshIfCurrent(
                   workspaceStateMayHaveChanged, workspaceId);
+              const auto friendlyError = friendlyRuntimeStatusText(error);
               emit guard->deviceProfileUpdateFinished(
                   workspaceId, displayName, profileComplete,
                   profileComplete
                       ? (avatarId.isEmpty() ? QStringLiteral("name saved")
                                             : QStringLiteral("profile saved"))
-                      : error);
+                      : friendlyError);
               return;
             }
             if (snapshotValue.isEmpty()) {
               guard->queueRuntimeSnapshotRefreshIfCurrent(
                   workspaceStateMayHaveChanged, workspaceId);
+              const auto friendlyError = friendlyRuntimeStatusText(error);
               guard->setSyncStatus(error);
               emit guard->deviceProfileUpdateFinished(
-                  workspaceId, displayName, false, error);
+                  workspaceId, displayName, false, friendlyError);
               return;
             }
             if (guard->m_workspaceId != workspaceId) {
+              const auto friendlyError = friendlyRuntimeStatusText(error);
               const auto status = profileComplete
                                       ? (avatarId.isEmpty()
                                              ? QStringLiteral(
@@ -594,7 +597,7 @@ void ChaftController::runDeviceProfileUpdate(const QString &displayName,
                                              : QStringLiteral(
                                                    "profile saved after "
                                                    "switching workspaces"))
-                                      : error;
+                                      : friendlyError;
               guard->setSyncStatus(status);
               guard->m_lastAppliedRuntimeWriteGeneration = generation;
               emit guard->deviceProfileUpdateFinished(
@@ -604,11 +607,12 @@ void ChaftController::runDeviceProfileUpdate(const QString &displayName,
 
             guard->applyRuntimeSnapshot(snapshotValue, false);
             guard->m_lastAppliedRuntimeWriteGeneration = generation;
+            const auto friendlyError = friendlyRuntimeStatusText(error);
             const auto status =
                 profileComplete
                     ? (avatarId.isEmpty() ? QStringLiteral("name saved")
                                           : QStringLiteral("profile saved"))
-                    : error;
+                    : friendlyError;
             guard->setSyncStatus(status);
             emit guard->deviceProfileUpdateFinished(
                 workspaceId, displayName, profileComplete, status);

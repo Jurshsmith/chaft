@@ -1,0 +1,33 @@
+# Bug ID: DOM-04 (apply_batch is non-confluent across event permutations)
+# Lean Spec: formal/lean/ChaftFormal/DomainCoreAuth.lean (CurrentModel)
+# Falsification Proofs: formal/lean/ChaftFormal/RedCounterexamplesDomainVM.lean
+# Theorems:
+#   - ChaftFormal.RedCounterexamplesDomainVM.dom04_permutations_perm
+#   - ChaftFormal.RedCounterexamplesDomainVM.dom04_apply_batch_non_confluent
+#   - ChaftFormal.RedCounterexamplesDomainVM.dom04_apply_batch_witness_difference
+# Build Command:
+#   cd formal/lean && PATH="$HOME/.elan/bin:$PATH" lake build ChaftFormal.DomainCoreAuth ChaftFormal.ViewModelProjection ChaftFormal.RedCounterexamplesDomainVM
+
+--- Non-confluent permutations (List.Perm dom04PermE1 dom04PermE2) ---
+Concurrent events:
+  dom01RemoveBob       ("evt_remove_bob", author="alice", parents=["evt_invite_bob"],              MemberRemoved "bob")
+  dom04BobConcurrentMsg("evt_bob_msg",    author="bob",   parents=["evt_invite_bob", "evt_ch_pub"], channelId=some "ch_pub", MessageCreated "msg_conc" "concurrent")
+
+Permutations:
+  dom04PermE1 := [dom01Root, dom01ChPub, dom01InviteBob, dom01RemoveBob, dom04BobConcurrentMsg]
+  dom04PermE2 := [dom01Root, dom01ChPub, dom01InviteBob, dom04BobConcurrentMsg, dom01RemoveBob]
+
+Observed Lean Kernel Witness Evaluation:
+  applyBatch(ws1, dom04PermE1) -> (contains "msg_conc", report.appliedEvents, report.gaps):
+    Except.ok (false,
+     ["evt_root", "evt_ch_pub", "evt_invite_bob", "evt_remove_bob"],
+     [{ eventId := "evt_bob_msg", missingParentIds := [] }])
+
+  applyBatch(ws1, dom04PermE2) -> (contains "msg_conc", report.appliedEvents, report.gaps):
+    Except.ok (true, ["evt_root", "evt_ch_pub", "evt_invite_bob", "evt_bob_msg", "evt_remove_bob"], [])
+
+--- Lean 4 Verification Output ---
+'ChaftFormal.RedCounterexamplesDomainVM.dom04_permutations_perm' does not depend on any axioms
+'ChaftFormal.RedCounterexamplesDomainVM.dom04_apply_batch_non_confluent' does not depend on any axioms
+'ChaftFormal.RedCounterexamplesDomainVM.dom04_apply_batch_witness_difference' does not depend on any axioms
+Build completed successfully.

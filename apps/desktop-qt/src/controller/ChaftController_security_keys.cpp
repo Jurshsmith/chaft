@@ -460,7 +460,7 @@ void ChaftController::runWorkspaceKeyImport(RuntimeImportWorkspaceKeyResultJsonF
             const auto importMessage = importSucceeded
                                            ? successStatus
                                            : (!error.isEmpty()
-                                                  ? error
+                                                  ? friendlyRuntimeStatusText(error)
                                                   : QStringLiteral(
                                                         "workspace import returned no workspace"));
             if (generation < guard->m_lastAppliedRuntimeWriteGeneration) {
@@ -502,6 +502,7 @@ void ChaftController::runWorkspaceKeyImport(RuntimeImportWorkspaceKeyResultJsonF
             }
 
             guard->m_workspaceId = importedWorkspaceId;
+            guard->syncDefaultPeerEndpointForWorkspace(importedWorkspaceId);
             guard->persistDesktopConfig();
             guard->applyWorkspaceLoadingSnapshot(importedWorkspaceId);
             emit guard->selectedWorkspaceChanged();
@@ -509,13 +510,15 @@ void ChaftController::runWorkspaceKeyImport(RuntimeImportWorkspaceKeyResultJsonF
               emit guard->runtimeWorkspaceChanged();
             }
 
+            guard->m_lastAppliedRuntimeWriteGeneration = generation;
             if (!snapshotValue.isEmpty()) {
               guard->applyRuntimeSnapshot(snapshotValue, false);
             } else {
               guard->queueWorkspaceSummariesRefresh();
+              guard->queueRuntimeSnapshotRefreshIfCurrent(true,
+                                                          importedWorkspaceId);
               Q_UNUSED(snapshotError);
             }
-            guard->m_lastAppliedRuntimeWriteGeneration = generation;
             guard->setSyncStatus(successStatus);
             emit guard->workspaceCredentialImportFinished(
                 QStringLiteral("access"), importedWorkspaceId, true,
@@ -614,20 +617,23 @@ void ChaftController::runChannelKeyImport(const QString &keyJson,
 
                 if (!hadRuntimeWorkspace) {
                   guard->m_workspaceId = importedWorkspaceId;
+                  guard->syncDefaultPeerEndpointForWorkspace(importedWorkspaceId);
                   guard->persistDesktopConfig();
                   guard->applyWorkspaceLoadingSnapshot(importedWorkspaceId);
                   emit guard->selectedWorkspaceChanged();
                   emit guard->runtimeWorkspaceChanged();
                 }
 
+                guard->m_lastAppliedRuntimeWriteGeneration = generation;
                 if (!snapshotValue.isEmpty() &&
                     guard->m_workspaceId == snapshotWorkspaceId) {
                   guard->applyRuntimeSnapshot(snapshotValue, false);
                 } else {
                   guard->queueWorkspaceSummariesRefresh();
+                  guard->queueRuntimeSnapshotRefreshIfCurrent(
+                      true, guard->m_workspaceId);
                   Q_UNUSED(snapshotError);
                 }
-                guard->m_lastAppliedRuntimeWriteGeneration = generation;
                 guard->setSyncStatus(QStringLiteral("room access imported"));
               },
               Qt::QueuedConnection);
@@ -706,7 +712,7 @@ void ChaftController::runRecoveryBundleImport(const QString &bundleJson,
                                            ? QStringLiteral(
                                                  "decryption key kit imported")
                                            : (!error.isEmpty()
-                                                  ? error
+                                                  ? friendlyRuntimeStatusText(error)
                                                   : QStringLiteral(
                                                         "recovery import returned no workspace"));
             if (generation < guard->m_lastAppliedRuntimeWriteGeneration) {
@@ -754,6 +760,7 @@ void ChaftController::runRecoveryBundleImport(const QString &bundleJson,
             }
 
             guard->m_workspaceId = importedWorkspaceId;
+            guard->syncDefaultPeerEndpointForWorkspace(importedWorkspaceId);
             guard->persistDesktopConfig();
             guard->applyWorkspaceLoadingSnapshot(importedWorkspaceId);
             emit guard->selectedWorkspaceChanged();
@@ -761,13 +768,15 @@ void ChaftController::runRecoveryBundleImport(const QString &bundleJson,
               emit guard->runtimeWorkspaceChanged();
             }
 
+            guard->m_lastAppliedRuntimeWriteGeneration = generation;
             if (!snapshotValue.isEmpty()) {
               guard->applyRuntimeSnapshot(snapshotValue, false);
             } else {
               guard->queueWorkspaceSummariesRefresh();
+              guard->queueRuntimeSnapshotRefreshIfCurrent(true,
+                                                          importedWorkspaceId);
               Q_UNUSED(snapshotError);
             }
-            guard->m_lastAppliedRuntimeWriteGeneration = generation;
             guard->setLastRecoveryImportedChannelCount(importedChannelCount);
             guard->setSyncStatus(
                 QStringLiteral("decryption key kit imported"));
@@ -780,7 +789,7 @@ void ChaftController::runRecoveryBundleImport(const QString &bundleJson,
   }
 
 void ChaftController::runWorkspaceSearchReindex() {
-    setKeyTransferInFlight(true);
+    setSearchReindexInFlight(true);
     const QPointer<ChaftController> guard(this);
     const auto reindexFn = m_reindexWorkspaceSearchJson;
     const auto freeString = m_freeString;
@@ -812,7 +821,7 @@ void ChaftController::runWorkspaceSearchReindex() {
             if (guard.isNull()) {
               return;
             }
-            guard->setKeyTransferInFlight(false);
+            guard->setSearchReindexInFlight(false);
             if (guard->m_workspaceId != workspaceId) {
               guard->setSyncStatus(QStringLiteral(
                   "search refreshed after switching workspaces"));

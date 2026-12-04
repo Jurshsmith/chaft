@@ -53,9 +53,10 @@ QString boundedChannelName(QString name) {
 
 QString directMessageChannelName(const QString &displayName,
                                  const QString &deviceId) {
+  Q_UNUSED(deviceId);
   auto source = displayName.trimmed();
   if (source.isEmpty()) {
-    source = QStringLiteral("Unnamed person ") + deviceId.trimmed().left(12);
+    source = QStringLiteral("Direct message");
   }
   return boundedChannelName(source);
 }

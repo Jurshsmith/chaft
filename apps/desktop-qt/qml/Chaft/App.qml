@@ -56,6 +56,7 @@ ApplicationWindow {
     property alias peerEndpointField: conversationPane.peerEndpointField
     property alias setupPanel: conversationPane.setupPanel
     property alias timelineView: conversationPane.timelineView
+    property alias inspectorColumn: inspectorPane.inspectorColumn
     property alias inspectorPeopleSectionHeader: inspectorPane.inspectorPeopleSectionHeader
     readonly property alias paletteActions: statusLogic.paletteActions
     readonly property alias shortcutRows: statusLogic.shortcutRows
@@ -71,10 +72,11 @@ ApplicationWindow {
     signal keyTransferFileSaveFinished(bool success, string label,
                                        string artifactKind, string operationToken)
     property int keyTransferFileSaveSequence: 0
+    readonly property bool hasSavedWindowPosition: root.hasRestoredWindowPosition()
     width: root.restoredWindowWidth()
     height: root.restoredWindowHeight()
-    minimumWidth: 1040
-    minimumHeight: 640
+    minimumWidth: Math.min(860, Screen.desktopAvailableWidth > 0 ? Math.round(Screen.desktopAvailableWidth) : 860)
+    minimumHeight: Math.min(560, Screen.desktopAvailableHeight > 0 ? Math.round(Screen.desktopAvailableHeight) : 560)
     visible: true
     readonly property string windowBaseTitle: chaftController.instanceLabel.length > 0
         ? "Chaft — " + chaftController.instanceLabel
@@ -261,13 +263,16 @@ ApplicationWindow {
     property string pendingDraftRestoreWorkspaceId: ""
     property string mainDestination: "conversation"
     property string settingsCategory: "profile"
-    readonly property bool compactAppChrome: root.width < 1200
+    readonly property bool compactAppChrome: root.width < 1120
     readonly property bool pinnedInspectorAvailable: root.width >= 1280
-    readonly property int workspaceRailWidth: compactAppChrome ? 64 : 72
-    readonly property int navigationSidebarWidth: compactAppChrome ? 228 : 268
+    property bool compactInspectorOpen: false
+    readonly property int workspaceRailWidth: compactAppChrome ? 62 : 68
+    readonly property int navigationSidebarWidth: root.width < 980
+        ? 208
+        : (compactAppChrome ? 228 : 252)
     readonly property int inspectorPanelWidth: root.width >= 1500
         ? 312
-        : (root.width >= 1200 ? 280 : 248)
+        : (root.width >= 1280 ? 280 : 264)
     readonly property bool conversationDestination: mainDestination === "conversation"
     readonly property bool settingsDestination: mainDestination === "settings"
     readonly property bool peopleAccessDestination: mainDestination === "peopleAccess"
@@ -500,17 +505,18 @@ ApplicationWindow {
     ShortcutOverlay {
         id: shortcutOverlay
         parent: Overlay.overlay
+        app: root
         rows: root.shortcutRows
     }
 
     ToastHost {
         id: toastHost
         parent: Overlay.overlay
+        anchors.top: parent ? parent.top : undefined
+        anchors.topMargin: 60
         anchors.right: parent ? parent.right : undefined
-        anchors.bottom: parent ? parent.bottom : undefined
-        anchors.margins: Tokens.space4
-        width: 340
-        z: 1000
+        anchors.rightMargin: Tokens.space4
+        width: Math.min(340, parent ? Math.max(220, parent.width - Tokens.space4 * 2) : 340)
         onActionTriggered: function (actionId) {
             var id = String(actionId || "")
             if (id.indexOf("undo-delete:") === 0) {
@@ -523,6 +529,8 @@ ApplicationWindow {
                 root.openAccessRequestsPanel()
             } else if (id === "invite-after-create") {
                 root.openPeopleAccess(true)
+            } else if (id === "open-safety-settings") {
+                root.openSettings("backup")
             } else if (id === "check-private-room-key") {
                 root.checkSelectedPrivateRoomKey()
             } else if (id === "keep-open-during-workspace-export") {
@@ -593,6 +601,8 @@ ApplicationWindow {
 
     onWidthChanged: root.scheduleWindowGeometryPersist()
     onHeightChanged: root.scheduleWindowGeometryPersist()
+    onXChanged: root.scheduleWindowGeometryPersist()
+    onYChanged: root.scheduleWindowGeometryPersist()
     onActiveChanged: {
         if (root.active) {
             root.updateUnreadNotificationBaseline()
@@ -697,11 +707,6 @@ ApplicationWindow {
                 chaftController.rotateWorkspaceManualKeys()
             } else if (id.indexOf("rotate-channel-key:") === 0) {
                 chaftController.rotateChannelKey(id.slice("rotate-channel-key:".length))
-            } else if (id === "invite-without-post-create-key-kit") {
-                root.postCreateExportDialog.explicitlyDeferred = true
-                root.setKeyKitReminder(root.postCreateExportDialog.workspaceId, false)
-                root.postCreateExportDialog.close()
-                root.openPeopleAccess(true)
             }
         }
     }
@@ -727,6 +732,20 @@ ApplicationWindow {
     function compactExternalLink(link) {
         var value = String(link || "").trim()
         return value.length > 220 ? value.slice(0, 217) + "..." : value
+    }
+
+    function externalLinkHost(link) {
+        var value = String(link || "").trim()
+        if (value.toLowerCase().indexOf("mailto:") === 0) {
+            return value.slice(7).split("?")[0]
+        }
+        var schemeEnd = value.indexOf("://")
+        if (schemeEnd >= 0) {
+            var rest = value.slice(schemeEnd + 3)
+            var slash = rest.search(/[\/?#]/)
+            return slash >= 0 ? rest.slice(0, slash) : rest
+        }
+        return value
     }
 
     function requestExternalLink(link) {
@@ -946,9 +965,14 @@ ApplicationWindow {
     function unreadNotificationPreviewMessage(count) { return statusLogic.unreadNotificationPreviewMessage(count) }
     function updateUnreadNotificationBaseline() { return statusLogic.updateUnreadNotificationBaseline() }
     function handleUnreadNotificationCountChanged() { return statusLogic.handleUnreadNotificationCountChanged() }
+    function screenAvailableWidthLimit() { return statusLogic.screenAvailableWidthLimit() }
+    function screenAvailableHeightLimit() { return statusLogic.screenAvailableHeightLimit() }
     function restoredWindowDimension(key, fallback, minimum, maximum) { return statusLogic.restoredWindowDimension(key, fallback, minimum, maximum) }
     function restoredWindowWidth() { return statusLogic.restoredWindowWidth() }
     function restoredWindowHeight() { return statusLogic.restoredWindowHeight() }
+    function hasRestoredWindowPosition() { return statusLogic.hasRestoredWindowPosition() }
+    function restoredWindowX() { return statusLogic.restoredWindowX() }
+    function restoredWindowY() { return statusLogic.restoredWindowY() }
     function persistWindowGeometry() { return statusLogic.persistWindowGeometry() }
     function scheduleWindowGeometryPersist() { return statusLogic.scheduleWindowGeometryPersist() }
     function loadPersistedComposerDrafts() { return statusLogic.loadPersistedComposerDrafts() }
@@ -1139,6 +1163,7 @@ ApplicationWindow {
     function keyKitReminderPending(workspaceId) { return credentialLogic.keyKitReminderPending(workspaceId) }
     function setKeyKitReminder(workspaceId, pending) { return actionsLogic.setKeyKitReminder(workspaceId, pending) }
     function openPostCreateCheckpointIfReady() { return actionsLogic.openPostCreateCheckpointIfReady() }
+    function openPostCreateBackupPrompt() { return actionsLogic.openPostCreateBackupPrompt() }
     function submitWorkspaceJoin() { return actionsLogic.submitWorkspaceJoin() }
     function selectedChannelIndex() { return actionsLogic.selectedChannelIndex() }
     function composerContextChangeBlocked() { return actionsLogic.composerContextChangeBlocked() }
@@ -1291,6 +1316,10 @@ ApplicationWindow {
         root.applyPendingSmokePrivateChannelInspectorSelection()
     }
     Component.onCompleted: {
+        if (root.hasSavedWindowPosition) {
+            root.x = root.restoredWindowX()
+            root.y = root.restoredWindowY()
+        }
         root.loadPersistedComposerDrafts()
         root.updateUnreadNotificationBaseline()
         root.ensureSelectedChannelInSnapshot()

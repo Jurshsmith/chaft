@@ -6,12 +6,15 @@ repository.workspace = true
 rust-version.workspace = true
 version.workspace = true
 
+[features]
+formal-trace = []
+
 [dependencies]
 chaft-types = { path = "../../domain/types" }
-openmls = "0.8.1"
-openmls_basic_credential = "0.5.0"
-openmls_rust_crypto = "0.5.1"
-openmls_traits = "0.5.0"
+openmls.workspace = true
+openmls_basic_credential.workspace = true
+openmls_rust_crypto.workspace = true
+openmls_traits.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

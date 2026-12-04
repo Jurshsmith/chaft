@@ -99,6 +99,7 @@ def git_output(root, *arguments):
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            encoding="utf-8",
         )
     except (OSError, subprocess.CalledProcessError) as error:
         details = ""
@@ -117,6 +118,7 @@ def optional_git_output(root, *arguments):
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
+            encoding="utf-8",
         )
     except (OSError, subprocess.CalledProcessError):
         return None

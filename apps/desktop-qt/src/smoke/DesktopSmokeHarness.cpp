@@ -209,6 +209,97 @@ int desktopSmokeScreenshotCaptureTimeoutMs() {
   return qBound(1000, parsed, 60000);
 }
 
+int desktopSmokePositiveIntEnv(const char *name) {
+  const auto value = qEnvironmentVariable(name).trimmed();
+  if (value.isEmpty()) {
+    return 0;
+  }
+  bool ok = false;
+  const int parsed = value.toInt(&ok);
+  return (ok && parsed > 0) ? parsed : 0;
+}
+
+void applyDesktopSmokeWindowOverride(QQmlApplicationEngine *engine) {
+  if (engine == nullptr) {
+    return;
+  }
+  const int targetW = desktopSmokePositiveIntEnv("CHAFT_DESKTOP_SMOKE_WINDOW_WIDTH");
+  const int targetH = desktopSmokePositiveIntEnv("CHAFT_DESKTOP_SMOKE_WINDOW_HEIGHT");
+  if (targetW <= 0 && targetH <= 0) {
+    return;
+  }
+  for (auto *root : engine->rootObjects()) {
+    if (auto *window = qobject_cast<QQuickWindow *>(root)) {
+      const int nextW =
+          targetW > 0 ? qMax(window->minimumWidth(), targetW) : window->width();
+      const int nextH = targetH > 0 ? qMax(window->minimumHeight(), targetH)
+                                    : window->height();
+      window->resize(nextW, nextH);
+      break;
+    }
+  }
+}
+
+void collectDesktopSmokeOverflowErrors(QQuickItem *item, const QQuickWindow *win,
+                                       QStringList *errors) {
+  if (item == nullptr || !item->isVisible() || item->opacity() <= 0.01) {
+    return;
+  }
+  if (win != nullptr && item->width() > 0 && item->height() > 0) {
+    const QPointF topLeft = item->mapToScene(QPointF(0, 0));
+    const QString objName = item->objectName();
+    if (objName == QStringLiteral("syncStatusPill") ||
+        objName == QStringLiteral("composerBlockedAction") ||
+        objName == QStringLiteral("settingsNavButton") ||
+        objName == QStringLiteral("peopleAccessButton") ||
+        objName == QStringLiteral("addWorkspaceButton")) {
+      if (topLeft.x() + item->width() > win->width() + 1.0 ||
+          topLeft.y() + item->height() > win->height() + 1.0 ||
+          topLeft.x() < -1.0 || topLeft.y() < -1.0) {
+        errors->append(
+            QStringLiteral("chrome control '%1' overflows viewport (%2x%3 at "
+                           "%4,%5 in %6x%7)")
+                .arg(objName)
+                .arg(item->width())
+                .arg(item->height())
+                .arg(topLeft.x())
+                .arg(topLeft.y())
+                .arg(win->width())
+                .arg(win->height()));
+      }
+    }
+  }
+  for (auto *child : item->childItems()) {
+    collectDesktopSmokeOverflowErrors(child, win, errors);
+  }
+}
+
+bool validateDesktopSmokeLayout(QQmlApplicationEngine *engine,
+                                QString *errorMessage) {
+  if (engine == nullptr) {
+    return true;
+  }
+  QQuickItem *rootItem = nullptr;
+  for (auto *root : engine->rootObjects()) {
+    if (auto *window = qobject_cast<QQuickWindow *>(root)) {
+      rootItem = window->contentItem();
+      break;
+    }
+  }
+  if (rootItem == nullptr) {
+    return true;
+  }
+  QStringList errors;
+  collectDesktopSmokeOverflowErrors(rootItem, rootItem->window(), &errors);
+  if (!errors.isEmpty()) {
+    if (errorMessage != nullptr) {
+      *errorMessage = errors.join(QStringLiteral("; "));
+    }
+    return false;
+  }
+  return true;
+}
+
 bool desktopSmokeSnapshotContainsText(const QVariantMap &snapshot,
                                       const QString &expectedText) {
   if (expectedText.isEmpty()) {
@@ -487,6 +578,8 @@ void configureDesktopSmoke(QCoreApplication *app,
     return;
   }
 
+  applyDesktopSmokeWindowOverride(engine);
+
   const auto expectedText =
       qEnvironmentVariable("CHAFT_DESKTOP_SMOKE_EXPECT_TEXT").trimmed();
   const auto expectedChannelId =
@@ -540,6 +633,7 @@ void configureDesktopSmoke(QCoreApplication *app,
         std::fprintf(stderr, "desktop smoke readiness failed: %s\n",
                      error.constData());
         finishDesktopSmoke(126);
+        return;
       }
       *readyFileWritten = true;
       timeoutTimer->start();
@@ -571,7 +665,7 @@ void configureDesktopSmoke(QCoreApplication *app,
 
     QTimer::singleShot(screenshotDelayMs, app,
                        [engine, screenshotPath, workspaceId]() {
-      const auto finishScreenshot = [screenshotPath, workspaceId](
+      const auto finishScreenshot = [engine, screenshotPath, workspaceId](
                                         bool ok, const QString &errorMessage) {
         if (!ok) {
           const auto error = errorMessage.toUtf8();
@@ -582,6 +676,14 @@ void configureDesktopSmoke(QCoreApplication *app,
         }
 
         const auto screenshot = screenshotPath.toUtf8();
+        QString layoutError;
+        if (!validateDesktopSmokeLayout(engine, &layoutError)) {
+          const auto errBytes = layoutError.toUtf8();
+          std::fprintf(stderr, "desktop smoke layout check failed: %s\n",
+                       errBytes.constData());
+          finishDesktopSmoke(123);
+          return;
+        }
         std::fprintf(stderr,
                      "desktop smoke passed: workspace=%s screenshot=%s\n",
                      workspaceId.constData(), screenshot.constData());

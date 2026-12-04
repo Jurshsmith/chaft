@@ -85,17 +85,6 @@ ColumnLayout {
                 }
             }
         }
-
-        Button {
-            Layout.fillWidth: true
-            visible: false
-            text: "Refresh search"
-            enabled: app.runtimeWorkReady
-                && !chaftController.keyTransferInFlight
-            onClicked: chaftController.reindexWorkspaceSearch()
-            ToolTip.visible: hovered
-            ToolTip.text: "Refresh local message search"
-        }
     }
 
     SetupSection {
@@ -245,6 +234,7 @@ ColumnLayout {
 
         property string backupStatusMessage: ""
         property bool backupStatusError: false
+        property bool backupPassphraseVisible: false
 
         Text {
             Layout.fillWidth: true
@@ -254,20 +244,35 @@ ColumnLayout {
             wrapMode: Text.WordWrap
         }
 
-        LabeledField {
-            id: fullBackupPassphraseField
+        RowLayout {
             Layout.fillWidth: true
-            label: "Backup passphrase"
-            placeholderText: "Enter a strong passphrase (at least 12 characters)"
-            requiredField: true
-            supportText: fullBackupPassphraseField.text.trim().length >= 12
-                ? "Passphrase ready for Argon2id + AES-256-GCM-SIV archive encryption."
-                : "Enter at least 12 characters (" + String(fullBackupPassphraseField.text.trim().length) + "/12)."
-            echoMode: TextInput.Password
-            onAccepted: {
-                if (text.trim().length >= 12) {
-                    fullBackupPassphraseConfirmField.forceFieldFocus()
+            spacing: Tokens.space2
+
+            LabeledField {
+                id: fullBackupPassphraseField
+                Layout.fillWidth: true
+                label: "Backup passphrase"
+                placeholderText: "Enter a strong passphrase (at least 12 characters)"
+                requiredField: true
+                supportText: fullBackupPassphraseField.text.trim().length >= 12
+                    ? "Passphrase length ready (" + String(fullBackupPassphraseField.text.trim().length) + " characters)."
+                    : "Enter at least 12 characters (" + String(fullBackupPassphraseField.text.trim().length) + "/12)."
+                echoMode: encryptedFullBackupSection.backupPassphraseVisible
+                    ? TextInput.Normal
+                    : TextInput.Password
+                onAccepted: {
+                    if (text.trim().length >= 12) {
+                        fullBackupPassphraseConfirmField.forceFieldFocus()
+                    }
                 }
+            }
+
+            Button {
+                Layout.alignment: Qt.AlignBottom
+                Layout.bottomMargin: 18
+                flat: true
+                text: encryptedFullBackupSection.backupPassphraseVisible ? "Hide" : "Show"
+                onClicked: encryptedFullBackupSection.backupPassphraseVisible = !encryptedFullBackupSection.backupPassphraseVisible
             }
         }
 
@@ -277,7 +282,9 @@ ColumnLayout {
             label: "Confirm backup passphrase"
             placeholderText: "Enter the backup passphrase again"
             requiredField: true
-            echoMode: TextInput.Password
+            echoMode: encryptedFullBackupSection.backupPassphraseVisible
+                ? TextInput.Normal
+                : TextInput.Password
             errorText: fullBackupPassphraseConfirmField.text.length > 0
                 && fullBackupPassphraseConfirmField.text !== fullBackupPassphraseField.text
                 ? "Passphrases do not match."
@@ -367,6 +374,7 @@ ColumnLayout {
         property string restoreStatusMessage: ""
         property bool restoreStatusError: false
         property string restoredTargetDir: ""
+        property bool restorePassphraseVisible: false
 
         Text {
             Layout.fillWidth: true
@@ -420,13 +428,27 @@ ColumnLayout {
             }
         }
 
-        LabeledField {
-            id: restorePassphraseField
+        RowLayout {
             Layout.fillWidth: true
-            label: "Backup passphrase"
-            placeholderText: "Enter the passphrase used to encrypt this backup"
-            requiredField: true
-            echoMode: TextInput.Password
+            spacing: Tokens.space2
+
+            LabeledField {
+                id: restorePassphraseField
+                Layout.fillWidth: true
+                label: "Backup passphrase"
+                placeholderText: "Enter the passphrase used to encrypt this backup"
+                requiredField: true
+                echoMode: restoreEncryptedBackupSection.restorePassphraseVisible
+                    ? TextInput.Normal
+                    : TextInput.Password
+            }
+
+            Button {
+                Layout.alignment: Qt.AlignBottom
+                flat: true
+                text: restoreEncryptedBackupSection.restorePassphraseVisible ? "Hide" : "Show"
+                onClicked: restoreEncryptedBackupSection.restorePassphraseVisible = !restoreEncryptedBackupSection.restorePassphraseVisible
+            }
         }
 
         RowLayout {
@@ -483,7 +505,7 @@ ColumnLayout {
 
                 Text {
                     Layout.fillWidth: true
-                    text: "Next step: launch Chaft using the restored directory"
+                    text: "Restored workspaces ready"
                     color: Tokens.textStrong
                     font.pixelSize: Tokens.fontSizeXs
                     font.weight: Font.DemiBold
@@ -492,19 +514,31 @@ ColumnLayout {
 
                 Text {
                     Layout.fillWidth: true
-                    text: "Close Chaft, then start it with --runtime-dir \""
+                    text: "Chaft restored your backup to \""
                         + restoreEncryptedBackupSection.restoredTargetDir
-                        + "\" (or set CHAFT_RUNTIME_DIR) to open your restored workspaces."
+                        + "\". Reopen Chaft in that folder to access your workspaces."
                     color: Tokens.textMuted
                     font.pixelSize: Tokens.fontSizeXs
                     wrapMode: Text.WordWrap
                 }
 
-                Button {
-                    Layout.alignment: Qt.AlignRight
-                    text: "Open restored folder"
-                    onClicked: chaftController.openContainingFolder(
-                        restoreEncryptedBackupSection.restoredTargetDir)
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: Tokens.space2
+
+                    Button {
+                        highlighted: true
+                        text: "Open restored workspace"
+                        Accessible.name: "Open restored workspace and restart Chaft"
+                        onClicked: chaftController.switchRuntimeDirAndRestart(
+                            restoreEncryptedBackupSection.restoredTargetDir)
+                    }
+
+                    Button {
+                        text: "Open folder"
+                        onClicked: chaftController.openContainingFolder(
+                            restoreEncryptedBackupSection.restoredTargetDir)
+                    }
                 }
             }
         }
@@ -537,6 +571,12 @@ ColumnLayout {
 
         Connections {
             target: chaftController
+            function onRuntimeUnlockChanged() {
+                if (!chaftController.runtimeUnlocked) {
+                    restorePassphraseField.text = ""
+                    restoreEncryptedBackupSection.restorePassphraseVisible = false
+                }
+            }
             function onEncryptedBackupRestored(success, message, summary) {
                 restoreEncryptedBackupSection.restoreStatusError = !success
                 restoreEncryptedBackupSection.restoreStatusMessage = message

@@ -17,6 +17,9 @@ T.CheckBox {
     spacing: 6
     font.pixelSize: Tokens.fontSizeSm
     hoverEnabled: true
+    Accessible.role: Accessible.CheckBox
+    Accessible.name: control.text
+    Accessible.checked: control.checked
 
     indicator: Rectangle {
         implicitWidth: 18
@@ -24,15 +27,18 @@ T.CheckBox {
         x: control.leftPadding
         y: control.topPadding + (control.availableHeight - height) / 2
         radius: Tokens.radiusXs
-        color: control.checked
-            ? Tokens.accent
+        opacity: control.enabled ? 1.0 : 0.58
+        color: control.checkState !== Qt.Unchecked
+            ? (control.enabled ? Tokens.accent : Tokens.borderSubtle)
             : control.hovered && control.enabled ? Tokens.hoverWash : "transparent"
         border.width: control.visualFocus ? 2 : 1
         border.color: control.visualFocus
             ? Tokens.accent
-            : control.checked
-                ? Tokens.accent
-                : control.hovered ? Tokens.borderSubtle : Tokens.cardBorder
+            : control.checkState !== Qt.Unchecked
+                ? (control.enabled ? Tokens.accent : Tokens.borderSubtle)
+                : (!control.enabled
+                    ? Tokens.hairlineBorder
+                    : (control.hovered ? Tokens.borderSubtle : Tokens.cardBorder))
 
         Behavior on color {
             enabled: Tokens.motionEnabled
@@ -45,9 +51,9 @@ T.CheckBox {
 
         Text {
             anchors.centerIn: parent
-            visible: control.checked
-            text: "✓"
-            color: Tokens.textOnAccent
+            visible: control.checkState !== Qt.Unchecked
+            text: control.checkState === Qt.PartiallyChecked ? "–" : "✓"
+            color: control.enabled ? Tokens.textOnAccent : Tokens.textStrong
             font.pixelSize: Tokens.fontSizeXs
             font.weight: Font.Bold
         }

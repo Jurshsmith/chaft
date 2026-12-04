@@ -3,9 +3,12 @@
 #include <QByteArray>
 #include <QNetworkAccessManager>
 #include <QObject>
+#include <QPointer>
 #include <QString>
 #include <QStringList>
 #include <QVariantMap>
+
+class QNetworkReply;
 
 namespace chaft::desktop {
 
@@ -31,6 +34,7 @@ class UpdateController : public QObject {
 
 public:
   explicit UpdateController(QObject *parent = nullptr);
+  ~UpdateController() override;
 
   QString currentVersion() const { return m_currentVersion; }
   QString releaseChannel() const { return m_releaseChannel; }
@@ -46,12 +50,15 @@ public:
   QString statusMessage() const { return m_statusMessage; }
 
   Q_INVOKABLE void checkForUpdates();
-  Q_INVOKABLE bool openUpdateDownload() const;
-  Q_INVOKABLE bool openReleaseNotes() const;
+  Q_INVOKABLE bool openUpdateDownload();
+  Q_INVOKABLE bool openReleaseNotes();
 
   /// Parses an update feed payload directly (used internally and by unit tests).
   bool applyUpdateFeedPayload(const QByteArray &jsonBytes,
                               QString *errorMessage = nullptr);
+
+  /// Clears previously cached update feed metadata after a failed recheck.
+  void clearLatestReleaseMetadata();
 
   /// SemVer comparator returning < 0 if `lhs < rhs`, 0 if equal, > 0 if `lhs > rhs`.
   static int compareSemVer(const QString &lhs, const QString &rhs);
@@ -64,19 +71,22 @@ signals:
 private:
   QString configuredFeedUrl() const;
 
-  QNetworkAccessManager m_network;
   QString m_currentVersion;
   QString m_releaseChannel;
   QString m_releaseTarget;
   QString m_gitCommit;
   bool m_checking = false;
   bool m_updateAvailable = false;
+  bool m_responseTooLarge = false;
+  QByteArray m_responseBuffer;
   QString m_latestVersion;
   QString m_latestSigningStatus;
   QString m_latestDownloadUrl;
   QString m_latestReleasePageUrl;
   QString m_latestSha256;
   QString m_statusMessage;
+  QPointer<QNetworkReply> m_activeReply;
+  QNetworkAccessManager m_network;
 };
 
 } // namespace chaft::desktop

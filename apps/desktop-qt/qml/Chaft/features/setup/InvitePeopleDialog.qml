@@ -11,6 +11,10 @@ Dialog {
     property bool creationPending: false
     property bool creationDispatching: false
     property string creationError: ""
+    property bool createdStepActive: false
+    property bool createdInviteCopied: false
+    property bool customClaimLimitTouched: false
+    property string createdInviteLink: ""
     property string inviteMode: "single"
     readonly property bool formEditable: !root.creationPending
         && !chaftController.keyTransferInFlight
@@ -67,6 +71,7 @@ Dialog {
     parent: Overlay.overlay
     modal: true
     width: Math.min(480, Math.max(0, (parent ? parent.width : 528) - 32))
+    height: Math.min(implicitHeight, parent ? Math.max(280, parent.height - 32) : implicitHeight)
     x: parent ? Math.round((parent.width - width) / 2) : 0
     y: parent ? Math.max(16, Math.round((parent.height - height) / 2)) : 0
     padding: Tokens.space4
@@ -81,6 +86,10 @@ Dialog {
         root.inviteMode = "single"
         root.selectedGroupClaimLimit = 10
         customClaimLimitField.text = ""
+        root.customClaimLimitTouched = false
+        root.createdStepActive = false
+        root.createdInviteCopied = false
+        root.createdInviteLink = ""
         highRiskConfirmation.checked = false
     }
 
@@ -90,8 +99,12 @@ Dialog {
                 && nextValue !== 20 && nextValue !== 25) {
             return
         }
+        var previousLimit = root.selectedMaxClaims
         root.selectedGroupClaimLimit = nextValue
-        highRiskConfirmation.checked = false
+        root.customClaimLimitTouched = false
+        if (nextValue === 0 || nextValue > previousLimit) {
+            highRiskConfirmation.checked = false
+        }
         if (nextValue === 0) {
             Qt.callLater(function() {
                 customClaimLimitField.forceActiveFocus()
@@ -191,7 +204,9 @@ Dialog {
         if (parsed !== null
                 && String(parsed.kind || "") === "chaft.workspace-invite.v2") {
             root.creationPending = false
-            root.close()
+            root.createdInviteLink = root.app ? root.app.keyTransferCopyText() : ""
+            root.createdInviteCopied = false
+            root.createdStepActive = true
             return
         }
         root.creationPending = false
@@ -218,7 +233,7 @@ Dialog {
 
         Text {
             Layout.fillWidth: true
-            text: "Invite people"
+            text: root.createdStepActive ? "Invite ready to share" : "Invite people"
             color: Tokens.textStrong
             font.pixelSize: Tokens.fontSizeXl
             font.weight: Font.Bold
@@ -226,11 +241,115 @@ Dialog {
 
         Text {
             Layout.fillWidth: true
-            text: "Choose the access, expiry, and join limit."
+            text: root.createdStepActive
+                ? "Send this private invite link or file to the people you want to add."
+                : "Choose the access, expiry, and join limit."
             color: Tokens.textMuted
             font.pixelSize: Tokens.fontSizeSm
             wrapMode: Text.WordWrap
         }
+
+        Rectangle {
+            Layout.fillWidth: true
+            visible: root.createdStepActive
+            implicitHeight: inviteShareColumn.implicitHeight + Tokens.space3 * 2
+            radius: Tokens.radiusSm
+            color: Tokens.surfaceRaised
+            border.width: 1
+            border.color: Tokens.borderSubtle
+
+            ColumnLayout {
+                id: inviteShareColumn
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.margins: Tokens.space3
+                spacing: Tokens.space2
+
+                Text {
+                    Layout.fillWidth: true
+                    text: (root.groupInvite
+                        ? "Group invite (up to " + root.selectedMaxClaims + " joins)"
+                        : "Single-use invite")
+                        + (inviteLabelField.text.trim().length > 0
+                            ? " · " + inviteLabelField.text.trim()
+                            : "")
+                    color: Tokens.textStrong
+                    font.pixelSize: Tokens.fontSizeSm
+                    font.weight: Font.DemiBold
+                    wrapMode: Text.WordWrap
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: "No workspace key is inside this link. Recipient access is verified when they join."
+                    color: Tokens.textMuted
+                    font.pixelSize: Tokens.fontSizeXs
+                    wrapMode: Text.WordWrap
+                }
+
+                TextArea {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 68
+                    visible: root.createdInviteLink.length > 0
+                    readOnly: true
+                    selectByMouse: true
+                    text: root.createdInviteLink
+                    color: Tokens.textMuted
+                    font.family: Tokens.fontMono
+                    font.pixelSize: Tokens.fontSizeXs
+                    wrapMode: TextEdit.WrapAnywhere
+                    background: Rectangle {
+                        radius: Tokens.radiusSm
+                        color: Tokens.surfaceBase
+                        border.width: 1
+                        border.color: Tokens.borderSubtle
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Tokens.space2
+
+                    Button {
+                        Layout.fillWidth: true
+                        highlighted: !root.createdInviteCopied
+                        text: root.createdInviteCopied ? "Copied link" : "Copy link"
+                        onClicked: {
+                            if (root.app && root.app.copyKeyTransferArtifact("invite")) {
+                                root.createdInviteCopied = true
+                            }
+                        }
+                    }
+
+                    Button {
+                        Layout.fillWidth: true
+                        text: "Save file"
+                        onClicked: {
+                            if (root.app) {
+                                root.app.openSaveKeyTransferDialog("invite")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        ScrollView {
+            id: inviteFormScroll
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.preferredHeight: inviteFormColumn.implicitHeight
+            visible: !root.createdStepActive
+            clip: true
+            contentWidth: availableWidth
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            ScrollBar.vertical.policy: ScrollBar.AsNeeded
+
+            ColumnLayout {
+                id: inviteFormColumn
+                width: inviteFormScroll.availableWidth
+                spacing: Tokens.space3
 
         ColumnLayout {
             Layout.fillWidth: true
@@ -357,6 +476,15 @@ Dialog {
             }
         }
 
+        Text {
+            Layout.fillWidth: true
+            text: root.app ? root.app.roleDescription(String(roleBox.currentValue || "member")) : ""
+            visible: text.length > 0
+            color: Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeXs
+            wrapMode: Text.WordWrap
+        }
+
         ColumnLayout {
             Layout.fillWidth: true
             visible: root.groupInvite
@@ -426,15 +554,19 @@ Dialog {
                 Accessible.description: root.customClaimLimitValid
                     ? "Maximum number of devices that can join"
                     : "Enter a whole number from 2 to 100"
-                onTextEdited: highRiskConfirmation.checked = false
+                onTextEdited: {
+                    root.customClaimLimitTouched = true
+                    highRiskConfirmation.checked = false
+                }
             }
 
             Text {
                 Layout.fillWidth: true
                 text: root.maximumJoinsHelperText()
-                color: root.customClaimLimitValid
-                    ? Tokens.textMuted
-                    : Tokens.warningText
+                color: !root.customClaimLimitValid
+                    && (root.customClaimLimitTouched || customClaimLimitField.text.length > 0)
+                    ? Tokens.warningText
+                    : Tokens.textMuted
                 font.pixelSize: Tokens.fontSizeXs
                 wrapMode: Text.WordWrap
             }
@@ -497,15 +629,6 @@ Dialog {
 
         Text {
             Layout.fillWidth: true
-            visible: root.app && root.app.keyTransferIsInviteResponse()
-            text: "Return or save the encrypted access response before creating another invite."
-            color: Tokens.warningText
-            font.pixelSize: Tokens.fontSizeXs
-            wrapMode: Text.WordWrap
-        }
-
-        Text {
-            Layout.fillWidth: true
             visible: root.inviteRiskWarningVisible
             text: root.inviteRiskWarningText()
             color: Tokens.warningText
@@ -522,6 +645,8 @@ Dialog {
             wrapText: true
             Accessible.name: text
         }
+            }
+        }
 
         RowLayout {
             Layout.fillWidth: true
@@ -532,6 +657,7 @@ Dialog {
             }
 
             Button {
+                visible: !root.createdStepActive
                 text: "Cancel"
                 enabled: !root.creationPending
                     && !chaftController.keyTransferInFlight
@@ -541,12 +667,20 @@ Dialog {
             }
 
             Button {
+                visible: root.createdStepActive
+                highlighted: true
+                text: "Done"
+                onClicked: root.close()
+            }
+
+            Button {
+                visible: !root.createdStepActive
+                highlighted: true
                 text: root.creationPending || chaftController.keyTransferInFlight
                     ? "Creating..."
                     : "Create invite"
                 enabled: root.app && root.app.runtimeWorkReady
                     && root.app.canManageWorkspaceAccess()
-                    && !root.app.keyTransferIsInviteResponse()
                     && (!root.highRiskInvite || highRiskConfirmation.checked)
                     && root.customClaimLimitValid
                     && !root.creationPending

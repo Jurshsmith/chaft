@@ -1,6 +1,9 @@
 #![allow(unsafe_code)]
 
-use std::ffi::{CString, c_char};
+use std::ffi::c_char;
+
+#[cfg(test)]
+use std::ffi::CString;
 
 #[cfg(test)]
 use chaft_app::MAX_TIMELINE_WINDOW_ROWS;
@@ -155,6 +158,10 @@ pub unsafe extern "C" fn chaft_runtime_clear_identity_passphrase(data_dir: *cons
 
 /// Releases strings returned by Chaft FFI functions.
 ///
+/// Overwrites the entire C-string buffer (including the trailing NUL) with zeroes
+/// before deallocation so sensitive JSON payloads, passphrases, or key material do
+/// not linger in freed heap memory.
+///
 /// # Safety
 ///
 /// `value` must be either null or a pointer previously returned by a Chaft FFI
@@ -163,14 +170,52 @@ pub unsafe extern "C" fn chaft_runtime_clear_identity_passphrase(data_dir: *cons
 /// undefined behavior.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn chaft_string_free(value: *mut c_char) {
-    if value.is_null() {
-        return;
+    // SAFETY: Caller contract requires `value` to be either null or a pointer previously
+    // allocated via `CString::into_raw` by a Chaft FFI function, freed at most once.
+    unsafe {
+        chaft_ffi_abi::free_zeroized_c_string(value);
+    }
+}
+
+#[cfg(test)]
+mod miri_tests {
+    use std::ffi::CStr;
+
+    use super::*;
+    use crate::envelope::{FfiResult, ffi_error, into_c_string, result_envelope};
+
+    #[test]
+    fn miri_chaft_string_free_handles_null_and_valid_buffers() {
+        // SAFETY: Null pointer is explicitly permitted by `chaft_string_free`.
+        unsafe {
+            chaft_string_free(std::ptr::null_mut());
+        }
+
+        let ptr = CString::new("sensitive_passphrase_material")
+            .expect("cstring")
+            .into_raw();
+        // SAFETY: `ptr` was created via `CString::into_raw` and has not been freed.
+        unsafe {
+            chaft_string_free(ptr);
+        }
     }
 
-    // SAFETY: Caller contract requires `value` to be a pointer previously allocated
-    // via `CString::into_raw` by a Chaft FFI function, freed at most once.
-    unsafe {
-        drop(CString::from_raw(value));
+    #[test]
+    fn miri_error_envelope_serializes_and_frees_cleanly() {
+        let envelope: FfiResult<()> =
+            result_envelope(|| Err(ffi_error("miri_probe_error", "bounded message")));
+        let raw = into_c_string(&envelope);
+        assert!(!raw.is_null());
+        // SAFETY: `raw` is a valid NUL-terminated CString returned by `into_c_string`.
+        let text = unsafe { CStr::from_ptr(raw) }
+            .to_str()
+            .expect("utf8")
+            .to_owned();
+        assert!(text.contains("miri_probe_error"));
+        // SAFETY: `raw` was returned by `into_c_string` and is freed exactly once.
+        unsafe {
+            chaft_string_free(raw);
+        }
     }
 }
 

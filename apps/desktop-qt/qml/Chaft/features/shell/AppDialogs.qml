@@ -25,23 +25,43 @@ Item {
         parent: Overlay.overlay
         anchors.centerIn: parent
         width: Math.min(440, parent ? parent.width - Tokens.space4 * 2 : 440)
+        height: Math.min(implicitHeight, parent ? Math.max(180, parent.height - Tokens.space6) : implicitHeight)
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+        onOpened: {
+            Qt.callLater(function() {
+                infoOkButton.forceActiveFocus()
+            })
+        }
 
         ColumnLayout {
             anchors.left: parent.left
             anchors.right: parent.right
             spacing: Tokens.space3
 
-            Text {
+            ScrollView {
                 Layout.fillWidth: true
-                text: infoDialog.message
-                color: Tokens.textStrong
-                font.pixelSize: Tokens.fontSizeSm
-                wrapMode: Text.WordWrap
+                Layout.fillHeight: true
+                Layout.preferredHeight: infoMessageText.implicitHeight
+                clip: true
+                contentWidth: availableWidth
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                ScrollBar.vertical.policy: ScrollBar.AsNeeded
+
+                Text {
+                    id: infoMessageText
+                    width: parent.width
+                    text: infoDialog.message
+                    color: Tokens.textStrong
+                    font.pixelSize: Tokens.fontSizeSm
+                    wrapMode: Text.WordWrap
+                }
             }
 
             Button {
+                id: infoOkButton
                 Layout.alignment: Qt.AlignRight
+                highlighted: true
                 text: "OK"
                 onClicked: infoDialog.close()
             }
@@ -56,7 +76,9 @@ Item {
         anchors.centerIn: parent
         title: "Open link?"
         width: Math.min(500, parent ? parent.width - Tokens.space4 * 2 : 500)
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        height: Math.min(implicitHeight, parent ? Math.max(220, parent.height - Tokens.space6) : implicitHeight)
+        closePolicy: Popup.CloseOnEscape
+        onOpened: externalLinkSkipConfirmation.checked = false
 
         ColumnLayout {
             anchors.left: parent.left
@@ -65,31 +87,45 @@ Item {
 
             Text {
                 Layout.fillWidth: true
-                text: "This opens outside Chaft."
+                property string hostLabel: root.externalLinkHost(root.pendingExternalLink)
+                text: hostLabel.length > 0
+                    ? ("This opens " + hostLabel + " outside Chaft.")
+                    : "This opens outside Chaft."
                 color: Tokens.textStrong
                 font.pixelSize: Tokens.fontSizeSm
+                font.weight: Font.DemiBold
                 wrapMode: Text.WordWrap
             }
 
-            Rectangle {
+            ScrollView {
                 Layout.fillWidth: true
-                implicitHeight: Math.max(44, externalLinkText.implicitHeight + Tokens.space3)
-                radius: Tokens.radiusSm
-                color: Tokens.surfaceRaised
-                border.color: Tokens.borderSubtle
+                Layout.fillHeight: true
+                Layout.preferredHeight: Math.max(44, externalLinkText.implicitHeight + Tokens.space3)
+                clip: true
+                contentWidth: availableWidth
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                ScrollBar.vertical.policy: ScrollBar.AsNeeded
 
-                Text {
-                    id: externalLinkText
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.leftMargin: Tokens.space2
-                    anchors.rightMargin: Tokens.space2
-                    text: root.compactExternalLink(root.pendingExternalLink)
-                    color: Tokens.textMuted
-                    font.family: Tokens.fontMono
-                    font.pixelSize: Tokens.fontSizeXs
-                    wrapMode: Text.WrapAnywhere
+                Rectangle {
+                    width: parent.width
+                    implicitHeight: Math.max(44, externalLinkText.implicitHeight + Tokens.space3)
+                    radius: Tokens.radiusSm
+                    color: Tokens.surfaceRaised
+                    border.color: Tokens.borderSubtle
+
+                    Text {
+                        id: externalLinkText
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        anchors.leftMargin: Tokens.space2
+                        anchors.rightMargin: Tokens.space2
+                        text: root.compactExternalLink(root.pendingExternalLink)
+                        color: Tokens.textMuted
+                        font.family: Tokens.fontMono
+                        font.pixelSize: Tokens.fontSizeXs
+                        wrapMode: Text.WrapAnywhere
+                    }
                 }
             }
 
@@ -109,6 +145,7 @@ Item {
                 }
 
                 Button {
+                    highlighted: true
                     text: "Open link"
                     enabled: root.pendingExternalLink.length > 0
                     onClicked: root.openPendingExternalLink()
@@ -134,75 +171,40 @@ Item {
 
         modal: true
         parent: Overlay.overlay
+        anchors.centerIn: parent
         width: Math.min(root.width - 48, 560)
-        x: Math.round((root.width - width) / 2)
-        y: Math.round((root.height - height) / 2)
-        closePolicy: Popup.NoAutoClose
-        title: "Save current decryption keys"
+        height: Math.min(implicitHeight, Math.max(260, root.height - Tokens.space6))
+        closePolicy: Popup.CloseOnEscape
+        title: "Save recovery key backup"
+
+        ScrollView {
+            id: postCreateBodyScroll
+            anchors.left: parent.left
+            anchors.right: parent.right
+            height: Math.min(
+                postCreateBodyColumn.implicitHeight,
+                postCreateExportDialog.availableHeight > 0
+                    ? postCreateExportDialog.availableHeight
+                    : Math.max(200, root.height - 140))
+            clip: true
+            contentWidth: availableWidth
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            ScrollBar.vertical.policy: ScrollBar.AsNeeded
 
         ColumnLayout {
-            anchors.fill: parent
+            id: postCreateBodyColumn
+            width: postCreateBodyScroll.availableWidth
             spacing: Tokens.space3
 
             Text {
                 Layout.fillWidth: true
                 text: (root.workspaceSnapshot.name || "Your workspace")
-                    + " is ready. Save a private decryption key kit before "
-                    + "inviting people. Back up this device's runtime separately. "
-                    + "For admin continuity, authorize and promote another trusted "
-                    + "owner. This kit imports saved keys, but cannot authorize a "
-                    + "replacement device or restore identity, membership, or owner role."
+                    + " is ready. Save an encrypted backup of your recovery keys "
+                    + "so you can restore saved message keys on another device "
+                    + "(adding another owner in People & Access protects admin control)."
                 color: Tokens.textMuted
                 font.pixelSize: Tokens.fontSizeSm
                 wrapMode: Text.WordWrap
-            }
-
-            Rectangle {
-                Layout.fillWidth: true
-                visible: false
-                implicitHeight: postCreateChecklist.implicitHeight + Tokens.space3 * 2
-                radius: Tokens.radiusSm
-                color: Tokens.surfaceRaised
-                border.width: 1
-                border.color: Tokens.borderSubtle
-
-                ColumnLayout {
-                    id: postCreateChecklist
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.margins: Tokens.space3
-                    spacing: Tokens.space2
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: root.localDeviceDisplayName().trim().length > 0
-                            ? "Name set: " + root.localDeviceDisplayName().trim()
-                            : "Set your name in Profile when you're ready"
-                        color: Tokens.textStrong
-                        font.pixelSize: Tokens.fontSizeSm
-                        font.weight: Font.DemiBold
-                        elide: Text.ElideRight
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: "Invite teammates from People & Access when you're ready."
-                        color: Tokens.textMuted
-                        font.pixelSize: Tokens.fontSizeSm
-                        wrapMode: Text.WordWrap
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: postCreateExportDialog.keyKitReady
-                            ? "Decryption key kit ready. Store it privately, keep its passphrase separate, and never send it as an invite."
-                            : "Save a new key kit after major access or key changes so it contains the latest decryption keys."
-                        color: Tokens.textMuted
-                        font.pixelSize: Tokens.fontSizeSm
-                        wrapMode: Text.WordWrap
-                    }
-                }
             }
 
             LabeledField {
@@ -210,14 +212,16 @@ Item {
                 Layout.fillWidth: true
                 visible: postCreateExportDialog.recoverySetupOpen
                     && !postCreateExportDialog.keyKitReady
-                label: "Key kit passphrase"
-                placeholderText: "Use a long, unique passphrase"
+                label: "Backup passphrase"
+                placeholderText: "At least 12 characters"
                 echoMode: TextInput.Password
                 requiredField: true
-                errorText: text.length > 0 && text.length < 12
-                    ? "Use at least 12 characters."
-                    : ""
-                supportText: "Keep this passphrase separate from the key kit."
+                errorText: text.length > 0 && text.trim().length === 0
+                    ? "Passphrase cannot be blank spaces."
+                    : (text.length > 0 && text.length < 12
+                        ? "Use at least 12 characters."
+                        : "")
+                supportText: "Use at least 12 characters, and store this passphrase separately."
                 onAccepted: {
                     if (text.trim().length > 0) {
                         postCreateRecoveryPassphraseConfirmationField.forceFieldFocus()
@@ -256,13 +260,36 @@ Item {
                 spacing: Tokens.space2
 
                 Button {
-                    id: postCreateKeyKitButton
+                    id: postCreateStartButton
+                    text: postCreateExportDialog.keyKitBackedUp
+                        ? "Done"
+                        : "Not now"
+                    enabled: !chaftController.keyTransferInFlight
+                        && !postCreateExportDialog.openRecoverySaveWhenReady
+                    Accessible.name: text
+                    onClicked: {
+                        if (!postCreateExportDialog.keyKitBackedUp) {
+                            postCreateExportDialog.explicitlyDeferred = true
+                            root.setKeyKitReminder(
+                                postCreateExportDialog.workspaceId, false)
+                        }
+                        postCreateExportDialog.close()
+                    }
+                }
+
+                Item {
                     Layout.fillWidth: true
+                }
+
+                Button {
+                    id: postCreateKeyKitButton
+                    highlighted: true
                     text: postCreateExportDialog.keyKitReady
-                        ? "Save decryption key kit"
+                        ? "Save backup file"
                         : (postCreateExportDialog.recoverySetupOpen
-                            ? "Create decryption key kit"
-                            : "Decryption key kit")
+                            ? "Create recovery backup"
+                            : "Create backup")
+                    Accessible.name: text
                     enabled: root.runtimeWorkReady
                         && !chaftController.keyTransferInFlight
                         && !root.workspaceOperationInFlight
@@ -275,7 +302,7 @@ Item {
                                     === postCreateRecoveryPassphraseField.text))
                     onClicked: {
                         if (postCreateExportDialog.keyKitReady) {
-                            root.openSaveKeyTransferDialog("decryption key kit")
+                            root.openSaveKeyTransferDialog("recovery key backup")
                             return
                         }
                         if (!postCreateExportDialog.recoverySetupOpen) {
@@ -289,68 +316,14 @@ Item {
                             chaftController.exportRecoveryBundle(
                                 postCreateRecoveryPassphraseField.text)
                     }
-
-                    background: Rectangle {
-                        radius: Tokens.radiusSm
-                        color: postCreateKeyKitButton.down
-                            ? Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.38)
-                            : Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b,
-                                      postCreateKeyKitButton.enabled ? 0.24 : 0.1)
-                        border.width: postCreateKeyKitButton.visualFocus ? 2 : 1
-                        border.color: postCreateKeyKitButton.enabled
-                            ? Tokens.accent
-                            : Tokens.borderSubtle
-                    }
-
-                    contentItem: Text {
-                        text: postCreateKeyKitButton.text
-                        color: postCreateKeyKitButton.enabled
-                            ? Tokens.textStrong
-                            : Tokens.textMuted
-                        font.pixelSize: Tokens.fontSizeSm
-                        font.weight: Font.Medium
-                        horizontalAlignment: Text.AlignHCenter
-                        verticalAlignment: Text.AlignVCenter
-                    }
                 }
-
-                Button {
-                    Layout.fillWidth: true
-                    text: "Invite people"
-                    enabled: root.runtimeWorkReady
-                        && !chaftController.keyTransferInFlight
-                        && !postCreateExportDialog.openRecoverySaveWhenReady
-                    onClicked: {
-                        if (!postCreateExportDialog.keyKitBackedUp) {
-                            root.confirmDialog.ask(
-                                "Invite without saving keys?",
-                                "A decryption key kit has not been saved in durable private storage. Save it first, or confirm that you want to invite people now.",
-                                "Invite anyway",
-                                "invite-without-post-create-key-kit",
-                                false)
-                            return
-                        }
-                        postCreateExportDialog.close()
-                        root.openPeopleAccess(true)
-                    }
-                }
-            }
-
-            Text {
-                Layout.fillWidth: true
-                visible: postCreateExportDialog.recoverySetupOpen
-                    || postCreateExportDialog.keyKitReady
-                text: "This kit is a point-in-time copy of decryption keys. "
-                    + "It does not restore identity or workspace authorization."
-                color: Tokens.textMuted
-                font.pixelSize: Tokens.fontSizeXs
-                wrapMode: Text.WordWrap
             }
 
             Button {
-                Layout.fillWidth: true
+                Layout.alignment: Qt.AlignLeft
+                flat: true
                 visible: postCreateExportDialog.keyKitReady
-                text: postCreateExportDialog.advancedOpen ? "Hide advanced" : "Advanced"
+                text: postCreateExportDialog.advancedOpen ? "Hide raw backup text" : "Show raw backup text"
                 onClicked: postCreateExportDialog.advancedOpen = !postCreateExportDialog.advancedOpen
             }
 
@@ -361,7 +334,7 @@ Item {
                     && postCreateExportDialog.advancedOpen
                 readOnly: true
                 text: chaftController.keyTransferJson
-                Accessible.name: "Decryption key kit"
+                Accessible.name: "Recovery key backup data"
                 color: Tokens.textStrong
                 wrapMode: TextEdit.WrapAnywhere
                 background: Rectangle {
@@ -377,48 +350,23 @@ Item {
                 spacing: Tokens.space2
 
                 Button {
-                    Layout.fillWidth: true
-                    text: "Copy " + root.keyTransferLabel()
+                    text: "Copy text"
                     enabled: postCreateExportDialog.keyKitReady
                     onClicked: {
                         if (root.copyTextToClipboard(
                                 chaftController.keyTransferJson,
-                                root.keyTransferLabel())) {
+                                "recovery key backup")) {
                             root.toastHost.show(
                                 "info",
-                                "Copied. Save it in durable private storage before marking it complete.",
+                                "Copied. Store it somewhere safe offline.",
                                 "",
                                 "",
-                                6000)
+                                5000)
                         }
                     }
                 }
-
-                Button {
-                    Layout.fillWidth: true
-                    text: "Save " + root.keyTransferLabel()
-                    enabled: postCreateExportDialog.keyKitReady
-                    onClicked: root.openSaveKeyTransferDialog(root.keyTransferLabel())
-                }
             }
-
-            Button {
-                id: postCreateStartButton
-                Layout.fillWidth: true
-                text: postCreateExportDialog.keyKitBackedUp
-                    ? "Open workspace"
-                    : "Not now"
-                enabled: !chaftController.keyTransferInFlight
-                    && !postCreateExportDialog.openRecoverySaveWhenReady
-                onClicked: {
-                    if (!postCreateExportDialog.keyKitBackedUp) {
-                        postCreateExportDialog.explicitlyDeferred = true
-                        root.setKeyKitReminder(
-                            postCreateExportDialog.workspaceId, false)
-                    }
-                    postCreateExportDialog.close()
-                }
-            }
+        }
         }
 
         Connections {
@@ -426,9 +374,10 @@ Item {
             function onKeyTransferFileSaveFinished(success, label,
                                                    artifactKind,
                                                    operationToken) {
+                var normalizedLabel = String(label || "").toLowerCase()
                 if (postCreateExportDialog.visible && success
-                        && String(label || "").toLowerCase()
-                            .indexOf("key kit") >= 0) {
+                        && (normalizedLabel.indexOf("recovery") >= 0
+                            || normalizedLabel.indexOf("key kit") >= 0)) {
                     postCreateExportDialog.keyKitBackedUp = true
                     root.setKeyKitReminder(
                         postCreateExportDialog.workspaceId, false)
@@ -463,93 +412,139 @@ Item {
             postCreateExportDialog.workspaceId = ""
             if (shouldRemind) {
                 root.toastHost.show(
-                    "warning",
-                    "No decryption key kit was saved. Create one later from "
-                        + "Settings. Back up this device's runtime; for admin "
-                        + "continuity, promote another trusted owner.",
-                    "",
-                    "",
-                    9000)
+                    "info",
+                    "You can save a recovery key backup anytime in Settings → Safety.",
+                    "Open Safety",
+                    "open-safety-settings",
+                    6000)
             }
         }
     }
 
     Dialog {
         id: runtimeUnlockDialog
+        property string unlockError: ""
+        property bool showPassphrase: false
+
         modal: true
         parent: Overlay.overlay
+        anchors.centerIn: parent
         width: Math.min(root.width - 48, 420)
-        x: Math.round((root.width - width) / 2)
-        y: Math.round((root.height - height) / 2)
+        height: Math.min(implicitHeight, Math.max(220, root.height - Tokens.space6))
         visible: chaftController.runtimeUnlockRequired && !root.runtimeUnlockDismissed
-        closePolicy: Popup.NoAutoClose
+        closePolicy: Popup.CloseOnEscape
         title: "Unlock workspace"
 
+        function attemptUnlock() {
+            if (runtimePassphraseField.text.trim().length === 0) {
+                return
+            }
+            if (chaftController.unlockRuntime(runtimePassphraseField.text)) {
+                runtimeUnlockDialog.unlockError = ""
+                runtimePassphraseField.text = ""
+            } else {
+                runtimeUnlockDialog.unlockError = "Passphrase did not unlock this workspace. Check it and try again."
+                runtimePassphraseField.forceFieldFocus()
+            }
+        }
+
         ColumnLayout {
-            anchors.fill: parent
-            spacing: 10
+            anchors.left: parent.left
+            anchors.right: parent.right
+            spacing: Tokens.space3
 
             Text {
                 Layout.fillWidth: true
-                text: "Enter the workspace passphrase to read messages and manage access on this device."
+                text: "Enter your workspace passphrase to read messages and manage access on this device."
                 color: Tokens.textMuted
                 font.pixelSize: Tokens.fontSizeSm
                 wrapMode: Text.WordWrap
             }
 
-            TextField {
-                id: runtimePassphraseField
+            RowLayout {
                 Layout.fillWidth: true
-                placeholderText: "Workspace passphrase"
-                echoMode: TextInput.Password
-                color: Tokens.textStrong
-                placeholderTextColor: Tokens.textMuted
-                Accessible.name: "Workspace passphrase"
-                background: Rectangle {
-                    radius: Tokens.radiusMd
-                    color: Tokens.sidebarInput
-                }
-                onAccepted: {
-                    if (chaftController.unlockRuntime(text)) {
-                        text = ""
+                spacing: Tokens.space2
+
+                LabeledField {
+                    id: runtimePassphraseField
+                    Layout.fillWidth: true
+                    label: "Workspace passphrase"
+                    placeholderText: "Enter passphrase"
+                    echoMode: runtimeUnlockDialog.showPassphrase
+                        ? TextInput.Normal
+                        : TextInput.Password
+                    errorText: runtimeUnlockDialog.unlockError
+                    onTextChanged: {
+                        if (runtimeUnlockDialog.unlockError.length > 0) {
+                            runtimeUnlockDialog.unlockError = ""
+                        }
                     }
+                    onAccepted: runtimeUnlockDialog.attemptUnlock()
+                }
+
+                Button {
+                    Layout.alignment: Qt.AlignBottom
+                    Layout.bottomMargin: runtimeUnlockDialog.unlockError.length > 0 ? 18 : 0
+                    text: runtimeUnlockDialog.showPassphrase ? "Hide" : "Show"
+                    Accessible.name: runtimeUnlockDialog.showPassphrase
+                        ? "Hide passphrase"
+                        : "Show passphrase"
+                    onClicked: runtimeUnlockDialog.showPassphrase =
+                        !runtimeUnlockDialog.showPassphrase
                 }
             }
 
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 8
+                spacing: Tokens.space2
+
+                Item {
+                    Layout.fillWidth: true
+                }
 
                 Button {
-                    Layout.fillWidth: true
                     text: "Not now"
                     Accessible.name: "Unlock workspace later"
                     onClicked: {
                         runtimePassphraseField.text = ""
+                        runtimeUnlockDialog.unlockError = ""
                         root.runtimeUnlockDismissed = true
                     }
                 }
 
                 Button {
-                    Layout.fillWidth: true
-                    text: "Unlock workspace"
+                    highlighted: true
+                    text: "Unlock"
                     enabled: runtimePassphraseField.text.trim().length > 0
                     Accessible.name: "Unlock workspace"
-                    onClicked: {
-                        if (chaftController.unlockRuntime(runtimePassphraseField.text)) {
-                            runtimePassphraseField.text = ""
-                        }
-                    }
+                    onClicked: runtimeUnlockDialog.attemptUnlock()
                 }
             }
         }
 
+        onRejected: {
+            runtimePassphraseField.text = ""
+            runtimeUnlockDialog.unlockError = ""
+            root.runtimeUnlockDismissed = true
+        }
+
+        onOpened: {
+            runtimeUnlockDialog.unlockError = ""
+            runtimeUnlockDialog.showPassphrase = false
+            Qt.callLater(function() {
+                runtimePassphraseField.forceFieldFocus()
+            })
+        }
+
         onVisibleChanged: {
             if (visible) {
-                runtimePassphraseField.forceActiveFocus()
-                runtimePassphraseField.selectAll()
+                runtimeUnlockDialog.unlockError = ""
+                Qt.callLater(function() {
+                    runtimePassphraseField.forceFieldFocus()
+                })
             } else {
                 runtimePassphraseField.text = ""
+                runtimeUnlockDialog.unlockError = ""
             }
         }
     }
@@ -603,8 +598,8 @@ Item {
     FileDialog {
         id: workspaceCredentialDialog
         title: root.workspaceEntryDialog.keyKitMode
-            ? "Open decryption key kit"
-            : "Open invite, request link, decryption key kit, or access file"
+            ? "Open recovery key backup"
+            : "Open invite, workspace request link, recovery key backup, or access file"
         fileMode: FileDialog.OpenFile
         nameFilters: root.workspaceCredentialNameFilters(
             root.workspaceEntryDialog.keyKitMode)

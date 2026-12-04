@@ -6,6 +6,9 @@ repository.workspace = true
 rust-version.workspace = true
 version.workspace = true
 
+[features]
+formal-trace = []
+
 [dependencies]
 async-trait.workspace = true
 chaft-core = { path = "../../domain/core" }
@@ -22,7 +25,6 @@ tracing.workspace = true
 
 [dev-dependencies]
 chaft-crypto = { path = "../../security/crypto" }
-chaft-identity = { path = "../../security/identity" }
 chaft-sync = { path = "../sync" }
 rusqlite.workspace = true
 tempfile.workspace = true

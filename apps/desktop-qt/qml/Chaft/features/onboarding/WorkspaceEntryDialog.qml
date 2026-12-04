@@ -138,6 +138,8 @@ Dialog {
     property string joinRequestDirectSubmitError: ""
     property string joinRequestSaveOperationToken: ""
     property bool joinRequestNoteExpanded: false
+    property bool connectionOptionsExpanded: false
+    property bool recoveryPassphraseVisible: false
     property bool credentialImportPending: false
     property bool createOperationPending: false
     property string createOperationError: ""
@@ -150,8 +152,9 @@ Dialog {
 
     modal: true
     width: Math.min(root.app.width - 48, 560)
+    height: Math.min(implicitHeight, Math.max(280, root.app.height - 32))
     x: Math.round((root.app.width - width) / 2)
-    y: Math.round((root.app.height - height) / 2)
+    y: Math.max(16, Math.round((root.app.height - height) / 2))
     padding: Tokens.space4
     closePolicy: root.handoffOperationPending
         ? Popup.NoAutoClose
@@ -170,6 +173,7 @@ Dialog {
         id: segment
         property string label: ""
         property bool active: false
+        property Item siblingSegment: null
         signal chosen()
 
         Layout.fillWidth: true
@@ -187,6 +191,7 @@ Dialog {
 
         Accessible.role: Accessible.RadioButton
         Accessible.name: segment.label
+        Accessible.checked: segment.active
         Accessible.description: segment.active ? "Selected mode" : "Switch mode"
         Accessible.onPressAction: segment.chosen()
 
@@ -210,6 +215,11 @@ Dialog {
         Keys.onPressed: function (event) {
             if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
                 segment.chosen();
+                event.accepted = true;
+            } else if ((event.key === Qt.Key_Left || event.key === Qt.Key_Right)
+                    && segment.siblingSegment !== null && segment.enabled) {
+                segment.siblingSegment.forceActiveFocus();
+                segment.siblingSegment.chosen();
                 event.accepted = true;
             }
         }
@@ -252,6 +262,8 @@ Dialog {
         root.joinRequestDirectSubmitError = ""
         root.joinRequestSaveOperationToken = ""
         root.joinRequestNoteExpanded = false
+        root.connectionOptionsExpanded = false
+        root.recoveryPassphraseVisible = false
         root.credentialImportPending = false
         root.createOperationPending = false
         root.createOperationError = ""
@@ -260,6 +272,7 @@ Dialog {
         root.clearCredentialImportFailure()
         root.app.workspaceEntryMode = mode
         root.app.workspaceEntryIntent = intent
+        Qt.callLater(root.focusInitialField)
     }
 
     function selectedCredentialTitle() {
@@ -286,10 +299,10 @@ Dialog {
 
     function selectedCredentialReplacementText() {
         if (root.restoreMode || root.restoreCredentialSelected) {
-            return "Open another decryption key kit or drop one here to replace it."
+            return "Open another recovery key backup or drop one here to replace it."
         }
         if (root.workspaceCard !== null) {
-            return "Open another request link or drop one here to replace it."
+            return "Open another workspace request link or drop one here to replace it."
         }
         if (root.secureInviteClaim) {
             return "Review this invite, then join from this device."
@@ -321,6 +334,8 @@ Dialog {
         root.joinRequestDirectSubmitError = ""
         root.joinRequestSaveOperationToken = ""
         root.joinRequestNoteExpanded = false
+        root.connectionOptionsExpanded = false
+        root.recoveryPassphraseVisible = false
         root.displayNameEditing = false
         root.receivedApprovalDisplayNamePreserved = false
         root.credentialImportPending = false
@@ -344,6 +359,8 @@ Dialog {
         root.joinRequestDirectSubmitError = ""
         root.joinRequestSaveOperationToken = ""
         root.joinRequestNoteExpanded = false
+        root.connectionOptionsExpanded = false
+        root.recoveryPassphraseVisible = false
         root.displayNameEditing = false
         root.credentialImportPending = false
         root.clearCredentialImportFailure()
@@ -388,7 +405,7 @@ Dialog {
             ? root.app.credentialImportFailureSummary(source, status)
             : ({
                 title: "Couldn't open this item",
-                message: "Check the invite, request link, decryption key kit, or access file and try again.",
+                message: "Check the invite, workspace request link, recovery key backup, or access file and try again.",
                 detail: String(status || "")
             })
         root.credentialImportFailureTitle = String(summary.title || "")
@@ -573,7 +590,7 @@ Dialog {
                     text: root.createMode
                         ? "Create a workspace"
                         : (root.restoreCredentialSelected || root.restoreMode
-                            ? "Import a decryption key kit"
+                            ? "Restore a recovery key backup"
                             : "Join a workspace")
                     color: Tokens.textStrong
                     font.pixelSize: Tokens.fontSizeXl
@@ -610,101 +627,46 @@ Dialog {
                 spacing: 4
 
                 EntryModeSegment {
+                    id: createModeSegment
                     label: "Create"
                     active: root.createMode
+                    siblingSegment: joinModeSegment
                     enabled: !root.handoffOperationPending
                     onChosen: root.chooseEntryMode("create", "create")
                 }
 
                 EntryModeSegment {
-                    label: "Join"
-                    active: !root.createMode && !root.keyKitMode
+                    id: joinModeSegment
+                    label: "Join or restore"
+                    active: !root.createMode
+                    siblingSegment: createModeSegment
                     enabled: !root.handoffOperationPending
-                    onChosen: root.chooseEntryMode("join", "join")
-                }
-
-                EntryModeSegment {
-                    label: "Key kit"
-                    active: root.keyKitMode
-                    enabled: !root.handoffOperationPending
-                    onChosen: root.chooseEntryMode("join", "restore")
+                    onChosen: root.chooseEntryMode(
+                        "join",
+                        root.restoreCredentialSelected ? "restore" : "join")
                 }
             }
         }
+
+        ScrollView {
+            id: entryBodyScroll
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.min(
+                entryBodyStack.implicitHeight,
+                Math.max(180, root.app.height - 220))
+            clip: true
+            contentWidth: availableWidth
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            ScrollBar.vertical.policy: ScrollBar.AsNeeded
 
         ColumnLayout {
-            Layout.fillWidth: true
-            visible: root.identityVisible && !root.joinRequestPrepared
-            spacing: Tokens.space1
-
-            AvatarPicker {
-                Layout.fillWidth: true
-                avatarId: root.avatarIdText
-                workspaceId: root.app ? root.app.currentWorkspaceId() : ""
-                identityId: String(chaftController.deviceId || "")
-                displayName: displayNameField.text.trim()
-                usedAvatarIds: root.app ? root.app.usedWorkspaceAvatarIds() : []
-                editable: !root.handoffOperationPending
-                onAvatarChosen: function(nextAvatarId) {
-                    root.avatarIdText = nextAvatarId
-                }
-            }
-
-            LabeledField {
-                id: displayNameField
-                Layout.fillWidth: true
-                visible: root.displayNameEditorVisible
-                label: root.createMode ? "Your name" : "How teammates will see you"
-                placeholderText: "e.g. Ada Lovelace"
-                requiredField: true
-                maximumLength: 128
-                errorText: text.trim().length > 0
-                    ? chaftController.deviceDisplayNameValidationError(text)
-                    : ""
-            }
-
-            Text {
-                Layout.fillWidth: true
-                visible: root.displayNameEditorVisible && !root.createMode
-                text: "You choose this name. It is not set by the person who invited you."
-                color: Tokens.textMuted
-                font.pixelSize: Tokens.fontSizeXs
-                wrapMode: Text.WordWrap
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                visible: root.joinIdentityVisible
-                    && root.displayNameReady
-                    && !root.displayNameEditorVisible
-                spacing: Tokens.space2
-
-                Text {
-                    Layout.fillWidth: true
-                    text: "Joining as " + displayNameField.text.trim()
-                    color: Tokens.textStrong
-                    font.pixelSize: Tokens.fontSizeSm
-                    font.weight: Font.Medium
-                    elide: Text.ElideRight
-                }
-
-                Button {
-                    text: "Change"
-                    flat: true
-                    onClicked: {
-                        root.displayNameEditing = true
-                        displayNameField.forceFieldFocus()
-                    }
-                }
-            }
-        }
-
-        StackLayout {
-            Layout.fillWidth: true
-            currentIndex: root.createMode ? 1 : 0
+            id: entryBodyStack
+            width: entryBodyScroll.availableWidth
+            spacing: Tokens.space2
 
             ColumnLayout {
                 Layout.fillWidth: true
+                visible: !root.createMode
                 spacing: Tokens.space2
 
                 RowLayout {
@@ -717,7 +679,7 @@ Dialog {
                             ? "Decryption key kit"
                                 : (root.workspaceCard !== null
                                 ? "Request link"
-                                : "Invite or request link")
+                                : "Invite, key kit, or request link")
                         color: Tokens.textMuted
                         font.pixelSize: Tokens.fontSizeXs
                         font.weight: Font.DemiBold
@@ -725,15 +687,28 @@ Dialog {
                     }
 
                     Button {
+                        visible: !root.credentialTextSummaryVisible
+                        text: "Paste"
+                        flat: true
+                        enabled: root.app.runtimeAccessReady && !root.credentialImportPending
+                        Accessible.name: "Paste invite or key kit"
+                        onClicked: {
+                            credentialsArea.text = ""
+                            credentialsArea.forceActiveFocus()
+                            credentialsArea.paste()
+                        }
+                    }
+
+                    Button {
                         text: root.restoreMode || root.restoreCredentialSelected
-                            ? "Open key kit"
-                            : "Open invite or access file"
+                            ? "Open backup"
+                            : "Open file"
                         enabled: root.app.runtimeAccessReady
                         Accessible.name: text
                         Accessible.description: root.restoreMode
                                 || root.restoreCredentialSelected
-                            ? "Choose a decryption key kit file"
-                            : "Choose an invite, request link, or access file"
+                            ? "Choose a recovery key backup file"
+                            : "Choose an invite, recovery key backup, workspace request link, or access file"
                         onClicked: root.app.openWorkspaceCredentialFile()
                     }
                 }
@@ -742,8 +717,7 @@ Dialog {
                     id: credentialsFrame
                     Layout.fillWidth: true
                     visible: !root.credentialTextSummaryVisible
-                        || root.credentialSummary.warning
-                    Layout.preferredHeight: root.credentialSummaryVisible ? 104 : 132
+                    Layout.preferredHeight: 132
 
                     TextArea {
                         id: credentialsArea
@@ -751,12 +725,12 @@ Dialog {
                         visible: !root.credentialTextSummaryVisible
                         placeholderText: root.restoreMode
                                 || root.restoreCredentialSelected
-                            ? "Paste a decryption key kit"
-                            : "Paste an invite or request link"
+                            ? "Paste a recovery key backup"
+                            : "Paste an invite, recovery key backup, or workspace request link"
                         Accessible.name: root.restoreMode
                                 || root.restoreCredentialSelected
-                            ? "Decryption key kit"
-                            : "Workspace invite or request link"
+                            ? "Recovery key backup"
+                            : "Workspace invite or workspace request link"
                         color: Tokens.textStrong
                         placeholderTextColor: Tokens.textMuted
                         font.family: Tokens.fontMono
@@ -773,40 +747,6 @@ Dialog {
                             color: Qt.rgba(Tokens.textStrong.r, Tokens.textStrong.g, Tokens.textStrong.b, 0.06)
                             border.width: credentialsArea.activeFocus ? 2 : 1
                             border.color: credentialsArea.activeFocus ? Tokens.accent : Tokens.borderSubtle
-                        }
-                    }
-
-                    Rectangle {
-                        anchors.fill: parent
-                        visible: root.credentialTextSummaryVisible
-                        radius: Tokens.radiusSm
-                        color: Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.08)
-                        border.width: 1
-                        border.color: Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.44)
-
-                        ColumnLayout {
-                            anchors.left: parent.left
-                            anchors.right: parent.right
-                            anchors.verticalCenter: parent.verticalCenter
-                            anchors.margins: Tokens.space3
-                            spacing: Tokens.space1
-
-                            Text {
-                                Layout.fillWidth: true
-                                text: root.selectedCredentialTitle()
-                                color: Tokens.textStrong
-                                font.pixelSize: Tokens.fontSizeSm
-                                font.weight: Font.DemiBold
-                                elide: Text.ElideRight
-                            }
-
-                            Text {
-                                Layout.fillWidth: true
-                                text: root.selectedCredentialReplacementText()
-                                color: Tokens.textMuted
-                                font.pixelSize: Tokens.fontSizeXs
-                                wrapMode: Text.WordWrap
-                            }
                         }
                     }
 
@@ -840,8 +780,8 @@ Dialog {
                             anchors.centerIn: parent
                             width: parent.width - Tokens.space4 * 2
                             text: root.restoreMode
-                                ? "Drop decryption key kit"
-                                : "Drop invite, request link, or access file"
+                                ? "Drop recovery key backup"
+                                : "Drop invite, workspace request link, or access file"
                             color: Tokens.textStrong
                             font.pixelSize: Tokens.fontSizeSm
                             font.weight: Font.DemiBold
@@ -874,13 +814,31 @@ Dialog {
                         anchors.margins: Tokens.space2
                         spacing: Tokens.space1
 
-                        Text {
+                        RowLayout {
                             Layout.fillWidth: true
-                            text: root.credentialSummary.title
-                            color: root.credentialSummary.warning ? Tokens.warningText : Tokens.textStrong
-                            font.pixelSize: Tokens.fontSizeSm
-                            font.weight: Font.DemiBold
-                            elide: Text.ElideRight
+                            spacing: Tokens.space2
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: root.credentialSummary.title
+                                color: root.credentialSummary.warning ? Tokens.warningText : Tokens.textStrong
+                                font.pixelSize: Tokens.fontSizeSm
+                                font.weight: Font.DemiBold
+                                elide: Text.ElideRight
+                            }
+
+                            Button {
+                                text: "Clear"
+                                flat: true
+                                enabled: !root.handoffOperationPending
+                                Accessible.name: "Clear selected credential"
+                                onClicked: {
+                                    credentialsArea.text = ""
+                                    recoveryPassphraseField.text = ""
+                                    root.clearCredentialImportFailure()
+                                    credentialsArea.forceActiveFocus()
+                                }
+                            }
                         }
 
                         Text {
@@ -918,17 +876,106 @@ Dialog {
                         }
                     }
                 }
+            }
+
+            ColumnLayout {
+                id: identityColumn
+                Layout.fillWidth: true
+                visible: root.identityVisible && !root.joinRequestPrepared
+                spacing: Tokens.space1
+
+                AvatarPicker {
+                    Layout.fillWidth: true
+                    avatarId: root.avatarIdText
+                    workspaceId: root.app ? root.app.currentWorkspaceId() : ""
+                    identityId: String(chaftController.deviceId || "")
+                    displayName: displayNameField.text.trim()
+                    usedAvatarIds: root.app ? root.app.usedWorkspaceAvatarIds() : []
+                    editable: !root.handoffOperationPending
+                    onAvatarChosen: function(nextAvatarId) {
+                        root.avatarIdText = nextAvatarId
+                    }
+                }
 
                 LabeledField {
-                    id: recoveryPassphraseField
+                    id: displayNameField
+                    Layout.fillWidth: true
+                    visible: root.displayNameEditorVisible
+                    label: root.createMode ? "Your name" : "How teammates will see you"
+                    placeholderText: "e.g. Ada Lovelace"
+                    requiredField: true
+                    maximumLength: 128
+                    errorText: text.trim().length > 0
+                        ? chaftController.deviceDisplayNameValidationError(text)
+                        : ""
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    visible: root.displayNameEditorVisible && !root.createMode
+                    text: "You choose this name. It is not set by the person who invited you."
+                    color: Tokens.textMuted
+                    font.pixelSize: Tokens.fontSizeXs
+                    wrapMode: Text.WordWrap
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: root.joinIdentityVisible
+                        && root.displayNameReady
+                        && !root.displayNameEditorVisible
+                    spacing: Tokens.space2
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: "Joining as " + displayNameField.text.trim()
+                        color: Tokens.textStrong
+                        font.pixelSize: Tokens.fontSizeSm
+                        font.weight: Font.Medium
+                        elide: Text.ElideRight
+                    }
+
+                    Button {
+                        text: "Change"
+                        flat: true
+                        onClicked: {
+                            root.displayNameEditing = true
+                            displayNameField.forceFieldFocus()
+                        }
+                    }
+                }
+            }
+
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: !root.createMode
+                spacing: Tokens.space2
+
+                RowLayout {
                     Layout.fillWidth: true
                     visible: root.restoreCredentialSelected
-                    label: "Kit passphrase"
-                    placeholderText: root.restoreCredentialSelected
-                        ? "Passphrase used when this kit was saved"
-                        : "Optional for invites; required for decryption key kits"
-                    echoMode: TextInput.Password
-                    onAccepted: root.app.submitWorkspaceJoin()
+                    spacing: Tokens.space2
+
+                    LabeledField {
+                        id: recoveryPassphraseField
+                        Layout.fillWidth: true
+                        label: "Kit passphrase"
+                        placeholderText: "Passphrase used when this kit was saved"
+                        echoMode: root.recoveryPassphraseVisible ? TextInput.Normal : TextInput.Password
+                        errorText: root.credentialImportFailureTitle.length > 0
+                            && root.restoreCredentialSelected
+                            ? root.credentialImportFailureMessage
+                            : ""
+                        onAccepted: root.app.submitWorkspaceJoin()
+                    }
+
+                    Button {
+                        Layout.alignment: Qt.AlignBottom
+                        Layout.bottomMargin: recoveryPassphraseField.errorText.length > 0 ? 18 : 0
+                        text: root.recoveryPassphraseVisible ? "Hide" : "Show"
+                        flat: true
+                        onClicked: root.recoveryPassphraseVisible = !root.recoveryPassphraseVisible
+                    }
                 }
 
                 Text {
@@ -942,89 +989,36 @@ Dialog {
                     Accessible.name: text
                 }
 
-                LabeledField {
-                    id: peerEndpointField
-                    Layout.fillWidth: true
+                Button {
+                    Layout.alignment: Qt.AlignLeft
                     visible: root.peerEndpointInputVisible
-                    label: "Teammate address (optional)"
-                    placeholderText: "Paste an address from your teammate"
-                    onAccepted: root.app.submitWorkspaceJoin()
+                    text: (root.connectionOptionsExpanded ? "▾ " : "▸ ")
+                        + "Connection options (optional)"
+                    flat: true
+                    onClicked: root.connectionOptionsExpanded = !root.connectionOptionsExpanded
                 }
 
-                Text {
+                ColumnLayout {
                     Layout.fillWidth: true
-                    visible: root.peerEndpointInputVisible
-                    text: root.restoreCredentialSelected
-                        ? "Matching history must already be on this device or come from a reachable teammate. Use a newer kit if recent content remains locked."
-                        : "Invites let you join; Chaft loads history when a teammate is reachable."
-                    color: Tokens.textMuted
-                    font.pixelSize: Tokens.fontSizeXs
-                    wrapMode: Text.WordWrap
-                }
+                    visible: root.peerEndpointInputVisible && root.connectionOptionsExpanded
+                    spacing: Tokens.space1
 
-                Rectangle {
-                    Layout.fillWidth: true
-                    visible: false
-                    implicitHeight: restoreOutcomeColumn.implicitHeight + Tokens.space3 * 2
-                    radius: Tokens.radiusSm
-                    color: Tokens.surfaceRaised
-                    border.width: 1
-                    border.color: Tokens.borderSubtle
+                    LabeledField {
+                        id: peerEndpointField
+                        Layout.fillWidth: true
+                        label: "Teammate address (optional)"
+                        placeholderText: "Paste an address from your teammate"
+                        onAccepted: root.app.submitWorkspaceJoin()
+                    }
 
-                    ColumnLayout {
-                        id: restoreOutcomeColumn
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.top: parent.top
-                        anchors.margins: Tokens.space3
-                        spacing: Tokens.space2
-
-                        Text {
-                            Layout.fillWidth: true
-                            text: "After importing keys"
-                            color: Tokens.textStrong
-                            font.pixelSize: Tokens.fontSizeSm
-                            font.weight: Font.DemiBold
-                            elide: Text.ElideRight
-                        }
-
-                        Repeater {
-                                model: [
-                                    {
-                                        label: "Keys",
-                                        value: "Only keys included when the kit was saved are imported."
-                                    },
-                                {
-                                    label: "History",
-                                    value: "Readable when matching encrypted history is available."
-                                },
-                                {
-                                    label: "Membership",
-                                    value: "Not restored. An unauthorized device needs an invite before content appears."
-                                }
-                            ]
-
-                            delegate: RowLayout {
-                                width: restoreOutcomeColumn.width
-                                spacing: Tokens.space2
-
-                                Text {
-                                    Layout.preferredWidth: 92
-                                    text: modelData.label
-                                    color: Tokens.textMuted
-                                    font.pixelSize: Tokens.fontSizeXs
-                                    elide: Text.ElideRight
-                                }
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: modelData.value
-                                    color: Tokens.textStrong
-                                    font.pixelSize: Tokens.fontSizeXs
-                                    wrapMode: Text.WordWrap
-                                }
-                            }
-                        }
+                    Text {
+                        Layout.fillWidth: true
+                        text: root.restoreCredentialSelected
+                            ? "Matching history must already be on this device or come from a reachable teammate. Use a newer kit if recent content remains locked."
+                            : "Invites let you join; Chaft loads history when a teammate is reachable."
+                        color: Tokens.textMuted
+                        font.pixelSize: Tokens.fontSizeXs
+                        wrapMode: Text.WordWrap
                     }
                 }
 
@@ -1127,20 +1121,22 @@ Dialog {
 
                     Button {
                         visible: !root.joinRequestPrepared
-                            || root.joinRequestCanEditDetails()
                             || root.joinRequestPreparedAction === "send-failed"
+                            || root.joinRequestPreparedAction === "save-failed"
+                            || root.joinRequestCanEditDetails()
                         text: !root.joinRequestPrepared
                             ? "Cancel"
-                            : (root.joinRequestPreparedAction === "send-failed"
-                                ? "Transfer manually"
+                            : ((root.joinRequestPreparedAction === "send-failed"
+                                || root.joinRequestPreparedAction === "save-failed")
+                                ? "Close"
                                 : "Edit details")
                         enabled: !chaftController.joinRequestSubmitInFlight
                             && !root.credentialImportPending
                         onClicked: {
-                            if (!root.joinRequestPrepared) {
+                            if (!root.joinRequestPrepared
+                                    || root.joinRequestPreparedAction === "send-failed"
+                                    || root.joinRequestPreparedAction === "save-failed") {
                                 root.close()
-                            } else if (root.joinRequestPreparedAction === "send-failed") {
-                                root.preparedRequestActionsMenu.open()
                             } else {
                                 root.editJoinRequest()
                             }
@@ -1149,43 +1145,55 @@ Dialog {
 
                     EntryPrimaryButton {
                         visible: !root.requestAccessContext
+                            || root.workspaceCardAllowsRequests
                         text: root.credentialImportPending
                             ? (root.keyKitMode
                                 ? "Importing keys..."
                                 : "Joining...")
-                            : (root.joinRequestPrepared
-                                ? (root.joinRequestPreparedAction === "sending"
+                            : (root.requestAccessContext
+                                ? (chaftController.joinRequestSubmitInFlight
                                     ? (root.secureInviteClaim ? "Joining..." : "Sending...")
-                                    : (root.joinRequestPreparedAction === "sent"
-                                            || root.joinRequestPreparedAction === "copied"
-                                            || root.joinRequestPreparedAction === "save"
-                                        ? "Close"
-                                        : (root.joinRequestPreparedAction === "save-failed"
-                                            ? "Try saving again"
-                                            : (root.joinRequestPreparedAction === "send-failed"
-                                                ? "Try again"
-                                            : (root.joinRequestCanSendDirect()
-                                                ? (root.secureInviteClaim
-                                                    ? "Join workspace"
-                                                    : "Send request")
-                                                : "Transfer manually")))))
-                                : (root.keyKitMode
-                                    ? "Import keys"
-                                    : "Join workspace"))
-                        enabled: root.joinRequestPrepared
-                            ? (root.joinRequestPreparedAction !== "sending"
-                                && root.app.runtimeAccessReady
+                                    : (root.secureInviteClaim ? "Join workspace" : "Request access"))
+                                : (root.joinRequestPrepared
+                                    ? (root.joinRequestPreparedAction === "sending"
+                                        ? (root.secureInviteClaim ? "Joining..." : "Sending...")
+                                        : (root.joinRequestPreparedAction === "sent"
+                                                || root.joinRequestPreparedAction === "copied"
+                                                || root.joinRequestPreparedAction === "save"
+                                            ? "Close"
+                                            : (root.joinRequestPreparedAction === "save-failed"
+                                                ? "Try saving again"
+                                                : (root.joinRequestPreparedAction === "send-failed"
+                                                    ? "Try again"
+                                                : (root.joinRequestCanSendDirect()
+                                                    ? (root.secureInviteClaim
+                                                        ? "Join workspace"
+                                                        : "Send request")
+                                                    : "Copy request")))))
+                                    : (root.keyKitMode
+                                        ? "Import keys"
+                                        : "Join workspace")))
+                        enabled: root.requestAccessContext
+                            ? (root.app.runtimeAccessReady
+                                && root.displayNameReady
                                 && !chaftController.keyTransferInFlight
                                 && !chaftController.joinRequestSubmitInFlight)
-                            : (root.app.runtimeAccessReady
-                                && !root.credentialImportPending
-                                && (!root.joinIdentityVisible || root.displayNameReady)
-                                && root.app.credentialCanSubmit(
-                                    credentialsArea.text,
-                                    root.restoreMode,
-                                    recoveryPassphraseField.text))
+                            : (root.joinRequestPrepared
+                                ? (root.joinRequestPreparedAction !== "sending"
+                                    && root.app.runtimeAccessReady
+                                    && !chaftController.keyTransferInFlight
+                                    && !chaftController.joinRequestSubmitInFlight)
+                                : (root.app.runtimeAccessReady
+                                    && !root.credentialImportPending
+                                    && (!root.joinIdentityVisible || root.displayNameReady)
+                                    && root.app.credentialCanSubmit(
+                                        credentialsArea.text,
+                                        root.restoreMode,
+                                        recoveryPassphraseField.text)))
                         onClicked: {
-                            if (root.joinRequestPrepared) {
+                            if (root.requestAccessContext) {
+                                root.startWorkspaceAccess()
+                            } else if (root.joinRequestPrepared) {
                                 if (root.joinRequestPreparedAction === "sent"
                                         || root.joinRequestPreparedAction === "copied"
                                         || root.joinRequestPreparedAction === "save") {
@@ -1196,7 +1204,7 @@ Dialog {
                                         || root.joinRequestCanSendDirect()) {
                                     root.sendPreparedJoinRequest()
                                 } else {
-                                    root.preparedRequestActionsMenu.open()
+                                    root.copyPreparedJoinRequest()
                                 }
                             } else {
                                 root.app.submitWorkspaceJoin()
@@ -1208,6 +1216,7 @@ Dialog {
 
             ColumnLayout {
                 Layout.fillWidth: true
+                visible: root.createMode
                 spacing: Tokens.space2
 
                 LabeledField {
@@ -1260,7 +1269,7 @@ Dialog {
 
                 Text {
                     Layout.fillWidth: true
-                    text: "You can start chatting now, then invite teammates or save a private decryption key kit."
+                    text: "You can start chatting now, then invite teammates or save a recovery key backup."
                     color: Tokens.textMuted
                     font.pixelSize: Tokens.fontSizeXs
                     wrapMode: Text.WordWrap
@@ -1304,6 +1313,7 @@ Dialog {
                     }
                 }
             }
+        }
         }
     }
 

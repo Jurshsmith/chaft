@@ -20,8 +20,10 @@ use chaft_types::{
 
 use crate::{
     LocalRuntime, PrunedBlobCache, ResolvedContentKey, RuntimeError, SavedAttachment,
-    attachment_blob_hashes, validate_message_id_reference, validate_message_markdown_size,
-    validate_runtime_path, validate_workspace_id_reference,
+    attachment_blob_hashes,
+    blob_transfer_runtime::{BlobGcPinGuard, BlobGcWriteGuard},
+    validate_message_id_reference, validate_message_markdown_size, validate_runtime_path,
+    validate_workspace_id_reference,
 };
 
 pub(crate) const ATTACHMENT_FILE_MAX_BYTES: u64 = ATTACHMENT_PLAINTEXT_MAX_BYTES;
@@ -311,6 +313,7 @@ impl LocalRuntime {
     }
 
     pub fn prune_unreferenced_blobs(&self) -> Result<PrunedBlobCache, RuntimeError> {
+        let _gc_write_guard = BlobGcWriteGuard::acquire(&self.paths.data_dir)?;
         let workspace_ids = self
             .store
             .list_workspace_ids()?
@@ -320,9 +323,21 @@ impl LocalRuntime {
         let mut referenced_blob_hashes = BTreeSet::new();
 
         for workspace_id in &workspace_ids {
-            let events = self.materialized_workspace_events(workspace_id)?;
+            // Scan all persisted SQLite events (including gap-blocked and unapplied
+            // events) so blobs referenced by out-of-order events are never pruned.
+            let events = self
+                .store
+                .list_parseable_events_for_workspace(&workspace_id.0)?;
             referenced_blob_hashes.extend(attachment_blob_hashes(&events));
         }
+        referenced_blob_hashes.extend(self.in_flight_blob_transfer_hashes()?);
+        referenced_blob_hashes.extend(self.active_blob_gc_pin_hashes()?);
+        referenced_blob_hashes.retain(|hash| {
+            hash.len() == 64
+                && hash
+                    .bytes()
+                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        });
 
         let BlobPruneReport {
             referenced_blob_hashes,
@@ -351,6 +366,7 @@ impl LocalRuntime {
         Ok(BlobStore::open(&self.paths.blob_store)?)
     }
 
+    #[cfg(test)]
     pub(crate) fn seal_and_store_attachments(
         &self,
         workspace_id: &WorkspaceId,
@@ -359,12 +375,31 @@ impl LocalRuntime {
         content_key: &ResolvedContentKey,
         pending_attachments: Vec<PendingAttachment>,
     ) -> Result<Vec<AttachmentRef>, RuntimeError> {
+        let (attachments, _pins) = self.seal_and_store_attachments_pinned(
+            workspace_id,
+            channel_id,
+            message_id,
+            content_key,
+            pending_attachments,
+        )?;
+        Ok(attachments)
+    }
+
+    pub(crate) fn seal_and_store_attachments_pinned(
+        &self,
+        workspace_id: &WorkspaceId,
+        channel_id: &ChannelId,
+        message_id: &MessageId,
+        content_key: &ResolvedContentKey,
+        pending_attachments: Vec<PendingAttachment>,
+    ) -> Result<(Vec<AttachmentRef>, Vec<BlobGcPinGuard>), RuntimeError> {
         if pending_attachments.is_empty() {
-            return Ok(Vec::new());
+            return Ok((Vec::new(), Vec::new()));
         }
 
         let blob_store = self.open_blob_store()?;
         let mut attachments = Vec::with_capacity(pending_attachments.len());
+        let mut pins = Vec::with_capacity(pending_attachments.len());
         for (index, pending) in pending_attachments.into_iter().enumerate() {
             validate_attachment_plaintext_size(pending.plaintext.len() as u64)?;
             let sealed = seal_attachment_blob(
@@ -378,6 +413,8 @@ impl LocalRuntime {
             )?;
             let encryption =
                 encrypted_blob_ref_from_payload(&sealed, pending.plaintext.len() as u64)?;
+            let expected_hash = chaft_media::blob_hash(&sealed.bytes);
+            pins.push(self.pin_blob_for_gc(&expected_hash)?);
             let descriptor = blob_store.put_bytes(&sealed.bytes)?;
             attachments.push(AttachmentRef {
                 blob_hash: descriptor.hash,
@@ -393,6 +430,6 @@ impl LocalRuntime {
             });
         }
 
-        Ok(attachments)
+        Ok((attachments, pins))
     }
 }

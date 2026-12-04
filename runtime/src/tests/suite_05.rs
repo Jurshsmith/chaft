@@ -281,6 +281,13 @@ fn runtime_prunes_unreferenced_local_blob_cache() {
     let orphan = blob_store.put_bytes(b"orphan ciphertext").unwrap();
     let stale_temp_path = runtime.paths().blob_store.join(".orphan.tmp.999999.0");
     fs::write(&stale_temp_path, b"stale temp").unwrap();
+    let old_mtime = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 60 * 60);
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&stale_temp_path)
+        .unwrap()
+        .set_modified(old_mtime)
+        .unwrap();
 
     let pruned = runtime.prune_unreferenced_blobs().unwrap();
 
@@ -711,6 +718,9 @@ fn runtime_search_limit_is_applied_after_stale_rows_are_filtered() {
         .unwrap();
     let workspace_id = WorkspaceId(created.workspace_id.clone());
     let channel_id = ChannelId(created.channel_id.clone());
+    runtime
+        .reindex_workspace_search(workspace_id.clone())
+        .unwrap();
     let index = runtime.open_search_index().unwrap();
     for index_value in 0..60 {
         index
@@ -880,6 +890,9 @@ fn runtime_search_raw_limit_prefers_newest_indexed_rows() {
         .unwrap();
     let workspace_id = WorkspaceId(created.workspace_id.clone());
     let channel_id = ChannelId(created.channel_id.clone());
+    runtime
+        .reindex_workspace_search(workspace_id.clone())
+        .unwrap();
     let index = runtime.open_search_index().unwrap();
     for index_value in 0..LOCAL_SEARCH_RAW_HIT_LIMIT {
         index

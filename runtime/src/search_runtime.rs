@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use chaft_core::WorkspaceState;
 use chaft_crypto::open_message_markdown;
-use chaft_search::{SearchIndex, SearchIndexEntry, query_has_search_terms};
-use chaft_types::{ChannelId, EventId, MessageId, WorkspaceId};
+use chaft_search::{SearchIndex, SearchIndexEntry, SearchIndexMutation, query_has_search_terms};
+use chaft_types::{ChannelId, DeviceId, EventId, MessageId, WorkspaceId};
 
 use crate::{
     IndexedWorkspaceSearch, LOCAL_SEARCH_RAW_HIT_LIMIT, LOCAL_SECRET_KIND_WORKSPACE_KEY,
@@ -38,15 +38,15 @@ impl LocalRuntime {
         physical_ms: i64,
         markdown: &str,
     ) -> Result<(), RuntimeError> {
-        self.open_search_index()?.index_message(
-            workspace_id,
-            channel_id,
-            message_id,
-            event_id,
+        let index = self.open_search_index()?;
+        let mutation = SearchIndexMutation::Upsert(SearchIndexEntry {
+            channel_id: channel_id.clone(),
+            message_id: message_id.clone(),
+            event_id: event_id.clone(),
             physical_ms,
-            markdown,
-        )?;
-        Ok(())
+            markdown: markdown.to_owned(),
+        });
+        self.apply_local_search_mutation(&index, workspace_id, &mutation)
     }
 
     pub(crate) fn remove_message_from_search(
@@ -54,8 +54,38 @@ impl LocalRuntime {
         workspace_id: &WorkspaceId,
         message_id: &MessageId,
     ) -> Result<(), RuntimeError> {
-        self.open_search_index()?
-            .remove_message(workspace_id, message_id)?;
+        let index = self.open_search_index()?;
+        let mutation = SearchIndexMutation::Remove {
+            message_id: message_id.clone(),
+        };
+        self.apply_local_search_mutation(&index, workspace_id, &mutation)
+    }
+
+    fn apply_local_search_mutation(
+        &self,
+        index: &SearchIndex,
+        workspace_id: &WorkspaceId,
+        mutation: &SearchIndexMutation,
+    ) -> Result<(), RuntimeError> {
+        let Ok(event_ids) = self.store.list_event_ids_for_workspace(&workspace_id.0) else {
+            index.clear_workspace_watermark(workspace_id)?;
+            return Ok(());
+        };
+        let Some((_, prior_event_ids)) = event_ids.split_last() else {
+            index.clear_workspace_watermark(workspace_id)?;
+            return Ok(());
+        };
+        let prior_fp =
+            ordered_event_inventory_fingerprint(self.identity.device_id(), prior_event_ids);
+        let new_fp = ordered_event_inventory_fingerprint(self.identity.device_id(), &event_ids);
+        index.apply_mutation_checking_watermark(
+            workspace_id,
+            mutation,
+            prior_event_ids.len() as u64,
+            &prior_fp,
+            event_ids.len() as u64,
+            &new_fp,
+        )?;
         Ok(())
     }
 
@@ -86,7 +116,16 @@ impl LocalRuntime {
             return Ok(SearchedWorkspace::empty(workspace_id, query));
         }
         let (mut index, rebuilt) = self.open_search_index_with_rebuild_status()?;
-        if rebuilt || !index.is_workspace_indexed(&workspace_id)? {
+        let current_event_ids = self.store.list_event_ids_for_workspace(&workspace_id.0)?;
+        let current_fingerprint =
+            ordered_event_inventory_fingerprint(self.identity.device_id(), &current_event_ids);
+        if rebuilt
+            || !index.is_workspace_current(
+                &workspace_id,
+                current_event_ids.len() as u64,
+                &current_fingerprint,
+            )?
+        {
             drop(index);
             self.reindex_workspace_search_if_key_available(&workspace_id)?;
             index = self.open_search_index()?;
@@ -145,6 +184,11 @@ impl LocalRuntime {
             .into_iter()
             .filter(|hit| {
                 applied_event_ids.contains(&hit.event_id)
+                    && state.messages.get(&hit.message_id).is_some_and(|message| {
+                        !message.deleted
+                            && message.channel_id == hit.channel_id
+                            && message.author_event_id == hit.event_id
+                    })
                     && state.channel_accessible_to(&hit.channel_id, self.identity.device_id())
             })
             .filter_map(|hit| {
@@ -220,6 +264,7 @@ impl LocalRuntime {
         workspace_id: &WorkspaceId,
         workspace_key: Option<&WorkspaceKey>,
     ) -> Result<IndexedWorkspaceSearch, RuntimeError> {
+        let before_event_ids = self.store.list_event_ids_for_workspace(&workspace_id.0)?;
         let events = self
             .store
             .list_parseable_events_for_workspace(&workspace_id.0)?;
@@ -241,23 +286,47 @@ impl LocalRuntime {
             }
 
             let markdown = if let Some(sealed_markdown) = message.sealed_markdown.as_ref() {
-                let Some(content_key) = self.content_key_for_materialized_payload(
+                let content_key = match self.content_key_for_materialized_payload(
                     workspace_id,
                     &message.channel_id,
                     &state,
                     workspace_key,
                     &sealed_markdown.key_id,
-                )?
-                else {
-                    continue;
+                ) {
+                    Ok(Some(content_key)) => content_key,
+                    Ok(None) => continue,
+                    Err(error) => {
+                        tracing::warn!(
+                            workspace_id = %workspace_id.0,
+                            channel_id = %message.channel_id.0,
+                            message_id = %message.message_id.0,
+                            key_id = %sealed_markdown.key_id,
+                            %error,
+                            "skipping encrypted message during search reindex due to key error"
+                        );
+                        continue;
+                    }
                 };
-                open_message_markdown(
+                match open_message_markdown(
                     content_key.content_key(),
                     sealed_markdown,
                     workspace_id,
                     &message.channel_id,
                     &message.message_id,
-                )?
+                ) {
+                    Ok(plaintext) => plaintext,
+                    Err(error) => {
+                        tracing::warn!(
+                            workspace_id = %workspace_id.0,
+                            channel_id = %message.channel_id.0,
+                            message_id = %message.message_id.0,
+                            key_id = %sealed_markdown.key_id,
+                            %error,
+                            "skipping malformed or undecryptable message during search reindex"
+                        );
+                        continue;
+                    }
+                }
             } else {
                 message.markdown.clone()
             };
@@ -278,7 +347,20 @@ impl LocalRuntime {
         }
 
         let index = self.open_search_index()?;
-        index.replace_workspace_messages(workspace_id, &entries)?;
+        let after_event_ids = self.store.list_event_ids_for_workspace(&workspace_id.0)?;
+        if after_event_ids == before_event_ids {
+            let fingerprint =
+                ordered_event_inventory_fingerprint(self.identity.device_id(), &after_event_ids);
+            index.replace_workspace_messages_with_watermark(
+                workspace_id,
+                &entries,
+                after_event_ids.len() as u64,
+                &fingerprint,
+            )?;
+        } else {
+            index.replace_workspace_messages(workspace_id, &entries)?;
+            index.clear_workspace_watermark(workspace_id)?;
+        }
         let indexed_message_count = entries.len();
 
         Ok(IndexedWorkspaceSearch {
@@ -286,4 +368,18 @@ impl LocalRuntime {
             indexed_message_count,
         })
     }
+}
+
+fn ordered_event_inventory_fingerprint(
+    reader_device_id: &DeviceId,
+    event_ids: &[EventId],
+) -> String {
+    let mut hasher = blake3::Hasher::new();
+    hasher.update(&(reader_device_id.0.len() as u64).to_le_bytes());
+    hasher.update(reader_device_id.0.as_bytes());
+    for event_id in event_ids {
+        hasher.update(&(event_id.0.len() as u64).to_le_bytes());
+        hasher.update(event_id.0.as_bytes());
+    }
+    hasher.finalize().to_hex().to_string()
 }

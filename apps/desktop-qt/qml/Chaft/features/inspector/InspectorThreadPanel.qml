@@ -10,15 +10,37 @@ ColumnLayout {
     property int replyCount: 0
     property var replyPreviews: []
     property bool runtimeReady: false
+    property bool operationPending: false
+    property bool replyBlocked: false
+    property var sendThreadReplyHandler: null
     property string workspaceId: ""
     property string messageId: ""
     property bool messageDeleted: false
     readonly property bool hasReplies: replyCount > 0
-    signal replyRequested
     signal replySelected(string messageId)
+    signal sendThreadReplyRequested(string messageId, string text)
+    signal loadOlderRepliesRequested
+
+    function submitInlineReply() {
+        var rawText = inlineReplyField.text
+        if (rawText.trim().length === 0 || !root.runtimeReady || root.operationPending
+                || root.replyBlocked || root.messageId.length === 0 || root.messageDeleted) {
+            return false
+        }
+        root.sendThreadReplyRequested(root.messageId, rawText)
+        if (typeof root.sendThreadReplyHandler === "function") {
+            if (Boolean(root.sendThreadReplyHandler(root.messageId, rawText))) {
+                inlineReplyField.text = ""
+                return true
+            }
+            return false
+        }
+        inlineReplyField.text = ""
+        return true
+    }
 
     Layout.fillWidth: true
-    visible: hasReplies
+    visible: messageId.length > 0 && !messageDeleted
     spacing: 8
 
     Accessible.name: "Thread"
@@ -33,19 +55,6 @@ ColumnLayout {
         return deviceId.length > 0 ? "Unnamed teammate" : "";
     }
 
-    function shortDeviceId(deviceId) {
-        var value = String(deviceId || "");
-        return value.length > 14 ? value.slice(0, 7) + "..." + value.slice(value.length - 4) : value;
-    }
-
-    function compactInlineText(value, fallback) {
-        var text = String(value || "").replace(/\s+/g, " ").trim();
-        if (text.length === 0) {
-            return fallback || "";
-        }
-        return text.length > 96 ? text.slice(0, 93) + "..." : text;
-    }
-
     function replyCountLabel(count) {
         var value = Number(count || 0);
         return value === 1 ? "1 reply" : String(value) + " replies";
@@ -56,7 +65,7 @@ ColumnLayout {
         if (hidden <= 0) {
             return "";
         }
-        return String(hidden) + (hidden === 1 ? " older reply" : " older replies");
+        return "Load " + String(hidden) + (hidden === 1 ? " older reply" : " older replies");
     }
 
     RowLayout {
@@ -72,17 +81,19 @@ ColumnLayout {
         }
 
         Rectangle {
+            visible: root.hasReplies
             Layout.preferredWidth: Math.max(70, threadCountText.implicitWidth + 16)
             Layout.preferredHeight: 22
             radius: Tokens.radiusSm
-            color: Tokens.secureSurface
-            border.color: Tokens.borderSubtle
+            color: Tokens.accentSoft
+            border.width: 1
+            border.color: Tokens.accentBorder
 
             Text {
                 id: threadCountText
                 anchors.centerIn: parent
                 text: root.replyCountLabel(root.replyCount)
-                color: Tokens.secure
+                color: Tokens.accent
                 font.pixelSize: Tokens.fontSizeXs
                 font.weight: Font.DemiBold
                 Accessible.role: Accessible.StaticText
@@ -91,121 +102,148 @@ ColumnLayout {
         }
     }
 
-    ListView {
+    Text {
         Layout.fillWidth: true
-        Layout.preferredHeight: Math.min(230, contentHeight)
-        clip: true
-        interactive: contentHeight > height
+        visible: !root.hasReplies
+        text: "No replies yet. Start a thread below."
+        color: Tokens.textMuted
+        font.pixelSize: Tokens.fontSizeXs
+        wrapMode: Text.WordWrap
+    }
+
+    ColumnLayout {
+        Layout.fillWidth: true
+        visible: root.hasReplies
         spacing: 6
-        model: root.replyPreviews
 
-        delegate: Rectangle {
-            id: replyRow
-            objectName: "threadReplyRow"
-            required property var modelData
-            readonly property string authorText: root.authorLabel(modelData.authorDisplayName, modelData.authorDeviceId)
-            readonly property string bodyText: root.compactInlineText(modelData.body, "message")
-            readonly property string replyMessageId: String(modelData.messageId || "")
+        Repeater {
+            model: root.replyPreviews
 
-            width: ListView.view.width
-            height: 58
-            radius: Tokens.radiusSm
-            color: replyRow.activeFocus || replyMouse.containsMouse
-                ? Tokens.surfaceRaised
-                : Tokens.surfaceBase
-            border.color: replyRow.activeFocus ? Tokens.accent : Tokens.borderSubtle
-            border.width: replyRow.activeFocus ? 2 : 1
-            activeFocusOnTab: replyMessageId.length > 0
+            delegate: Rectangle {
+                id: replyRow
+                objectName: "threadReplyRow"
+                required property var modelData
+                readonly property string authorText: root.authorLabel(
+                    modelData.authorDisplayName, modelData.authorDeviceId)
+                readonly property string bodyText: String(modelData.body || "")
+                readonly property string replyMessageId: String(modelData.messageId || "")
 
-            Accessible.role: Accessible.Button
-            Accessible.name: authorText + ": " + bodyText
-            Accessible.description: "Go to this reply"
-            Accessible.onPressAction: replyRow.activate()
+                Layout.fillWidth: true
+                implicitHeight: Math.max(54, replyRowContent.implicitHeight + 16)
+                radius: Tokens.radiusSm
+                color: replyRow.activeFocus || replyMouse.containsMouse
+                    ? Tokens.surfaceRaised
+                    : Tokens.surfaceBase
+                border.color: replyRow.activeFocus ? Tokens.accent : Tokens.borderSubtle
+                border.width: replyRow.activeFocus ? 2 : 1
+                activeFocusOnTab: replyMessageId.length > 0
 
-            function activate() {
-                if (replyRow.replyMessageId.length > 0) {
-                    root.replySelected(replyRow.replyMessageId)
-                }
-            }
+                Accessible.role: Accessible.Button
+                Accessible.name: authorText + ": " + bodyText
+                Accessible.description: "Go to this reply"
+                Accessible.onPressAction: replyRow.activate()
 
-            RowLayout {
-                anchors.fill: parent
-                anchors.margins: 8
-                spacing: 8
-
-                AvatarMark {
-                    Layout.preferredWidth: 32
-                    Layout.preferredHeight: 32
-                    Accessible.ignored: true
-                    avatarId: String(replyRow.modelData.authorAvatarId || "")
-                    workspaceId: root.workspaceId
-                    identityId: String(replyRow.modelData.authorDeviceId || "")
-                    displayName: replyRow.authorText
-                }
-
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 2
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: replyRow.authorText
-                        color: Tokens.textStrong
-                        font.pixelSize: Tokens.fontSizeSm
-                        font.weight: Font.DemiBold
-                        elide: Text.ElideRight
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: replyRow.bodyText
-                        color: replyRow.modelData.deleted ? Tokens.textMuted : Tokens.textStrong
-                        font.pixelSize: Tokens.fontSizeSm
-                        elide: Text.ElideRight
+                function activate() {
+                    if (replyRow.replyMessageId.length > 0) {
+                        root.replySelected(replyRow.replyMessageId)
                     }
                 }
-            }
 
-            MouseArea {
-                id: replyMouse
-                anchors.fill: parent
-                scrollGestureEnabled: false
-                enabled: replyRow.replyMessageId.length > 0
-                hoverEnabled: true
-                cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                onClicked: replyRow.activate()
-            }
+                RowLayout {
+                    id: replyRowContent
+                    anchors.fill: parent
+                    anchors.margins: 8
+                    spacing: 8
 
-            Keys.onPressed: function (event) {
-                if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
-                        || event.key === Qt.Key_Space) {
-                    replyRow.activate()
-                    event.accepted = true
+                    AvatarMark {
+                        Layout.preferredWidth: 30
+                        Layout.preferredHeight: 30
+                        Layout.alignment: Qt.AlignTop
+                        Accessible.ignored: true
+                        avatarId: String(replyRow.modelData.authorAvatarId || "")
+                        workspaceId: root.workspaceId
+                        identityId: String(replyRow.modelData.authorDeviceId || "")
+                        displayName: replyRow.authorText
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 2
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: replyRow.authorText
+                            color: Tokens.textStrong
+                            font.pixelSize: Tokens.fontSizeSm
+                            font.weight: Font.DemiBold
+                            elide: Text.ElideRight
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: replyRow.modelData.deleted ? "(deleted)" : replyRow.bodyText
+                            color: replyRow.modelData.deleted ? Tokens.textMuted : Tokens.textStrong
+                            font.pixelSize: Tokens.fontSizeSm
+                            wrapMode: Text.WordWrap
+                        }
+                    }
+                }
+
+                MouseArea {
+                    id: replyMouse
+                    anchors.fill: parent
+                    scrollGestureEnabled: false
+                    enabled: replyRow.replyMessageId.length > 0
+                    hoverEnabled: true
+                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onClicked: replyRow.activate()
+                }
+
+                Keys.onPressed: function (event) {
+                    if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter
+                            || event.key === Qt.Key_Space) {
+                        replyRow.activate()
+                        event.accepted = true
+                    }
                 }
             }
         }
     }
 
+    Button {
+        flat: true
+        Layout.alignment: Qt.AlignLeft
+        visible: root.overflowLabel(root.replyCount, root.replyPreviews).length > 0
+        enabled: root.runtimeReady && !root.operationPending
+        text: root.overflowLabel(root.replyCount, root.replyPreviews)
+        onClicked: root.loadOlderRepliesRequested()
+    }
+
     RowLayout {
         Layout.fillWidth: true
-        spacing: 8
+        spacing: Tokens.space2
 
-        Text {
+        TextField {
+            id: inlineReplyField
+            objectName: "inspectorInlineReplyField"
             Layout.fillWidth: true
-            text: root.overflowLabel(root.replyCount, root.replyPreviews)
-            visible: text.length > 0
-            color: Tokens.textMuted
-            font.pixelSize: Tokens.fontSizeXs
-            elide: Text.ElideRight
+            enabled: root.runtimeReady && !root.operationPending && !root.replyBlocked
+                && root.messageId.length > 0 && !root.messageDeleted
+            placeholderText: root.replyBlocked
+                ? "Preparing private-room access..."
+                : "Reply in thread..."
+            Accessible.name: "Reply in thread"
+            onAccepted: root.submitInlineReply()
         }
 
         Button {
+            highlighted: true
             text: "Reply"
-            Layout.preferredWidth: 70
-            enabled: root.runtimeReady && root.messageId.length > 0 && !root.messageDeleted
-            Accessible.name: "Reply to thread"
-            Accessible.description: enabled ? "Reply to selected message" : "Thread reply unavailable"
-            onClicked: root.replyRequested()
+            enabled: root.runtimeReady && !root.operationPending && !root.replyBlocked
+                && root.messageId.length > 0 && !root.messageDeleted
+                && inlineReplyField.text.trim().length > 0
+            Accessible.name: "Send thread reply"
+            onClicked: root.submitInlineReply()
         }
     }
 }

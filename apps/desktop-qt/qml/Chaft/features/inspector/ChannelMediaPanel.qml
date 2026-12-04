@@ -12,6 +12,7 @@ ColumnLayout {
     readonly property int attachmentCount: (attachments || []).length
     signal saveRequested(string messageId, var attachment)
     signal copyRequested(var attachment)
+    signal jumpToMessageRequested(string messageId)
 
     Layout.fillWidth: true
     spacing: 8
@@ -35,10 +36,30 @@ ColumnLayout {
         return String((attachment && attachment.blobHash) || "");
     }
 
+    function friendlyMediaLabel(mediaType) {
+        var mt = String(mediaType || "").toLowerCase();
+        if (mt === "application/pdf") {
+            return "PDF";
+        }
+        if (mt.indexOf("image/") === 0) {
+            return "Image";
+        }
+        if (mt.indexOf("video/") === 0) {
+            return "Video";
+        }
+        if (mt.indexOf("audio/") === 0) {
+            return "Audio";
+        }
+        if (mt.indexOf("text/") === 0) {
+            return "Text";
+        }
+        return "File";
+    }
+
     function attachmentDetailLabel(attachment) {
-        return String((attachment && attachment.mediaType) || "application/octet-stream")
-            + " - " + root.byteSizeLabel(Number((attachment && attachment.byteLen) || 0))
-            + ((attachment && attachment.localBlobAvailable === false) ? " - missing on this device" : "");
+        return root.friendlyMediaLabel(attachment && attachment.mediaType)
+            + " · " + root.byteSizeLabel(Number((attachment && attachment.byteLen) || 0))
+            + ((attachment && attachment.localBlobAvailable === false) ? " · missing on this device" : "");
     }
 
     RowLayout {
@@ -72,29 +93,33 @@ ColumnLayout {
         elide: Text.ElideRight
     }
 
-    ListView {
+    ColumnLayout {
         Layout.fillWidth: true
-        Layout.preferredHeight: Math.min(210, contentHeight)
         visible: root.attachmentCount > 0
-        clip: true
-        interactive: contentHeight > height
         spacing: 6
-        model: root.recentAttachments
 
-        delegate: AttachmentRow {
-            id: attachmentRow
-            required property var modelData
+        Repeater {
+            model: root.recentAttachments
 
-            width: ListView.view.width
-            attachment: attachmentRow.modelData
-            detailText: root.attachmentDetailLabel(attachmentRow.modelData)
-            selector: root.attachmentSelectorFor(attachmentRow.modelData)
-            runtimeReady: root.runtimeReady
-            onSaveRequested: function (messageId, attachment) {
-                root.saveRequested(messageId, attachment);
-            }
-            onCopyRequested: function (attachment) {
-                root.copyRequested(attachment);
+            delegate: AttachmentRow {
+                id: attachmentRow
+                required property var modelData
+
+                Layout.fillWidth: true
+                attachment: attachmentRow.modelData
+                messageId: String((attachmentRow.modelData && attachmentRow.modelData.messageId) || "")
+                detailText: root.attachmentDetailLabel(attachmentRow.modelData)
+                selector: root.attachmentSelectorFor(attachmentRow.modelData)
+                runtimeReady: root.runtimeReady
+                onSaveRequested: function (messageId, attachment) {
+                    root.saveRequested(messageId, attachment);
+                }
+                onCopyRequested: function (attachment) {
+                    root.copyRequested(attachment);
+                }
+                onJumpToMessageRequested: function (messageId) {
+                    root.jumpToMessageRequested(messageId);
+                }
             }
         }
     }

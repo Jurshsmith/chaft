@@ -243,11 +243,12 @@ QtObject {
     }
 
     function scrollInspectorToPeople() {
-        var targetY = Math.max(
-            root.smokeMemberRolesFallbackOffset(),
-            root.inspectorPeopleSectionHeader.y - Tokens.space2)
-        var contentY = Math.max(0, targetY)
-        root.inspectorSmokeScrollOffsetY = contentY
+        var mapped = root.inspectorPeopleSectionHeader && root.inspectorColumn
+            ? root.inspectorPeopleSectionHeader.mapToItem(root.inspectorColumn, 0, 0)
+            : null
+        var mappedY = mapped ? Math.round(mapped.y - Tokens.space2) : 0
+        var targetY = mappedY > 0 ? mappedY : root.smokeMemberRolesFallbackOffset()
+        root.inspectorSmokeScrollOffsetY = Math.max(0, targetY)
     }
 
     function queueMessageDelete(messageId) {
@@ -485,11 +486,13 @@ QtObject {
                     !== root.selectedChannelKey) {
             return rows
         }
+        var pendingAttachmentNameValue = root.pendingComposerOperationKind === "attachment"
+            ? root.pendingAttachmentName(root.pendingComposerOperationFilePath)
+            : ""
         var pendingBody = root.pendingComposerOperationText
         if (pendingBody.trim().length === 0
                 && root.pendingComposerOperationKind === "attachment") {
-            pendingBody = "Attachment: " + root.pendingAttachmentName(
-                root.pendingComposerOperationFilePath)
+            pendingBody = "Attachment: " + pendingAttachmentNameValue
         }
         rows.push({
             kind: "message",
@@ -505,7 +508,16 @@ QtObject {
             encrypted: root.selectedChannelPrivate,
             bodyDecrypted: true,
             deleted: false,
-            attachments: [],
+            attachments: root.pendingComposerOperationKind === "attachment"
+                && pendingAttachmentNameValue.length > 0
+                ? [{
+                    attachmentId: "",
+                    displayName: pendingAttachmentNameValue,
+                    mediaType: "application/octet-stream",
+                    byteLen: 0,
+                    localBlobAvailable: true
+                }]
+                : [],
             reactions: ({}),
             myReactions: [],
             threadReplyCount: 0,
@@ -743,14 +755,14 @@ QtObject {
         if (root.queuedPublishableEventCount > 0) {
             parts.push(root.queueCountLabel(
                 root.queuedPublishableEventCount,
-                "local event available to peers",
-                "local events available to peers"))
+                "update ready to share",
+                "updates ready to share"))
         }
         if (root.queuedBackupEventCount > 0) {
             parts.push(root.queueCountLabel(
                 root.queuedBackupEventCount,
-                "backup-eligible event",
-                "backup-eligible events"))
+                "update ready for backup",
+                "updates ready for backup"))
         }
         if (root.queuedMissingBlobCount > 0) {
             parts.push(root.queueCountLabel(root.queuedMissingBlobCount, "file to retry", "files to retry"))
@@ -758,7 +770,7 @@ QtObject {
         if (root.queuedSkippedGapCount > 0) {
             parts.push(root.queueCountLabel(root.queuedSkippedGapCount, "history item to fetch", "history items to fetch"))
         }
-        return parts.length > 0 ? parts.join(" | ") : "No publishable local events"
+        return parts.length > 0 ? parts.join(" · ") : "Everything is shared"
     }
 
     function storageHealthStatusText() {
@@ -891,7 +903,7 @@ QtObject {
 
     function replyTargetLabel(item) {
         var author = root.itemAuthorLabel(item)
-        var body = root.compactInlineText(item.body, "message")
+        var body = root.compactInlineText(item ? item.body : "", "message")
         return author.length > 0 ? author + ": " + body : body
     }
 
@@ -914,11 +926,31 @@ QtObject {
         return String(value) + " B"
     }
 
+    function friendlyMediaLabel(mediaType) {
+        var mt = String(mediaType || "").toLowerCase()
+        if (mt === "application/pdf") {
+            return "PDF"
+        }
+        if (mt.indexOf("image/") === 0) {
+            return "Image"
+        }
+        if (mt.indexOf("video/") === 0) {
+            return "Video"
+        }
+        if (mt.indexOf("audio/") === 0) {
+            return "Audio"
+        }
+        if (mt.indexOf("text/") === 0) {
+            return "Text"
+        }
+        return "File"
+    }
+
     function attachmentDetailLabel(attachment) {
-        return String((attachment && attachment.mediaType) || "application/octet-stream")
-            + " - "
+        return root.friendlyMediaLabel(attachment && attachment.mediaType)
+            + " · "
             + root.byteSizeLabel(Number((attachment && attachment.byteLen) || 0))
-            + ((attachment && attachment.localBlobAvailable === false) ? " - missing on this device" : "")
+            + ((attachment && attachment.localBlobAvailable === false) ? " · missing on this device" : "")
     }
 
     function timelineItemKey(item) {

@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use chaft_media::{BlobAvailability, BlobDescriptor};
 use chaft_net::{ChaftTransport, NetError, PeerAddress};
 use chaft_types::{SignedEvent, SignedTrustSnapshot, WorkspaceId};
-use chaft_wire::{WireSyncRequest, WireSyncResponse};
+use chaft_wire::{WireRbsrRange, WireRbsrRangeResult, WireSyncRequest, WireSyncResponse};
 
 use crate::{client_wire::*, framing::*, validation::*};
 
@@ -54,6 +54,16 @@ pub trait BlobSyncTransport: ChaftTransport {
         peer: &PeerAddress,
         hash: &str,
     ) -> Result<Option<Vec<u8>>, NetError>;
+}
+
+#[async_trait]
+pub trait RbsrTransport: ChaftTransport {
+    async fn reconcile_rbsr_ranges(
+        &self,
+        peer: &PeerAddress,
+        workspace_id: Option<&WorkspaceId>,
+        ranges: Vec<WireRbsrRange>,
+    ) -> Result<Vec<WireRbsrRangeResult>, NetError>;
 }
 
 #[async_trait]

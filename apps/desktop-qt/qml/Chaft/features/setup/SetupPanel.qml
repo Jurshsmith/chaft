@@ -91,9 +91,6 @@ ScrollView {
     property alias accessRequestsColumn: peopleAccessPage.accessRequestsColumn
     property alias accessRequestsPanel: peopleAccessPage.accessRequestsPanel
     property alias accessRequestsRepeater: peopleAccessPage.accessRequestsRepeater
-    property alias inviteDeviceField: peopleAccessPage.inviteDeviceField
-    property alias inviteExpiryBox: peopleAccessPage.inviteExpiryBox
-    property alias inviteRoleBox: peopleAccessPage.inviteRoleBox
     property alias inviteHistoryPanel: peopleAccessPage.inviteHistoryPanel
     property alias inviteReadyPanel: peopleAccessPage.inviteReadyPanel
     property alias advancedAccessSection: devicesKeysPage
@@ -139,8 +136,6 @@ ScrollView {
     function copyRequestOnlyInvite() { return panelLogic.copyRequestOnlyInvite() }
     function saveRequestOnlyInvite() { return panelLogic.saveRequestOnlyInvite() }
     function peopleAccessPolicyHintText() { return panelLogic.peopleAccessPolicyHintText() }
-    function inviteDeviceFieldLabel() { return panelLogic.inviteDeviceFieldLabel() }
-    function inviteDeviceFieldPlaceholder() { return panelLogic.inviteDeviceFieldPlaceholder() }
     function createInviteActionLabel() { return panelLogic.createInviteActionLabel() }
     function inviteRoleOptions() { return panelLogic.inviteRoleOptions() }
     function applyThemeChoice(themeId) { return panelLogic.applyThemeChoice(themeId) }
@@ -288,12 +283,10 @@ ScrollView {
     function applyJoinRequestFileText(text) { return accessLogic.applyJoinRequestFileText(text) }
     function inviteDeviceCodeFromText(text) { return accessLogic.inviteDeviceCodeFromText(text) }
     function inviteDisplayNameFromText(text) { return accessLogic.inviteDisplayNameFromText(text) }
-    function inviteRoleValue() { return accessLogic.inviteRoleValue() }
     function approvalInviteModeAvailable() { return accessLogic.approvalInviteModeAvailable() }
     function approvalInviteMode() { return accessLogic.approvalInviteMode() }
     function canCreateWorkspaceInvite() { return accessLogic.canCreateWorkspaceInvite() }
     function inviteCreateUnavailableReason() { return accessLogic.inviteCreateUnavailableReason() }
-    function inviteFormHelperText() { return accessLogic.inviteFormHelperText() }
     function loadedJoinRequestStatusText() { return accessLogic.loadedJoinRequestStatusText() }
     function smokeAccessRequestTargetY(rowIndex) { return accessLogic.smokeAccessRequestTargetY(rowIndex) }
 
@@ -435,12 +428,14 @@ ScrollView {
                     && setupScroll.keyTransferIsCurrentWorkspaceRecoveryBundle()) {
                 setupScroll.addAnotherDeviceOpenSaveWhenReady = false
                 setupScroll.app.openSaveKeyTransferDialog(
-                    "decryption key kit")
+                    "recovery key backup")
             } else if (setupScroll.addAnotherDeviceOpenSaveWhenReady
                     && setupScroll.keyTransferIsRecoveryBundle()) {
                 setupScroll.addAnotherDeviceOpenSaveWhenReady = false
             }
-            if (setupScroll.keyTransferIsInvitePackage()) {
+            if (setupScroll.keyTransferIsInvitePackage()
+                    && !(setupScroll.peopleAccessTab === "requests"
+                        && setupScroll.waitingJoinRequests().length > 0)) {
                 setupScroll.peopleAccessTab = "invites"
                 setupScroll.inviteReadyDismissed = false
                 smokeSetupInviteScrollTimer.restart()
@@ -458,8 +453,6 @@ ScrollView {
             }
             setupScroll.manualInviteClaimError = ""
             setupScroll.loadedJoinRequestText = ""
-            setupScroll.updatingInviteDeviceField = true
-            inviteDeviceField.text = ""
             setupScroll.updatingInviteDeviceField = false
             setupScroll.peopleAccessTab = "requests"
             setupScroll.secureAccessReadyDismissed = false
@@ -561,17 +554,21 @@ ScrollView {
         closePolicy: Popup.CloseOnEscape
 
         onOpened: {
+            setupScroll.accessRequestImportError = ""
             pastedJoinRequestArea.text = ""
             pastedJoinRequestArea.forceActiveFocus()
         }
-        onClosed: pastedJoinRequestArea.text = ""
+        onClosed: {
+            setupScroll.accessRequestImportError = ""
+            pastedJoinRequestArea.text = ""
+        }
 
         contentItem: ColumnLayout {
             spacing: Tokens.space3
 
             Text {
                 Layout.fillWidth: true
-                text: "Paste access handoff"
+                text: "Paste join request"
                 color: Tokens.textStrong
                 font.pixelSize: Tokens.fontSizeLg
                 font.weight: Font.Bold
@@ -593,6 +590,18 @@ ScrollView {
                 Accessible.name: "Join request"
                 wrapMode: TextEdit.WrapAnywhere
                 selectByMouse: true
+                onTextChanged: setupScroll.accessRequestImportError = ""
+            }
+
+            Text {
+                Layout.fillWidth: true
+                visible: setupScroll.accessRequestImportError.length > 0
+                text: setupScroll.accessRequestImportError
+                color: Tokens.warningText
+                font.pixelSize: Tokens.fontSizeXs
+                wrapMode: Text.WordWrap
+                Accessible.role: Accessible.AlertMessage
+                Accessible.name: text
             }
 
             RowLayout {

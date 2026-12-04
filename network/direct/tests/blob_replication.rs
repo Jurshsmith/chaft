@@ -78,6 +78,8 @@ async fn direct_peer_blob_availability_response_omits_blob_bytes() {
         authorization_snapshot_envelopes: Vec::new(),
         inventory_start_index: None,
         inventory_limit: None,
+        inventory_after_rowid: None,
+        rbsr_ranges: Vec::new(),
     };
     let response = raw_request(&endpoint, encode_sync_request(&request)).await;
 
@@ -117,6 +119,8 @@ async fn direct_peer_rejects_non_empty_blob_upload_ack_response() {
             blob_availability: Vec::new(),
             event_envelopes: Vec::new(),
             inventory_total_count: None,
+            inventory_next_cursor: None,
+            rbsr_results: Vec::new(),
         };
         let response = encode_sync_response(&response);
         stream.write_u32(response.len() as u32).await.unwrap();
@@ -453,6 +457,8 @@ async fn direct_peer_rejects_blob_with_mismatched_hash() {
         authorization_snapshot_envelopes: Vec::new(),
         inventory_start_index: None,
         inventory_limit: None,
+        inventory_after_rowid: None,
+        rbsr_ranges: Vec::new(),
     };
     let response = raw_request(&endpoint, encode_sync_request(&request)).await;
 
@@ -495,6 +501,8 @@ async fn direct_peer_rejects_chunked_manifest_with_inconsistent_chunk_count() {
         authorization_snapshot_envelopes: Vec::new(),
         inventory_start_index: None,
         inventory_limit: None,
+        inventory_after_rowid: None,
+        rbsr_ranges: Vec::new(),
     };
     let response = raw_request(&endpoint, encode_sync_request(&request)).await;
 
@@ -659,6 +667,8 @@ async fn direct_peer_returns_none_for_incomplete_chunked_blob() {
         authorization_snapshot_envelopes: Vec::new(),
         inventory_start_index: None,
         inventory_limit: None,
+        inventory_after_rowid: None,
+        rbsr_ranges: Vec::new(),
     };
     let response = raw_request(&endpoint, encode_sync_request(&request)).await;
     assert!(response.error.is_none());
@@ -760,6 +770,8 @@ async fn direct_peer_reports_chunk_availability_for_partial_blob() {
         authorization_snapshot_envelopes: Vec::new(),
         inventory_start_index: None,
         inventory_limit: None,
+        inventory_after_rowid: None,
+        rbsr_ranges: Vec::new(),
     };
     let response = raw_request(&endpoint, encode_sync_request(&request)).await;
     assert!(response.error.is_none());
@@ -815,5 +827,7 @@ fn empty_response() -> WireSyncResponse {
         blob_availability: Vec::new(),
         event_envelopes: Vec::new(),
         inventory_total_count: None,
+        inventory_next_cursor: None,
+        rbsr_results: Vec::new(),
     }
 }

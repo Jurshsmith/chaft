@@ -20,7 +20,9 @@
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QMetaObject>
+#include <QMutex>
 #include <QPointer>
+#include <QProcess>
 #include <QSaveFile>
 #include <QScopeGuard>
 #include <QUrl>
@@ -71,16 +73,36 @@ ChaftController::ChaftController(QVariantMap fallbackSnapshot,
     if (m_workspaceId.isEmpty() && !m_rawEventStoreMode) {
       m_workspaceId = loadedConfig.workspaceId;
     }
-    m_defaultPeerEndpoint = qEnvironmentVariable("CHAFT_PEER_ENDPOINT");
+    m_defaultPeerEndpointsByWorkspace =
+        loadedConfig.defaultPeerEndpointsByWorkspace;
+    m_defaultPeerEndpoint = qEnvironmentVariable("CHAFT_PEER_ENDPOINT").trimmed();
     if (m_defaultPeerEndpoint.isEmpty()) {
-      m_defaultPeerEndpoint = loadedConfig.defaultPeerEndpoint;
+      m_defaultPeerEndpoint =
+          (!m_workspaceId.isEmpty()
+               ? m_defaultPeerEndpointsByWorkspace.value(m_workspaceId)
+                     .toString()
+                     .trimmed()
+               : QString());
     }
-    m_defaultPeerEndpoint = m_defaultPeerEndpoint.trimmed();
-    QString peerEndpointError;
+    if (m_defaultPeerEndpoint.isEmpty() &&
+        (m_workspaceId.isEmpty() ||
+         m_workspaceId == loadedConfig.workspaceId)) {
+      m_defaultPeerEndpoint = loadedConfig.defaultPeerEndpoint.trimmed();
+    }
+    QString startupPeerEndpointError;
     if (!m_defaultPeerEndpoint.isEmpty() &&
         !validatePeerEndpointForUse(m_defaultPeerEndpoint,
-                                    &peerEndpointError)) {
+                                    &startupPeerEndpointError)) {
+      const auto route = supportedPeerEndpointRoute(m_defaultPeerEndpoint);
+      if (route == PeerEndpointRoute::NativeIrohRelay ||
+          route == PeerEndpointRoute::NativeIrohDiscovery) {
+        m_syncStatus = friendlyRuntimeStatusText(startupPeerEndpointError);
+      }
       m_defaultPeerEndpoint.clear();
+    } else if (!m_workspaceId.isEmpty() && !m_defaultPeerEndpoint.isEmpty() &&
+               !m_defaultPeerEndpointsByWorkspace.contains(m_workspaceId)) {
+      m_defaultPeerEndpointsByWorkspace.insert(m_workspaceId,
+                                               m_defaultPeerEndpoint);
     }
     m_backupPeerEndpoints = loadedConfig.backupPeerEndpoints;
     const auto configuredBackupPeers =
@@ -345,6 +367,8 @@ bool ChaftController::keyTransferFromJoinResponseInbox() const {
   }
 
 bool ChaftController::keyTransferInFlight() const { return m_keyTransferInFlight; }
+
+bool ChaftController::searchReindexInFlight() const { return m_searchReindexInFlight; }
 
 bool ChaftController::joinRequestSubmitInFlight() const { return m_joinRequestSubmitInFlight; }
 
@@ -617,10 +641,6 @@ bool ChaftController::exportWorkspaceArchive(const QString &outputPath) {
       return failBeforeDispatch(
           QStringLiteral("choose a file name for the workspace export"));
     }
-    if (QFileInfo::exists(normalizedOutputPath)) {
-      return failBeforeDispatch(
-          QStringLiteral("choose a new file name; that file already exists"));
-    }
 
     setWorkspaceExportJob(
         QVariantMap{{QStringLiteral("state"), QStringLiteral("running")},
@@ -649,6 +669,53 @@ bool ChaftController::openContainingFolder(const QString &filePath) {
       setSyncStatus(QStringLiteral("folder could not be opened"));
       return false;
     }
+    return true;
+  }
+
+bool ChaftController::switchRuntimeDirAndRestart(const QString &targetDir) {
+    const auto normalizedDir = normalizedDesktopPath(targetDir);
+    const QFileInfo targetInfo(normalizedDir);
+    const auto canonicalTarget = targetInfo.canonicalFilePath();
+    if (normalizedDir.isEmpty() || canonicalTarget.isEmpty() ||
+        !QFileInfo(canonicalTarget).isDir()) {
+      setSyncStatus(QStringLiteral("Chosen workspace folder is no longer available."));
+      return false;
+    }
+    const auto canonicalCurrent = QFileInfo(m_runtimeDir).canonicalFilePath();
+    if (!canonicalCurrent.isEmpty() && canonicalTarget == canonicalCurrent) {
+      setSyncStatus(QStringLiteral("Chaft is already using that workspace folder."));
+      return false;
+    }
+    const auto pointerPath = activeRuntimeDirPointerPath();
+    if (pointerPath.isEmpty()) {
+      setSyncStatus(QStringLiteral("Could not determine settings location to switch workspace folders."));
+      return false;
+    }
+    const QFileInfo pointerInfo(pointerPath);
+    if (!QDir().mkpath(pointerInfo.absolutePath())) {
+      setSyncStatus(QStringLiteral("Could not create application settings folder."));
+      return false;
+    }
+    QSaveFile pointerFile(pointerPath);
+    if (!pointerFile.open(QIODevice::WriteOnly)) {
+      setSyncStatus(QStringLiteral("Could not save workspace folder selection."));
+      return false;
+    }
+    const QJsonObject payload{{QStringLiteral("runtimeDir"), canonicalTarget}};
+    const auto bytes = QJsonDocument(payload).toJson(QJsonDocument::Compact) + '\n';
+    if (pointerFile.write(bytes) != static_cast<qint64>(bytes.size()) ||
+        !pointerFile.commit()) {
+      setSyncStatus(QStringLiteral("Could not save workspace folder selection."));
+      return false;
+    }
+
+    const auto exePath = QCoreApplication::applicationFilePath();
+    const QStringList args{QStringLiteral("--runtime-dir"), canonicalTarget};
+    if (!QProcess::startDetached(exePath, args)) {
+      setSyncStatus(QStringLiteral("Workspace folder saved, but Chaft could not reopen automatically."));
+      return false;
+    }
+    QTimer::singleShot(150, QCoreApplication::instance(), &QCoreApplication::quit);
     return true;
   }
 

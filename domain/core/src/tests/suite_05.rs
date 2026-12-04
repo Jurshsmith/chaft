@@ -628,12 +628,14 @@ fn workspace_invite_records_require_permission_and_track_lifecycle() {
     assert_eq!(invite.status, WorkspaceInviteStatus::Accepted);
     assert_eq!(invite.accepted_event_id, Some(member_profile.event_id));
 
-    state
+    let resolve_report = state
         .apply_batch(std::slice::from_ref(&invite_resolved))
         .unwrap();
+    assert!(resolve_report.applied_events.is_empty());
+    assert_eq!(resolve_report.gaps.len(), 1);
     let invite = state.invites.get("inv_test").expect("invite should exist");
-    assert_eq!(invite.status, WorkspaceInviteStatus::Revoked);
-    assert_eq!(invite.resolved_event_id, Some(invite_resolved.event_id));
+    assert_eq!(invite.status, WorkspaceInviteStatus::Accepted);
+    assert_eq!(invite.resolved_event_id, None);
 }
 
 #[test]
@@ -705,7 +707,7 @@ fn owner_controls_admin_roles_and_admins_manage_regular_roles() {
             role: WorkspaceRole::Admin,
         },
     ));
-    let owner_promotes_member_to_admin = signed(SignableEvent::new(
+    let mut owner_promotes_member_to_admin_signable = SignableEvent::new(
         workspace_id.clone(),
         None,
         owner.clone(),
@@ -713,7 +715,10 @@ fn owner_controls_admin_roles_and_admins_manage_regular_roles() {
             member_device_id: member.clone(),
             role: WorkspaceRole::Admin,
         },
-    ));
+    );
+    owner_promotes_member_to_admin_signable.parents =
+        vec![admin_demotes_member_to_guest.event_id.clone()];
+    let owner_promotes_member_to_admin = signed(owner_promotes_member_to_admin_signable);
     let admin_demotes_admin_to_member = signed(SignableEvent::new(
         workspace_id.clone(),
         None,
@@ -723,7 +728,7 @@ fn owner_controls_admin_roles_and_admins_manage_regular_roles() {
             role: WorkspaceRole::Member,
         },
     ));
-    let owner_demotes_admin_to_member = signed(SignableEvent::new(
+    let mut owner_demotes_admin_to_member_signable = SignableEvent::new(
         workspace_id,
         None,
         owner,
@@ -731,7 +736,10 @@ fn owner_controls_admin_roles_and_admins_manage_regular_roles() {
             member_device_id: member.clone(),
             role: WorkspaceRole::Member,
         },
-    ));
+    );
+    owner_demotes_admin_to_member_signable.parents =
+        vec![owner_promotes_member_to_admin.event_id.clone()];
+    let owner_demotes_admin_to_member = signed(owner_demotes_admin_to_member_signable);
 
     let base_history = [
         root.clone(),
@@ -756,6 +764,7 @@ fn owner_controls_admin_roles_and_admins_manage_regular_roles() {
                 admin_invite.clone(),
                 member_invite.clone(),
                 guest_invite.clone(),
+                admin_demotes_member_to_guest.clone(),
                 owner_promotes_member_to_admin.clone(),
             ],
             &admin_demotes_admin_to_member,

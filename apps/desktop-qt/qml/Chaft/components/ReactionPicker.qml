@@ -24,12 +24,14 @@ Popup {
     signal reactionRemoveRequested(string messageId, string reaction)
 
     parent: Overlay.overlay
-    width: 320
+    width: Math.min(320, Overlay.overlay ? Math.max(200, Overlay.overlay.width - Tokens.space4) : 320)
     implicitHeight: pickerColumn.implicitHeight + padding * 2
     padding: Tokens.space3
     modal: false
     focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    onWidthChanged: root.reposition()
+    onHeightChanged: root.reposition()
 
     function normalized(value) {
         return String(value || "").trim().toLowerCase()
@@ -157,6 +159,7 @@ Popup {
 
         GridView {
             id: emojiGrid
+            readonly property int columns: Math.max(1, Math.floor(width / cellWidth))
 
             Layout.fillWidth: true
             Layout.preferredHeight: 188
@@ -181,7 +184,7 @@ Popup {
                         || event.key === Qt.Key_Space) {
                     root.activateCurrent()
                     event.accepted = true
-                } else if (event.key === Qt.Key_Up && emojiGrid.currentIndex < 6) {
+                } else if (event.key === Qt.Key_Up && emojiGrid.currentIndex < emojiGrid.columns) {
                     searchField.forceActiveFocus()
                     event.accepted = true
                 }

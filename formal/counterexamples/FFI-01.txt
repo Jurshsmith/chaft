@@ -1,0 +1,111 @@
+TLC2 Version 2.19 of 08 August 2024 (rev: 5a47802)
+Running breadth-first search Model-Checking with fp 0 and seed -5966988516447353283 with 10 workers on 10 cores with 3641MB heap and 64MB offheap memory [pid: 47614] (Mac OS X 26.5.1 aarch64, Amazon.com Inc. 21.0.13.1 x86_64, MSBDiskFPSet, DiskStateQueue).
+Parsing file <repo>/formal/tla/p1/JoinAccessEnvelopeProtocol.tla
+Parsing file <tmp>/Naturals.tla
+Parsing file <tmp>/FiniteSets.tla
+Parsing file <tmp>/TLC.tla
+Parsing file <tmp>/Sequences.tla
+Semantic processing of module Naturals
+Semantic processing of module Sequences
+Semantic processing of module FiniteSets
+Semantic processing of module TLC
+Semantic processing of module JoinAccessEnvelopeProtocol
+Starting... (2026-12-02 22:31:22)
+Computing initial states...
+Finished computing initial states: 1 distinct state generated at 2026-12-02 22:31:22.
+Error: Invariant NoAckResurrection is violated.
+Error: The behavior up to this point is:
+State 1: <Initial predicate>
+/\ workerEntry = [w1 |-> "e1", w2 |-> "e1"]
+/\ workerPc = [w1 |-> "idle", w2 |-> "idle"]
+/\ ackedGen = [e1 |-> 0]
+/\ workerNewGen = [w1 |-> 0, w2 |-> 0]
+/\ workerTargetStatus = [w1 |-> "Pending", w2 |-> "Pending"]
+/\ silentMessageLoss = FALSE
+/\ nextGen = [e1 |-> 1]
+/\ deliveredGen = [e1 |-> 0]
+/\ workerBuf = [ w1 |-> [exists |-> FALSE, status |-> "Pending", payloadGen |-> 0],
+  w2 |-> [exists |-> FALSE, status |-> "Pending", payloadGen |-> 0] ]
+/\ lockOwner = [e1 |-> "NONE"]
+/\ disk = [e1 |-> [exists |-> FALSE, status |-> "Pending", payloadGen |-> 0]]
+/\ ackResurrected = FALSE
+
+State 2: <QueueRead line 75, col 5 to line 87, col 54 of module JoinAccessEnvelopeProtocol>
+/\ workerEntry = [w1 |-> "e1", w2 |-> "e1"]
+/\ workerPc = [w1 |-> "queue_write", w2 |-> "idle"]
+/\ ackedGen = [e1 |-> 0]
+/\ workerNewGen = [w1 |-> 1, w2 |-> 0]
+/\ workerTargetStatus = [w1 |-> "Pending", w2 |-> "Pending"]
+/\ silentMessageLoss = FALSE
+/\ nextGen = [e1 |-> 2]
+/\ deliveredGen = [e1 |-> 0]
+/\ workerBuf = [ w1 |-> [exists |-> FALSE, status |-> "Pending", payloadGen |-> 0],
+  w2 |-> [exists |-> FALSE, status |-> "Pending", payloadGen |-> 0] ]
+/\ lockOwner = [e1 |-> "NONE"]
+/\ disk = [e1 |-> [exists |-> FALSE, status |-> "Pending", payloadGen |-> 0]]
+/\ ackResurrected = FALSE
+
+State 3: <QueueRead line 75, col 5 to line 87, col 54 of module JoinAccessEnvelopeProtocol>
+/\ workerEntry = [w1 |-> "e1", w2 |-> "e1"]
+/\ workerPc = [w1 |-> "queue_write", w2 |-> "queue_write"]
+/\ ackedGen = [e1 |-> 0]
+/\ workerNewGen = [w1 |-> 1, w2 |-> 2]
+/\ workerTargetStatus = [w1 |-> "Pending", w2 |-> "Pending"]
+/\ silentMessageLoss = FALSE
+/\ nextGen = [e1 |-> 3]
+/\ deliveredGen = [e1 |-> 0]
+/\ workerBuf = [ w1 |-> [exists |-> FALSE, status |-> "Pending", payloadGen |-> 0],
+  w2 |-> [exists |-> FALSE, status |-> "Pending", payloadGen |-> 0] ]
+/\ lockOwner = [e1 |-> "NONE"]
+/\ disk = [e1 |-> [exists |-> FALSE, status |-> "Pending", payloadGen |-> 0]]
+/\ ackResurrected = FALSE
+
+State 4: <QueueWrite line 96, col 5 to line 111, col 57 of module JoinAccessEnvelopeProtocol>
+/\ workerEntry = [w1 |-> "e1", w2 |-> "e1"]
+/\ workerPc = [w1 |-> "queue_write", w2 |-> "idle"]
+/\ ackedGen = [e1 |-> 0]
+/\ workerNewGen = [w1 |-> 1, w2 |-> 2]
+/\ workerTargetStatus = [w1 |-> "Pending", w2 |-> "Pending"]
+/\ silentMessageLoss = FALSE
+/\ nextGen = [e1 |-> 3]
+/\ deliveredGen = [e1 |-> 0]
+/\ workerBuf = [ w1 |-> [exists |-> FALSE, status |-> "Pending", payloadGen |-> 0],
+  w2 |-> [exists |-> FALSE, status |-> "Pending", payloadGen |-> 0] ]
+/\ lockOwner = [e1 |-> "NONE"]
+/\ disk = [e1 |-> [exists |-> TRUE, status |-> "Pending", payloadGen |-> 2]]
+/\ ackResurrected = FALSE
+
+State 5: <Ack line 179, col 5 to line 186, col 68 of module JoinAccessEnvelopeProtocol>
+/\ workerEntry = [w1 |-> "e1", w2 |-> "e1"]
+/\ workerPc = [w1 |-> "queue_write", w2 |-> "idle"]
+/\ ackedGen = [e1 |-> 2]
+/\ workerNewGen = [w1 |-> 1, w2 |-> 2]
+/\ workerTargetStatus = [w1 |-> "Pending", w2 |-> "Pending"]
+/\ silentMessageLoss = FALSE
+/\ nextGen = [e1 |-> 3]
+/\ deliveredGen = [e1 |-> 0]
+/\ workerBuf = [ w1 |-> [exists |-> FALSE, status |-> "Pending", payloadGen |-> 0],
+  w2 |-> [exists |-> FALSE, status |-> "Pending", payloadGen |-> 0] ]
+/\ lockOwner = [e1 |-> "NONE"]
+/\ disk = [e1 |-> [exists |-> FALSE, status |-> "Pending", payloadGen |-> 2]]
+/\ ackResurrected = FALSE
+
+State 6: <QueueWrite line 96, col 5 to line 111, col 57 of module JoinAccessEnvelopeProtocol>
+/\ workerEntry = [w1 |-> "e1", w2 |-> "e1"]
+/\ workerPc = [w1 |-> "idle", w2 |-> "idle"]
+/\ ackedGen = [e1 |-> 2]
+/\ workerNewGen = [w1 |-> 1, w2 |-> 2]
+/\ workerTargetStatus = [w1 |-> "Pending", w2 |-> "Pending"]
+/\ silentMessageLoss = FALSE
+/\ nextGen = [e1 |-> 3]
+/\ deliveredGen = [e1 |-> 0]
+/\ workerBuf = [ w1 |-> [exists |-> FALSE, status |-> "Pending", payloadGen |-> 0],
+  w2 |-> [exists |-> FALSE, status |-> "Pending", payloadGen |-> 0] ]
+/\ lockOwner = [e1 |-> "NONE"]
+/\ disk = [e1 |-> [exists |-> TRUE, status |-> "Pending", payloadGen |-> 1]]
+/\ ackResurrected = FALSE
+
+410 states generated, 377 distinct states found, 291 states left on queue.
+The depth of the complete state graph search is 8.
+The average outdegree of the complete state graph is 5 (minimum is 1, the maximum 11 and the 95th percentile is 11).
+Finished in 00s at (2026-12-02 22:31:22)

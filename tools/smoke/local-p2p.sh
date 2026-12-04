@@ -262,8 +262,8 @@ assert_json "$pull_json" \
   'data["gapCount"] >= 1' \
   'partial backup pull did not report missing history gaps'
 assert_json "$peer_partial_snapshot_json" \
-  'data["gapCount"] >= 1 and any(item.get("kind") == "missing_history_gap" for item in data["timeline"])' \
-  'partial backup snapshot did not expose bounded missing-history gaps'
+  'data["gapCount"] == 0 and len(data["timeline"]) == 0' \
+  'unjoined partial backup snapshot should fail closed before membership and channel visibility are materialized'
 
 full_publish_json="$smoke_dir/full-publish.json"
 "$cli_bin" --data-dir "$app_dir" publish-workspace \
@@ -313,6 +313,57 @@ peer_search_json="$smoke_dir/peer-search.json"
 assert_json "$peer_search_json" \
   'len(data["hits"]) >= 1 and data["hits"][0]["body"] == "smoke encrypted hello"' \
   'peer search did not find the replicated decrypted message'
+
+gap_parent_json="$smoke_dir/gap-parent.json"
+"$cli_bin" --data-dir "$app_dir" send-message \
+  --workspace-id "$workspace_id" \
+  --channel-id "$channel_id" \
+  --text "smoke gap parent" > "$gap_parent_json"
+
+gap_child_json="$smoke_dir/gap-child.json"
+"$cli_bin" --data-dir "$app_dir" send-message \
+  --workspace-id "$workspace_id" \
+  --channel-id "$channel_id" \
+  --text "smoke gap child" > "$gap_child_json"
+
+gap_child_event_id="$(json_field "$gap_child_json" eventId)"
+gap_publish_json="$smoke_dir/gap-publish.json"
+"$cli_bin" --data-dir "$app_dir" publish-event-with-trust-snapshot \
+  --workspace-id "$workspace_id" \
+  --event-id "$gap_child_event_id" \
+  --peer "127.0.0.1:$port" > "$gap_publish_json"
+
+gap_pull_json="$smoke_dir/gap-pull.json"
+"$cli_bin" --data-dir "$peer_dir" pull-workspace \
+  --workspace-id "$workspace_id" \
+  --peer "127.0.0.1:$port" > "$gap_pull_json"
+assert_json "$gap_pull_json" \
+  'data["gapCount"] >= 1' \
+  'joined peer partial pull did not report missing history gaps'
+
+joined_gap_snapshot_json="$smoke_dir/joined-gap-snapshot.json"
+"$cli_bin" --data-dir "$peer_dir" snapshot \
+  --workspace-id "$workspace_id" \
+  --decrypt > "$joined_gap_snapshot_json"
+assert_json "$joined_gap_snapshot_json" \
+  'data["gapCount"] >= 1 and any(item.get("kind") == "missing_history_gap" for item in data["timeline"])' \
+  'joined peer partial snapshot did not expose bounded missing-history gaps'
+
+gap_repair_publish_json="$smoke_dir/gap-repair-publish.json"
+"$cli_bin" --data-dir "$app_dir" publish-workspace \
+  --workspace-id "$workspace_id" \
+  --peer "127.0.0.1:$port" > "$gap_repair_publish_json"
+assert_json "$gap_repair_publish_json" \
+  'len(data["publishedEventIds"]) >= 1 and data["missingBlobCount"] == 0' \
+  'gap repair publish did not upload missing parent event'
+
+gap_repair_pull_json="$smoke_dir/gap-repair-pull.json"
+"$cli_bin" --data-dir "$peer_dir" pull-workspace \
+  --workspace-id "$workspace_id" \
+  --peer "127.0.0.1:$port" > "$gap_repair_pull_json"
+assert_json "$gap_repair_pull_json" \
+  'data["gapCount"] == 0 and data["missingBlobCount"] == 0' \
+  'joined peer did not repair missing history gap after full publish'
 
 recovery_pull_json="$smoke_dir/recovery-pull.json"
 "$cli_bin" --data-dir "$recovery_dir" pull-workspace \

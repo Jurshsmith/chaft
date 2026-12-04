@@ -10,12 +10,15 @@ use serde::{
 };
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::{CONTENT_KEY_ALGORITHM_AES_256_GCM_SIV, LocalRuntime, RuntimeError};
+use crate::{
+    CONTENT_KEY_ALGORITHM_AES_256_GCM_SIV, LocalRuntime, RuntimeError,
+    pending_commit::WorkspaceCommitLock,
+};
 
 pub(crate) const WORKSPACE_KEY_LEN: usize = 32;
 pub(crate) const CONTENT_KEY_EXPORT_SCHEMA_VERSION: u32 = 2;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceKeyExport {
     pub schema_version: u32,
@@ -27,6 +30,20 @@ pub struct WorkspaceKeyExport {
     pub aes_256_gcm_siv_key: Vec<u8>,
     #[serde(default)]
     pub previous_keys: Vec<ExportedContentKeyMaterial>,
+}
+
+impl fmt::Debug for WorkspaceKeyExport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WorkspaceKeyExport")
+            .field("schema_version", &self.schema_version)
+            .field("workspace_id", &self.workspace_id)
+            .field("epoch", &self.epoch)
+            .field("key_id", &self.key_id)
+            .field("exporter_device_id", &self.exporter_device_id)
+            .field("aes_256_gcm_siv_key", &"[REDACTED]")
+            .field("previous_keys", &self.previous_keys)
+            .finish()
+    }
 }
 
 impl Drop for WorkspaceKeyExport {
@@ -53,7 +70,7 @@ pub struct RotatedWorkspaceKey {
     pub event_id: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChannelKeyExport {
     pub schema_version: u32,
@@ -66,6 +83,21 @@ pub struct ChannelKeyExport {
     pub aes_256_gcm_siv_key: Vec<u8>,
     #[serde(default)]
     pub previous_keys: Vec<ExportedContentKeyMaterial>,
+}
+
+impl fmt::Debug for ChannelKeyExport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ChannelKeyExport")
+            .field("schema_version", &self.schema_version)
+            .field("workspace_id", &self.workspace_id)
+            .field("channel_id", &self.channel_id)
+            .field("epoch", &self.epoch)
+            .field("key_id", &self.key_id)
+            .field("exporter_device_id", &self.exporter_device_id)
+            .field("aes_256_gcm_siv_key", &"[REDACTED]")
+            .field("previous_keys", &self.previous_keys)
+            .finish()
+    }
 }
 
 impl Drop for ChannelKeyExport {
@@ -107,11 +139,20 @@ pub struct RotatedWorkspaceManualKeys {
     pub rotated_event_ids: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportedContentKeyMaterial {
     pub key_id: String,
     pub aes_256_gcm_siv_key: Vec<u8>,
+}
+
+impl fmt::Debug for ExportedContentKeyMaterial {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ExportedContentKeyMaterial")
+            .field("key_id", &self.key_id)
+            .field("aes_256_gcm_siv_key", &"[REDACTED]")
+            .finish()
+    }
 }
 
 impl Drop for ExportedContentKeyMaterial {
@@ -706,6 +747,15 @@ impl LocalRuntime {
         &self,
         workspace_id: WorkspaceId,
     ) -> Result<RotatedWorkspaceKey, RuntimeError> {
+        let commit_lock = WorkspaceCommitLock::acquire(&self.paths.data_dir)?;
+        self.rotate_workspace_key_locked(&commit_lock, workspace_id)
+    }
+
+    fn rotate_workspace_key_locked(
+        &self,
+        commit_lock: &WorkspaceCommitLock,
+        workspace_id: WorkspaceId,
+    ) -> Result<RotatedWorkspaceKey, RuntimeError> {
         let context = self.materialized_workspace_write_context(&workspace_id)?;
         let mut workspace_key = self
             .load_workspace_key(&workspace_id)?
@@ -727,7 +777,8 @@ impl LocalRuntime {
         );
         event.parents = context.head_event_ids.clone();
         let key_path = self.workspace_key_path(&workspace_id);
-        let event = self.sign_authorize_save_key_and_append_with_history(
+        let event = self.sign_authorize_save_key_locked_and_append_with_history(
+            commit_lock,
             event,
             &context.events,
             &key_path,
@@ -743,8 +794,73 @@ impl LocalRuntime {
         })
     }
 
+    #[cfg(feature = "formal-trace")]
+    pub fn formal_trace_simulate_uncommitted_rotation_crash(
+        &self,
+        workspace_id: WorkspaceId,
+    ) -> Result<u64, RuntimeError> {
+        let commit_lock = WorkspaceCommitLock::acquire(&self.paths.data_dir)?;
+        let context = self.materialized_workspace_write_context(&workspace_id)?;
+        let mut workspace_key = self
+            .load_workspace_key(&workspace_id)?
+            .ok_or(RuntimeError::InvalidWorkspaceKey)?;
+        let previous_key_id = workspace_key.key_id.clone();
+        workspace_key.rotate();
+        let mut event = SignableEvent::new(
+            workspace_id.clone(),
+            None,
+            self.identity.device_id().clone(),
+            EventBody::ContentKeyEpochPublished {
+                scope: ContentKeyScope::Workspace,
+                epoch: workspace_key.epoch,
+                key_id: workspace_key.key_id.clone(),
+                previous_key_id: Some(previous_key_id),
+                algorithm: CONTENT_KEY_ALGORITHM_AES_256_GCM_SIV.to_owned(),
+            },
+        );
+        event.parents = context.head_event_ids;
+        let signed = self.identity.sign_event(event);
+        let key_path = self.workspace_key_path(&workspace_id);
+        let guard = commit_lock.begin_key_commit(&self.paths, &signed.event_id, &key_path)?;
+        self.save_workspace_key(&workspace_key)?;
+        let (writer, op_id) = guard.trace_context();
+        let norm_epoch =
+            crate::formal_trace::normalize_epoch_for_target(&key_path, workspace_key.epoch);
+        crate::formal_trace::emit(&serde_json::json!({
+            "action": "WriteKeyFile",
+            "writer": writer,
+            "op": op_id,
+            "epoch": norm_epoch,
+            "rawEpoch": workspace_key.epoch,
+        }));
+        guard.disarm_for_crash_trace();
+        drop(commit_lock);
+        crate::formal_trace::emit(&serde_json::json!({
+            "action": "Crash",
+        }));
+        Ok(workspace_key.epoch)
+    }
+
+    #[cfg(feature = "formal-trace")]
+    pub fn formal_trace_workspace_key_epoch(
+        &self,
+        workspace_id: &WorkspaceId,
+    ) -> Result<Option<u64>, RuntimeError> {
+        Ok(self.load_workspace_key(workspace_id)?.map(|key| key.epoch))
+    }
+
     pub fn rotate_channel_key(
         &self,
+        workspace_id: WorkspaceId,
+        channel_id: ChannelId,
+    ) -> Result<RotatedChannelKey, RuntimeError> {
+        let commit_lock = WorkspaceCommitLock::acquire(&self.paths.data_dir)?;
+        self.rotate_channel_key_locked(&commit_lock, workspace_id, channel_id)
+    }
+
+    fn rotate_channel_key_locked(
+        &self,
+        commit_lock: &WorkspaceCommitLock,
         workspace_id: WorkspaceId,
         channel_id: ChannelId,
     ) -> Result<RotatedChannelKey, RuntimeError> {
@@ -774,7 +890,8 @@ impl LocalRuntime {
         );
         event.parents = context.head_event_ids.clone();
         let key_path = self.channel_key_path(&workspace_id, &channel_id);
-        let event = self.sign_authorize_save_key_and_append_with_history(
+        let event = self.sign_authorize_save_key_locked_and_append_with_history(
+            commit_lock,
             event,
             &context.events,
             &key_path,
@@ -795,10 +912,16 @@ impl LocalRuntime {
         &self,
         workspace_id: WorkspaceId,
     ) -> Result<RotatedWorkspaceManualKeys, RuntimeError> {
-        let workspace_key_rotation = self.rotate_workspace_key(workspace_id.clone())?;
+        let commit_lock = WorkspaceCommitLock::acquire(&self.paths.data_dir)?;
+        let workspace_key_rotation =
+            self.rotate_workspace_key_locked(&commit_lock, workspace_id.clone())?;
         let mut channel_key_rotations = Vec::new();
         for channel_id in self.local_private_channel_key_ids(&workspace_id)? {
-            channel_key_rotations.push(self.rotate_channel_key(workspace_id.clone(), channel_id)?);
+            channel_key_rotations.push(self.rotate_channel_key_locked(
+                &commit_lock,
+                workspace_id.clone(),
+                channel_id,
+            )?);
         }
         let mut rotated_event_ids = Vec::with_capacity(1 + channel_key_rotations.len());
         rotated_event_ids.push(workspace_key_rotation.event_id.clone());

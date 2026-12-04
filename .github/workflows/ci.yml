@@ -18,6 +18,7 @@ on:
           - full
           - website
           - rust
+          - formal
           - desktop
           - local-install
           - release-contract
@@ -46,6 +47,7 @@ jobs:
       rust: ${{ steps.classify.outputs.rust }}
       rust_test: ${{ steps.classify.outputs.rust_test }}
       rust_smoke: ${{ steps.classify.outputs.rust_smoke }}
+      formal: ${{ steps.classify.outputs.formal }}
       benchmark: ${{ steps.classify.outputs.benchmark }}
       desktop_contract: ${{ steps.classify.outputs.desktop_contract }}
       desktop: ${{ steps.classify.outputs.desktop }}
@@ -107,7 +109,7 @@ jobs:
 
       - name: Upload alpha contract artifact
         id: upload_alpha
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: chaft-actions-contract-alpha
           path: ${{ runner.temp }}/artifact-contract-alpha/
@@ -117,7 +119,7 @@ jobs:
 
       - name: Upload beta contract artifact
         id: upload_beta
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: chaft-actions-contract-beta
           path: ${{ runner.temp }}/artifact-contract-beta/
@@ -189,7 +191,7 @@ jobs:
           persist-credentials: false
 
       - name: Install pnpm
-        uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 11.17.0
 
@@ -224,7 +226,7 @@ jobs:
           rustup default 1.97.1
 
       - name: Cache cargo registry and build output
-        uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: rust
           save-if: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
@@ -256,7 +258,7 @@ jobs:
           rustup default 1.97.1
 
       - name: Cache cargo registry and build output
-        uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: rust
           save-if: "false"
@@ -283,7 +285,7 @@ jobs:
           rustup default 1.97.1
 
       - name: Cache cargo registry and build output
-        uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: rust
           save-if: "false"
@@ -310,7 +312,7 @@ jobs:
           rustup default 1.97.1
 
       - name: Cache cargo registry and build output
-        uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: rust
           save-if: "false"
@@ -342,7 +344,7 @@ jobs:
           rustup default 1.97.1
 
       - name: Cache cargo registry and build output
-        uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: rust
           save-if: "false"
@@ -352,6 +354,56 @@ jobs:
 
       - name: Run visual workspace smoke
         run: tools/smoke/visual-workspace.sh --locked
+
+  formal_verification:
+    name: Formal verification and conformance bridges
+    needs: classify
+    if: needs.classify.outputs.formal == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout exact source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install 1.97.1 --profile minimal
+          rustup default 1.97.1
+
+      - name: Cache cargo registry and build output
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: rust
+          save-if: "false"
+
+      - name: Install formal toolchains (TLC, Lean 4, protoc)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler openjdk-21-jre-headless
+          mkdir -p "$HOME/.local/share/tla" "$HOME/.local/bin"
+          curl --fail --silent --show-error -L \
+            "https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar" \
+            -o "$HOME/.local/share/tla/tla2tools.jar"
+          echo "05d7411488abe0abaa2a9f6c8cbb2a1cfa5003e25775b3b8e4c80999bb32f63e  $HOME/.local/share/tla/tla2tools.jar" | sha256sum -c -
+          elan_archive="${RUNNER_TEMP}/elan-x86_64-unknown-linux-gnu.tar.gz"
+          elan_unpack="${RUNNER_TEMP}/elan-unpack"
+          curl --fail --silent --show-error -L \
+            "https://github.com/leanprover/elan/releases/download/v4.5.0/elan-x86_64-unknown-linux-gnu.tar.gz" \
+            -o "${elan_archive}"
+          echo "797beeb1244d07a6887942f85b32b5c03339c5a69adbb24ffa6ca747eb6bd5e4  ${elan_archive}" | sha256sum -c -
+          rm -rf "${elan_unpack}"
+          mkdir -p "${elan_unpack}"
+          tar -xzf "${elan_archive}" -C "${elan_unpack}"
+          "${elan_unpack}/elan-init" -y --no-modify-path --default-toolchain none
+          "$HOME/.elan/bin/elan" toolchain install "$(tr -d '[:space:]' < formal/lean/lean-toolchain)"
+
+      - name: Run TLA+, Lean 4, oracle, trace validation, proto parity, and C-ABI checks
+        run: tools/formal/run-formal-ci.sh
 
   benchmark_compile:
     name: Benchmark compile
@@ -371,7 +423,7 @@ jobs:
           rustup default 1.97.1
 
       - name: Cache cargo registry and build output
-        uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           shared-key: rust
           save-if: "false"
@@ -415,7 +467,7 @@ jobs:
           rustup default 1.97.1
 
       - name: Set up Python
-        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13.3"
 
@@ -585,6 +637,7 @@ jobs:
       - rust_tests_runtime
       - rust_tests_workspace
       - rust_smokes
+      - formal_verification
       - benchmark_compile
       - macos_local_source
       - release_contracts

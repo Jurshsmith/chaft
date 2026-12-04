@@ -9,14 +9,15 @@ use std::{
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
 use chaft_store::EventStore;
-use chaft_types::EventId;
+use chaft_types::{EventId, SignedEvent};
 use serde::{Deserialize, Serialize};
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
     RuntimeError, RuntimePaths,
     local_file_io::{
-        read_local_metadata_file_with_limit, write_secret_bytes_exact, write_secret_file,
+        read_local_metadata_file_with_limit, remove_secret_file, write_secret_bytes_exact,
+        write_secret_file,
     },
 };
 
@@ -141,13 +142,167 @@ impl Drop for PendingCommitLockGuard {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PendingKeyCommitRecord {
     schema_version: u32,
     event_id: String,
     target_relative_path: String,
+    #[serde(default, with = "previous_bytes_codec")]
     previous_bytes: Option<Vec<u8>>,
+}
+
+mod previous_bytes_codec {
+    use serde::{Deserializer, Serializer, de};
+
+    const BASE64_TABLE: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+    pub(super) fn serialize<S>(value: &Option<Vec<u8>>, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        match value {
+            Some(bytes) => serializer.serialize_some(&encode_base64(bytes)),
+            None => serializer.serialize_none(),
+        }
+    }
+
+    pub(super) fn deserialize<'de, D>(deserializer: D) -> Result<Option<Vec<u8>>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct OptVisitor;
+        impl<'de> de::Visitor<'de> for OptVisitor {
+            type Value = Option<Vec<u8>>;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("null, base64 string, or legacy byte array")
+            }
+
+            fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(None)
+            }
+
+            fn visit_some<D2: Deserializer<'de>>(
+                self,
+                deserializer: D2,
+            ) -> Result<Self::Value, D2::Error> {
+                deserializer.deserialize_any(BytesVisitor).map(Some)
+            }
+        }
+
+        struct BytesVisitor;
+        impl<'de> de::Visitor<'de> for BytesVisitor {
+            type Value = Vec<u8>;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("base64 string or byte sequence")
+            }
+
+            fn visit_str<E: de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                decode_base64(value).map_err(E::custom)
+            }
+
+            fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let mut out = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+                while let Some(byte) = seq.next_element::<u8>()? {
+                    out.push(byte);
+                }
+                Ok(out)
+            }
+        }
+
+        deserializer.deserialize_option(OptVisitor)
+    }
+
+    fn encode_base64(input: &[u8]) -> String {
+        let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+        for chunk in input.chunks(3) {
+            let b0 = chunk[0] as u32;
+            let b1 = chunk.get(1).copied().unwrap_or(0) as u32;
+            let b2 = chunk.get(2).copied().unwrap_or(0) as u32;
+            let triple = (b0 << 16) | (b1 << 8) | b2;
+            out.push(BASE64_TABLE[((triple >> 18) & 0x3F) as usize] as char);
+            out.push(BASE64_TABLE[((triple >> 12) & 0x3F) as usize] as char);
+            if chunk.len() > 1 {
+                out.push(BASE64_TABLE[((triple >> 6) & 0x3F) as usize] as char);
+            } else {
+                out.push('=');
+            }
+            if chunk.len() > 2 {
+                out.push(BASE64_TABLE[(triple & 0x3F) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+        out
+    }
+
+    fn decode_base64(input: &str) -> Result<Vec<u8>, &'static str> {
+        let bytes = input.as_bytes();
+        if !bytes.len().is_multiple_of(4) {
+            return Err("invalid base64 length in pending commit record");
+        }
+        let mut out = Vec::with_capacity((bytes.len() / 4) * 3);
+        for chunk in bytes.chunks_exact(4) {
+            let a = decode_sextet(chunk[0]).ok_or("invalid base64 byte")?;
+            let b = decode_sextet(chunk[1]).ok_or("invalid base64 byte")?;
+            let c_pad = chunk[2] == b'=';
+            let d_pad = chunk[3] == b'=';
+            if c_pad && !d_pad {
+                return Err("invalid base64 padding in pending commit record");
+            }
+            let c = if c_pad {
+                0
+            } else {
+                decode_sextet(chunk[2]).ok_or("invalid base64 byte")?
+            };
+            let d = if d_pad {
+                0
+            } else {
+                decode_sextet(chunk[3]).ok_or("invalid base64 byte")?
+            };
+            let triple = ((a as u32) << 18) | ((b as u32) << 12) | ((c as u32) << 6) | (d as u32);
+            out.push(((triple >> 16) & 0xFF) as u8);
+            if !c_pad {
+                out.push(((triple >> 8) & 0xFF) as u8);
+            }
+            if !d_pad {
+                out.push((triple & 0xFF) as u8);
+            }
+        }
+        Ok(out)
+    }
+
+    fn decode_sextet(byte: u8) -> Option<u8> {
+        match byte {
+            b'A'..=b'Z' => Some(byte - b'A'),
+            b'a'..=b'z' => Some(byte - b'a' + 26),
+            b'0'..=b'9' => Some(byte - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Debug for PendingKeyCommitRecord {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PendingKeyCommitRecord")
+            .field("schema_version", &self.schema_version)
+            .field("event_id", &self.event_id)
+            .field("target_relative_path", &self.target_relative_path)
+            .field(
+                "previous_bytes_len",
+                &self.previous_bytes.as_ref().map(Vec::len),
+            )
+            .finish()
+    }
 }
 
 impl Zeroize for PendingKeyCommitRecord {
@@ -166,29 +321,48 @@ impl Drop for PendingKeyCommitRecord {
     }
 }
 
-/// Captures a crash-recovery intent record before mutating a key/MLS file and appending its
-/// corresponding signed event to `events.db`.
-///
-/// - Holds both an in-process per-`data_dir` lock and a cross-process exclusive lock on
-///   `data_dir/.pending-commits.lock` for the full duration of the key+event mutation so a
-///   concurrent `LocalRuntime::open` never rolls back an in-flight write.
-/// - If `store.append_event(&signed)` fails, `rollback()` immediately restores the target file
-///   to its exact previous bytes (or removes it if newly created) and deletes the intent record
-///   only if restoration succeeds.
-/// - If the process crashes between mutating the key file and committing `events.db`,
-///   `reconcile_pending_key_commits()` runs on the next `LocalRuntime::open`:
-///   - If `event_id` is present in `events.db`, the mutated key file is kept and the record removed.
-///   - If `event_id` is absent from `events.db`, the target file is rolled back to `previous_bytes`.
-pub(crate) struct PendingKeyCommitGuard {
-    record_path: PathBuf,
-    target_path: PathBuf,
-    previous_bytes: Option<Zeroizing<Vec<u8>>>,
-    committed: bool,
+/// Exclusive workspace/data-dir commit lock (in-process Condvar + cross-process advisory file
+/// lock on `.pending-commits.lock`). Callers MUST acquire this lock BEFORE reading workspace heads,
+/// key state, or event history when performing a dual-store (key/MLS + SQLite) mutation.
+pub(crate) struct WorkspaceCommitLock {
     _lock: PendingCommitLockGuard,
 }
 
-impl PendingKeyCommitGuard {
-    pub(crate) fn begin(
+impl WorkspaceCommitLock {
+    pub(crate) fn acquire(data_dir: &Path) -> Result<Self, RuntimeError> {
+        Ok(Self {
+            _lock: PendingCommitLockGuard::acquire(data_dir)?,
+        })
+    }
+
+    pub(crate) fn begin_key_commit(
+        &self,
+        paths: &RuntimePaths,
+        event_id: &EventId,
+        target_path: &Path,
+    ) -> Result<LockedPendingKeyCommitGuard<'_>, RuntimeError> {
+        let state = PendingKeyCommitState::create(paths, event_id, target_path)?;
+        Ok(LockedPendingKeyCommitGuard {
+            state,
+            committed: false,
+            _lock: self,
+        })
+    }
+}
+
+struct PendingKeyCommitState {
+    event_id: EventId,
+    record_path: PathBuf,
+    target_path: PathBuf,
+    previous_bytes: Option<Zeroizing<Vec<u8>>>,
+    #[cfg(feature = "formal-trace")]
+    trace_writer: String,
+    #[cfg(feature = "formal-trace")]
+    trace_op_id: u64,
+}
+
+impl PendingKeyCommitState {
+    fn create(
         paths: &RuntimePaths,
         event_id: &EventId,
         target_path: &Path,
@@ -209,8 +383,6 @@ impl PendingKeyCommitGuard {
                 "pending key commit target path is not a safe relative path",
             )));
         }
-
-        let lock = PendingCommitLockGuard::acquire(&paths.data_dir)?;
         let previous_bytes = match fs::read(target_path) {
             Ok(bytes) => Some(Zeroizing::new(bytes)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
@@ -228,10 +400,187 @@ impl PendingKeyCommitGuard {
         };
         let encoded = Zeroizing::new(serde_json::to_vec(&record)?);
         write_secret_file(&record_path, &encoded)?;
+        #[cfg(feature = "formal-trace")]
+        let (trace_writer, trace_op_id) = {
+            let writer = crate::formal_trace::current_writer_id();
+            let op_id = crate::formal_trace::next_op_id();
+            crate::formal_trace::record_event_op(&event_id.0, op_id);
+            crate::formal_trace::emit(&serde_json::json!({
+                "action": "AcquireLockReadAndBegin",
+                "writer": writer,
+                "op": op_id,
+                "hasPrevious": previous_bytes.is_some(),
+            }));
+            (writer, op_id)
+        };
         Ok(Self {
+            event_id: event_id.clone(),
             record_path,
             target_path: target_path.to_path_buf(),
             previous_bytes,
+            #[cfg(feature = "formal-trace")]
+            trace_writer,
+            #[cfg(feature = "formal-trace")]
+            trace_op_id,
+        })
+    }
+
+    fn commit(&self) {
+        let _ = remove_secret_file(&self.record_path);
+        #[cfg(feature = "formal-trace")]
+        crate::formal_trace::emit(&serde_json::json!({
+            "action": "CommitGuard",
+            "writer": self.trace_writer,
+            "op": self.trace_op_id,
+        }));
+    }
+
+    fn rollback(&self) {
+        if restore_target_bytes(
+            &self.target_path,
+            self.previous_bytes.as_deref().map(Vec::as_slice),
+        )
+        .is_ok()
+        {
+            let _ = remove_secret_file(&self.record_path);
+            #[cfg(feature = "formal-trace")]
+            crate::formal_trace::emit(&serde_json::json!({
+                "action": "RollbackGuard",
+                "writer": self.trace_writer,
+                "op": self.trace_op_id,
+            }));
+        }
+    }
+
+    fn rollback_if_uncommitted(&self, store: &EventStore) {
+        match store.get_event(&self.event_id) {
+            Ok(Some(_)) => {
+                // SQLite already contains the committed event: disarm instead of rolling back!
+                let _ = remove_secret_file(&self.record_path);
+                #[cfg(feature = "formal-trace")]
+                crate::formal_trace::emit(&serde_json::json!({
+                    "action": "CommitGuard",
+                    "writer": self.trace_writer,
+                    "op": self.trace_op_id,
+                }));
+            }
+            Ok(None) => {
+                self.rollback();
+            }
+            Err(_) => {
+                // Leave the journal marker intact for startup reconciliation when store status is
+                // ambiguous so neither committed keys nor rollback safety is clobbered.
+            }
+        }
+    }
+}
+
+/// Pending key commit guard tied to an already-acquired [`WorkspaceCommitLock`].
+pub(crate) struct LockedPendingKeyCommitGuard<'a> {
+    state: PendingKeyCommitState,
+    committed: bool,
+    _lock: &'a WorkspaceCommitLock,
+}
+
+impl LockedPendingKeyCommitGuard<'_> {
+    pub(crate) fn commit(mut self) {
+        self.committed = true;
+        self.state.commit();
+    }
+
+    pub(crate) fn rollback(mut self) {
+        self.committed = true;
+        self.state.rollback();
+    }
+
+    pub(crate) fn rollback_if_uncommitted(mut self, store: &EventStore) {
+        self.committed = true;
+        self.state.rollback_if_uncommitted(store);
+    }
+
+    #[cfg(feature = "formal-trace")]
+    pub(crate) fn trace_context(&self) -> (&str, u64) {
+        (&self.state.trace_writer, self.state.trace_op_id)
+    }
+
+    #[cfg(feature = "formal-trace")]
+    pub(crate) fn disarm_for_crash_trace(mut self) {
+        self.committed = true;
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn append_events_cas_and_finalize(
+        mut self,
+        store: &EventStore,
+        workspace_id: &str,
+        expected_event_ids: &[EventId],
+        events: &[SignedEvent],
+    ) -> Result<(), RuntimeError> {
+        match store.append_events_atomically_if_workspace_history_matches(
+            workspace_id,
+            expected_event_ids,
+            events,
+        ) {
+            Ok(()) => {
+                self.committed = true;
+                self.state.commit();
+                Ok(())
+            }
+            Err(error) => {
+                let all_committed = !events.is_empty()
+                    && events
+                        .iter()
+                        .all(|event| store.get_event(&event.event_id).ok().flatten().is_some());
+                self.committed = true;
+                if all_committed {
+                    self.state.commit();
+                    Ok(())
+                } else {
+                    self.state.rollback_if_uncommitted(store);
+                    Err(error.into())
+                }
+            }
+        }
+    }
+}
+
+impl Drop for LockedPendingKeyCommitGuard<'_> {
+    fn drop(&mut self) {
+        if !self.committed {
+            self.state.rollback();
+        }
+    }
+}
+
+/// Captures a crash-recovery intent record before mutating a key/MLS file and appending its
+/// corresponding signed event to `events.db`.
+///
+/// - Holds both an in-process per-`data_dir` lock and a cross-process exclusive lock on
+///   `data_dir/.pending-commits.lock` for the full duration of the key+event mutation so a
+///   concurrent `LocalRuntime::open` never rolls back an in-flight write.
+/// - If `store.append_event(&signed)` fails, `rollback()` immediately restores the target file
+///   to its exact previous bytes (or removes it if newly created) and durably deletes the intent
+///   record (with parent-directory `fsync`) only if restoration succeeds.
+/// - If the process crashes between mutating the key file and committing `events.db`,
+///   `reconcile_pending_key_commits()` runs on the next `LocalRuntime::open`:
+///   - If `event_id` is present in `events.db`, the mutated key file is kept and the record removed.
+///   - If `event_id` is absent from `events.db`, the target file is rolled back to `previous_bytes`.
+pub(crate) struct PendingKeyCommitGuard {
+    state: PendingKeyCommitState,
+    committed: bool,
+    _lock: PendingCommitLockGuard,
+}
+
+impl PendingKeyCommitGuard {
+    pub(crate) fn begin(
+        paths: &RuntimePaths,
+        event_id: &EventId,
+        target_path: &Path,
+    ) -> Result<Self, RuntimeError> {
+        let lock = PendingCommitLockGuard::acquire(&paths.data_dir)?;
+        let state = PendingKeyCommitState::create(paths, event_id, target_path)?;
+        Ok(Self {
+            state,
             committed: false,
             _lock: lock,
         })
@@ -239,32 +588,30 @@ impl PendingKeyCommitGuard {
 
     pub(crate) fn commit(mut self) {
         self.committed = true;
-        let _ = fs::remove_file(&self.record_path);
+        self.state.commit();
     }
 
     pub(crate) fn rollback(mut self) {
         self.committed = true;
-        if restore_target_bytes(
-            &self.target_path,
-            self.previous_bytes.as_deref().map(Vec::as_slice),
-        )
-        .is_ok()
-        {
-            let _ = fs::remove_file(&self.record_path);
-        }
+        self.state.rollback();
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn rollback_if_uncommitted(mut self, store: &EventStore) {
+        self.committed = true;
+        self.state.rollback_if_uncommitted(store);
+    }
+
+    #[cfg(feature = "formal-trace")]
+    pub(crate) fn trace_context(&self) -> (&str, u64) {
+        (&self.state.trace_writer, self.state.trace_op_id)
     }
 }
 
 impl Drop for PendingKeyCommitGuard {
     fn drop(&mut self) {
-        if !self.committed
-            && restore_target_bytes(
-                &self.target_path,
-                self.previous_bytes.as_deref().map(Vec::as_slice),
-            )
-            .is_ok()
-        {
-            let _ = fs::remove_file(&self.record_path);
+        if !self.committed {
+            self.state.rollback();
         }
     }
 }
@@ -279,9 +626,20 @@ pub(crate) fn reconcile_pending_key_commits(
         return Ok(0);
     }
     let mut reconciled = 0;
+    #[cfg(feature = "formal-trace")]
+    let mut trace_reconciled = false;
     for entry in fs::read_dir(&dir)? {
-        let entry = entry?;
-        if !entry.file_type()?.is_file() {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        let is_file = match entry.file_type() {
+            Ok(ft) => ft.is_file(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.into()),
+        };
+        if !is_file {
             continue;
         }
         let path = entry.path();
@@ -295,16 +653,25 @@ pub(crate) fn reconcile_pending_key_commits(
         };
         let bytes = Zeroizing::new(bytes);
         let Ok(record) = serde_json::from_slice::<PendingKeyCommitRecord>(&bytes) else {
-            let _ = fs::remove_file(&path);
+            let _ = remove_secret_file(&path);
             continue;
         };
         if record.schema_version != PENDING_COMMIT_SCHEMA_VERSION {
-            let _ = fs::remove_file(&path);
+            let _ = remove_secret_file(&path);
             continue;
         }
         let event_present = store
             .get_event(&EventId(record.event_id.clone()))?
             .is_some();
+        #[cfg(feature = "formal-trace")]
+        if let Some(op_id) = crate::formal_trace::lookup_event_op(&record.event_id) {
+            trace_reconciled = true;
+            crate::formal_trace::emit(&serde_json::json!({
+                "action": "ReconcileMarker",
+                "op": op_id,
+                "eventInWal": event_present,
+            }));
+        }
         if !event_present {
             tracing::warn!(
                 target_path = %record.target_relative_path,
@@ -320,8 +687,14 @@ pub(crate) fn reconcile_pending_key_commits(
                 "cleaned up committed pending key commit marker on startup"
             );
         }
-        let _ = fs::remove_file(&path);
+        remove_secret_file(&path)?;
         reconciled += 1;
+    }
+    #[cfg(feature = "formal-trace")]
+    if trace_reconciled {
+        crate::formal_trace::emit(&serde_json::json!({
+            "action": "FinishReconcile",
+        }));
     }
     Ok(reconciled)
 }
@@ -356,11 +729,7 @@ fn restore_target_bytes(target_path: &Path, previous: Option<&[u8]>) -> Result<(
             }
             write_secret_bytes_exact(target_path, bytes)
         }
-        None => match fs::remove_file(target_path) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error.into()),
-        },
+        None => remove_secret_file(target_path),
     }
 }
 
@@ -533,6 +902,31 @@ mod tests {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .contains_key(&canonical)
+        );
+    }
+
+    #[test]
+    fn previous_bytes_codec_uses_compact_base64_and_reads_legacy_arrays() {
+        let payload = b"compact-base64-payload-012345".to_vec();
+        let record = PendingKeyCommitRecord {
+            schema_version: PENDING_COMMIT_SCHEMA_VERSION,
+            event_id: "evt_codec".to_owned(),
+            target_relative_path: "keys/test.json".to_owned(),
+            previous_bytes: Some(payload.clone()),
+        };
+        let encoded = serde_json::to_string(&record).unwrap();
+        assert!(
+            encoded.contains("\"previousBytes\":\""),
+            "expected base64 string encoding, got: {encoded}"
+        );
+        let decoded: PendingKeyCommitRecord = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded.previous_bytes.as_deref(), Some(payload.as_slice()));
+
+        let legacy_json = r#"{"schemaVersion":1,"eventId":"evt_legacy","targetRelativePath":"keys/test.json","previousBytes":[1,2,3,255]}"#;
+        let legacy: PendingKeyCommitRecord = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(
+            legacy.previous_bytes.as_deref(),
+            Some(&[1u8, 2, 3, 255][..])
         );
     }
 }

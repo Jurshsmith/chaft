@@ -7,8 +7,13 @@ rust-version.workspace = true
 version.workspace = true
 
 [dependencies]
+chaft-crypto = { path = "../../security/crypto" }
 chaft-types = { path = "../types" }
 thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

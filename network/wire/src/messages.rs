@@ -28,6 +28,10 @@ pub struct WireEventEnvelope {
     pub schema_version: Option<u32>,
     #[prost(bytes = "vec", optional, tag = "13")]
     pub raw_signable_bytes: Option<Vec<u8>>,
+    #[prost(uint64, optional, tag = "14")]
+    pub author_seq: Option<u64>,
+    #[prost(string, optional, tag = "15")]
+    pub author_prev_event_id: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Enumeration)]
@@ -580,10 +584,94 @@ pub struct WireReadMarkerUpdated {
 }
 
 #[derive(Clone, PartialEq, Message)]
+pub struct WireTransferRootOwnershipAction {
+    #[prost(string, tag = "1")]
+    pub new_owner_device_id: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct WireEmergencyGuardianRecoveryAction {
+    #[prost(string, tag = "1")]
+    pub target_device_id: String,
+    #[prost(bytes, tag = "2")]
+    pub recovery_public_key: Vec<u8>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct WireThresholdGovernanceAction {
+    #[prost(oneof = "wire_threshold_governance_action::Kind", tags = "1, 2")]
+    pub kind: Option<wire_threshold_governance_action::Kind>,
+}
+
+pub mod wire_threshold_governance_action {
+    use super::*;
+
+    #[derive(Clone, PartialEq, Oneof)]
+    pub enum Kind {
+        #[prost(message, tag = "1")]
+        TransferRootOwnership(WireTransferRootOwnershipAction),
+        #[prost(message, tag = "2")]
+        EmergencyGuardianRecovery(WireEmergencyGuardianRecoveryAction),
+    }
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct WireThresholdGovernancePolicyConfigured {
+    #[prost(string, tag = "1")]
+    pub policy_id: String,
+    #[prost(uint32, tag = "2")]
+    pub threshold: u32,
+    #[prost(string, repeated, tag = "3")]
+    pub guardian_device_ids: Vec<String>,
+    #[prost(bytes, tag = "4")]
+    pub group_verifying_key: Vec<u8>,
+    #[prost(bytes, repeated, tag = "5")]
+    pub guardian_public_shares: Vec<Vec<u8>>,
+    #[prost(uint64, tag = "6")]
+    pub governance_epoch: u64,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct WireThresholdGovernanceProposalCreated {
+    #[prost(string, tag = "1")]
+    pub proposal_id: String,
+    #[prost(message, optional, tag = "2")]
+    pub action: Option<WireThresholdGovernanceAction>,
+    #[prost(uint64, tag = "3")]
+    pub governance_epoch: u64,
+    #[prost(int64, tag = "4")]
+    pub expires_at_ms: i64,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct WireThresholdGovernanceShareSubmitted {
+    #[prost(string, tag = "1")]
+    pub proposal_id: String,
+    #[prost(string, tag = "2")]
+    pub guardian_device_id: String,
+    #[prost(bytes, tag = "3")]
+    pub commitment_and_share: Vec<u8>,
+    #[prost(uint64, tag = "4")]
+    pub governance_epoch: u64,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct WireThresholdGovernanceFinalized {
+    #[prost(string, tag = "1")]
+    pub proposal_id: String,
+    #[prost(message, optional, tag = "2")]
+    pub action: Option<WireThresholdGovernanceAction>,
+    #[prost(bytes, tag = "3")]
+    pub aggregate_signature: Vec<u8>,
+    #[prost(uint64, tag = "4")]
+    pub governance_epoch: u64,
+}
+
+#[derive(Clone, PartialEq, Message)]
 pub struct WireEventBody {
     #[prost(
         oneof = "wire_event_body::Kind",
-        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38"
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42"
     )]
     pub kind: Option<wire_event_body::Kind>,
 }
@@ -670,6 +758,14 @@ pub mod wire_event_body {
         WorkspaceInviteCapabilityCreated(WireWorkspaceInviteCapabilityCreated),
         #[prost(message, tag = "38")]
         WorkspaceInviteClaimed(WireWorkspaceInviteClaimed),
+        #[prost(message, tag = "39")]
+        ThresholdGovernancePolicyConfigured(WireThresholdGovernancePolicyConfigured),
+        #[prost(message, tag = "40")]
+        ThresholdGovernanceProposalCreated(WireThresholdGovernanceProposalCreated),
+        #[prost(message, tag = "41")]
+        ThresholdGovernanceShareSubmitted(WireThresholdGovernanceShareSubmitted),
+        #[prost(message, tag = "42")]
+        ThresholdGovernanceFinalized(WireThresholdGovernanceFinalized),
     }
 }
 
@@ -687,6 +783,7 @@ pub enum WireSyncRequestKind {
     SubmitJoinResponse = 8,
     FetchJoinRequests = 9,
     FetchJoinResponses = 10,
+    RbsrReconcile = 11,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -724,6 +821,44 @@ pub struct WireBlobAvailability {
 }
 
 #[derive(Clone, PartialEq, Message)]
+pub struct WireRbsrBound {
+    #[prost(int64, tag = "1")]
+    pub physical_ms: i64,
+    #[prost(string, tag = "2")]
+    pub event_id: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct WireRbsrRange {
+    #[prost(message, optional, tag = "1")]
+    pub lower_bound: Option<WireRbsrBound>,
+    #[prost(message, optional, tag = "2")]
+    pub upper_bound: Option<WireRbsrBound>,
+    #[prost(bytes, tag = "3")]
+    pub fingerprint: Vec<u8>,
+    #[prost(uint64, tag = "4")]
+    pub count: u64,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct WireRbsrRangeResult {
+    #[prost(message, optional, tag = "1")]
+    pub lower_bound: Option<WireRbsrBound>,
+    #[prost(message, optional, tag = "2")]
+    pub upper_bound: Option<WireRbsrBound>,
+    #[prost(bool, tag = "3")]
+    pub matched: bool,
+    #[prost(bytes, tag = "4")]
+    pub fingerprint: Vec<u8>,
+    #[prost(uint64, tag = "5")]
+    pub count: u64,
+    #[prost(message, repeated, tag = "6")]
+    pub subranges: Vec<WireRbsrRange>,
+    #[prost(string, repeated, tag = "7")]
+    pub event_ids: Vec<String>,
+}
+
+#[derive(Clone, PartialEq, Message)]
 pub struct WireSyncRequest {
     #[prost(enumeration = "WireSyncRequestKind", tag = "1")]
     pub kind: i32,
@@ -733,8 +868,6 @@ pub struct WireSyncRequest {
     pub events: Vec<Vec<u8>>,
     #[prost(bytes, repeated, tag = "4")]
     pub authorization_events: Vec<Vec<u8>>,
-    #[prost(bytes, repeated, tag = "9")]
-    pub authorization_snapshots: Vec<Vec<u8>>,
     #[prost(string, repeated, tag = "5")]
     pub blob_hashes: Vec<String>,
     #[prost(message, repeated, tag = "6")]
@@ -743,6 +876,8 @@ pub struct WireSyncRequest {
     pub blob_descriptors: Vec<WireBlobDescriptor>,
     #[prost(string, optional, tag = "8")]
     pub workspace_id: Option<String>,
+    #[prost(bytes, repeated, tag = "9")]
+    pub authorization_snapshots: Vec<Vec<u8>>,
     #[prost(message, repeated, tag = "10")]
     pub event_envelopes: Vec<WireEventEnvelope>,
     #[prost(message, repeated, tag = "11")]
@@ -753,6 +888,10 @@ pub struct WireSyncRequest {
     pub inventory_start_index: Option<u64>,
     #[prost(uint64, optional, tag = "14")]
     pub inventory_limit: Option<u64>,
+    #[prost(uint64, optional, tag = "15")]
+    pub inventory_after_rowid: Option<u64>,
+    #[prost(message, repeated, tag = "16")]
+    pub rbsr_ranges: Vec<WireRbsrRange>,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -802,6 +941,84 @@ pub struct WireTrustSnapshotPersonDeviceLink {
 }
 
 #[derive(Clone, PartialEq, Message)]
+pub struct WireTrustSnapshotInvite {
+    #[prost(string, tag = "1")]
+    pub invite_id: String,
+    #[prost(uint32, tag = "2")]
+    pub max_claims: u32,
+    #[prost(uint32, tag = "3")]
+    pub claim_count: u32,
+    #[prost(bool, tag = "4")]
+    pub revoked: bool,
+    #[prost(string, optional, tag = "5")]
+    pub invitee_device_id: Option<String>,
+    #[prost(string, repeated, tag = "6")]
+    pub claimed_device_ids: Vec<String>,
+    #[prost(string, repeated, tag = "7")]
+    pub claimed_request_ids: Vec<String>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct WireTrustSnapshotJoinRequest {
+    #[prost(string, tag = "1")]
+    pub request_id: String,
+    #[prost(string, tag = "2")]
+    pub requester_device_id: String,
+    #[prost(
+        enumeration = "WireWorkspaceJoinRequestResolution",
+        optional,
+        tag = "3"
+    )]
+    pub resolved: Option<i32>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct WireTrustSnapshotThresholdPolicy {
+    #[prost(string, tag = "1")]
+    pub policy_id: String,
+    #[prost(uint32, tag = "2")]
+    pub threshold: u32,
+    #[prost(string, repeated, tag = "3")]
+    pub guardian_device_ids: Vec<String>,
+    #[prost(bytes, tag = "4")]
+    pub group_verifying_key: Vec<u8>,
+    #[prost(bytes, repeated, tag = "5")]
+    pub guardian_public_shares: Vec<Vec<u8>>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct WireTrustSnapshotThresholdShare {
+    #[prost(string, tag = "1")]
+    pub guardian_device_id: String,
+    #[prost(bytes, tag = "2")]
+    pub commitment_and_share: Vec<u8>,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct WireTrustSnapshotThresholdProposal {
+    #[prost(string, tag = "1")]
+    pub proposal_id: String,
+    #[prost(message, optional, tag = "2")]
+    pub action: Option<WireThresholdGovernanceAction>,
+    #[prost(uint64, tag = "3")]
+    pub governance_epoch: u64,
+    #[prost(int64, tag = "4")]
+    pub expires_at_ms: i64,
+    #[prost(message, repeated, tag = "5")]
+    pub submitted_shares: Vec<WireTrustSnapshotThresholdShare>,
+    #[prost(bool, tag = "6")]
+    pub finalized: bool,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct WireTrustSnapshotThresholdRecovery {
+    #[prost(string, tag = "1")]
+    pub target_device_id: String,
+    #[prost(bytes, tag = "2")]
+    pub recovery_public_key: Vec<u8>,
+}
+
+#[derive(Clone, PartialEq, Message)]
 pub struct WireTrustSnapshot {
     #[prost(uint32, tag = "1")]
     pub schema_version: u32,
@@ -821,6 +1038,24 @@ pub struct WireTrustSnapshot {
     pub event_channels: Vec<WireTrustSnapshotEventChannel>,
     #[prost(message, repeated, tag = "9")]
     pub person_device_links: Vec<WireTrustSnapshotPersonDeviceLink>,
+    #[prost(message, repeated, tag = "10")]
+    pub invites: Vec<WireTrustSnapshotInvite>,
+    #[prost(message, repeated, tag = "11")]
+    pub join_requests: Vec<WireTrustSnapshotJoinRequest>,
+    #[prost(string, repeated, tag = "12")]
+    pub removed_device_ids: Vec<String>,
+    #[prost(string, optional, tag = "13")]
+    pub effective_root_owner_device_id: Option<String>,
+    #[prost(uint64, optional, tag = "14")]
+    pub snapshot_sequence: Option<u64>,
+    #[prost(uint64, optional, tag = "15")]
+    pub threshold_governance_epoch: Option<u64>,
+    #[prost(message, optional, tag = "16")]
+    pub threshold_governance_policy: Option<WireTrustSnapshotThresholdPolicy>,
+    #[prost(message, repeated, tag = "17")]
+    pub threshold_governance_proposals: Vec<WireTrustSnapshotThresholdProposal>,
+    #[prost(message, repeated, tag = "18")]
+    pub threshold_recovery_authorizations: Vec<WireTrustSnapshotThresholdRecovery>,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -853,4 +1088,8 @@ pub struct WireSyncResponse {
     pub event_envelopes: Vec<WireEventEnvelope>,
     #[prost(uint64, optional, tag = "8")]
     pub inventory_total_count: Option<u64>,
+    #[prost(uint64, optional, tag = "9")]
+    pub inventory_next_cursor: Option<u64>,
+    #[prost(message, repeated, tag = "10")]
+    pub rbsr_results: Vec<WireRbsrRangeResult>,
 }

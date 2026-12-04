@@ -1,12 +1,8 @@
 use anyhow::{Result, anyhow};
-use chaft_net::ChaftTransport;
-use chaft_net_direct::{AuthorizedPublishTransport, DirectTransport};
-use chaft_net_iroh::IrohTransport;
 use chaft_runtime::{
     ChannelKeyExport, PublishPeerEndpointRequest, WorkspaceKeyExport, WorkspaceRecoveryBundle,
 };
 use clap::Parser;
-use serde_json::json;
 
 mod secret_input;
 
@@ -14,8 +10,10 @@ use secret_input::TerminalPrompter;
 
 mod args_helpers;
 mod cli_args;
+mod peer_transport;
 use args_helpers::*;
 use cli_args::*;
+use peer_transport::*;
 
 #[cfg(windows)]
 fn main() -> Result<()> {
@@ -935,10 +933,9 @@ async fn run_cli() -> Result<()> {
                 identity_file.clone(),
                 cli.identity_passphrase.as_deref(),
             )?;
-            let transport = IrohTransport::from_environment();
-            let published = runtime
-                .publish_workspace_direct(&transport, &peer, workspace_id)
-                .await?;
+            let transport = cli_peer_transport();
+            let published =
+                publish_workspace_with_transport(&runtime, &transport, &peer, workspace_id).await?;
             println!("{}", serde_json::to_string_pretty(&published)?);
         }
         Command::PublishEventWithTrustSnapshot {
@@ -954,10 +951,15 @@ async fn run_cli() -> Result<()> {
                 identity_file.clone(),
                 cli.identity_passphrase.as_deref(),
             )?;
-            let transport = IrohTransport::from_environment();
-            let published = runtime
-                .publish_event_direct_with_trust_snapshot(&transport, &peer, workspace_id, event_id)
-                .await?;
+            let transport = cli_peer_transport();
+            let published = publish_event_with_trust_snapshot_with_transport(
+                &runtime,
+                &transport,
+                &peer,
+                workspace_id,
+                event_id,
+            )
+            .await?;
             println!("{}", serde_json::to_string_pretty(&published)?);
         }
         Command::BackupWorkspace { workspace_id, peer } => {
@@ -968,10 +970,9 @@ async fn run_cli() -> Result<()> {
                 identity_file.clone(),
                 cli.identity_passphrase.as_deref(),
             )?;
-            let transport = IrohTransport::from_environment();
-            let published = runtime
-                .backup_workspace_direct_with_trust_snapshot(&transport, &peer, workspace_id)
-                .await?;
+            let transport = cli_peer_transport();
+            let published =
+                backup_workspace_with_transport(&runtime, &transport, &peer, workspace_id).await?;
             println!("{}", serde_json::to_string_pretty(&published)?);
         }
         Command::PullWorkspace { workspace_id, peer } => {
@@ -982,10 +983,9 @@ async fn run_cli() -> Result<()> {
                 identity_file.clone(),
                 cli.identity_passphrase.as_deref(),
             )?;
-            let transport = IrohTransport::from_environment();
-            let pulled = runtime
-                .pull_workspace_direct(&transport, &peer, workspace_id)
-                .await?;
+            let transport = cli_peer_transport();
+            let pulled =
+                pull_workspace_with_transport(&runtime, &transport, &peer, workspace_id).await?;
             println!("{}", serde_json::to_string_pretty(&pulled)?);
         }
         Command::SyncWorkspace { workspace_id, peer } => {
@@ -996,10 +996,9 @@ async fn run_cli() -> Result<()> {
                 identity_file.clone(),
                 cli.identity_passphrase.as_deref(),
             )?;
-            let transport = IrohTransport::from_environment();
-            let synced = runtime
-                .sync_workspace_direct(&transport, &peer, workspace_id)
-                .await?;
+            let transport = cli_peer_transport();
+            let synced =
+                sync_workspace_with_transport(&runtime, &transport, &peer, workspace_id).await?;
             println!("{}", serde_json::to_string_pretty(&synced)?);
         }
         Command::SubmitJoinRequest {
@@ -1011,17 +1010,15 @@ async fn run_cli() -> Result<()> {
             let workspace_id = optional_workspace_id_arg(workspace_id)?;
             let request_file = checked_cli_path_arg(request_file, "join request file")?;
             let request = read_key_transfer_json_file(&request_file)?;
-            DirectTransport
-                .submit_join_request(&peer, workspace_id.as_ref(), request)
-                .await?;
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&json!({
-                    "submitted": true,
-                    "workspaceId": workspace_id.as_ref().map(|id| id.0.as_str()),
-                    "peer": peer.endpoint,
-                }))?
-            );
+            let transport = cli_peer_transport();
+            let result = submit_join_request_with_transport(
+                &transport,
+                &peer,
+                workspace_id.as_ref(),
+                request,
+            )
+            .await?;
+            println!("{}", serde_json::to_string_pretty(&result)?);
         }
         Command::SubmitJoinResponse {
             peer,
@@ -1032,17 +1029,15 @@ async fn run_cli() -> Result<()> {
             let workspace_id = optional_workspace_id_arg(workspace_id)?;
             let response_file = checked_cli_path_arg(response_file, "join response file")?;
             let response = read_key_transfer_json_file(&response_file)?;
-            DirectTransport
-                .submit_join_response(&peer, workspace_id.as_ref(), response)
-                .await?;
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&json!({
-                    "submitted": true,
-                    "workspaceId": workspace_id.as_ref().map(|id| id.0.as_str()),
-                    "peer": peer.endpoint,
-                }))?
-            );
+            let transport = cli_peer_transport();
+            let result = submit_join_response_with_transport(
+                &transport,
+                &peer,
+                workspace_id.as_ref(),
+                response,
+            )
+            .await?;
+            println!("{}", serde_json::to_string_pretty(&result)?);
         }
         Command::FetchJoinRequests {
             workspace_id,
@@ -1051,19 +1046,11 @@ async fn run_cli() -> Result<()> {
         } => {
             let workspace_id = workspace_id_arg(workspace_id)?;
             let peer = peer_address(peer)?;
-            let envelopes = DirectTransport
-                .fetch_join_requests(&peer, &workspace_id, max_entries)
-                .await?;
-            let envelopes = join_envelope_texts(envelopes, "join request")?;
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&json!({
-                    "workspaceId": workspace_id.0,
-                    "peer": peer.endpoint,
-                    "count": envelopes.len(),
-                    "envelopes": envelopes,
-                }))?
-            );
+            let transport = cli_peer_transport();
+            let result =
+                fetch_join_requests_with_transport(&transport, &peer, &workspace_id, max_entries)
+                    .await?;
+            println!("{}", serde_json::to_string_pretty(&result)?);
         }
         Command::FetchJoinResponses {
             workspace_id,
@@ -1072,19 +1059,11 @@ async fn run_cli() -> Result<()> {
         } => {
             let workspace_id = workspace_id_arg(workspace_id)?;
             let peer = peer_address(peer)?;
-            let envelopes = DirectTransport
-                .fetch_join_responses(&peer, &workspace_id, max_entries)
-                .await?;
-            let envelopes = join_envelope_texts(envelopes, "join response")?;
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&json!({
-                    "workspaceId": workspace_id.0,
-                    "peer": peer.endpoint,
-                    "count": envelopes.len(),
-                    "envelopes": envelopes,
-                }))?
-            );
+            let transport = cli_peer_transport();
+            let result =
+                fetch_join_responses_with_transport(&transport, &peer, &workspace_id, max_entries)
+                    .await?;
+            println!("{}", serde_json::to_string_pretty(&result)?);
         }
         Command::RetryBlobTransfers {
             workspace_id,
@@ -1097,10 +1076,10 @@ async fn run_cli() -> Result<()> {
                 identity_file.clone(),
                 cli.identity_passphrase.as_deref(),
             )?;
-            let transport = IrohTransport::from_environment();
-            let retried = runtime
-                .retry_pending_blob_transfers_direct(&transport, workspace_id, &peers)
-                .await?;
+            let transport = cli_peer_transport();
+            let retried =
+                retry_blob_transfers_with_transport(&runtime, &transport, workspace_id, &peers)
+                    .await?;
             println!("{}", serde_json::to_string_pretty(&retried)?);
         }
         Command::RotateWorkspaceManualKeys { workspace_id } => {
@@ -1244,28 +1223,21 @@ async fn run_cli() -> Result<()> {
         }
         Command::PublishSample { peer } => {
             let peer = peer_address(peer)?;
-            let transport = IrohTransport::from_environment();
+            let transport = cli_peer_transport();
             let identity = resolve_identity(
                 &data_dir,
                 identity_file.as_deref(),
                 cli.identity_passphrase.as_deref(),
             )?;
-            let signed = signed_sample_events(&identity)?;
-            let event_ids = signed
-                .iter()
-                .map(|event| event.event_id.clone())
-                .collect::<Vec<_>>();
-            transport
-                .publish_events_with_authorization(&peer, signed, Vec::new(), Vec::new())
-                .await?;
+            let event_ids = publish_sample_with_transport(&transport, &peer, &identity).await?;
             for event_id in event_ids {
                 println!("{event_id}");
             }
         }
         Command::Inventory { peer } => {
             let peer = peer_address(peer)?;
-            let transport = IrohTransport::from_environment();
-            for event_id in transport.fetch_inventory(&peer).await? {
+            let transport = cli_peer_transport();
+            for event_id in fetch_inventory_with_transport(&transport, &peer).await? {
                 println!("{event_id}");
             }
         }

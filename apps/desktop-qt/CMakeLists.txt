@@ -327,12 +327,9 @@ qt_add_qml_module(ChaftDesktop
         qml/Chaft/components/AvatarMark.qml
         qml/Chaft/components/AvatarPicker.qml
         qml/Chaft/components/AttachmentRow.qml
-        qml/Chaft/components/BackupPeerStatusRow.qml
         qml/Chaft/components/BrandMark.qml
-        qml/Chaft/components/KeyPackageRow.qml
         qml/Chaft/components/MemberRow.qml
         qml/Chaft/components/OnboardingActionCard.qml
-        qml/Chaft/components/PeerEndpointHintRow.qml
         qml/Chaft/components/PeerMeshBackdrop.qml
         qml/Chaft/components/PeerRouteChip.qml
         qml/Chaft/components/ReactionPicker.qml
@@ -384,9 +381,14 @@ qt_add_qml_module(ChaftDesktop
         qml/Chaft/features/shell/AppSmokeTimers.qml
         qml/Chaft/features/shell/AppStatusLogic.qml
         qml/Chaft/features/shell/AppSyncTimers.qml
+        qml/Chaft/features/shell/ChannelDetailsPopup.qml
+        qml/Chaft/features/shell/ChannelHeaderBar.qml
         qml/Chaft/features/shell/ChannelSidebarPane.qml
         qml/Chaft/features/shell/ConversationPane.qml
+        qml/Chaft/features/shell/FirstSyncWaitingBanner.qml
         qml/Chaft/features/shell/InspectorPane.qml
+        qml/Chaft/features/shell/PostCreateOnboardingBanner.qml
+        qml/Chaft/features/shell/SyncStatusPopover.qml
         qml/Chaft/features/shell/WorkspaceRailPane.qml
         qml/Chaft/features/setup/InvitePeopleDialog.qml
         qml/Chaft/features/setup/ReviewAccessRequestDialog.qml
@@ -396,6 +398,8 @@ qt_add_qml_module(ChaftDesktop
         qml/Chaft/features/composer/ComposerBar.qml
         qml/Chaft/features/inspector/ChannelMediaPanel.qml
         qml/Chaft/features/inspector/InspectorThreadPanel.qml
+        qml/Chaft/features/inspector/MessageDetailsPanel.qml
+        qml/Chaft/features/inspector/RoomInfoPanel.qml
 )
 
 qt_add_qml_module(ChaftStyleModule
@@ -410,6 +414,7 @@ qt_add_qml_module(ChaftStyleModule
         qml/ChaftStyle/Dialog.qml
         qml/ChaftStyle/Menu.qml
         qml/ChaftStyle/MenuItem.qml
+        qml/ChaftStyle/MenuSeparator.qml
         qml/ChaftStyle/ScrollBar.qml
         qml/ChaftStyle/TextField.qml
         qml/ChaftStyle/ToolTip.qml
@@ -495,6 +500,7 @@ if(BUILD_TESTING)
         )
         set_tests_properties(ChaftTimelineMessageUx PROPERTIES
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
         )
     else()
         message(WARNING "qmltestrunner was not found; desktop QML tests are unavailable")

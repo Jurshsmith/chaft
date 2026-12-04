@@ -684,7 +684,9 @@ QtObject {
         }
         if (normalized.indexOf("synced") !== -1 || normalized.indexOf("published") !== -1
                 || normalized.indexOf("backed up") !== -1 || normalized.indexOf("complete") !== -1
-                || normalized.indexOf("verified") !== -1) {
+                || normalized.indexOf("verified") !== -1 || normalized.indexOf("fetched") !== -1
+                || normalized.indexOf("up to date") !== -1
+                || normalized.indexOf("shared ") === 0) {
             return Tokens.success
         }
         return Tokens.textMuted
@@ -852,30 +854,79 @@ QtObject {
         root.lastNotificationUnreadCount = count
     }
 
+    function screenAvailableWidthLimit() {
+        var available = root.Screen && root.Screen.desktopAvailableWidth > 0
+            ? Number(root.Screen.desktopAvailableWidth)
+            : 1440
+        return Math.max(root.minimumWidth, Math.round(available))
+    }
+
+    function screenAvailableHeightLimit() {
+        var available = root.Screen && root.Screen.desktopAvailableHeight > 0
+            ? Number(root.Screen.desktopAvailableHeight)
+            : 820
+        return Math.max(root.minimumHeight, Math.round(available))
+    }
+
     function restoredWindowDimension(key, fallback, minimum, maximum) {
+        var boundedFallback = Math.max(minimum, Math.min(maximum, Math.round(fallback)))
         var geometry = chaftController.windowGeometry || {}
-        var value = Number(geometry[key] || fallback)
-        if (!isFinite(value)) {
-            return fallback
+        var rawValue = geometry[key]
+        if (rawValue === undefined || rawValue === null) {
+            return boundedFallback
+        }
+        var value = Number(rawValue)
+        if (!isFinite(value) || value <= 0) {
+            return boundedFallback
         }
         return Math.max(minimum, Math.min(maximum, Math.round(value)))
     }
 
     function restoredWindowWidth() {
-        return root.restoredWindowDimension("width", 1440, root.minimumWidth, 7680)
+        var screenMax = Math.min(7680, root.screenAvailableWidthLimit())
+        return root.restoredWindowDimension("width", Math.min(1440, screenMax), root.minimumWidth, screenMax)
     }
 
     function restoredWindowHeight() {
-        return root.restoredWindowDimension("height", 820, root.minimumHeight, 4320)
+        var screenMax = Math.min(4320, root.screenAvailableHeightLimit())
+        return root.restoredWindowDimension("height", Math.min(820, screenMax), root.minimumHeight, screenMax)
+    }
+
+    function hasRestoredWindowPosition() {
+        var geometry = chaftController.windowGeometry || {}
+        var rawX = geometry.x
+        var rawY = geometry.y
+        return rawX !== undefined && rawX !== null
+            && rawY !== undefined && rawY !== null
+            && isFinite(Number(rawX)) && isFinite(Number(rawY))
+    }
+
+    function restoredWindowCoordinate(key) {
+        var geometry = chaftController.windowGeometry || {}
+        var value = Number(geometry[key])
+        return isFinite(value) ? Math.round(value) : 0
+    }
+
+    function restoredWindowX() {
+        return root.restoredWindowCoordinate("x")
+    }
+
+    function restoredWindowY() {
+        return root.restoredWindowCoordinate("y")
     }
 
     function persistWindowGeometry() {
         if (root.width < root.minimumWidth || root.height < root.minimumHeight) {
             return
         }
+        if (root.visibility === Window.Maximized || root.visibility === Window.FullScreen) {
+            return
+        }
         chaftController.windowGeometry = ({
             width: Math.round(root.width),
-            height: Math.round(root.height)
+            height: Math.round(root.height),
+            x: Math.round(root.x),
+            y: Math.round(root.y)
         })
     }
 
@@ -1049,53 +1100,89 @@ QtObject {
     // enabled() while building rows, so state stays live while it is open.
     readonly property var paletteActions: [
         {
-            id: "toggle-setup",
-            label: "Open settings",
-            shortcut: "",
-            enabled: function () {
-                return chaftController.deviceId.length > 0
-                    || chaftController.hasRuntimeWorkspace
-            },
-            run: function () { root.openSettings(root.settingsCategory) }
-        },
-        {
-            id: "toggle-sync-drawer",
-            label: "Toggle updates and backup",
-            shortcut: "",
-            enabled: function () { return chaftController.hasRuntimeWorkspace },
-            run: function () { root.syncDrawerOpen = !root.syncDrawerOpen }
-        },
-        {
-            id: "join-workspace",
-            label: "Join workspace",
-            shortcut: "",
-            enabled: function () { return root.runtimeAccessReady },
-            run: function () { root.openWorkspaceEntry("join") }
-        },
-        {
-            id: "create-workspace",
-            label: "Create workspace",
-            shortcut: "",
-            enabled: function () { return root.runtimeAccessReady },
-            run: function () { root.openWorkspaceEntry("create") }
-        },
-        {
             id: "new-channel",
             label: "New room",
+            keywords: "channel create add",
             shortcut: "",
             enabled: function () { return root.runtimeWorkReady },
             run: function () { root.newChannelPopup.open() }
         },
         {
+            id: "new-dm",
+            label: "Message a teammate",
+            keywords: "dm direct message person",
+            shortcut: "",
+            enabled: function () { return chaftController.hasRuntimeWorkspace },
+            run: function () { root.openPeopleAccess(false) }
+        },
+        {
+            id: "invite-people",
+            label: "Invite people",
+            keywords: "member invite add access",
+            shortcut: "",
+            enabled: function () {
+                return root.runtimeWorkReady && root.canManageWorkspaceAccess()
+            },
+            run: function () { root.openPeopleAccess(true) }
+        },
+        {
+            id: "toggle-inspector",
+            label: "Toggle details panel",
+            keywords: "inspector info thread files room",
+            shortcut: "",
+            enabled: function () { return root.hasWorkspaceContent },
+            run: function () {
+                if (root.pinnedInspectorAvailable) {
+                    chaftController.inspectorPinned = !chaftController.inspectorPinned
+                } else {
+                    root.compactInspectorOpen = !root.compactInspectorOpen
+                }
+            }
+        },
+        {
+            id: "toggle-mute-room",
+            label: root.selectedChannelMuted ? "Unmute current conversation" : "Mute current conversation",
+            keywords: "mute silence notifications room",
+            shortcut: "",
+            enabled: function () {
+                return root.runtimeWorkReady && root.selectedChannelKey.length > 0
+            },
+            run: function () { root.toggleSelectedChannelMuted() }
+        },
+        {
+            id: "switch-workspace",
+            label: "Switch or add workspace",
+            keywords: "workspace create join switch",
+            shortcut: "",
+            enabled: function () { return true },
+            run: function () {
+                if (!root.composerContextChangeBlocked()) {
+                    root.addWorkspacePopup.open()
+                }
+            }
+        },
+        {
             id: "focus-composer",
-            label: "Focus composer",
-            shortcut: statusLogicRoot.primaryKeyLabel + "M",
+            label: "Focus message box",
+            keywords: "compose type reply",
+            shortcut: statusLogicRoot.primaryKeyLabel + statusLogicRoot.shiftKeyLabel + "M",
             enabled: function () { return root.runtimeWorkReady },
             run: function () { root.focusComposer() }
         },
         {
+            id: "attach-file",
+            label: "Attach file to draft",
+            keywords: "file upload attachment",
+            shortcut: statusLogicRoot.primaryKeyLabel + "O",
+            enabled: function () {
+                return root.runtimeWorkReady && root.editingMessageId.length === 0
+            },
+            run: function () { root.composer.attachDraft() }
+        },
+        {
             id: "focus-search",
-            label: "Focus search",
+            label: "Search messages and rooms",
+            keywords: "find filter jump",
             shortcut: statusLogicRoot.primaryKeyLabel + "F",
             enabled: function () { return root.hasWorkspaceContent },
             run: function () { root.focusSearch() }
@@ -1103,67 +1190,55 @@ QtObject {
         {
             id: "jump-latest",
             label: "Jump to latest messages",
+            keywords: "bottom scroll newest",
             shortcut: statusLogicRoot.altKeyLabel + "End",
-            enabled: function () { return true },
+            enabled: function () { return root.hasWorkspaceContent },
             run: function () { root.timelineView.scrollToLatest() }
         },
         {
-            id: "toggle-live-sync",
-            label: "Toggle automatic updates",
-            shortcut: "",
-            enabled: function () {
-                return root.runtimeWorkReady
-                    && root.preferredSyncPeerEndpoint().length > 0
-            },
-            run: function () { root.autoSyncEnabled = !root.autoSyncEnabled }
+            id: "jump-oldest",
+            label: "Jump to oldest messages",
+            keywords: "top scroll beginning",
+            shortcut: statusLogicRoot.altKeyLabel + "Home",
+            enabled: function () { return root.hasWorkspaceContent },
+            run: function () { root.timelineView.scrollToOldest() }
         },
         {
-            id: "sync-now",
-            label: "Update with teammate",
+            id: "toggle-setup",
+            label: "Open settings",
+            keywords: "preferences profile account",
             shortcut: "",
-            enabled: function () {
-                return root.runtimeWorkReady
-                    && !root.workspaceOperationInFlight
-                    && root.preferredSyncPeerEndpoint().length > 0
-            },
-            run: function () { root.syncWorkspaceFromPreferredPeer() }
+            enabled: function () { return true },
+            run: function () { root.openSettings(root.settingsCategory) }
         },
         {
-            id: "backup-now",
-            label: "Back up to saved address",
+            id: "switch-theme",
+            label: "Change theme & appearance",
+            keywords: "dark light theme colors appearance",
             shortcut: "",
-            enabled: function () {
-                return root.runtimeWorkReady
-                    && !root.workspaceOperationInFlight
-                    && root.preferredManualBackupPeerEndpoint().length > 0
-            },
-            run: function () { root.backupWorkspaceToPreferredPeer() }
+            enabled: function () { return true },
+            run: function () { root.openSettings("preferences") }
         },
         {
-            id: "pull-peer",
-            label: "Fetch from teammate",
+            id: "join-workspace",
+            label: "Join workspace",
+            keywords: "invite link restore",
             shortcut: "",
-            enabled: function () {
-                return root.runtimeWorkReady
-                    && !root.workspaceOperationInFlight
-                    && root.preferredSyncPeerEndpoint().length > 0
-            },
-            run: function () { root.pullWorkspaceFromPreferredPeer() }
+            enabled: function () { return root.runtimeAccessReady },
+            run: function () { root.openWorkspaceEntry("join") }
         },
         {
-            id: "push-peer",
-            label: "Share with teammate",
+            id: "create-workspace",
+            label: "Create workspace",
+            keywords: "new workspace start",
             shortcut: "",
-            enabled: function () {
-                return root.runtimeWorkReady
-                    && !root.workspaceOperationInFlight
-                    && root.preferredSyncPeerEndpoint().length > 0
-            },
-            run: function () { root.publishWorkspaceToPreferredPeer() }
+            enabled: function () { return root.runtimeAccessReady },
+            run: function () { root.openWorkspaceEntry("create") }
         },
         {
             id: "lock-runtime",
             label: "Lock workspace",
+            keywords: "security passphrase lock",
             shortcut: "",
             enabled: function () {
                 return chaftController.hasRuntimeWorkspace
@@ -1176,20 +1251,89 @@ QtObject {
             run: function () { root.lockWorkspace() }
         },
         {
-            id: "reindex-search",
-            label: "Refresh search",
-            shortcut: "",
-            enabled: function () {
-                return root.runtimeWorkReady && !chaftController.keyTransferInFlight
-            },
-            run: function () { chaftController.reindexWorkspaceSearch() }
-        },
-        {
             id: "shortcut-overlay",
             label: "Keyboard shortcuts",
+            keywords: "help keys hotkeys",
             shortcut: statusLogicRoot.primaryKeyLabel + "/",
             enabled: function () { return true },
             run: function () { root.shortcutOverlay.open() }
+        },
+        {
+            id: "toggle-sync-drawer",
+            label: "Toggle sync and backup panel",
+            keywords: "updates peer address",
+            shortcut: "",
+            enabled: function () { return chaftController.hasRuntimeWorkspace },
+            run: function () { root.syncDrawerOpen = !root.syncDrawerOpen }
+        },
+        {
+            id: "toggle-live-sync",
+            label: "Toggle automatic updates",
+            keywords: "sync auto peer",
+            shortcut: "",
+            enabled: function () {
+                return root.runtimeWorkReady
+                    && root.preferredSyncPeerEndpoint().length > 0
+            },
+            run: function () { root.autoSyncEnabled = !root.autoSyncEnabled }
+        },
+        {
+            id: "sync-now",
+            label: "Sync with teammate now",
+            keywords: "update refresh peer",
+            shortcut: "",
+            enabled: function () {
+                return root.runtimeWorkReady
+                    && !root.workspaceOperationInFlight
+                    && root.preferredSyncPeerEndpoint().length > 0
+            },
+            run: function () { root.syncWorkspaceFromPreferredPeer() }
+        },
+        {
+            id: "backup-now",
+            label: "Back up to saved address",
+            keywords: "sync backup peer",
+            shortcut: "",
+            enabled: function () {
+                return root.runtimeWorkReady
+                    && !root.workspaceOperationInFlight
+                    && root.preferredManualBackupPeerEndpoint().length > 0
+            },
+            run: function () { root.backupWorkspaceToPreferredPeer() }
+        },
+        {
+            id: "pull-peer",
+            label: "Fetch from teammate",
+            keywords: "pull sync peer",
+            shortcut: "",
+            enabled: function () {
+                return root.runtimeWorkReady
+                    && !root.workspaceOperationInFlight
+                    && root.preferredSyncPeerEndpoint().length > 0
+            },
+            run: function () { root.pullWorkspaceFromPreferredPeer() }
+        },
+        {
+            id: "push-peer",
+            label: "Share with teammate",
+            keywords: "push sync peer",
+            shortcut: "",
+            enabled: function () {
+                return root.runtimeWorkReady
+                    && !root.workspaceOperationInFlight
+                    && root.preferredSyncPeerEndpoint().length > 0
+            },
+            run: function () { root.publishWorkspaceToPreferredPeer() }
+        },
+        {
+            id: "reindex-search",
+            label: "Refresh search index",
+            keywords: "rebuild index search",
+            shortcut: "",
+            enabled: function () {
+                return root.runtimeWorkReady && !chaftController.searchReindexInFlight
+            },
+            run: function () { chaftController.reindexWorkspaceSearch() }
         }
     ]
 
@@ -1198,7 +1342,10 @@ QtObject {
     readonly property var shortcutRows: [
         { label: "Open command palette", keys: statusLogicRoot.primaryKeyLabel + "K" },
         { label: "Focus search", keys: statusLogicRoot.primaryKeyLabel + "F" },
-        { label: "Focus composer", keys: statusLogicRoot.primaryKeyLabel + "M" },
+        {
+            label: "Focus composer",
+            keys: statusLogicRoot.primaryKeyLabel + statusLogicRoot.shiftKeyLabel + "M"
+        },
         { label: "Attach file to draft", keys: statusLogicRoot.primaryKeyLabel + "O" },
         {
             label: "Copy selected message text",
@@ -1206,11 +1353,13 @@ QtObject {
         },
         {
             label: "Previous or next conversation",
-            keys: statusLogicRoot.altKeyLabel + "↑ " + statusLogicRoot.altKeyLabel + "↓"
+            keys: statusLogicRoot.primaryKeyLabel + statusLogicRoot.altKeyLabel + "↑ "
+                + statusLogicRoot.primaryKeyLabel + statusLogicRoot.altKeyLabel + "↓"
         },
         {
             label: "Previous or next workspace",
-            keys: statusLogicRoot.altKeyLabel + "← " + statusLogicRoot.altKeyLabel + "→"
+            keys: statusLogicRoot.primaryKeyLabel + statusLogicRoot.shiftKeyLabel + "[ "
+                + statusLogicRoot.primaryKeyLabel + statusLogicRoot.shiftKeyLabel + "]"
         },
         { label: "Jump to oldest messages", keys: statusLogicRoot.altKeyLabel + "Home" },
         { label: "Jump to latest messages", keys: statusLogicRoot.altKeyLabel + "End" },

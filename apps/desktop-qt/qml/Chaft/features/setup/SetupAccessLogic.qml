@@ -348,10 +348,10 @@ QtObject {
         }
         return chaftController.prepareWorkspaceInvitePackage(
             setupScroll.joinRequestDeviceId(request),
-            setupScroll.inviteRoleValue(),
+            String((request && request.requestedRole) || "member"),
             setupScroll.app.preferredInvitePeerEndpoint(),
             setupScroll.joinRequestDisplayName(request),
-            setupScroll.app.inviteExpiresAtIso(setupScroll.inviteExpiryDays()),
+            setupScroll.app.inviteExpiresAtIso(7),
             "preapproved",
             setupScroll.joinRequestId(request))
     }
@@ -945,7 +945,6 @@ QtObject {
                     setupScroll.joinRequestId(request),
                     String(request.responsePeerEndpoint || "").trim())) {
             setupScroll.loadedJoinRequestText = ""
-            setupScroll.inviteDeviceField.text = ""
             setupScroll.reviewAccessRequestDialog.close()
             return true
         }
@@ -1054,9 +1053,6 @@ QtObject {
         setupScroll.accessRequestImportError = ""
         setupScroll.manualInviteClaimError = ""
         setupScroll.loadedJoinRequestText = value
-        setupScroll.updatingInviteDeviceField = true
-        setupScroll.inviteDeviceField.text = setupScroll.loadedJoinRequestFieldLabel(request)
-        setupScroll.updatingInviteDeviceField = false
         return true
     }
 
@@ -1064,9 +1060,6 @@ QtObject {
         var value = String(text || "").trim()
         if (value.length === 0 || !setupScroll.applyJoinRequestText(value)) {
             setupScroll.loadedJoinRequestText = ""
-            setupScroll.updatingInviteDeviceField = true
-            setupScroll.inviteDeviceField.text = ""
-            setupScroll.updatingInviteDeviceField = false
             setupScroll.accessRequestImportError =
                 "Chaft could not read that access request. Ask them to send a new request link or .chaftrequest file."
             return false
@@ -1093,10 +1086,6 @@ QtObject {
         return request !== null ? String(request.displayName || "").trim() : ""
     }
 
-    function inviteRoleValue() {
-        return String(setupScroll.inviteRoleBox.currentValue || "member")
-    }
-
     function approvalInviteModeAvailable() {
         return false
     }
@@ -1108,13 +1097,9 @@ QtObject {
 
     function canCreateWorkspaceInvite() {
         var request = setupScroll.loadedJoinRequestObject()
-        var role = setupScroll.inviteRoleValue()
         return setupScroll.app.runtimeWorkReady
             && setupScroll.app.canManageWorkspaceAccess()
-            && (role !== "admin" && role !== "owner"
-                || setupScroll.app.canManageWorkspaceOwners())
             && (request === null || setupScroll.joinRequestTargetsCurrentWorkspace(request))
-            && !setupScroll.hasUnreturnedInviteResponse()
             && !chaftController.keyTransferInFlight
     }
 
@@ -1125,14 +1110,6 @@ QtObject {
         if (!setupScroll.app.canManageWorkspaceAccess()) {
             return setupScroll.app.workspaceAccessUnavailableReason()
         }
-        if (setupScroll.app.keyTransferIsInviteResponse()) {
-            return "Return or save the encrypted access response before creating another invite."
-        }
-        var role = setupScroll.inviteRoleValue()
-        if ((role === "admin" || role === "owner")
-                && !setupScroll.app.canManageWorkspaceOwners()) {
-            return "Only an owner can invite admins or owners."
-        }
         var request = setupScroll.loadedJoinRequestObject()
         if (request !== null && !setupScroll.joinRequestTargetsCurrentWorkspace(request)) {
             return "This request is for " + setupScroll.joinRequestWorkspaceLabel(request) + "."
@@ -1141,21 +1118,6 @@ QtObject {
             return "Finish the current invite before creating another one."
         }
         return ""
-    }
-
-    function inviteFormHelperText() {
-        if (!setupScroll.app.canManageWorkspaceAccess()) {
-            return setupScroll.app.workspaceAccessUnavailableReason()
-        }
-        var request = setupScroll.loadedJoinRequestObject()
-        var displayName = request !== null
-            ? setupScroll.inviteDisplayNameFromText(setupScroll.inviteDeviceField.text)
-            : setupScroll.inviteDeviceField.text.trim()
-        if (displayName.length > 0) {
-            return setupScroll.createInviteActionLabel() + " for " + displayName
-                + ". The invite " + setupScroll.inviteExpiryChoiceLabel() + "."
-        }
-        return "Create a secure invite, then send the link or file privately. No workspace key is included."
     }
 
     function loadedJoinRequestStatusText() {

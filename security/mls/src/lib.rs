@@ -1,18 +1,19 @@
-use std::{collections::HashMap, fmt, sync::RwLock};
+mod codec;
+mod commit_policy;
+mod fork_resolution;
+#[cfg(feature = "formal-trace")]
+pub mod formal_trace;
+mod types;
 
 use openmls::prelude::{
-    BasicCredential, Ciphersuite, CredentialWithKey, GroupId, KeyPackage, KeyPackageBundle,
-    KeyPackageIn, LeafNodeParameters, MlsGroup, MlsGroupCreateConfig, MlsGroupJoinConfig,
-    MlsMessageBodyIn, MlsMessageIn, OpenMlsProvider, ProcessedMessageContent, ProtocolVersion,
-    RatchetTreeIn, StagedWelcome,
-    tls_codec::{Deserialize, Serialize},
+    BasicCredential, Ciphersuite, CredentialWithKey, GroupId, KeyPackage, KeyPackageIn,
+    LeafNodeParameters, MlsGroup, MlsGroupCreateConfig, MlsGroupJoinConfig, MlsMessageBodyIn,
+    MlsMessageIn, OpenMlsProvider, ProtocolVersion, RatchetTreeIn, StagedWelcome,
+    tls_codec::Serialize,
 };
 use openmls_basic_credential::SignatureKeyPair;
-use openmls_rust_crypto::{MemoryStorage, OpenMlsRustCrypto};
+use openmls_rust_crypto::OpenMlsRustCrypto;
 use openmls_traits::storage::StorageProvider;
-use serde::{Deserialize as SerdeDeserialize, Serialize as SerdeSerialize};
-use thiserror::Error;
-use zeroize::{Zeroize, ZeroizeOnDrop};
 
 pub use chaft_types::{
     OPENMLS_COMMIT_MAX_BYTES, OPENMLS_KEY_PACKAGE_MAX_BYTES, OPENMLS_PRIVATE_GROUP_STATE_MAX_BYTES,
@@ -20,307 +21,43 @@ pub use chaft_types::{
     OPENMLS_WELCOME_MAX_BYTES,
 };
 
-pub const OPENMLS_KEY_PACKAGE_PROTOCOL: &str = "openmls/key-package/rfc9420";
-pub const OPENMLS_WORKSPACE_GROUP_PROTOCOL: &str = "openmls/workspace-group/rfc9420";
-pub const OPENMLS_CHANNEL_GROUP_PROTOCOL: &str = "openmls/channel-group/rfc9420";
-pub const DEFAULT_OPENMLS_CIPHERSUITE: &str = "MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519";
-pub const OPENMLS_WORKSPACE_CONTENT_KEY_PROTOCOL: &str = "openmls/workspace-content-key/rfc9420";
-pub const OPENMLS_CHANNEL_CONTENT_KEY_PROTOCOL: &str = "openmls/channel-content-key/rfc9420";
+pub use codec::{
+    DEFAULT_OPENMLS_CIPHERSUITE, OPENMLS_CHANNEL_CONTENT_KEY_PROTOCOL,
+    OPENMLS_CHANNEL_GROUP_PROTOCOL, OPENMLS_KEY_PACKAGE_PROTOCOL,
+    OPENMLS_WORKSPACE_CONTENT_KEY_PROTOCOL, OPENMLS_WORKSPACE_GROUP_PROTOCOL,
+};
+pub use commit_policy::ExpectedMlsCommitOperation;
+pub use fork_resolution::{
+    ForkCommitCandidate, apply_group_commit_with_policy, bind_commit_event_id,
+    export_group_content_key_for_epoch_and_commit, inspect_commit_proposals,
+    inspect_group_state_metadata, resolve_concurrent_commits, rollback_group_to_epoch,
+    select_canonical_winning_commit,
+};
+pub use types::{
+    AddedMlsWorkspaceGroupMember, AppliedMlsWorkspaceGroupCommit, CreatedMlsWorkspaceGroup,
+    ExportedMlsWorkspaceContentKey, GeneratedMlsKeyPackage, JoinedMlsWorkspaceGroup,
+    MAX_RETAINED_BRANCH_SNAPSHOTS, MAX_RETAINED_MLS_CONTENT_KEYS, MlsError,
+    MlsGroupSnapshotMetadata, RecoveredMlsProposal, RemovedMlsWorkspaceGroupMember,
+    ResolvedMlsFork, UpdatedMlsWorkspaceGroup, ValidatedMlsKeyPackage, ValidatedMlsWorkspaceGroup,
+};
 
-const PERSISTED_KEY_PACKAGE_SCHEMA_VERSION: u32 = 1;
-const PERSISTED_WORKSPACE_GROUP_SCHEMA_VERSION: u32 = 1;
-const OPENMLS_WORKSPACE_CONTENT_KEY_LABEL: &str = "chaft workspace content key v1";
-const OPENMLS_WORKSPACE_CONTENT_KEY_CONTEXT: &[u8] =
-    b"chaft:v1:workspace-message-and-attachment-content-key";
-const OPENMLS_WORKSPACE_CONTENT_KEY_LEN: usize = 32;
-
-#[derive(Debug, Error)]
-pub enum MlsError {
-    #[error("OpenMLS key package error: {0}")]
-    KeyPackage(String),
-    #[error("OpenMLS credential error: {0}")]
-    Credential(String),
-    #[error("OpenMLS group error: {0}")]
-    Group(String),
-    #[error("OpenMLS storage error: {0}")]
-    Storage(String),
-    #[error("OpenMLS TLS codec error: {0}")]
-    TlsCodec(String),
-    #[error("OpenMLS private bundle serialization error: {0}")]
-    Serde(#[from] serde_json::Error),
-    #[error("OpenMLS persisted hex data is invalid")]
-    InvalidHex,
-    #[error("OpenMLS key package identity is not valid UTF-8: {0}")]
-    InvalidIdentityUtf8(#[from] std::string::FromUtf8Error),
-    #[error("OpenMLS private bundle schema version is unsupported")]
-    UnsupportedPersistedSchema,
-    #[error("OpenMLS private workspace group schema version is unsupported")]
-    UnsupportedPersistedWorkspaceGroupSchema,
-    #[error("OpenMLS private bundle does not match its public key package")]
-    PersistedBundleMismatch,
-    #[error("OpenMLS private workspace group does not contain a loadable group")]
-    PersistedWorkspaceGroupMissing,
-    #[error("OpenMLS private workspace group does not match its metadata")]
-    PersistedWorkspaceGroupMismatch,
-    #[error("OpenMLS message is not a welcome message")]
-    ExpectedWelcomeMessage,
-    #[error("OpenMLS message is not a commit message")]
-    ExpectedCommitMessage,
-    #[error("OpenMLS group member {identity} was not found")]
-    GroupMemberNotFound { identity: String },
-    #[error("OpenMLS {label} is too large ({actual_bytes} bytes, max {max_bytes})")]
-    PayloadTooLarge {
-        label: &'static str,
-        actual_bytes: usize,
-        max_bytes: usize,
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct GeneratedMlsKeyPackage {
-    pub protocol: String,
-    pub ciphersuite: String,
-    pub key_package_ref: String,
-    pub identity: String,
-    pub key_package: Vec<u8>,
-    pub private_bundle: Vec<u8>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ValidatedMlsKeyPackage {
-    pub protocol: String,
-    pub ciphersuite: String,
-    pub key_package_ref: String,
-    pub identity: String,
-    pub signature_public_key: Vec<u8>,
-    pub byte_len: usize,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CreatedMlsWorkspaceGroup {
-    pub protocol: String,
-    pub ciphersuite: String,
-    pub group_id: String,
-    pub epoch: u64,
-    pub identity: String,
-    pub member_count: usize,
-    pub private_group_state: Vec<u8>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ValidatedMlsWorkspaceGroup {
-    pub protocol: String,
-    pub ciphersuite: String,
-    pub group_id: String,
-    pub epoch: u64,
-    pub identity: String,
-    pub member_count: usize,
-    pub storage_entry_count: usize,
-}
-
-pub const MAX_RETAINED_MLS_CONTENT_KEYS: usize = 8_192;
-
-fn is_zero(value: &usize) -> bool {
-    *value == 0
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AddedMlsWorkspaceGroupMember {
-    pub protocol: String,
-    pub ciphersuite: String,
-    pub group_id: String,
-    pub epoch: u64,
-    pub member_count: usize,
-    pub invitee_identity: String,
-    pub invitee_key_package_ref: String,
-    pub commit: Vec<u8>,
-    pub welcome: Vec<u8>,
-    pub ratchet_tree: Vec<u8>,
-    pub updated_private_group_state: Vec<u8>,
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub pruned_previous_content_keys: usize,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct RemovedMlsWorkspaceGroupMember {
-    pub protocol: String,
-    pub ciphersuite: String,
-    pub group_id: String,
-    pub epoch: u64,
-    pub member_count: usize,
-    pub removed_identity: String,
-    pub commit: Vec<u8>,
-    pub ratchet_tree: Vec<u8>,
-    pub updated_private_group_state: Vec<u8>,
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub pruned_previous_content_keys: usize,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct JoinedMlsWorkspaceGroup {
-    pub protocol: String,
-    pub ciphersuite: String,
-    pub group_id: String,
-    pub epoch: u64,
-    pub identity: String,
-    pub member_count: usize,
-    pub private_group_state: Vec<u8>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UpdatedMlsWorkspaceGroup {
-    pub protocol: String,
-    pub ciphersuite: String,
-    pub group_id: String,
-    pub epoch: u64,
-    pub member_count: usize,
-    pub commit: Vec<u8>,
-    pub ratchet_tree: Vec<u8>,
-    pub updated_private_group_state: Vec<u8>,
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub pruned_previous_content_keys: usize,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AppliedMlsWorkspaceGroupCommit {
-    pub protocol: String,
-    pub ciphersuite: String,
-    pub group_id: String,
-    pub epoch: u64,
-    pub identity: String,
-    pub member_count: usize,
-    pub self_removed: bool,
-    pub updated_private_group_state: Vec<u8>,
-    #[serde(default, skip_serializing_if = "is_zero")]
-    pub pruned_previous_content_keys: usize,
-}
-
-#[derive(Clone, PartialEq, Eq, SerdeSerialize, SerdeDeserialize, Zeroize, ZeroizeOnDrop)]
-#[serde(rename_all = "camelCase")]
-pub struct ExportedMlsWorkspaceContentKey {
-    #[zeroize(skip)]
-    pub protocol: String,
-    #[zeroize(skip)]
-    pub ciphersuite: String,
-    #[zeroize(skip)]
-    pub group_id: String,
-    #[zeroize(skip)]
-    pub epoch: u64,
-    #[zeroize(skip)]
-    pub key_id: String,
-    pub content_key: Vec<u8>,
-}
-
-impl fmt::Debug for ExportedMlsWorkspaceContentKey {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ExportedMlsWorkspaceContentKey")
-            .field("protocol", &self.protocol)
-            .field("ciphersuite", &self.ciphersuite)
-            .field("group_id", &self.group_id)
-            .field("epoch", &self.epoch)
-            .field("key_id", &self.key_id)
-            .field("content_key", &"[REDACTED]")
-            .finish()
-    }
-}
-
-#[derive(SerdeSerialize, SerdeDeserialize)]
-#[serde(rename_all = "camelCase")]
-struct PersistedMlsKeyPackageBundle {
-    schema_version: u32,
-    protocol: String,
-    ciphersuite: String,
-    key_package_ref: String,
-    identity: String,
-    key_package: Vec<u8>,
-    signature_key_pair: SignatureKeyPair,
-    key_package_bundle: KeyPackageBundle,
-}
-
-impl fmt::Debug for PersistedMlsKeyPackageBundle {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PersistedMlsKeyPackageBundle")
-            .field("schema_version", &self.schema_version)
-            .field("key_package_ref", &self.key_package_ref)
-            .field("identity", &self.identity)
-            .field("private_material", &"[REDACTED]")
-            .finish()
-    }
-}
-
-#[derive(SerdeSerialize, SerdeDeserialize)]
-#[serde(rename_all = "camelCase")]
-struct PersistedMlsWorkspaceGroupState {
-    schema_version: u32,
-    protocol: String,
-    ciphersuite: String,
-    group_id: String,
-    epoch: u64,
-    identity: String,
-    signature_key_pair: SignatureKeyPair,
-    #[serde(default)]
-    previous_content_keys: Vec<PersistedMlsContentKey>,
-    storage_entries: Vec<PersistedOpenMlsStorageEntry>,
-}
-
-impl fmt::Debug for PersistedMlsWorkspaceGroupState {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PersistedMlsWorkspaceGroupState")
-            .field("schema_version", &self.schema_version)
-            .field("group_id", &self.group_id)
-            .field("epoch", &self.epoch)
-            .field("identity", &self.identity)
-            .field(
-                "previous_content_keys_len",
-                &self.previous_content_keys.len(),
-            )
-            .field("storage_entries_len", &self.storage_entries.len())
-            .finish()
-    }
-}
-
-#[derive(Clone, SerdeSerialize, SerdeDeserialize, Zeroize, ZeroizeOnDrop)]
-#[serde(rename_all = "camelCase")]
-struct PersistedMlsContentKey {
-    #[zeroize(skip)]
-    protocol: String,
-    #[zeroize(skip)]
-    ciphersuite: String,
-    #[zeroize(skip)]
-    group_id: String,
-    #[zeroize(skip)]
-    epoch: u64,
-    #[zeroize(skip)]
-    key_id: String,
-    content_key: Vec<u8>,
-}
-
-impl fmt::Debug for PersistedMlsContentKey {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("PersistedMlsContentKey")
-            .field("group_id", &self.group_id)
-            .field("epoch", &self.epoch)
-            .field("key_id", &self.key_id)
-            .field("content_key", &"[REDACTED]")
-            .finish()
-    }
-}
-
-#[derive(SerdeSerialize, SerdeDeserialize, Zeroize, ZeroizeOnDrop)]
-#[serde(rename_all = "camelCase")]
-struct PersistedOpenMlsStorageEntry {
-    key: String,
-    value: String,
-}
+use codec::{
+    ciphersuite_label, default_ciphersuite, encode_channel_group_id_bytes,
+    encode_workspace_group_id_bytes, group_id_matches_protocol, hex_lower, tls_deserialize_exact,
+    validate_payload_size,
+};
+use commit_policy::{credential_identity, group_member_indices_by_identity, key_package_ref_hex};
+#[cfg(test)]
+use fork_resolution::{OPENMLS_WORKSPACE_CONTENT_KEY_LEN, append_previous_content_key};
+use fork_resolution::{
+    append_previous_content_key_with_commit, compute_group_context_hash,
+    export_loaded_group_content_key, load_persisted_workspace_group, persist_workspace_group_state,
+    record_pre_commit_snapshot, storage_entries_v2, validate_loaded_group_state,
+};
+use types::{
+    PERSISTED_KEY_PACKAGE_SCHEMA_VERSION, PERSISTED_WORKSPACE_GROUP_SCHEMA_VERSION_V2,
+    PersistedMlsKeyPackageBundle, PersistedMlsWorkspaceGroupState, canonical_content_key_id,
+};
 
 pub fn generate_device_key_package(
     identity: impl AsRef<str>,
@@ -375,11 +112,8 @@ pub fn create_workspace_group(
     identity: impl AsRef<str>,
     workspace_id: impl AsRef<str>,
 ) -> Result<CreatedMlsWorkspaceGroup, MlsError> {
-    create_group(
-        identity,
-        OPENMLS_WORKSPACE_GROUP_PROTOCOL,
-        format!("chaft/workspace/{}", workspace_id.as_ref()),
-    )
+    let group_id_bytes = encode_workspace_group_id_bytes(workspace_id.as_ref())?;
+    create_group(identity, OPENMLS_WORKSPACE_GROUP_PROTOCOL, group_id_bytes)
 }
 
 pub fn create_channel_group(
@@ -387,28 +121,21 @@ pub fn create_channel_group(
     workspace_id: impl AsRef<str>,
     channel_id: impl AsRef<str>,
 ) -> Result<CreatedMlsWorkspaceGroup, MlsError> {
-    create_group(
-        identity,
-        OPENMLS_CHANNEL_GROUP_PROTOCOL,
-        format!(
-            "chaft/workspace/{}/channel/{}",
-            workspace_id.as_ref(),
-            channel_id.as_ref()
-        ),
-    )
+    let group_id_bytes = encode_channel_group_id_bytes(workspace_id.as_ref(), channel_id.as_ref())?;
+    create_group(identity, OPENMLS_CHANNEL_GROUP_PROTOCOL, group_id_bytes)
 }
 
 fn create_group(
     identity: impl AsRef<str>,
     protocol: &str,
-    group_id: String,
+    group_id_bytes: Vec<u8>,
 ) -> Result<CreatedMlsWorkspaceGroup, MlsError> {
     let identity = identity.as_ref().to_owned();
     let ciphersuite = default_ciphersuite();
     let provider = OpenMlsRustCrypto::default();
     let (credential_with_key, signature_key_pair) =
         credential_with_signer(&identity, &provider, ciphersuite)?;
-    let group_id = GroupId::from_slice(group_id.as_bytes());
+    let group_id = GroupId::from_slice(&group_id_bytes);
     let group_config = MlsGroupCreateConfig::builder()
         .ciphersuite(ciphersuite)
         .build();
@@ -421,21 +148,31 @@ fn create_group(
     )
     .map_err(|error| MlsError::Group(error.to_string()))?;
     let group_id = hex_lower(group.group_id().as_slice());
+    #[cfg(feature = "formal-trace")]
+    if protocol == OPENMLS_WORKSPACE_GROUP_PROTOCOL {
+        crate::formal_trace::record_creator(&group_id, &identity);
+    }
     let epoch = group.epoch().as_u64();
     let member_count = group.members().count();
-    let storage_entries = storage_entries(provider.storage())?;
+    let group_context_hash = compute_group_context_hash(&provider, &group)?;
+    let storage_entries = storage_entries_v2(provider.storage())?;
     let persisted = PersistedMlsWorkspaceGroupState {
-        schema_version: PERSISTED_WORKSPACE_GROUP_SCHEMA_VERSION,
+        schema_version: PERSISTED_WORKSPACE_GROUP_SCHEMA_VERSION_V2,
         protocol: protocol.to_owned(),
         ciphersuite: DEFAULT_OPENMLS_CIPHERSUITE.to_owned(),
         group_id: group_id.clone(),
         epoch,
         identity: identity.clone(),
         signature_key_pair,
+        group_context_hash,
+        active_commit_event_id: None,
+        applied_commit_event_ids: Vec::new(),
+        resolved_commit_event_ids: Vec::new(),
         previous_content_keys: Vec::new(),
+        branch_snapshots: Vec::new(),
         storage_entries,
     };
-    let private_group_state = serde_json::to_vec_pretty(&persisted)?;
+    let private_group_state = serde_json::to_vec(&persisted)?;
     validate_payload_size(
         "private group state",
         &private_group_state,
@@ -453,12 +190,11 @@ fn create_group(
     })
 }
 
-pub fn validate_key_package(mut bytes: &[u8]) -> Result<ValidatedMlsKeyPackage, MlsError> {
+pub fn validate_key_package(bytes: &[u8]) -> Result<ValidatedMlsKeyPackage, MlsError> {
     validate_payload_size("key package", bytes, OPENMLS_KEY_PACKAGE_MAX_BYTES)?;
     let byte_len = bytes.len();
     let provider = OpenMlsRustCrypto::default();
-    let key_package_in = KeyPackageIn::tls_deserialize(&mut bytes)
-        .map_err(|error| MlsError::TlsCodec(error.to_string()))?;
+    let key_package_in = tls_deserialize_exact::<KeyPackageIn>(bytes, "key package")?;
     let key_package = key_package_in
         .validate(provider.crypto(), ProtocolVersion::Mls10)
         .map_err(|error| MlsError::KeyPackage(error.to_string()))?;
@@ -512,56 +248,8 @@ pub fn validate_private_key_package_bundle(
 pub fn validate_private_workspace_group_state(
     bytes: &[u8],
 ) -> Result<ValidatedMlsWorkspaceGroup, MlsError> {
-    validate_payload_size(
-        "private group state",
-        bytes,
-        OPENMLS_PRIVATE_GROUP_STATE_MAX_BYTES,
-    )?;
-    let persisted: PersistedMlsWorkspaceGroupState = serde_json::from_slice(bytes)?;
-    if persisted.schema_version != PERSISTED_WORKSPACE_GROUP_SCHEMA_VERSION {
-        return Err(MlsError::UnsupportedPersistedWorkspaceGroupSchema);
-    }
-    if !group_protocol_supported(&persisted.protocol) {
-        return Err(MlsError::PersistedWorkspaceGroupMismatch);
-    }
-    let group_id_bytes = hex_decode(&persisted.group_id)?;
-    let group_id = GroupId::from_slice(&group_id_bytes);
-    let storage = storage_from_entries(&persisted.storage_entries)?;
-    let group = MlsGroup::load(&storage, &group_id)
-        .map_err(|error| MlsError::Storage(error.to_string()))?
-        .ok_or(MlsError::PersistedWorkspaceGroupMissing)?;
-    let credential = group
-        .credential()
-        .map_err(|error| MlsError::Group(error.to_string()))?;
-    let credential = BasicCredential::try_from(credential.clone())
-        .map_err(|error| MlsError::Credential(error.to_string()))?;
-    let identity = String::from_utf8(credential.identity().to_vec())?;
-    let signature_public_key = group
-        .own_leaf_node()
-        .ok_or(MlsError::PersistedWorkspaceGroupMismatch)?
-        .signature_key()
-        .as_slice()
-        .to_vec();
-
-    if !group_protocol_supported(&persisted.protocol)
-        || persisted.ciphersuite != ciphersuite_label(group.ciphersuite())
-        || persisted.group_id != hex_lower(group.group_id().as_slice())
-        || persisted.epoch != group.epoch().as_u64()
-        || persisted.identity != identity
-        || persisted.signature_key_pair.to_public_vec() != signature_public_key
-    {
-        return Err(MlsError::PersistedWorkspaceGroupMismatch);
-    }
-
-    Ok(ValidatedMlsWorkspaceGroup {
-        protocol: persisted.protocol,
-        ciphersuite: persisted.ciphersuite,
-        group_id: persisted.group_id,
-        epoch: persisted.epoch,
-        identity,
-        member_count: group.members().count(),
-        storage_entry_count: persisted.storage_entries.len(),
-    })
+    let (persisted, _, group) = load_persisted_workspace_group(bytes)?;
+    validate_loaded_group_state(&persisted, &group)
 }
 
 pub fn add_member_to_workspace_group(
@@ -570,21 +258,43 @@ pub fn add_member_to_workspace_group(
 ) -> Result<AddedMlsWorkspaceGroupMember, MlsError> {
     let (mut persisted, provider, mut group) = load_persisted_workspace_group(private_group_state)?;
     let previous_content_key = export_loaded_group_content_key(&persisted, &provider, &group)?;
+    let previous_commit_event_id = persisted.active_commit_event_id.clone();
     validate_payload_size(
         "key package",
         invitee_key_package,
         OPENMLS_KEY_PACKAGE_MAX_BYTES,
     )?;
-    let mut invitee_key_package = invitee_key_package;
-    let invitee_key_package = KeyPackageIn::tls_deserialize(&mut invitee_key_package)
-        .map_err(|error| MlsError::TlsCodec(error.to_string()))?
-        .validate(provider.crypto(), ProtocolVersion::Mls10)
-        .map_err(|error| MlsError::KeyPackage(error.to_string()))?;
+    let invitee_key_package =
+        tls_deserialize_exact::<KeyPackageIn>(invitee_key_package, "key package")?
+            .validate(provider.crypto(), ProtocolVersion::Mls10)
+            .map_err(|error| MlsError::KeyPackage(error.to_string()))?;
     let invitee_key_package_ref = key_package_ref_hex(&invitee_key_package, &provider)?;
-    let invitee_credential =
-        BasicCredential::try_from(invitee_key_package.leaf_node().credential().clone())
-            .map_err(|error| MlsError::Credential(error.to_string()))?;
-    let invitee_identity = String::from_utf8(invitee_credential.identity().to_vec())?;
+    let invitee_identity = credential_identity(invitee_key_package.leaf_node().credential())?;
+
+    if !group_member_indices_by_identity(&group, &invitee_identity)?.is_empty() {
+        return Err(MlsError::MemberAlreadyInGroup {
+            identity: invitee_identity,
+        });
+    }
+
+    let pending_tag = format!("pending:add:{}", group.epoch().as_u64() + 1);
+    let sender_identity = persisted.identity.clone();
+    let serialized_kp = invitee_key_package
+        .tls_serialize_detached()
+        .map_err(|error| MlsError::TlsCodec(error.to_string()))?;
+    record_pre_commit_snapshot(
+        &mut persisted,
+        &provider,
+        &group,
+        &pending_tag,
+        Some(RecoveredMlsProposal::Add {
+            sender_identity,
+            invitee_identity: invitee_identity.clone(),
+            invitee_key_package_ref: invitee_key_package_ref.clone(),
+            key_package: serialized_kp,
+        }),
+    )?;
+
     let (commit, welcome, _) = group
         .add_members(
             &provider,
@@ -613,9 +323,22 @@ pub fn add_member_to_workspace_group(
         &ratchet_tree,
         OPENMLS_RATCHET_TREE_MAX_BYTES,
     )?;
-    let count_pruned = append_previous_content_key(&mut persisted, previous_content_key);
+    let count_pruned = append_previous_content_key_with_commit(
+        &mut persisted,
+        previous_content_key,
+        previous_commit_event_id,
+    );
+    persisted.active_commit_event_id = Some(pending_tag);
     let (updated_private_group_state, size_pruned) =
         persist_workspace_group_state(&mut persisted, &provider, &group)?;
+    #[cfg(feature = "formal-trace")]
+    crate::formal_trace::emit(&serde_json::json!({
+        "action": "AddMlsMember",
+        "actor": persisted.identity,
+        "target": invitee_identity,
+        "epoch": persisted.epoch,
+        "memberCount": group.members().count(),
+    }));
 
     Ok(AddedMlsWorkspaceGroupMember {
         protocol: persisted.protocol,
@@ -640,14 +363,29 @@ pub fn remove_member_from_group(
     let removed_identity = removed_identity.as_ref().to_owned();
     let (mut persisted, provider, mut group) = load_persisted_workspace_group(private_group_state)?;
     let previous_content_key = export_loaded_group_content_key(&persisted, &provider, &group)?;
-    let removed_index =
-        group_member_index_by_identity(&group, &removed_identity)?.ok_or_else(|| {
-            MlsError::GroupMemberNotFound {
-                identity: removed_identity.clone(),
-            }
-        })?;
+    let previous_commit_event_id = persisted.active_commit_event_id.clone();
+    let removed_indices = group_member_indices_by_identity(&group, &removed_identity)?;
+    if removed_indices.is_empty() {
+        return Err(MlsError::GroupMemberNotFound {
+            identity: removed_identity,
+        });
+    }
+
+    let pending_tag = format!("pending:remove:{}", group.epoch().as_u64() + 1);
+    let sender_identity = persisted.identity.clone();
+    record_pre_commit_snapshot(
+        &mut persisted,
+        &provider,
+        &group,
+        &pending_tag,
+        Some(RecoveredMlsProposal::Remove {
+            sender_identity,
+            removed_identity: removed_identity.clone(),
+        }),
+    )?;
+
     let (commit, _, _) = group
-        .remove_members(&provider, &persisted.signature_key_pair, &[removed_index])
+        .remove_members(&provider, &persisted.signature_key_pair, &removed_indices)
         .map_err(|error| MlsError::Group(error.to_string()))?;
     let commit = commit
         .tls_serialize_detached()
@@ -657,6 +395,11 @@ pub fn remove_member_from_group(
     group
         .merge_pending_commit(&provider)
         .map_err(|error| MlsError::Group(error.to_string()))?;
+    if !group_member_indices_by_identity(&group, &removed_identity)?.is_empty() {
+        return Err(MlsError::CommitAuthorization(format!(
+            "failed to remove all leaves for {removed_identity}"
+        )));
+    }
     let ratchet_tree = group
         .export_ratchet_tree()
         .tls_serialize_detached()
@@ -666,9 +409,32 @@ pub fn remove_member_from_group(
         &ratchet_tree,
         OPENMLS_RATCHET_TREE_MAX_BYTES,
     )?;
-    let count_pruned = append_previous_content_key(&mut persisted, previous_content_key);
+    let count_pruned = append_previous_content_key_with_commit(
+        &mut persisted,
+        previous_content_key,
+        previous_commit_event_id,
+    );
+    persisted.active_commit_event_id = Some(pending_tag);
     let (updated_private_group_state, size_pruned) =
         persist_workspace_group_state(&mut persisted, &provider, &group)?;
+    #[cfg(feature = "formal-trace")]
+    {
+        let remaining_leaves = group
+            .members()
+            .filter(|member| {
+                credential_identity(&member.credential).ok().as_deref()
+                    == Some(removed_identity.as_str())
+            })
+            .count();
+        crate::formal_trace::emit(&serde_json::json!({
+            "action": "RemoveMember",
+            "actor": persisted.identity,
+            "target": removed_identity,
+            "epoch": persisted.epoch,
+            "removedLeaves": removed_indices.len(),
+            "remainingLeaves": remaining_leaves,
+        }));
+    }
 
     Ok(RemovedMlsWorkspaceGroupMember {
         protocol: persisted.protocol,
@@ -712,8 +478,8 @@ pub fn join_channel_group_from_welcome(
 
 fn join_group_from_welcome(
     private_key_package_bundle: &[u8],
-    mut welcome: &[u8],
-    mut ratchet_tree: &[u8],
+    welcome: &[u8],
+    ratchet_tree: &[u8],
     group_protocol: &str,
 ) -> Result<JoinedMlsWorkspaceGroup, MlsError> {
     validate_payload_size(
@@ -744,14 +510,12 @@ fn join_group_from_welcome(
         .write_key_package(&key_package_ref, &persisted_bundle.key_package_bundle)
         .map_err(|error| MlsError::Storage(error.to_string()))?;
 
-    let welcome = MlsMessageIn::tls_deserialize(&mut welcome)
-        .map_err(|error| MlsError::TlsCodec(error.to_string()))?;
+    let welcome = tls_deserialize_exact::<MlsMessageIn>(welcome, "welcome")?;
     let welcome = match welcome.extract() {
         MlsMessageBodyIn::Welcome(welcome) => welcome,
         _ => return Err(MlsError::ExpectedWelcomeMessage),
     };
-    let ratchet_tree = RatchetTreeIn::tls_deserialize(&mut ratchet_tree)
-        .map_err(|error| MlsError::TlsCodec(error.to_string()))?;
+    let ratchet_tree = tls_deserialize_exact::<RatchetTreeIn>(ratchet_tree, "ratchet tree")?;
     let staged_join = StagedWelcome::new_from_welcome(
         &provider,
         &MlsGroupJoinConfig::default(),
@@ -762,22 +526,33 @@ fn join_group_from_welcome(
     let group = staged_join
         .into_group(&provider)
         .map_err(|error| MlsError::Group(error.to_string()))?;
+    if !group_id_matches_protocol(group.group_id().as_slice(), group_protocol) {
+        return Err(MlsError::ProtocolGroupMismatch);
+    }
+    commit_policy::ensure_unique_member_identities(&group)?;
+
     let group_id = hex_lower(group.group_id().as_slice());
     let epoch = group.epoch().as_u64();
     let member_count = group.members().count();
     let ciphersuite = ciphersuite_label(group.ciphersuite()).to_owned();
+    let group_context_hash = compute_group_context_hash(&provider, &group)?;
     let persisted = PersistedMlsWorkspaceGroupState {
-        schema_version: PERSISTED_WORKSPACE_GROUP_SCHEMA_VERSION,
+        schema_version: PERSISTED_WORKSPACE_GROUP_SCHEMA_VERSION_V2,
         protocol: group_protocol.to_owned(),
         ciphersuite: ciphersuite.clone(),
         group_id: group_id.clone(),
         epoch,
         identity: persisted_bundle.identity.clone(),
         signature_key_pair: persisted_bundle.signature_key_pair,
+        group_context_hash,
+        active_commit_event_id: None,
+        applied_commit_event_ids: Vec::new(),
+        resolved_commit_event_ids: Vec::new(),
         previous_content_keys: Vec::new(),
-        storage_entries: storage_entries(provider.storage())?,
+        branch_snapshots: Vec::new(),
+        storage_entries: storage_entries_v2(provider.storage())?,
     };
-    let private_group_state = serde_json::to_vec_pretty(&persisted)?;
+    let private_group_state = serde_json::to_vec(&persisted)?;
     validate_payload_size(
         "private group state",
         &private_group_state,
@@ -800,6 +575,18 @@ pub fn update_own_leaf_in_group(
 ) -> Result<UpdatedMlsWorkspaceGroup, MlsError> {
     let (mut persisted, provider, mut group) = load_persisted_workspace_group(private_group_state)?;
     let previous_content_key = export_loaded_group_content_key(&persisted, &provider, &group)?;
+    let previous_commit_event_id = persisted.active_commit_event_id.clone();
+
+    let pending_tag = format!("pending:update:{}", group.epoch().as_u64() + 1);
+    let sender_identity = persisted.identity.clone();
+    record_pre_commit_snapshot(
+        &mut persisted,
+        &provider,
+        &group,
+        &pending_tag,
+        Some(RecoveredMlsProposal::SelfUpdate { sender_identity }),
+    )?;
+
     let bundle = group
         .self_update(
             &provider,
@@ -825,9 +612,22 @@ pub fn update_own_leaf_in_group(
         &ratchet_tree,
         OPENMLS_RATCHET_TREE_MAX_BYTES,
     )?;
-    let count_pruned = append_previous_content_key(&mut persisted, previous_content_key);
+    let count_pruned = append_previous_content_key_with_commit(
+        &mut persisted,
+        previous_content_key,
+        previous_commit_event_id,
+    );
+    persisted.active_commit_event_id = Some(pending_tag);
     let (updated_private_group_state, size_pruned) =
         persist_workspace_group_state(&mut persisted, &provider, &group)?;
+    #[cfg(feature = "formal-trace")]
+    if !crate::formal_trace::is_creator(&persisted.group_id, &persisted.identity) {
+        crate::formal_trace::emit(&serde_json::json!({
+            "action": "NonCreatorSelfUpdate",
+            "actor": persisted.identity,
+            "epoch": persisted.epoch,
+        }));
+    }
 
     Ok(UpdatedMlsWorkspaceGroup {
         protocol: persisted.protocol,
@@ -844,43 +644,16 @@ pub fn update_own_leaf_in_group(
 
 pub fn apply_group_commit(
     private_group_state: &[u8],
-    mut commit: &[u8],
+    commit: &[u8],
 ) -> Result<AppliedMlsWorkspaceGroupCommit, MlsError> {
-    let (mut persisted, provider, mut group) = load_persisted_workspace_group(private_group_state)?;
-    let previous_content_key = export_loaded_group_content_key(&persisted, &provider, &group)?;
-    validate_payload_size("commit", commit, OPENMLS_COMMIT_MAX_BYTES)?;
-    let commit = MlsMessageIn::tls_deserialize(&mut commit)
-        .map_err(|error| MlsError::TlsCodec(error.to_string()))?
-        .try_into_protocol_message()
-        .map_err(|error| MlsError::Group(error.to_string()))?;
-    let processed = group
-        .process_message(&provider, commit)
-        .map_err(|error| MlsError::Group(error.to_string()))?;
-    let ProcessedMessageContent::StagedCommitMessage(staged_commit) = processed.into_content()
-    else {
-        return Err(MlsError::ExpectedCommitMessage);
-    };
-    let self_removed = staged_commit.self_removed();
-
-    group
-        .merge_staged_commit(&provider, *staged_commit)
-        .map_err(|error| MlsError::Group(error.to_string()))?;
-    let member_count = group.members().count();
-    let count_pruned = append_previous_content_key(&mut persisted, previous_content_key);
-    let (updated_private_group_state, size_pruned) =
-        persist_workspace_group_state(&mut persisted, &provider, &group)?;
-
-    Ok(AppliedMlsWorkspaceGroupCommit {
-        protocol: persisted.protocol,
-        ciphersuite: persisted.ciphersuite,
-        group_id: persisted.group_id,
-        epoch: persisted.epoch,
-        identity: persisted.identity,
-        member_count,
-        self_removed,
-        updated_private_group_state,
-        pruned_previous_content_keys: count_pruned.saturating_add(size_pruned),
-    })
+    apply_group_commit_with_policy(
+        private_group_state,
+        commit,
+        None,
+        ExpectedMlsCommitOperation::AnyAuthorized {
+            authorized_committers: None,
+        },
+    )
 }
 
 pub fn export_workspace_content_key(
@@ -906,10 +679,34 @@ pub fn export_group_content_key_for_key_id(
         return Ok(Some(current));
     }
 
+    if let Some(previous) = persisted
+        .previous_content_keys
+        .iter()
+        .rev()
+        .find(|previous| previous.key_id == key_id)
+    {
+        return Ok(Some(ExportedMlsWorkspaceContentKey {
+            protocol: previous.protocol.clone(),
+            ciphersuite: previous.ciphersuite.clone(),
+            group_id: previous.group_id.clone(),
+            epoch: previous.epoch,
+            key_id: previous.key_id.clone(),
+            content_key: previous.content_key.clone(),
+        }));
+    }
+
+    if key_id == canonical_content_key_id(&current.protocol, &current.group_id, current.epoch) {
+        return Ok(Some(current));
+    }
+
     Ok(persisted
         .previous_content_keys
         .iter()
-        .find(|previous| previous.key_id == key_id)
+        .rev()
+        .find(|previous| {
+            key_id
+                == canonical_content_key_id(&previous.protocol, &previous.group_id, previous.epoch)
+        })
         .map(|previous| ExportedMlsWorkspaceContentKey {
             protocol: previous.protocol.clone(),
             ciphersuite: previous.ciphersuite.clone(),
@@ -920,112 +717,12 @@ pub fn export_group_content_key_for_key_id(
         }))
 }
 
-fn export_loaded_group_content_key(
-    persisted: &PersistedMlsWorkspaceGroupState,
-    provider: &OpenMlsRustCrypto,
-    group: &MlsGroup,
-) -> Result<ExportedMlsWorkspaceContentKey, MlsError> {
-    let group_id = hex_lower(group.group_id().as_slice());
-    let epoch = group.epoch().as_u64();
-    let content_key = group
-        .export_secret(
-            provider.crypto(),
-            OPENMLS_WORKSPACE_CONTENT_KEY_LABEL,
-            OPENMLS_WORKSPACE_CONTENT_KEY_CONTEXT,
-            OPENMLS_WORKSPACE_CONTENT_KEY_LEN,
-        )
-        .map_err(|error| MlsError::Group(error.to_string()))?;
-    let (protocol, key_id) = if persisted.protocol == OPENMLS_CHANNEL_GROUP_PROTOCOL {
-        (
-            OPENMLS_CHANNEL_CONTENT_KEY_PROTOCOL,
-            channel_content_key_id(&group_id, epoch),
-        )
-    } else {
-        (
-            OPENMLS_WORKSPACE_CONTENT_KEY_PROTOCOL,
-            workspace_content_key_id(&group_id, epoch),
-        )
-    };
-
-    Ok(ExportedMlsWorkspaceContentKey {
-        protocol: protocol.to_owned(),
-        ciphersuite: ciphersuite_label(group.ciphersuite()).to_owned(),
-        group_id,
-        epoch,
-        key_id,
-        content_key,
-    })
-}
-
-fn append_previous_content_key(
-    persisted: &mut PersistedMlsWorkspaceGroupState,
-    previous: ExportedMlsWorkspaceContentKey,
-) -> usize {
-    if persisted
-        .previous_content_keys
-        .iter()
-        .any(|existing| existing.key_id == previous.key_id)
-    {
-        return 0;
-    }
-
-    persisted
-        .previous_content_keys
-        .push(PersistedMlsContentKey {
-            protocol: previous.protocol.clone(),
-            ciphersuite: previous.ciphersuite.clone(),
-            group_id: previous.group_id.clone(),
-            epoch: previous.epoch,
-            key_id: previous.key_id.clone(),
-            content_key: previous.content_key.clone(),
-        });
-    persisted
-        .previous_content_keys
-        .sort_by_key(|content_key| content_key.epoch);
-    if persisted.previous_content_keys.len() > MAX_RETAINED_MLS_CONTENT_KEYS {
-        let excess = persisted.previous_content_keys.len() - MAX_RETAINED_MLS_CONTENT_KEYS;
-        persisted.previous_content_keys.drain(..excess);
-        excess
-    } else {
-        0
-    }
-}
-
-fn group_member_index_by_identity(
-    group: &MlsGroup,
-    identity: &str,
-) -> Result<Option<openmls::prelude::LeafNodeIndex>, MlsError> {
-    for member in group.members() {
-        let credential = BasicCredential::try_from(member.credential.clone())
-            .map_err(|error| MlsError::Credential(error.to_string()))?;
-        if credential.identity() == identity.as_bytes() {
-            return Ok(Some(member.index));
-        }
-    }
-
-    Ok(None)
-}
-
 pub fn workspace_content_key_id(group_id: &str, epoch: u64) -> String {
-    format!("openmls:workspace:{group_id}:content:v{epoch}")
+    canonical_content_key_id(OPENMLS_WORKSPACE_CONTENT_KEY_PROTOCOL, group_id, epoch)
 }
 
 pub fn channel_content_key_id(group_id: &str, epoch: u64) -> String {
-    format!("openmls:channel:{group_id}:content:v{epoch}")
-}
-
-fn key_package_ref_hex(
-    key_package: &KeyPackage,
-    provider: &OpenMlsRustCrypto,
-) -> Result<String, MlsError> {
-    key_package
-        .hash_ref(provider.crypto())
-        .map(|reference| hex_lower(reference.as_slice()))
-        .map_err(|error| MlsError::KeyPackage(error.to_string()))
-}
-
-fn default_ciphersuite() -> Ciphersuite {
-    Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519
+    canonical_content_key_id(OPENMLS_CHANNEL_CONTENT_KEY_PROTOCOL, group_id, epoch)
 }
 
 fn credential_with_signer(
@@ -1045,164 +742,6 @@ fn credential_with_signer(
     };
 
     Ok((credential_with_key, signature_key_pair))
-}
-
-fn storage_entries(storage: &MemoryStorage) -> Result<Vec<PersistedOpenMlsStorageEntry>, MlsError> {
-    let values = storage
-        .values
-        .read()
-        .map_err(|error| MlsError::Storage(error.to_string()))?;
-    let mut entries = values
-        .iter()
-        .map(|(key, value)| PersistedOpenMlsStorageEntry {
-            key: hex_lower(key),
-            value: hex_lower(value),
-        })
-        .collect::<Vec<_>>();
-    entries.sort_by(|left, right| left.key.cmp(&right.key));
-    Ok(entries)
-}
-
-fn load_persisted_workspace_group(
-    private_group_state: &[u8],
-) -> Result<(PersistedMlsWorkspaceGroupState, OpenMlsRustCrypto, MlsGroup), MlsError> {
-    validate_payload_size(
-        "private group state",
-        private_group_state,
-        OPENMLS_PRIVATE_GROUP_STATE_MAX_BYTES,
-    )?;
-    let persisted: PersistedMlsWorkspaceGroupState = serde_json::from_slice(private_group_state)?;
-    if persisted.schema_version != PERSISTED_WORKSPACE_GROUP_SCHEMA_VERSION {
-        return Err(MlsError::UnsupportedPersistedWorkspaceGroupSchema);
-    }
-    if !group_protocol_supported(&persisted.protocol) {
-        return Err(MlsError::PersistedWorkspaceGroupMismatch);
-    }
-    let group_id_bytes = hex_decode(&persisted.group_id)?;
-    let group_id = GroupId::from_slice(&group_id_bytes);
-    let provider = OpenMlsRustCrypto::default();
-    let values = persisted
-        .storage_entries
-        .iter()
-        .map(|entry| Ok((hex_decode(&entry.key)?, hex_decode(&entry.value)?)))
-        .collect::<Result<HashMap<_, _>, MlsError>>()?;
-    *provider
-        .storage()
-        .values
-        .write()
-        .map_err(|error| MlsError::Storage(error.to_string()))? = values;
-    let group = MlsGroup::load(provider.storage(), &group_id)
-        .map_err(|error| MlsError::Storage(error.to_string()))?
-        .ok_or(MlsError::PersistedWorkspaceGroupMissing)?;
-
-    Ok((persisted, provider, group))
-}
-
-fn persist_workspace_group_state(
-    persisted: &mut PersistedMlsWorkspaceGroupState,
-    provider: &OpenMlsRustCrypto,
-    group: &MlsGroup,
-) -> Result<(Vec<u8>, usize), MlsError> {
-    if !group_protocol_supported(&persisted.protocol) {
-        return Err(MlsError::PersistedWorkspaceGroupMismatch);
-    }
-    persisted.ciphersuite = ciphersuite_label(group.ciphersuite()).to_owned();
-    persisted.group_id = hex_lower(group.group_id().as_slice());
-    persisted.epoch = group.epoch().as_u64();
-    persisted.storage_entries = storage_entries(provider.storage())?;
-    let mut private_group_state = serde_json::to_vec(persisted)?;
-    let mut size_pruned = 0usize;
-    while private_group_state.len() > OPENMLS_PRIVATE_GROUP_STATE_MAX_BYTES
-        && !persisted.previous_content_keys.is_empty()
-    {
-        let drop_count = (persisted.previous_content_keys.len() / 8).max(1);
-        persisted.previous_content_keys.drain(..drop_count);
-        size_pruned = size_pruned.saturating_add(drop_count);
-        private_group_state = serde_json::to_vec(persisted)?;
-    }
-    validate_payload_size(
-        "private group state",
-        &private_group_state,
-        OPENMLS_PRIVATE_GROUP_STATE_MAX_BYTES,
-    )?;
-    Ok((private_group_state, size_pruned))
-}
-
-fn storage_from_entries(
-    entries: &[PersistedOpenMlsStorageEntry],
-) -> Result<MemoryStorage, MlsError> {
-    let values = entries
-        .iter()
-        .map(|entry| Ok((hex_decode(&entry.key)?, hex_decode(&entry.value)?)))
-        .collect::<Result<HashMap<_, _>, MlsError>>()?;
-
-    Ok(MemoryStorage {
-        values: RwLock::new(values),
-    })
-}
-
-fn validate_payload_size(
-    label: &'static str,
-    bytes: &[u8],
-    max_bytes: usize,
-) -> Result<(), MlsError> {
-    if bytes.len() > max_bytes {
-        return Err(MlsError::PayloadTooLarge {
-            label,
-            actual_bytes: bytes.len(),
-            max_bytes,
-        });
-    }
-    Ok(())
-}
-
-fn ciphersuite_label(ciphersuite: Ciphersuite) -> &'static str {
-    match ciphersuite {
-        Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519 => DEFAULT_OPENMLS_CIPHERSUITE,
-        _ => "unsupported",
-    }
-}
-
-fn group_protocol_supported(protocol: &str) -> bool {
-    matches!(
-        protocol,
-        OPENMLS_WORKSPACE_GROUP_PROTOCOL | OPENMLS_CHANNEL_GROUP_PROTOCOL
-    )
-}
-
-fn hex_lower(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        out.push(HEX[(byte >> 4) as usize] as char);
-        out.push(HEX[(byte & 0x0f) as usize] as char);
-    }
-    out
-}
-
-fn hex_decode(value: &str) -> Result<Vec<u8>, MlsError> {
-    if !value.len().is_multiple_of(2) {
-        return Err(MlsError::InvalidHex);
-    }
-
-    value
-        .as_bytes()
-        .chunks_exact(2)
-        .map(|pair| {
-            let high = hex_value(pair[0])?;
-            let low = hex_value(pair[1])?;
-            Ok((high << 4) | low)
-        })
-        .collect()
-}
-
-fn hex_value(value: u8) -> Result<u8, MlsError> {
-    match value {
-        b'0'..=b'9' => Ok(value - b'0'),
-        b'a'..=b'f' => Ok(value - b'a' + 10),
-        b'A'..=b'F' => Ok(value - b'A' + 10),
-        _ => Err(MlsError::InvalidHex),
-    }
 }
 
 #[cfg(test)]

@@ -78,6 +78,10 @@ void addDesktopQmlImportPaths(QQmlApplicationEngine *engine);
 void loadDesktopQml(QQmlApplicationEngine *engine);
 [[noreturn]] void finishDesktopSmoke(int code);
 QString defaultRuntimeDir();
+QString activeRuntimeDirPointerPath();
 QString friendlyRuntimeStatusText(const QString &status);
+bool replaceTargetWithStagedFile(const QString &stagedPath,
+                                 const QString &targetPath,
+                                 const QString &suffix, QString *error);
 
 } // namespace chaft::desktop

@@ -5,7 +5,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Chaft
 
-ListView {
+Item {
     id: root
     property var timelineModel: []
     property string emptyText: "No messages yet"
@@ -23,6 +23,14 @@ ListView {
     property bool preservingPrepend: false
     property real preservedContentHeight: 0
     property real preservedContentY: 0
+    readonly property alias count: timelineList.count
+    readonly property alias contentHeight: timelineList.contentHeight
+    property alias contentY: timelineList.contentY
+    function forceLayout() { return timelineList.forceLayout() }
+    function itemAtIndex(index) { return timelineList.itemAtIndex(index) }
+    function positionViewAtIndex(index, mode) { return timelineList.positionViewAtIndex(index, mode) }
+    function positionViewAtBeginning() { return timelineList.positionViewAtBeginning() }
+    function positionViewAtEnd() { return timelineList.positionViewAtEnd() }
     property var quickReactions: ["👍", "🚀", "👀", "✅"]
     property var expandedMessageIds: ({})
     readonly property real readingWidth: Math.min(920, Math.max(0, root.width - 36))
@@ -50,7 +58,19 @@ ListView {
         { emoji: "📌", label: "Pin", keywords: "save remember" },
         { emoji: "⚠️", label: "Warning", keywords: "alert caution risk" },
         { emoji: "❓", label: "Question", keywords: "help ask unsure" },
-        { emoji: "➕", label: "Plus one", keywords: "add support plus" }
+        { emoji: "➕", label: "Plus one", keywords: "add support plus" },
+        { emoji: "🥳", label: "Party", keywords: "celebrate birthday hooray" },
+        { emoji: "🤯", label: "Mind blown", keywords: "wow amazed shock" },
+        { emoji: "😅", label: "Sweat smile", keywords: "whew relief awkward" },
+        { emoji: "💪", label: "Strong", keywords: "muscle power effort" },
+        { emoji: "🛠️", label: "Tools", keywords: "fix build patch" },
+        { emoji: "📦", label: "Package", keywords: "ship release bundle" },
+        { emoji: "🔒", label: "Locked", keywords: "secure private encrypt" },
+        { emoji: "📄", label: "Document", keywords: "note file doc" },
+        { emoji: "👋", label: "Wave", keywords: "hello hi bye welcome" },
+        { emoji: "✨", label: "Sparkles", keywords: "polish clean shine" },
+        { emoji: "🎯", label: "Bullseye", keywords: "target exact goal" },
+        { emoji: "🔍", label: "Search", keywords: "inspect check look" }
     ]
     property bool openReactionPickerOnLoad: false
     property var pendingDeleteMessageIds: []
@@ -74,6 +94,7 @@ ListView {
     signal proofPublishRequested(string eventId)
     signal historyRepairRequested(string eventId)
     signal cryptoBadgeRequested(string title, string message)
+    signal movementEnded()
 
     function authorLabel(authorDisplayName, authorDeviceId) {
         var displayName = String(authorDisplayName || "").trim()
@@ -120,6 +141,15 @@ ListView {
         if (isNaN(date.getTime())) {
             return ""
         }
+        var now = new Date()
+        var todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+        var targetStart = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
+        if (targetStart === todayStart) {
+            return "Today"
+        }
+        if (targetStart === todayStart - 86400000) {
+            return "Yesterday"
+        }
         return Qt.formatDateTime(date, "ddd, MMM d yyyy")
     }
 
@@ -146,6 +176,21 @@ ListView {
         return Qt.formatDateTime(date, "MMM d HH:mm")
     }
 
+    function shortTimeLabel(physicalMs) {
+        if (physicalMs === undefined || physicalMs === null) {
+            return ""
+        }
+        var value = Number(physicalMs || 0)
+        if (!isFinite(value) || value <= 0) {
+            return ""
+        }
+        var date = new Date(value)
+        if (isNaN(date.getTime())) {
+            return ""
+        }
+        return Qt.formatDateTime(date, "HH:mm")
+    }
+
     function channelLabel(channelName, channelId) {
         if (!root.showChannelLabels) {
             return ""
@@ -169,12 +214,15 @@ ListView {
 
     function messageCanUseMarkdown(value) {
         // QTextDocument can fetch resources referenced by Markdown images or raw
-        // HTML. Render messages containing either resource-bearing entry point
+        // HTML. Render messages containing either outside backtick code spans
         // as plain text; safe Markdown still retains headings, emphasis, lists,
         // code, quotes, and normal links without rewriting message content.
         var source = String(value === undefined || value === null ? "" : value)
-        var hasMarkdownImage = source.indexOf("![") !== -1
-        var hasRawHtmlTag = /<\/?[A-Za-z][^>]*>/.test(source)
+        var withoutCode = source
+            .replace(/```[\s\S]*?```/g, "")
+            .replace(/`[^`\n]*`/g, "")
+        var hasMarkdownImage = withoutCode.indexOf("![") !== -1
+        var hasRawHtmlTag = /<\/?[A-Za-z][^>]*>/.test(withoutCode)
         return !hasMarkdownImage && !hasRawHtmlTag
     }
 
@@ -377,8 +425,11 @@ ListView {
     }
 
     function scrollToUnreadStartOrLatest() {
+        if (root.count === 0) {
+            return
+        }
         var unreadIndex = root.unreadStartIndex()
-        if (unreadIndex >= 0) {
+        if (unreadIndex >= 0 && unreadIndex < root.count) {
             root.positionViewAtIndex(unreadIndex, ListView.Beginning)
             root.followLatest = false
             root.pendingInitialScroll = false
@@ -409,22 +460,6 @@ ListView {
         root.preservingPrepend = false
     }
 
-    clip: true
-    boundsBehavior: Flickable.StopAtBounds
-    spacing: 0
-    model: root.timelineModel
-    ScrollBar.vertical: ScrollBar {
-        policy: ScrollBar.AsNeeded
-    }
-
-    Component.onCompleted: {
-        if (root.autoFollowLatest) {
-            Qt.callLater(function() {
-                root.scrollToLatest()
-            })
-        }
-    }
-
     onAutoFollowLatestChanged: {
         if (autoFollowLatest) {
             root.resetToLatestOnNextModel()
@@ -433,47 +468,9 @@ ListView {
         }
     }
 
-    onCountChanged: {
-        if (root.pendingUnreadScroll) {
-            Qt.callLater(function() {
-                root.scrollToUnreadStartOrLatest()
-            })
-        } else if (root.count > 0 && root.autoFollowLatest
-                && !root.preservingPrepend
-                && (root.pendingInitialScroll || root.followLatest)) {
-            Qt.callLater(function() {
-                root.scrollToLatest()
-            })
-        }
-    }
-
-    onContentHeightChanged: {
-        if (root.preservingPrepend) {
-            var delta = root.contentHeight - root.preservedContentHeight
-            if (delta > 0) {
-                root.contentY = root.preservedContentY + delta
-            }
-            root.preservingPrepend = false
-        } else if (root.pendingUnreadScroll) {
-            Qt.callLater(function() {
-                root.scrollToUnreadStartOrLatest()
-            })
-        } else if (root.count > 0 && root.autoFollowLatest
-                && (root.pendingInitialScroll || root.followLatest)) {
-            Qt.callLater(function() {
-                root.scrollToLatest()
-            })
-        }
-    }
-
-    onContentYChanged: root.updateFollowLatestFromPosition()
-
-    onMovementEnded: {
-        root.updateFollowLatestFromPosition()
-    }
-
     Column {
         anchors.centerIn: parent
+        z: 10
         visible: root.timelineModel.length === 0
         width: Math.min(420, Math.max(0, root.width - 48))
         spacing: Tokens.space2
@@ -500,13 +497,15 @@ ListView {
         }
     }
 
-    Button {
+    AbstractButton {
         id: latestJump
         objectName: "jumpToLatestButton"
         visible: root.showJumpToLatest
         z: 20
-        x: Math.max(18, root.width - width - 22)
-        y: root.contentY + root.height - height - 18
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.rightMargin: 22
+        anchors.bottomMargin: 18
         width: Math.max(132, latestJumpLabel.implicitWidth + 32)
         height: 34
         text: "Jump to latest"
@@ -544,7 +543,66 @@ ListView {
         ToolTip.text: "Scroll to newest messages"
     }
 
-    delegate: Rectangle {
+    ListView {
+        id: timelineList
+        anchors.fill: parent
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        spacing: 0
+        model: root.timelineModel
+        ScrollBar.vertical: ScrollBar {
+            policy: ScrollBar.AsNeeded
+        }
+
+        Component.onCompleted: {
+            if (root.autoFollowLatest) {
+                Qt.callLater(function() {
+                    root.scrollToLatest()
+                })
+            }
+        }
+
+        onCountChanged: {
+            if (root.pendingUnreadScroll) {
+                Qt.callLater(function() {
+                    root.scrollToUnreadStartOrLatest()
+                })
+            } else if (root.count > 0 && root.autoFollowLatest
+                    && !root.preservingPrepend
+                    && (root.pendingInitialScroll || root.followLatest)) {
+                Qt.callLater(function() {
+                    root.scrollToLatest()
+                })
+            }
+        }
+
+        onContentHeightChanged: {
+            if (root.preservingPrepend) {
+                var delta = root.contentHeight - root.preservedContentHeight
+                if (delta > 0) {
+                    root.contentY = root.preservedContentY + delta
+                }
+                root.preservingPrepend = false
+            } else if (root.pendingUnreadScroll) {
+                Qt.callLater(function() {
+                    root.scrollToUnreadStartOrLatest()
+                })
+            } else if (root.count > 0 && root.autoFollowLatest
+                    && (root.pendingInitialScroll || root.followLatest)) {
+                Qt.callLater(function() {
+                    root.scrollToLatest()
+                })
+            }
+        }
+
+        onContentYChanged: root.updateFollowLatestFromPosition()
+
+        onMovementEnded: {
+            root.updateFollowLatestFromPosition()
+            root.movementEnded()
+        }
+
+        delegate: Rectangle {
         id: row
         objectName: "timelineMessageRow"
         required property int index
@@ -569,16 +627,16 @@ ListView {
         readonly property bool rowHovered: rowHover.hovered
         readonly property int dayOffset: row.dayBoundary ? 34 : 0
         readonly property int unreadOffset: (row.unreadDividerBefore ? 34 : 0) + row.dayOffset
-        readonly property int bodyLineLimit: row.warningRow ? 1 : 8
+        readonly property int bodyLineLimit: row.warningRow ? 4 : 8
         readonly property real bodyCollapsedMaxHeight: Math.ceil(
             Tokens.fontSizeMd * 1.35 * row.bodyLineLimit
         )
         readonly property bool bodyExpanded: root.expandedMessageIds[row.rowItemKey] === true
-        readonly property bool bodyOverflowing: !row.warningRow
-            && bodyText.contentHeight > row.bodyCollapsedMaxHeight + 1
+        readonly property bool bodyOverflowing:
+            bodyText.contentHeight > row.bodyCollapsedMaxHeight + 1
         readonly property real contentAreaHeight: Math.max(
-            row.warningRow ? 52 : (row.grouped ? 38 : 66),
-            contentColumn.implicitHeight + 22
+            row.warningRow ? 52 : (row.grouped ? 28 : 62),
+            contentColumn.implicitHeight + (row.grouped ? 8 : 20)
         )
         activeFocusOnTab: !row.pendingDelete
         visible: !row.pendingDelete
@@ -695,9 +753,8 @@ ListView {
                         anchors.centerIn: parent
                         text: root.dayLabel(row.modelData.physicalMs)
                         color: Tokens.textMuted
-                        font.family: Tokens.fontMono
                         font.pixelSize: Tokens.fontSizeXs
-                        font.weight: Font.Medium
+                        font.weight: Font.DemiBold
                     }
                 }
 
@@ -760,19 +817,27 @@ ListView {
         MouseArea {
             anchors.fill: parent
             scrollGestureEnabled: false
-            acceptedButtons: Qt.LeftButton
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
             hoverEnabled: true
-            cursorShape: Qt.PointingHandCursor
-            onClicked: root.itemSelected(row.modelData)
+            cursorShape: Qt.ArrowCursor
+            onClicked: function (mouse) {
+                if (mouse.button === Qt.RightButton
+                        && !row.warningRow && !row.pendingLocal
+                        && (row.rowMessageId.length > 0 || row.rowEventId.length > 0)) {
+                    rowMenu.popup()
+                } else {
+                    root.itemSelected(row.modelData)
+                }
+            }
         }
 
         RowLayout {
             id: contentRow
             anchors.top: parent.top
             anchors.horizontalCenter: parent.horizontalCenter
-            anchors.topMargin: row.unreadOffset + 12
+            anchors.topMargin: row.unreadOffset + (row.grouped ? 4 : 10)
             width: root.readingWidth
-            height: Math.max(36, contentColumn.implicitHeight)
+            height: Math.max(row.grouped ? 20 : 36, contentColumn.implicitHeight)
             spacing: 12
 
             Item {
@@ -795,12 +860,17 @@ ListView {
                 }
 
                 Text {
-                    anchors.centerIn: parent
+                    width: parent.width
+                    anchors.verticalCenter: parent.verticalCenter
                     visible: row.grouped && row.rowHovered
-                    text: root.timeLabel(row.modelData.physicalMs)
+                    text: root.shortTimeLabel(row.modelData.physicalMs)
                     color: Tokens.textMuted
                     font.family: Tokens.fontMono
                     font.pixelSize: Tokens.fontSizeXs
+                    horizontalAlignment: Text.AlignHCenter
+                    elide: Text.ElideRight
+                    ToolTip.visible: row.grouped && row.rowHovered
+                    ToolTip.text: root.timeLabel(row.modelData.physicalMs)
                 }
             }
 
@@ -915,7 +985,7 @@ ListView {
                         selectByMouse: true
                         selectByKeyboard: true
                         persistentSelection: true
-                        activeFocusOnTab: text.length > 0
+                        activeFocusOnTab: false
                         cursorVisible: false
                         clip: !row.bodyExpanded
 
@@ -930,8 +1000,8 @@ ListView {
                     }
 
                     TimelineEncryptedBadge {
-                        Layout.preferredHeight: visible ? 22 : 0
-                        Layout.preferredWidth: visible ? 74 : 0
+                        Layout.preferredHeight: visible ? implicitHeight : 0
+                        Layout.preferredWidth: visible ? implicitWidth : 0
                         encrypted: row.modelData.encrypted
                         kind: String(row.modelData.kind || "")
                         warningRow: row.warningRow
@@ -944,8 +1014,8 @@ ListView {
 
                     TimelineRepairChip {
                         visible: row.historyGapRow
-                        Layout.preferredHeight: 24
-                        Layout.preferredWidth: 108
+                        Layout.preferredHeight: visible ? implicitHeight : 0
+                        Layout.preferredWidth: visible ? implicitWidth : 0
                         repairEnabled: root.historyRepairEnabled
                         addressAvailable: root.historyRepairHasAddress
                         busy: root.historyRepairBusy
@@ -1033,6 +1103,9 @@ ListView {
                             actionsEnabled: root.actionsEnabled
                             messageDeleted: row.messageDeleted
                             warningRow: row.warningRow
+                            onAddRequested: function (messageId, reaction) {
+                                root.reactionRequested(messageId, reaction)
+                            }
                             onRemoveRequested: function (messageId, reaction) {
                                 root.reactionRemoveRequested(messageId, reaction)
                             }
@@ -1041,8 +1114,11 @@ ListView {
 
                     TimelineOverflowChip {
                         label: root.reactionOverflowLabel(row.modelData)
+                        clickable: root.actionsEnabled && row.rowMessageId.length > 0
+                            && !row.messageDeleted && !row.warningRow
                         minimumWidth: 92
                         maximumWidth: 170
+                        onActivated: reactionPicker.open()
                     }
 
                     TimelineThreadChip {
@@ -1059,19 +1135,15 @@ ListView {
             }
         }
 
-        Rectangle {
+        FocusScope {
             id: hoverActions
             anchors.right: contentRow.right
-            y: row.unreadOffset + 4
+            y: Math.max(2, row.unreadOffset - 10)
             width: hoverActionsRow.implicitWidth + 12
             height: 32
-            radius: Tokens.radiusMd
-            color: Tokens.surfaceRaised
-            border.width: 1
-            border.color: Tokens.cardBorder
             readonly property bool shown: !row.warningRow && !row.pendingLocal
                 && root.actionsEnabled && !row.pendingDelete
-                && (row.rowHovered || row.activeFocus
+                && (row.rowHovered || row.activeFocus || hoverActions.activeFocus
                     || reactionPicker.visible || rowMenu.visible)
             opacity: shown ? 1 : 0
             visible: opacity > 0.01
@@ -1082,6 +1154,14 @@ ListView {
                     duration: Tokens.motionQuickMs
                     easing.type: Easing.OutCubic
                 }
+            }
+
+            Rectangle {
+                anchors.fill: parent
+                radius: Tokens.radiusMd
+                color: Tokens.surfaceRaised
+                border.width: 1
+                border.color: Tokens.cardBorder
             }
 
             Row {
@@ -1160,6 +1240,22 @@ ListView {
             id: rowMenu
 
             MenuItem {
+                text: "Reply in thread"
+                visible: Boolean(row.modelData.messageId) && !row.modelData.deleted && !row.warningRow
+                onTriggered: root.threadRequested(row.modelData)
+            }
+
+            MenuItem {
+                text: "Copy message"
+                visible: String(row.modelData.body || "").length > 0
+                onTriggered: {
+                    bodyText.selectAll()
+                    bodyText.copy()
+                    bodyText.deselect()
+                }
+            }
+
+            MenuItem {
                 text: "Edit message"
                 enabled: root.actionsEnabled && Boolean(row.modelData.canEdit)
                     && Boolean(row.modelData.messageId)
@@ -1168,18 +1264,25 @@ ListView {
             }
 
             MenuItem {
-                text: "Share message diagnostics"
-                enabled: root.actionsEnabled && row.rowEventId.length > 0
-                onTriggered: root.proofPublishRequested(row.rowEventId)
-            }
-
-            MenuItem {
+                objectName: "destructive"
                 text: "Delete message"
                 enabled: root.actionsEnabled && Boolean(row.modelData.canDelete)
                     && Boolean(row.modelData.messageId)
                     && !row.modelData.deleted
                 onTriggered: root.deleteRequested(row.modelData.messageId || "")
             }
+
+            MenuSeparator {
+                visible: root.actionsEnabled && row.rowEventId.length > 0
+            }
+
+            MenuItem {
+                text: "Share message diagnostics"
+                visible: root.actionsEnabled && row.rowEventId.length > 0
+                enabled: root.actionsEnabled && row.rowEventId.length > 0
+                onTriggered: root.proofPublishRequested(row.rowEventId)
+            }
         }
+    }
     }
 }

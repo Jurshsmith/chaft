@@ -2,10 +2,22 @@ use std::collections::{HashMap, HashSet};
 
 use chaft_types::{
     ChannelId, ContentKeyScope, DeviceId, EventBody, EventId, MessageId, PersonId, SignedEvent,
-    TrustSnapshot, WorkspaceId, WorkspaceRole, effective_workspace_invite_max_claims,
+    WorkspaceId, WorkspaceJoinRequestResolution, WorkspaceRole,
+    effective_workspace_invite_max_claims,
 };
 
-use crate::{AuthorizationError, validation::*};
+use crate::{
+    AuthorizationError,
+    threshold_governance::{
+        GovernanceValidationContext, ThresholdGovernanceIndex,
+        apply_authorized_threshold_governance, apply_member_removed_to_governance,
+        authorize_threshold_governance_event,
+    },
+    validation::*,
+};
+
+#[path = "access_index_snapshot.rs"]
+mod snapshot;
 
 #[derive(Debug, Clone)]
 pub struct WorkspaceAccessIndex {
@@ -15,10 +27,14 @@ pub struct WorkspaceAccessIndex {
     messages: HashMap<MessageId, MessageAccess>,
     event_channels: HashMap<EventId, ChannelId>,
     invites: HashMap<String, WorkspaceInviteAccess>,
-    join_requests: HashSet<String>,
+    join_requests: HashMap<String, WorkspaceJoinRequestAccess>,
     person_links: HashMap<DeviceId, PersonId>,
+    removed_device_ids: HashSet<DeviceId>,
     root_device_id: Option<DeviceId>,
+    root_event_id: Option<EventId>,
     root_seen: bool,
+    snapshot_sequence: u64,
+    threshold_governance: ThresholdGovernanceIndex,
 }
 
 #[derive(Debug, Clone)]
@@ -40,6 +56,15 @@ pub(crate) struct WorkspaceInviteAccess {
     claim_count: u32,
     revoked: bool,
     invitee_device_id: Option<DeviceId>,
+    claimed_device_ids: HashSet<DeviceId>,
+    claimed_request_ids: HashSet<String>,
+    approved_device_request_pairs: HashSet<(DeviceId, String)>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct WorkspaceJoinRequestAccess {
+    requester_device_id: DeviceId,
+    resolved: Option<WorkspaceJoinRequestResolution>,
 }
 
 impl WorkspaceAccessIndex {
@@ -51,99 +76,56 @@ impl WorkspaceAccessIndex {
             messages: HashMap::new(),
             event_channels: HashMap::new(),
             invites: HashMap::new(),
-            join_requests: HashSet::new(),
+            join_requests: HashMap::new(),
             person_links: HashMap::new(),
+            removed_device_ids: HashSet::new(),
             root_device_id: None,
+            root_event_id: None,
             root_seen: false,
+            snapshot_sequence: 0,
+            threshold_governance: ThresholdGovernanceIndex::default(),
         }
     }
 
-    pub fn from_trust_snapshot(snapshot: &TrustSnapshot) -> Result<Self, AuthorizationError> {
-        if snapshot.schema_version != 1 {
-            return Err(AuthorizationError::InvalidTrustSnapshot);
-        }
-        validate_trust_snapshot_ids(snapshot)?;
-
-        let mut index = Self::new(snapshot.workspace_id.clone());
-        index.root_seen = true;
-        index.root_device_id = Some(snapshot.root_author_device_id.clone());
-        index
-            .roles
-            .insert(snapshot.root_author_device_id.clone(), WorkspaceRole::Owner);
-        for role in &snapshot.roles {
-            if index.roles.contains_key(&role.device_id) {
-                return Err(AuthorizationError::InvalidTrustSnapshot);
-            }
-            index.roles.insert(role.device_id.clone(), role.role);
-        }
-        for channel in &snapshot.channels {
-            if index.channels.contains_key(&channel.channel_id) {
-                return Err(AuthorizationError::InvalidTrustSnapshot);
-            }
-            let mut members = HashSet::new();
-            for member_device_id in &channel.member_device_ids {
-                if !index.roles.contains_key(member_device_id)
-                    || !members.insert(member_device_id.clone())
-                {
-                    return Err(AuthorizationError::InvalidTrustSnapshot);
-                }
-            }
-            index.channels.insert(
-                channel.channel_id.clone(),
-                ChannelAccess {
-                    is_private: channel.is_private,
-                    creator_device_id: channel.creator_device_id.clone(),
-                    members,
-                },
-            );
-        }
-        let mut linked_person_ids = HashMap::<PersonId, DeviceId>::new();
-        for link in &snapshot.person_device_links {
-            if !index.roles.contains_key(&link.device_id)
-                || index
-                    .person_links
-                    .insert(link.device_id.clone(), link.person_id.clone())
-                    .is_some()
-            {
-                return Err(AuthorizationError::InvalidTrustSnapshot);
-            }
-            if linked_person_ids
-                .insert(link.person_id.clone(), link.device_id.clone())
-                .is_some()
-            {
-                return Err(AuthorizationError::InvalidTrustSnapshot);
-            }
-        }
-        for message in &snapshot.messages {
-            if !index.channels.contains_key(&message.channel_id)
-                || index.messages.contains_key(&message.message_id)
-            {
-                return Err(AuthorizationError::InvalidTrustSnapshot);
-            }
-            index.messages.insert(
-                message.message_id.clone(),
-                MessageAccess {
-                    channel_id: message.channel_id.clone(),
-                    author_device_id: message.author_device_id.clone(),
-                },
-            );
-        }
-        for event_channel in &snapshot.event_channels {
-            if !index.channels.contains_key(&event_channel.channel_id)
-                || index.event_channels.contains_key(&event_channel.event_id)
-            {
-                return Err(AuthorizationError::InvalidTrustSnapshot);
-            }
-            index.event_channels.insert(
-                event_channel.event_id.clone(),
-                event_channel.channel_id.clone(),
-            );
-        }
-        Ok(index)
+    pub fn snapshot_sequence(&self) -> u64 {
+        self.snapshot_sequence
     }
 
     pub fn role_for(&self, device_id: &DeviceId) -> Option<WorkspaceRole> {
         self.roles.get(device_id).copied()
+    }
+
+    pub fn root_event_id(&self) -> Option<&EventId> {
+        self.root_event_id.as_ref()
+    }
+
+    pub fn is_removed_device(&self, device_id: &DeviceId) -> bool {
+        self.removed_device_ids.contains(device_id)
+    }
+
+    pub fn threshold_governance_epoch(&self) -> u64 {
+        self.threshold_governance.active_epoch
+    }
+
+    pub fn threshold_governance_policy_id(&self) -> Option<&str> {
+        self.threshold_governance
+            .policy
+            .as_ref()
+            .map(|policy| policy.policy_id.as_str())
+    }
+
+    pub fn recovery_authorization_for(&self, device_id: &DeviceId) -> Option<&[u8]> {
+        self.threshold_governance
+            .recovery_authorizations
+            .get(device_id)
+            .map(Vec::as_slice)
+    }
+
+    pub fn effective_root_owner_device_id(&self) -> Option<&DeviceId> {
+        self.threshold_governance
+            .effective_root_owner_device_id
+            .as_ref()
+            .or(self.root_device_id.as_ref())
     }
 
     pub fn channel_accessible_to(&self, channel_id: &ChannelId, device_id: &DeviceId) -> bool {
@@ -176,8 +158,16 @@ impl WorkspaceAccessIndex {
                 }
                 Ok(())
             }
-            EventBody::MemberInvited { role, .. } => {
+            EventBody::MemberInvited {
+                invitee_device_id,
+                role,
+            } => {
                 let author_role = self.require_rooted_member(&event.event.author_device_id)?;
+                if self.roles.contains_key(invitee_device_id) {
+                    return Err(AuthorizationError::MemberAlreadyExists {
+                        device_id: invitee_device_id.clone(),
+                    });
+                }
                 if matches!(role, WorkspaceRole::Owner | WorkspaceRole::Admin) {
                     require_role(author_role, Action::ManagePrivilegedRoles)
                 } else {
@@ -190,7 +180,7 @@ impl WorkspaceAccessIndex {
             } => {
                 let author_role = self.require_rooted_member(&event.event.author_device_id)?;
                 let existing_role = self.require_rooted_member(member_device_id)?;
-                if self.root_device_id.as_ref() == Some(member_device_id) {
+                if self.effective_root_owner_device_id() == Some(member_device_id) {
                     return Err(AuthorizationError::WorkspaceRootRoleCannotBeChanged {
                         device_id: member_device_id.clone(),
                     });
@@ -207,16 +197,55 @@ impl WorkspaceAccessIndex {
                 let author_role = self.require_rooted_member(&event.event.author_device_id)?;
                 require_role(author_role, Action::ManageWorkspaceSettings)
             }
-            EventBody::WorkspaceInviteRecorded { role, .. }
-            | EventBody::WorkspaceInviteCapabilityCreated { role, .. } => {
+            EventBody::WorkspaceInviteRecorded {
+                invite_id,
+                invitee_device_id,
+                role,
+                request_id,
+                ..
+            } => {
                 let author_role = self.require_rooted_member(&event.event.author_device_id)?;
+                if self.invites.contains_key(invite_id) {
+                    return Err(AuthorizationError::InviteAlreadyCreated {
+                        invite_id: invite_id.clone(),
+                    });
+                }
+                if let Some(req_id) = request_id
+                    && let Some(req) = self.join_requests.get(req_id)
+                    && &req.requester_device_id != invitee_device_id
+                {
+                    return Err(AuthorizationError::InviteTargetMismatch {
+                        invite_id: invite_id.clone(),
+                        expected_device_id: req.requester_device_id.clone(),
+                        actual_device_id: invitee_device_id.clone(),
+                    });
+                }
                 if matches!(role, WorkspaceRole::Owner | WorkspaceRole::Admin) {
                     require_role(author_role, Action::ManagePrivilegedRoles)
                 } else {
                     require_role(author_role, Action::InviteMember)
                 }
             }
-            EventBody::WorkspaceInviteClaimed { invite_id, .. } => {
+            EventBody::WorkspaceInviteCapabilityCreated {
+                invite_id, role, ..
+            } => {
+                let author_role = self.require_rooted_member(&event.event.author_device_id)?;
+                if self.invites.contains_key(invite_id) {
+                    return Err(AuthorizationError::InviteAlreadyCreated {
+                        invite_id: invite_id.clone(),
+                    });
+                }
+                if matches!(role, WorkspaceRole::Owner | WorkspaceRole::Admin) {
+                    require_role(author_role, Action::ManagePrivilegedRoles)
+                } else {
+                    require_role(author_role, Action::InviteMember)
+                }
+            }
+            EventBody::WorkspaceInviteClaimed {
+                invite_id,
+                invitee_device_id,
+                request_id,
+            } => {
                 let author_role = self.require_rooted_member(&event.event.author_device_id)?;
                 require_role(author_role, Action::InviteMember)?;
                 let invite = self.invites.get(invite_id).ok_or_else(|| {
@@ -234,38 +263,84 @@ impl WorkspaceAccessIndex {
                         invite_id: invite_id.clone(),
                     });
                 }
+                if let Some(expected_device_id) = &invite.invitee_device_id
+                    && expected_device_id != invitee_device_id
+                {
+                    return Err(AuthorizationError::InviteTargetMismatch {
+                        invite_id: invite_id.clone(),
+                        expected_device_id: expected_device_id.clone(),
+                        actual_device_id: invitee_device_id.clone(),
+                    });
+                }
+                if invite.claimed_device_ids.contains(invitee_device_id)
+                    || invite.claimed_request_ids.contains(request_id)
+                {
+                    return Err(AuthorizationError::InviteAlreadyClaimed {
+                        invite_id: invite_id.clone(),
+                        invitee_device_id: invitee_device_id.clone(),
+                        request_id: request_id.clone(),
+                    });
+                }
+                if let Some(req) = self.join_requests.get(request_id)
+                    && &req.requester_device_id != invitee_device_id
+                {
+                    return Err(AuthorizationError::InviteTargetMismatch {
+                        invite_id: invite_id.clone(),
+                        expected_device_id: req.requester_device_id.clone(),
+                        actual_device_id: invitee_device_id.clone(),
+                    });
+                }
                 Ok(())
             }
             EventBody::WorkspaceInviteResolved { invite_id, .. } => {
                 let author_role = self.require_rooted_member(&event.event.author_device_id)?;
                 require_role(author_role, Action::InviteMember)?;
-                if self.invites.contains_key(invite_id) {
-                    Ok(())
-                } else {
-                    Err(AuthorizationError::InviteNotFound {
+                let invite = self.invites.get(invite_id).ok_or_else(|| {
+                    AuthorizationError::InviteNotFound {
                         invite_id: invite_id.clone(),
-                    })
+                    }
+                })?;
+                if invite.revoked {
+                    return Err(AuthorizationError::InviteRevoked {
+                        invite_id: invite_id.clone(),
+                    });
                 }
+                if invite.claim_count >= invite.max_claims {
+                    return Err(AuthorizationError::InviteAlreadyAccepted {
+                        invite_id: invite_id.clone(),
+                    });
+                }
+                Ok(())
             }
-            EventBody::WorkspaceJoinRequestRecorded { .. } => {
+            EventBody::WorkspaceJoinRequestRecorded { request_id, .. } => {
                 let author_role = self.require_rooted_member(&event.event.author_device_id)?;
-                require_role(author_role, Action::ManageJoinRequests)
+                require_role(author_role, Action::ManageJoinRequests)?;
+                if self.join_requests.contains_key(request_id) {
+                    return Err(AuthorizationError::JoinRequestAlreadyCreated {
+                        request_id: request_id.clone(),
+                    });
+                }
+                Ok(())
             }
             EventBody::WorkspaceJoinRequestResolved { request_id, .. } => {
                 let author_role = self.require_rooted_member(&event.event.author_device_id)?;
                 require_role(author_role, Action::ManageJoinRequests)?;
-                if self.join_requests.contains(request_id) {
-                    Ok(())
-                } else {
-                    Err(AuthorizationError::JoinRequestNotFound {
+                let join_request = self.join_requests.get(request_id).ok_or_else(|| {
+                    AuthorizationError::JoinRequestNotFound {
                         request_id: request_id.clone(),
-                    })
+                    }
+                })?;
+                if join_request.resolved.is_some() {
+                    return Err(AuthorizationError::JoinRequestAlreadyResolved {
+                        request_id: request_id.clone(),
+                    });
                 }
+                Ok(())
             }
             EventBody::MemberRemoved { removed_device_id } => {
                 let author_role = self.require_rooted_member(&event.event.author_device_id)?;
                 let removed_role = self.require_rooted_member(removed_device_id)?;
-                if self.root_device_id.as_ref() == Some(removed_device_id) {
+                if self.effective_root_owner_device_id() == Some(removed_device_id) {
                     return Err(AuthorizationError::WorkspaceRootCannotBeRemoved {
                         device_id: removed_device_id.clone(),
                     });
@@ -288,7 +363,6 @@ impl WorkspaceAccessIndex {
             } => {
                 let author_role = self.require_rooted_member(&event.event.author_device_id)?;
                 require_role(author_role, Action::CreateChannel)?;
-                self.require_new_channel_id(channel_id)?;
                 if participant_device_ids.len() != 2 {
                     return Err(AuthorizationError::EventItemCountTooLarge {
                         label: "direct message participants",
@@ -304,7 +378,7 @@ impl WorkspaceAccessIndex {
                 for participant_device_id in participant_device_ids {
                     self.require_rooted_member(participant_device_id)?;
                 }
-                Ok(())
+                self.require_new_channel_id(channel_id)
             }
             EventBody::ChannelDetailsUpdated { channel_id, .. } => {
                 let author_role = self.require_rooted_member(&event.event.author_device_id)?;
@@ -337,7 +411,6 @@ impl WorkspaceAccessIndex {
             EventBody::OpenMlsWorkspaceGroupMemberAdded {
                 invitee_device_id, ..
             } => {
-                self.require_workspace_openmls_committer(&event.event.author_device_id)?;
                 let author_role = self.require_rooted_member(&event.event.author_device_id)?;
                 self.require_rooted_member(invitee_device_id)?;
                 require_role(author_role, Action::ManageOpenMlsGroup)
@@ -345,10 +418,9 @@ impl WorkspaceAccessIndex {
             EventBody::OpenMlsWorkspaceGroupMemberRemoved {
                 removed_device_id, ..
             } => {
-                self.require_workspace_openmls_committer(&event.event.author_device_id)?;
                 let author_role = self.require_rooted_member(&event.event.author_device_id)?;
                 let removed_role = self.require_rooted_member(removed_device_id)?;
-                if self.root_device_id.as_ref() == Some(removed_device_id) {
+                if self.effective_root_owner_device_id() == Some(removed_device_id) {
                     return Err(AuthorizationError::WorkspaceRootCannotBeRemoved {
                         device_id: removed_device_id.clone(),
                     });
@@ -364,7 +436,6 @@ impl WorkspaceAccessIndex {
                 invitee_device_id,
                 ..
             } => {
-                self.require_channel_openmls_committer(channel_id, &event.event.author_device_id)?;
                 let author_role = self.require_rooted_member(&event.event.author_device_id)?;
                 self.require_rooted_member(invitee_device_id)?;
                 let actual_channel_id = require_event_channel(event)?;
@@ -374,11 +445,8 @@ impl WorkspaceAccessIndex {
                         actual: actual_channel_id.clone(),
                     });
                 }
-                self.require_channel_member_grant(
-                    channel_id,
-                    &event.event.author_device_id,
-                    author_role,
-                )?;
+                require_role(author_role, Action::ManageOpenMlsGroup)?;
+                self.require_channel_access(channel_id, &event.event.author_device_id)?;
                 self.require_channel_access(channel_id, invitee_device_id)?;
                 Ok(())
             }
@@ -387,7 +455,6 @@ impl WorkspaceAccessIndex {
                 removed_device_id,
                 ..
             } => {
-                self.require_channel_openmls_committer(channel_id, &event.event.author_device_id)?;
                 let author_role = self.require_rooted_member(&event.event.author_device_id)?;
                 self.require_rooted_member(removed_device_id)?;
                 let actual_channel_id = require_event_channel(event)?;
@@ -397,21 +464,16 @@ impl WorkspaceAccessIndex {
                         actual: actual_channel_id.clone(),
                     });
                 }
-                self.require_channel_member_grant(
-                    channel_id,
-                    &event.event.author_device_id,
-                    author_role,
-                )?;
+                require_role(author_role, Action::ManageOpenMlsGroup)?;
+                self.require_channel_access(channel_id, &event.event.author_device_id)?;
                 self.require_channel_access(channel_id, removed_device_id)?;
                 Ok(())
             }
             EventBody::OpenMlsWorkspaceGroupSelfUpdated { .. } => {
-                self.require_workspace_openmls_committer(&event.event.author_device_id)?;
                 self.require_rooted_member(&event.event.author_device_id)?;
                 Ok(())
             }
             EventBody::OpenMlsChannelGroupSelfUpdated { channel_id, .. } => {
-                self.require_channel_openmls_committer(channel_id, &event.event.author_device_id)?;
                 self.require_rooted_member(&event.event.author_device_id)?;
                 let actual_channel_id = require_event_channel(event)?;
                 if actual_channel_id != channel_id {
@@ -451,6 +513,14 @@ impl WorkspaceAccessIndex {
             } => {
                 let author_role = self.require_rooted_member(&event.event.author_device_id)?;
                 self.require_rooted_member(member_device_id)?;
+                if let Some(actual_channel_id) = &event.event.channel_id
+                    && actual_channel_id != channel_id
+                {
+                    return Err(AuthorizationError::ChannelMismatch {
+                        expected: channel_id.clone(),
+                        actual: actual_channel_id.clone(),
+                    });
+                }
                 self.require_channel_member_grant(
                     channel_id,
                     &event.event.author_device_id,
@@ -463,6 +533,14 @@ impl WorkspaceAccessIndex {
             } => {
                 let author_role = self.require_rooted_member(&event.event.author_device_id)?;
                 self.require_rooted_member(member_device_id)?;
+                if let Some(actual_channel_id) = &event.event.channel_id
+                    && actual_channel_id != channel_id
+                {
+                    return Err(AuthorizationError::ChannelMismatch {
+                        expected: channel_id.clone(),
+                        actual: actual_channel_id.clone(),
+                    });
+                }
                 if &event.event.author_device_id != member_device_id {
                     self.require_channel_member_grant(
                         channel_id,
@@ -472,23 +550,41 @@ impl WorkspaceAccessIndex {
                 }
                 self.require_channel_access(channel_id, member_device_id)
             }
-            EventBody::MessageCreated { .. } | EventBody::MessageCreatedEncrypted { .. } => {
+            EventBody::MessageCreated { message_id, .. }
+            | EventBody::MessageCreatedEncrypted { message_id, .. } => {
                 self.require_rooted_member(&event.event.author_device_id)?;
                 let channel_id = require_event_channel(event)?;
                 self.require_channel_access(channel_id, &event.event.author_device_id)?;
+                if self.messages.contains_key(message_id) {
+                    return Err(AuthorizationError::MessageAlreadyCreated {
+                        message_id: message_id.clone(),
+                    });
+                }
                 Ok(())
             }
             EventBody::MessageReplyCreated {
+                message_id,
                 reply_to_message_id,
                 ..
             }
             | EventBody::MessageReplyCreatedEncrypted {
+                message_id,
                 reply_to_message_id,
                 ..
             } => {
+                if message_id == reply_to_message_id {
+                    return Err(AuthorizationError::SelfReplyNotAllowed {
+                        message_id: message_id.clone(),
+                    });
+                }
                 self.require_rooted_member(&event.event.author_device_id)?;
                 let channel_id = require_event_channel(event)?;
                 self.require_channel_access(channel_id, &event.event.author_device_id)?;
+                if self.messages.contains_key(message_id) {
+                    return Err(AuthorizationError::MessageAlreadyCreated {
+                        message_id: message_id.clone(),
+                    });
+                }
                 let reply = self.require_message(reply_to_message_id)?;
                 if channel_id != &reply.channel_id {
                     return Err(AuthorizationError::ChannelMismatch {
@@ -569,14 +665,32 @@ impl WorkspaceAccessIndex {
                 }
                 Ok(())
             }
+            EventBody::ThresholdGovernancePolicyConfigured { .. }
+            | EventBody::ThresholdGovernanceProposalCreated { .. }
+            | EventBody::ThresholdGovernanceShareSubmitted { .. }
+            | EventBody::ThresholdGovernanceFinalized { .. } => {
+                authorize_threshold_governance_event(
+                    &self.threshold_governance,
+                    &GovernanceValidationContext {
+                        workspace_id: &self.workspace_id,
+                        roles: &self.roles,
+                        root_seen: self.root_seen,
+                    },
+                    event,
+                )
+            }
         }
     }
 
     fn apply_authorized(&mut self, event: &SignedEvent) {
+        self.snapshot_sequence = self.snapshot_sequence.saturating_add(1);
         match &event.event.body {
             EventBody::WorkspaceCreated { .. } => {
                 self.root_seen = true;
                 self.root_device_id = Some(event.event.author_device_id.clone());
+                self.root_event_id = Some(event.event_id.clone());
+                self.threshold_governance.effective_root_owner_device_id =
+                    Some(event.event.author_device_id.clone());
                 self.roles
                     .insert(event.event.author_device_id.clone(), WorkspaceRole::Owner);
             }
@@ -584,7 +698,13 @@ impl WorkspaceAccessIndex {
                 invitee_device_id,
                 role,
             } => {
+                self.removed_device_ids.remove(invitee_device_id);
                 self.roles.insert(invitee_device_id.clone(), *role);
+                for req in self.join_requests.values_mut() {
+                    if req.requester_device_id == *invitee_device_id && req.resolved.is_none() {
+                        req.resolved = Some(WorkspaceJoinRequestResolution::Approved);
+                    }
+                }
             }
             EventBody::MemberRoleUpdated {
                 member_device_id,
@@ -596,8 +716,14 @@ impl WorkspaceAccessIndex {
             EventBody::WorkspaceInviteRecorded {
                 invite_id,
                 invitee_device_id,
+                request_id,
                 ..
             } => {
+                let mut approved_device_request_pairs = HashSet::new();
+                if let Some(req_id) = request_id {
+                    approved_device_request_pairs
+                        .insert((invitee_device_id.clone(), req_id.clone()));
+                }
                 self.invites.insert(
                     invite_id.clone(),
                     WorkspaceInviteAccess {
@@ -605,8 +731,18 @@ impl WorkspaceAccessIndex {
                         claim_count: 0,
                         revoked: false,
                         invitee_device_id: Some(invitee_device_id.clone()),
+                        claimed_device_ids: HashSet::new(),
+                        claimed_request_ids: HashSet::new(),
+                        approved_device_request_pairs,
                     },
                 );
+                if let Some(req_id) = request_id
+                    && let Some(req) = self.join_requests.get_mut(req_id)
+                    && req.requester_device_id == *invitee_device_id
+                    && req.resolved.is_none()
+                {
+                    req.resolved = Some(WorkspaceJoinRequestResolution::Approved);
+                }
             }
             EventBody::WorkspaceInviteCapabilityCreated {
                 invite_id,
@@ -620,29 +756,81 @@ impl WorkspaceAccessIndex {
                         claim_count: 0,
                         revoked: false,
                         invitee_device_id: None,
+                        claimed_device_ids: HashSet::new(),
+                        claimed_request_ids: HashSet::new(),
+                        approved_device_request_pairs: HashSet::new(),
                     },
                 );
             }
-            EventBody::WorkspaceInviteClaimed { invite_id, .. } => {
+            EventBody::WorkspaceInviteClaimed {
+                invite_id,
+                invitee_device_id,
+                request_id,
+            } => {
                 if let Some(invite) = self.invites.get_mut(invite_id) {
                     invite.claim_count = invite.claim_count.saturating_add(1);
+                    invite.claimed_device_ids.insert(invitee_device_id.clone());
+                    invite.claimed_request_ids.insert(request_id.clone());
+                    invite
+                        .approved_device_request_pairs
+                        .insert((invitee_device_id.clone(), request_id.clone()));
+                }
+                if let Some(req) = self.join_requests.get_mut(request_id)
+                    && req.requester_device_id == *invitee_device_id
+                    && req.resolved.is_none()
+                {
+                    req.resolved = Some(WorkspaceJoinRequestResolution::Approved);
                 }
             }
             EventBody::WorkspaceInviteResolved { invite_id, .. } => {
-                if let Some(invite) = self.invites.get_mut(invite_id) {
+                if let Some(invite) = self.invites.get_mut(invite_id)
+                    && !invite.revoked
+                    && invite.claim_count < invite.max_claims
+                {
                     invite.revoked = true;
                 }
             }
-            EventBody::WorkspaceJoinRequestRecorded { request_id, .. } => {
-                self.join_requests.insert(request_id.clone());
+            EventBody::WorkspaceJoinRequestRecorded {
+                request_id,
+                requester_device_id,
+                ..
+            } => {
+                let already_approved = self.roles.contains_key(requester_device_id)
+                    || self.invites.values().any(|invite| {
+                        invite
+                            .approved_device_request_pairs
+                            .contains(&(requester_device_id.clone(), request_id.clone()))
+                    });
+                self.join_requests.insert(
+                    request_id.clone(),
+                    WorkspaceJoinRequestAccess {
+                        requester_device_id: requester_device_id.clone(),
+                        resolved: already_approved
+                            .then_some(WorkspaceJoinRequestResolution::Approved),
+                    },
+                );
             }
-            EventBody::WorkspaceJoinRequestResolved { .. } => {}
+            EventBody::WorkspaceJoinRequestResolved {
+                request_id,
+                resolution,
+            } => {
+                if let Some(req) = self.join_requests.get_mut(request_id)
+                    && req.resolved.is_none()
+                {
+                    req.resolved = Some(*resolution);
+                }
+            }
             EventBody::MemberRemoved { removed_device_id } => {
                 self.roles.remove(removed_device_id);
+                self.removed_device_ids.insert(removed_device_id.clone());
                 self.person_links.remove(removed_device_id);
                 for channel in self.channels.values_mut() {
                     channel.members.remove(removed_device_id);
                 }
+                apply_member_removed_to_governance(
+                    &mut self.threshold_governance,
+                    removed_device_id,
+                );
             }
             EventBody::ChannelCreated {
                 channel_id,
@@ -771,6 +959,16 @@ impl WorkspaceAccessIndex {
                 self.event_channels
                     .insert(event.event_id.clone(), channel_id.clone());
             }
+            EventBody::ThresholdGovernancePolicyConfigured { .. }
+            | EventBody::ThresholdGovernanceProposalCreated { .. }
+            | EventBody::ThresholdGovernanceShareSubmitted { .. }
+            | EventBody::ThresholdGovernanceFinalized { .. } => {
+                apply_authorized_threshold_governance(
+                    &mut self.threshold_governance,
+                    &mut self.roles,
+                    event,
+                );
+            }
         }
 
         if !matches!(
@@ -823,57 +1021,20 @@ impl WorkspaceAccessIndex {
                     channel_id: channel_id.clone(),
                 })?;
 
-        if !channel.is_private
-            || channel.creator_device_id == *device_id
+        if !channel.is_private {
+            if !matches!(role, WorkspaceRole::Guest) {
+                return Ok(());
+            }
+        } else if channel.creator_device_id == *device_id
             || matches!(role, WorkspaceRole::Owner | WorkspaceRole::Admin)
         {
-            Ok(())
-        } else {
-            Err(AuthorizationError::ChannelMemberGrantDenied {
-                channel_id: channel_id.clone(),
-                device_id: device_id.clone(),
-            })
+            return Ok(());
         }
-    }
 
-    fn require_workspace_openmls_committer(
-        &self,
-        device_id: &DeviceId,
-    ) -> Result<(), AuthorizationError> {
-        let creator_device_id = self
-            .root_device_id
-            .as_ref()
-            .ok_or(AuthorizationError::MissingWorkspaceRoot)?;
-        if creator_device_id == device_id {
-            Ok(())
-        } else {
-            Err(AuthorizationError::WorkspaceOpenMlsCommitterDenied {
-                device_id: device_id.clone(),
-                creator_device_id: creator_device_id.clone(),
-            })
-        }
-    }
-
-    fn require_channel_openmls_committer(
-        &self,
-        channel_id: &ChannelId,
-        device_id: &DeviceId,
-    ) -> Result<(), AuthorizationError> {
-        let channel =
-            self.channels
-                .get(channel_id)
-                .ok_or_else(|| AuthorizationError::ChannelNotFound {
-                    channel_id: channel_id.clone(),
-                })?;
-        if channel.creator_device_id == *device_id {
-            Ok(())
-        } else {
-            Err(AuthorizationError::ChannelOpenMlsCommitterDenied {
-                channel_id: channel_id.clone(),
-                device_id: device_id.clone(),
-                creator_device_id: channel.creator_device_id.clone(),
-            })
-        }
+        Err(AuthorizationError::ChannelMemberGrantDenied {
+            channel_id: channel_id.clone(),
+            device_id: device_id.clone(),
+        })
     }
 
     fn require_message(

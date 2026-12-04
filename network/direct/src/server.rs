@@ -5,7 +5,7 @@ use std::{
 
 use chaft_media::BlobStore;
 use chaft_net::NetError;
-use chaft_store::EventStore;
+use chaft_store::{EventStore, StoreError};
 use chaft_types::EventId;
 use chaft_wire::{
     WireBlobEnvelope, WireSyncRequest, WireSyncRequestKind, WireSyncResponse, decode_sync_request,
@@ -19,7 +19,9 @@ use tokio::{
     task::JoinSet,
 };
 
-use crate::{client_wire::*, framing::*, traits::*, validation::*, *};
+use crate::{client_wire::*, framing::*, rbsr::*, traits::*, trust_pins::*, validation::*, *};
+
+const MAX_PUBLISH_CONFLICT_RETRIES: usize = 4;
 
 pub struct DirectPeerServer {
     listener: TcpListener,
@@ -32,6 +34,7 @@ pub struct SyncPeerStore {
     blob_store: Option<Arc<BlobStore>>,
     join_request_inbox: Option<Arc<dyn JoinRequestInbox>>,
     join_response_inbox: Option<Arc<dyn JoinResponseInbox>>,
+    trust_pins: Arc<Mutex<WorkspaceTrustPinStore>>,
 }
 
 impl SyncPeerStore {
@@ -41,6 +44,7 @@ impl SyncPeerStore {
             blob_store: None,
             join_request_inbox: None,
             join_response_inbox: None,
+            trust_pins: Arc::new(Mutex::new(WorkspaceTrustPinStore::default())),
         }
     }
 
@@ -50,6 +54,7 @@ impl SyncPeerStore {
             blob_store: Some(Arc::new(blob_store)),
             join_request_inbox: None,
             join_response_inbox: None,
+            trust_pins: Arc::new(Mutex::new(WorkspaceTrustPinStore::default())),
         }
     }
 
@@ -62,6 +67,7 @@ impl SyncPeerStore {
             blob_store: None,
             join_request_inbox: Some(join_request_inbox),
             join_response_inbox: None,
+            trust_pins: Arc::new(Mutex::new(WorkspaceTrustPinStore::default())),
         }
     }
 
@@ -75,6 +81,7 @@ impl SyncPeerStore {
             blob_store: Some(Arc::new(blob_store)),
             join_request_inbox: Some(join_request_inbox),
             join_response_inbox: None,
+            trust_pins: Arc::new(Mutex::new(WorkspaceTrustPinStore::default())),
         }
     }
 
@@ -88,6 +95,7 @@ impl SyncPeerStore {
             blob_store: None,
             join_request_inbox: Some(join_request_inbox),
             join_response_inbox: Some(join_response_inbox),
+            trust_pins: Arc::new(Mutex::new(WorkspaceTrustPinStore::default())),
         }
     }
 
@@ -102,6 +110,7 @@ impl SyncPeerStore {
             blob_store: Some(Arc::new(blob_store)),
             join_request_inbox: Some(join_request_inbox),
             join_response_inbox: Some(join_response_inbox),
+            trust_pins: Arc::new(Mutex::new(WorkspaceTrustPinStore::default())),
         }
     }
 
@@ -109,12 +118,13 @@ impl SyncPeerStore {
     where
         S: AsyncRead + AsyncWrite + Unpin,
     {
-        handle_sync_stream_with_join_request_inbox(
+        handle_sync_stream_with_trust_pins(
             stream,
             Arc::clone(&self.store),
             self.blob_store.clone(),
             self.join_request_inbox.clone(),
             self.join_response_inbox.clone(),
+            Arc::clone(&self.trust_pins),
         )
         .await
     }
@@ -288,12 +298,13 @@ pub(crate) async fn handle_connection(
     sync_store.serve_stream(&mut stream).await
 }
 
-pub(crate) async fn handle_sync_stream_with_join_request_inbox<S>(
+pub(crate) async fn handle_sync_stream_with_trust_pins<S>(
     stream: &mut S,
     store: Arc<Mutex<EventStore>>,
     blob_store: Option<Arc<BlobStore>>,
     join_request_inbox: Option<Arc<dyn JoinRequestInbox>>,
     join_response_inbox: Option<Arc<dyn JoinResponseInbox>>,
+    trust_pins: Arc<Mutex<WorkspaceTrustPinStore>>,
 ) -> Result<(), NetError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -303,12 +314,13 @@ where
         .map_err(|error| NetError::Protocol(error.to_string()))
     {
         Ok(request) => match tokio::task::spawn_blocking(move || {
-            handle_request_with_join_request_inbox(
+            handle_request_with_trust_pins(
                 request,
                 store,
                 blob_store,
                 join_request_inbox,
                 join_response_inbox,
+                trust_pins,
             )
         })
         .await
@@ -336,6 +348,8 @@ pub(crate) fn sync_error_response(error: NetError) -> WireSyncResponse {
         blob_availability: Vec::new(),
         event_envelopes: Vec::new(),
         inventory_total_count: None,
+        inventory_next_cursor: None,
+        rbsr_results: Vec::new(),
     }
 }
 
@@ -386,16 +400,39 @@ pub(crate) fn bounded_sync_response_error(error: &str) -> String {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct InventoryPageRequest {
-    start_index: usize,
-    limit: usize,
+pub(crate) enum InventoryPageRequest {
+    Offset { start_index: usize, limit: usize },
+    KeysetCursor { after_rowid: u64, limit: usize },
 }
 
 pub(crate) fn inventory_page_request(
     request: &WireSyncRequest,
-) -> Result<Option<InventoryPageRequest>, NetError> {
+) -> Result<InventoryPageRequest, NetError> {
+    if request.inventory_start_index.is_some() && request.inventory_after_rowid.is_some() {
+        return Err(NetError::Protocol(
+            "inventory_start_index and inventory_after_rowid are mutually exclusive".to_owned(),
+        ));
+    }
+
+    if let Some(after_rowid) = request.inventory_after_rowid {
+        let limit = request.inventory_limit.ok_or_else(|| {
+            NetError::Protocol("inventory_after_rowid requires inventory_limit".to_owned())
+        })?;
+        let limit = inventory_page_value("inventory_limit", limit)?;
+        validate_request_item_count(
+            "inventory page",
+            limit,
+            MAX_INVENTORY_EVENT_IDS_PER_RESPONSE,
+        )?;
+        let _ = inventory_page_value("inventory_after_rowid", after_rowid)?;
+        return Ok(InventoryPageRequest::KeysetCursor { after_rowid, limit });
+    }
+
     match (request.inventory_start_index, request.inventory_limit) {
-        (None, None) => Ok(None),
+        (None, None) => Ok(InventoryPageRequest::Offset {
+            start_index: 0,
+            limit: MAX_INVENTORY_EVENT_IDS_PER_RESPONSE,
+        }),
         (Some(_), None) => Err(NetError::Protocol(
             "inventory_start_index requires inventory_limit".to_owned(),
         )),
@@ -408,13 +445,72 @@ pub(crate) fn inventory_page_request(
                 limit,
                 MAX_INVENTORY_EVENT_IDS_PER_RESPONSE,
             )?;
-            Ok(Some(InventoryPageRequest { start_index, limit }))
+            Ok(InventoryPageRequest::Offset { start_index, limit })
         }
     }
 }
 
 pub(crate) fn inventory_page_value(context: &str, value: u64) -> Result<usize, NetError> {
     usize::try_from(value).map_err(|_| NetError::Protocol(format!("{context} is too large")))
+}
+
+/// Fetches a page of servable event IDs using either SQLite `WHERE rowid > ?` keyset pagination
+/// or legacy offset pagination.
+fn fetch_servable_inventory_page(
+    store: &EventStore,
+    workspace_id: Option<&str>,
+    page: InventoryPageRequest,
+) -> Result<(Vec<EventId>, u64, Option<u64>), NetError> {
+    let total_count = match workspace_id {
+        Some(workspace_id) => store
+            .count_servable_events_for_workspace(workspace_id)
+            .map_err(|error| NetError::Protocol(error.to_string()))?,
+        None => store
+            .count_servable_events()
+            .map_err(|error| NetError::Protocol(error.to_string()))?,
+    };
+
+    match page {
+        InventoryPageRequest::Offset { start_index, limit } => {
+            let event_ids = match workspace_id {
+                Some(workspace_id) => store
+                    .list_servable_event_ids_for_workspace_page(workspace_id, start_index, limit)
+                    .map_err(|error| NetError::Protocol(error.to_string()))?,
+                None => store
+                    .list_servable_event_ids_page(start_index, limit)
+                    .map_err(|error| NetError::Protocol(error.to_string()))?,
+            };
+            Ok((event_ids, total_count as u64, None))
+        }
+        InventoryPageRequest::KeysetCursor { after_rowid, limit } => {
+            let _ = inventory_page_value("inventory_after_rowid", after_rowid)?;
+            let cursor_page = match workspace_id {
+                Some(workspace_id) => store
+                    .list_servable_event_ids_for_workspace_after_cursor(
+                        workspace_id,
+                        Some(after_rowid),
+                        limit,
+                    )
+                    .map_err(|error| NetError::Protocol(error.to_string()))?,
+                None => store
+                    .list_servable_event_ids_after_cursor(Some(after_rowid), limit)
+                    .map_err(|error| NetError::Protocol(error.to_string()))?,
+            };
+            Ok((
+                cursor_page.event_ids,
+                total_count as u64,
+                cursor_page.next_cursor,
+            ))
+        }
+    }
+}
+
+fn lock_trust_pins(
+    trust_pins: &Arc<Mutex<WorkspaceTrustPinStore>>,
+) -> Result<std::sync::MutexGuard<'_, WorkspaceTrustPinStore>, NetError> {
+    trust_pins
+        .lock()
+        .map_err(|_| NetError::Protocol("workspace trust pin lock poisoned".to_owned()))
 }
 
 #[cfg(test)]
@@ -426,12 +522,31 @@ pub(crate) fn handle_request(
     handle_request_with_join_request_inbox(request, store, blob_store, None, None)
 }
 
+#[cfg(test)]
 pub(crate) fn handle_request_with_join_request_inbox(
     request: WireSyncRequest,
     store: Arc<Mutex<EventStore>>,
     blob_store: Option<Arc<BlobStore>>,
     join_request_inbox: Option<Arc<dyn JoinRequestInbox>>,
     join_response_inbox: Option<Arc<dyn JoinResponseInbox>>,
+) -> Result<WireSyncResponse, NetError> {
+    handle_request_with_trust_pins(
+        request,
+        store,
+        blob_store,
+        join_request_inbox,
+        join_response_inbox,
+        Arc::new(Mutex::new(WorkspaceTrustPinStore::default())),
+    )
+}
+
+pub(crate) fn handle_request_with_trust_pins(
+    request: WireSyncRequest,
+    store: Arc<Mutex<EventStore>>,
+    blob_store: Option<Arc<BlobStore>>,
+    join_request_inbox: Option<Arc<dyn JoinRequestInbox>>,
+    join_response_inbox: Option<Arc<dyn JoinResponseInbox>>,
+    trust_pins: Arc<Mutex<WorkspaceTrustPinStore>>,
 ) -> Result<WireSyncResponse, NetError> {
     let kind = WireSyncRequestKind::try_from(request.kind)
         .map_err(|_| NetError::Protocol(format!("unknown sync request kind {}", request.kind)))?;
@@ -445,45 +560,26 @@ pub(crate) fn handle_request_with_join_request_inbox(
                     workspace_id: true,
                     inventory_start_index: true,
                     inventory_limit: true,
+                    inventory_after_rowid: true,
                     ..AllowedRequestFields::empty()
                 },
             )?;
             validate_request_workspace_id_option("inventory", request.workspace_id.as_deref())?;
-            let inventory_page =
-                inventory_page_request(&request)?.unwrap_or(InventoryPageRequest {
-                    start_index: 0,
-                    limit: MAX_INVENTORY_EVENT_IDS_PER_RESPONSE,
-                });
-            let (event_ids, inventory_total_count) = {
+            let inventory_page = inventory_page_request(&request)?;
+            let (event_ids, total_count, inventory_next_cursor) = {
                 let store = lock_event_store(&store)?;
-                match request.workspace_id {
-                    Some(workspace_id) => {
-                        let total_count = store
-                            .count_servable_events_for_workspace(&workspace_id)
-                            .map_err(|error| NetError::Protocol(error.to_string()))?;
-                        let event_ids = store
-                            .list_servable_event_ids_for_workspace_page(
-                                &workspace_id,
-                                inventory_page.start_index,
-                                inventory_page.limit,
-                            )
-                            .map_err(|error| NetError::Protocol(error.to_string()))?;
-                        (event_ids, Some(total_count as u64))
-                    }
-                    None => {
-                        let total_count = store
-                            .count_servable_events()
-                            .map_err(|error| NetError::Protocol(error.to_string()))?;
-                        let event_ids = store
-                            .list_servable_event_ids_page(
-                                inventory_page.start_index,
-                                inventory_page.limit,
-                            )
-                            .map_err(|error| NetError::Protocol(error.to_string()))?;
-                        (event_ids, Some(total_count as u64))
-                    }
-                }
+                fetch_servable_inventory_page(
+                    &store,
+                    request.workspace_id.as_deref(),
+                    inventory_page,
+                )?
             };
+            #[cfg(feature = "formal-trace")]
+            if request.inventory_limit.is_some() || request.inventory_after_rowid.is_some() {
+                crate::formal_trace::emit(&serde_json::json!({
+                    "action": "FetchNextPage",
+                }));
+            }
             Ok(WireSyncResponse {
                 event_ids: event_ids.into_iter().map(|event_id| event_id.0).collect(),
                 events: Vec::new(),
@@ -492,7 +588,9 @@ pub(crate) fn handle_request_with_join_request_inbox(
                 blob_descriptors: Vec::new(),
                 blob_availability: Vec::new(),
                 event_envelopes: Vec::new(),
-                inventory_total_count,
+                inventory_total_count: Some(total_count),
+                inventory_next_cursor,
+                rbsr_results: Vec::new(),
             })
         }
         WireSyncRequestKind::FetchEvents => {
@@ -533,6 +631,8 @@ pub(crate) fn handle_request_with_join_request_inbox(
                 blob_availability: Vec::new(),
                 event_envelopes: Vec::new(),
                 inventory_total_count: None,
+                inventory_next_cursor: None,
+                rbsr_results: Vec::new(),
             };
             for event in &events {
                 response.event_envelopes.push(encode_event_envelope(event));
@@ -601,21 +701,134 @@ pub(crate) fn handle_request_with_join_request_inbox(
                 &publish_events,
             )?;
 
-            let store = lock_event_store(&store)?;
-            let mut history = match workspace_id {
-                Some(workspace_id) => store
-                    .list_servable_events_for_workspace(&workspace_id.0)
-                    .map_err(|error| NetError::Protocol(error.to_string()))?,
-                None => Vec::new(),
-            };
+            if let Some(workspace_id) = workspace_id {
+                let mut committed = false;
+                for _attempt in 0..MAX_PUBLISH_CONFLICT_RETRIES {
+                    let store_guard = lock_event_store(&store)?;
+                    let mut pins_guard = lock_trust_pins(&trust_pins)?;
 
-            authorize_proof_events(&mut history, proof_events)?;
-            authorize_and_store_publish_events(
-                &store,
-                &mut history,
-                &trust_snapshots,
-                publish_events,
-            )?;
+                    let history = store_guard
+                        .list_servable_events_for_workspace(&workspace_id.0)
+                        .map_err(|error| NetError::Protocol(error.to_string()))?;
+                    let expected_event_ids = store_guard
+                        .list_event_ids_for_workspace(&workspace_id.0)
+                        .map_err(|error| NetError::Protocol(error.to_string()))?;
+                    let pin = load_effective_workspace_trust_pin(
+                        &pins_guard,
+                        &store_guard,
+                        &workspace_id,
+                        &history,
+                    )?;
+                    let history_has_root = canonical_history_has_root(&history);
+
+                    let validated_pin = validate_publish_against_trust_pin(
+                        &pin,
+                        &workspace_id,
+                        history_has_root,
+                        &proof_events,
+                        &trust_snapshots,
+                        &publish_events,
+                    )
+                    .inspect_err(|_error| {
+                        #[cfg(feature = "formal-trace")]
+                        {
+                            let msg = _error.to_string();
+                            if msg.contains("workspace root mismatch") {
+                                crate::formal_trace::emit(&serde_json::json!({
+                                    "action": "RejectForgedPublish",
+                                }));
+                            } else if msg.contains("revoked device") || msg.contains("is revoked") {
+                                crate::formal_trace::emit(&serde_json::json!({
+                                    "action": "RejectRevokedPublish",
+                                }));
+                            }
+                        }
+                    })?;
+
+                    let (authorized_to_store, updated_revoked) = authorize_publish_batch_in_memory(
+                        &workspace_id,
+                        &history,
+                        proof_events.clone(),
+                        &trust_snapshots,
+                        publish_events.clone(),
+                        &pin.revoked_device_ids,
+                    )
+                    .inspect_err(|_error| {
+                        #[cfg(feature = "formal-trace")]
+                        {
+                            let msg = _error.to_string();
+                            if msg.contains("workspace root mismatch") {
+                                crate::formal_trace::emit(&serde_json::json!({
+                                    "action": "RejectForgedPublish",
+                                }));
+                            } else if msg.contains("revoked device") || msg.contains("is revoked") {
+                                crate::formal_trace::emit(&serde_json::json!({
+                                    "action": "RejectRevokedPublish",
+                                }));
+                            }
+                        }
+                    })?;
+
+                    let mut final_revoked = updated_revoked;
+                    if !history_has_root {
+                        final_revoked.extend(validated_pin.revoked_device_ids);
+                    }
+                    let updated_pin = WorkspaceTrustPin {
+                        root: validated_pin.root,
+                        revoked_device_ids: final_revoked,
+                        max_snapshot_sequence_by_author: validated_pin
+                            .max_snapshot_sequence_by_author,
+                        max_threshold_governance_epoch: validated_pin
+                            .max_threshold_governance_epoch,
+                    };
+
+                    if authorized_to_store.is_empty() && updated_pin == pin {
+                        committed = true;
+                        break;
+                    }
+
+                    let encoded_pin = if updated_pin != pin {
+                        encode_workspace_trust_pin_bytes(&updated_pin)?
+                    } else {
+                        None
+                    };
+                    let local_state_entry = encoded_pin.as_deref().map(|bytes| {
+                        (
+                            TRUST_PIN_NAMESPACE,
+                            workspace_id.0.as_str(),
+                            TRUST_PIN_SCHEMA_VERSION,
+                            bytes,
+                        )
+                    });
+
+                    match store_guard
+                        .append_events_and_local_state_atomically_if_workspace_history_matches(
+                            &workspace_id.0,
+                            &expected_event_ids,
+                            &authorized_to_store,
+                            local_state_entry,
+                        ) {
+                        Ok(()) => {
+                            if updated_pin != pin {
+                                pins_guard.upsert(
+                                    workspace_id.clone(),
+                                    updated_pin,
+                                    history_has_root,
+                                );
+                            }
+                            committed = true;
+                            break;
+                        }
+                        Err(StoreError::WorkspaceHistoryChanged) => continue,
+                        Err(error) => return Err(NetError::Protocol(error.to_string())),
+                    }
+                }
+                if !committed {
+                    return Err(NetError::Protocol(
+                        "workspace history changed concurrently during publish".to_owned(),
+                    ));
+                }
+            }
 
             Ok(WireSyncResponse {
                 event_ids: Vec::new(),
@@ -626,6 +839,8 @@ pub(crate) fn handle_request_with_join_request_inbox(
                 blob_availability: Vec::new(),
                 event_envelopes: Vec::new(),
                 inventory_total_count: None,
+                inventory_next_cursor: None,
+                rbsr_results: Vec::new(),
             })
         }
         WireSyncRequestKind::SubmitJoinRequest => {
@@ -673,6 +888,8 @@ pub(crate) fn handle_request_with_join_request_inbox(
                 blob_availability: Vec::new(),
                 event_envelopes: Vec::new(),
                 inventory_total_count: None,
+                inventory_next_cursor: None,
+                rbsr_results: Vec::new(),
             })
         }
         WireSyncRequestKind::SubmitJoinResponse => {
@@ -720,6 +937,8 @@ pub(crate) fn handle_request_with_join_request_inbox(
                 blob_availability: Vec::new(),
                 event_envelopes: Vec::new(),
                 inventory_total_count: None,
+                inventory_next_cursor: None,
+                rbsr_results: Vec::new(),
             })
         }
         WireSyncRequestKind::FetchJoinRequests => {
@@ -784,6 +1003,8 @@ pub(crate) fn handle_request_with_join_request_inbox(
                 blob_availability: Vec::new(),
                 event_envelopes: Vec::new(),
                 inventory_total_count: None,
+                inventory_next_cursor: None,
+                rbsr_results: Vec::new(),
             };
             validate_sync_response_frame_len("fetch-join-responses", &response)?;
             Ok(response)
@@ -820,6 +1041,22 @@ pub(crate) fn handle_request_with_join_request_inbox(
                 }
             } else {
                 for descriptor in &descriptors {
+                    if let Ok(Some(existing)) = blob_store.get_manifest(&descriptor.hash)
+                        && &existing != descriptor
+                    {
+                        return Err(NetError::Protocol(
+                            "conflicting blob manifest already exists".to_owned(),
+                        ));
+                    }
+                    if let Ok(Some(existing_bytes)) = blob_store.get_bytes(&descriptor.hash)
+                        && existing_bytes.len() as u64 != descriptor.byte_len
+                    {
+                        return Err(NetError::Protocol(
+                            "conflicting blob manifest disagrees with stored blob".to_owned(),
+                        ));
+                    }
+                }
+                for descriptor in &descriptors {
                     blob_store
                         .put_manifest(descriptor)
                         .map_err(|error| NetError::Protocol(error.to_string()))?;
@@ -839,6 +1076,8 @@ pub(crate) fn handle_request_with_join_request_inbox(
                 blob_availability: Vec::new(),
                 event_envelopes: Vec::new(),
                 inventory_total_count: None,
+                inventory_next_cursor: None,
+                rbsr_results: Vec::new(),
             })
         }
         WireSyncRequestKind::FetchBlobs => {
@@ -869,6 +1108,8 @@ pub(crate) fn handle_request_with_join_request_inbox(
                 blob_availability: Vec::new(),
                 event_envelopes: Vec::new(),
                 inventory_total_count: None,
+                inventory_next_cursor: None,
+                rbsr_results: Vec::new(),
             };
             for hash in request.blob_hashes {
                 if let Some(availability) = blob_store
@@ -880,15 +1121,20 @@ pub(crate) fn handle_request_with_join_request_inbox(
                         .push(availability_to_wire(&availability));
                     validate_sync_response_frame_len("fetch-blobs", &response)?;
                 }
+                let manifest = blob_store
+                    .get_manifest(&hash)
+                    .map_err(|error| NetError::Protocol(error.to_string()))?;
                 if let Some(bytes) = blob_store
                     .get_bytes(&hash)
                     .map_err(|error| NetError::Protocol(error.to_string()))?
                 {
-                    response.blobs.push(WireBlobEnvelope {
-                        hash: hash.clone(),
-                        bytes,
-                    });
-                    validate_sync_response_frame_len("fetch-blobs", &response)?;
+                    if manifest.is_none() || bytes.len() <= MAX_WHOLE_BLOB_UPLOAD_BATCH_BYTES {
+                        response.blobs.push(WireBlobEnvelope {
+                            hash: hash.clone(),
+                            bytes,
+                        });
+                        validate_sync_response_frame_len("fetch-blobs", &response)?;
+                    }
                 } else if let Some(bytes) = blob_store
                     .get_chunk(&hash)
                     .map_err(|error| NetError::Protocol(error.to_string()))?
@@ -899,10 +1145,7 @@ pub(crate) fn handle_request_with_join_request_inbox(
                     });
                     validate_sync_response_frame_len("fetch-blobs", &response)?;
                 }
-                if let Some(descriptor) = blob_store
-                    .get_manifest(&hash)
-                    .map_err(|error| NetError::Protocol(error.to_string()))?
-                {
+                if let Some(descriptor) = manifest {
                     response
                         .blob_descriptors
                         .push(descriptor_to_wire(&descriptor));
@@ -942,6 +1185,8 @@ pub(crate) fn handle_request_with_join_request_inbox(
                 blob_availability: Vec::new(),
                 event_envelopes: Vec::new(),
                 inventory_total_count: None,
+                inventory_next_cursor: None,
+                rbsr_results: Vec::new(),
             };
             for hash in request.blob_hashes {
                 if let Some(availability) = blob_store
@@ -956,6 +1201,53 @@ pub(crate) fn handle_request_with_join_request_inbox(
             }
             Ok(response)
         }
+        WireSyncRequestKind::RbsrReconcile => {
+            validate_request_shape(
+                &request,
+                "rbsr-reconcile",
+                AllowedRequestFields {
+                    workspace_id: true,
+                    rbsr_ranges: true,
+                    inventory_limit: true,
+                    ..AllowedRequestFields::empty()
+                },
+            )?;
+            validate_request_workspace_id_option(
+                "rbsr-reconcile",
+                request.workspace_id.as_deref(),
+            )?;
+            validate_rbsr_request_ranges(&request.rbsr_ranges)?;
+            let leaf_threshold = match request.inventory_limit {
+                Some(0) => {
+                    return Err(NetError::Protocol(
+                        "rbsr-reconcile inventory_limit must be greater than zero".to_owned(),
+                    ));
+                }
+                Some(limit) => inventory_page_value("rbsr-reconcile inventory_limit", limit)?
+                    .min(MAX_INVENTORY_EVENT_IDS_PER_RESPONSE),
+                None => RBSR_LEAF_THRESHOLD,
+            };
+            let sorted_items = {
+                let store = lock_event_store(&store)?;
+                load_sorted_rbsr_items_from_store(&store, request.workspace_id.as_deref())?
+            };
+            let rbsr_results =
+                evaluate_rbsr_ranges(&sorted_items, &request.rbsr_ranges, leaf_threshold)?;
+            let response = WireSyncResponse {
+                event_ids: Vec::new(),
+                events: Vec::new(),
+                error: None,
+                blobs: Vec::new(),
+                blob_descriptors: Vec::new(),
+                blob_availability: Vec::new(),
+                event_envelopes: Vec::new(),
+                inventory_total_count: None,
+                inventory_next_cursor: None,
+                rbsr_results,
+            };
+            validate_sync_response_frame_len("rbsr-reconcile", &response)?;
+            Ok(response)
+        }
         WireSyncRequestKind::Unspecified => Ok(WireSyncResponse {
             event_ids: Vec::new(),
             events: Vec::new(),
@@ -965,6 +1257,8 @@ pub(crate) fn handle_request_with_join_request_inbox(
             blob_availability: Vec::new(),
             event_envelopes: Vec::new(),
             inventory_total_count: None,
+            inventory_next_cursor: None,
+            rbsr_results: Vec::new(),
         }),
     }
 }

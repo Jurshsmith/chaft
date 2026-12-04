@@ -38,7 +38,7 @@ QtObject {
         }
         if (chaftController.keyTransferJson.length > 0
                 && setupScroll.keyTransferIsCurrentWorkspaceRecoveryBundle()) {
-            setupScroll.app.openSaveKeyTransferDialog("decryption key kit")
+            setupScroll.app.openSaveKeyTransferDialog("recovery key backup")
             return true
         }
         if (setupScroll.addDeviceRecoveryPassphraseField.text.trim().length === 0) {
@@ -306,14 +306,6 @@ QtObject {
         }
     }
 
-    function inviteDeviceFieldLabel() {
-        return "Invite label or access request"
-    }
-
-    function inviteDeviceFieldPlaceholder() {
-        return "Optional name, or paste an access request"
-    }
-
     function createInviteActionLabel() {
         if (setupScroll.loadedJoinRequestObject() !== null) {
             return "Approve request"
@@ -454,21 +446,6 @@ QtObject {
     function invitePackageRoleLabel() {
         var invite = setupScroll.invitePackageObject()
         return setupScroll.app.roleLabel(invite ? invite.role : "member")
-    }
-
-    function inviteExpiryDays() {
-        var index = setupScroll.inviteExpiryBox.currentIndex
-        return index >= 0 && index < setupScroll.inviteExpiryDayOptions.length
-            ? setupScroll.inviteExpiryDayOptions[index]
-            : 7
-    }
-
-    function inviteExpiryChoiceLabel() {
-        var days = setupScroll.inviteExpiryDays()
-        if (days <= 0) {
-            return "never expires"
-        }
-        return days === 1 ? "expires in 1 day" : "expires in " + days + " days"
     }
 
     function invitePackageExpiryLabel() {
@@ -687,10 +664,10 @@ QtObject {
                 : "access request"
         }
         if (setupScroll.keyTransferIsWorkspaceCard()) {
-            return "request link"
+            return "workspace request link"
         }
         if (setupScroll.keyTransferIsRecoveryBundle()) {
-            return "decryption key kit"
+            return "recovery key backup"
         }
         if (setupScroll.keyTransferIsAccessFile()) {
             return "access file"
@@ -700,7 +677,7 @@ QtObject {
 
     function keyTransferDisplayLabel() {
         return setupScroll.keyTransferIsRecoveryBundle()
-            ? "decryption key kit"
+            ? "recovery key backup"
             : setupScroll.keyTransferCopyLabel()
     }
 
@@ -798,10 +775,7 @@ QtObject {
     }
 
     function loadedJoinRequestObject() {
-        var loaded = setupScroll.joinRequestObjectFromText(setupScroll.loadedJoinRequestText)
-        return loaded !== null
-            ? loaded
-            : setupScroll.joinRequestObjectFromText(setupScroll.inviteDeviceField.text)
+        return setupScroll.joinRequestObjectFromText(setupScroll.loadedJoinRequestText)
     }
 
     function loadedJoinRequestLabel() {
@@ -1024,6 +998,14 @@ QtObject {
             return "Request received " + requestedAt
         }
         return ""
+    }
+
+    function inviteExpiryDays() {
+        return 7
+    }
+
+    function inviteExpiryChoiceLabel() {
+        return "7 days"
     }
 
 }

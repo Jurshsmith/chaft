@@ -15,7 +15,9 @@ Rectangle {
     radius: Tokens.radiusMd
     color: themeData ? themeData.surfaceBase : "transparent"
     border.width: active ? 2 : 1
-    border.color: active ? Tokens.accent : Tokens.borderSubtle
+    border.color: active
+        ? Tokens.accent
+        : (swatchMouse.containsMouse ? Tokens.accentBorder : Tokens.borderSubtle)
     activeFocusOnTab: true
 
     Accessible.role: Accessible.Button
@@ -208,8 +210,25 @@ Rectangle {
 
     Keys.onPressed: function (event) {
         if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Space) {
-            root.choose();
-            event.accepted = true;
+            root.choose()
+            event.accepted = true
+        } else if ((event.key === Qt.Key_Left || event.key === Qt.Key_Right) && root.parent) {
+            var siblings = []
+            for (var i = 0; i < root.parent.children.length; i += 1) {
+                var child = root.parent.children[i]
+                if (child && child.visible && child.activeFocusOnTab) {
+                    siblings.push(child)
+                }
+            }
+            var idx = siblings.indexOf(root)
+            if (idx >= 0 && siblings.length > 1) {
+                var nextIdx = event.key === Qt.Key_Right
+                    ? (idx + 1) % siblings.length
+                    : (idx - 1 + siblings.length) % siblings.length
+                siblings[nextIdx].forceActiveFocus()
+                siblings[nextIdx].choose()
+                event.accepted = true
+            }
         }
     }
 }

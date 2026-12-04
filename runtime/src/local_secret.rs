@@ -1,11 +1,17 @@
 use std::{
     collections::VecDeque,
     path::Path,
-    sync::{Mutex, OnceLock},
+    sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use argon2::{Algorithm, Argon2, Params, Version};
-use chaft_crypto::{ContentKey, SealedPayload, open_aes_256_gcm_siv, seal_aes_256_gcm_siv};
+use chaft_crypto::{
+    ContentKey, SealedPayload, encode_length_prefixed_aad, open_aes_256_gcm_siv_with_aad,
+    seal_aes_256_gcm_siv,
+};
 use getrandom::SysRng;
 use rand_core::{Rng, UnwrapErr};
 use serde::{Deserialize, Serialize};
@@ -18,6 +24,7 @@ const LOCAL_SECRET_KDF_CACHE_CONTEXT: &str = "dev.chaft.local-secret-kdf-cache.v
 
 type LocalSecretKdfCache = Mutex<VecDeque<([u8; 32], Box<Zeroizing<[u8; LOCAL_SECRET_KEY_LEN]>>)>>;
 static LOCAL_SECRET_KDF_CACHE: OnceLock<LocalSecretKdfCache> = OnceLock::new();
+static LOCAL_SECRET_KDF_CACHE_GEN: AtomicU64 = AtomicU64::new(0);
 
 fn local_secret_kdf_cache() -> &'static LocalSecretKdfCache {
     LOCAL_SECRET_KDF_CACHE.get_or_init(|| Mutex::new(VecDeque::new()))
@@ -27,6 +34,7 @@ pub(crate) fn clear_local_secret_kdf_cache() {
     let mut cache = local_secret_kdf_cache()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
+    LOCAL_SECRET_KDF_CACHE_GEN.fetch_add(1, Ordering::SeqCst);
     cache.clear();
 }
 
@@ -88,6 +96,9 @@ pub(crate) fn encrypt_local_secret(
     passphrase: &str,
     plaintext: &[u8],
 ) -> Result<Vec<u8>, RuntimeError> {
+    if passphrase.trim().is_empty() {
+        return Err(RuntimeError::LocalSecretPassphraseRequired);
+    }
     let mut salt = [0; LOCAL_SECRET_SALT_LEN];
     UnwrapErr(SysRng).fill_bytes(&mut salt);
     let kdf = LocalSecretKdf {
@@ -99,14 +110,17 @@ pub(crate) fn encrypt_local_secret(
         parallelism: LOCAL_SECRET_ARGON2_PARALLELISM,
         output_len: LOCAL_SECRET_KDF_OUTPUT_LEN,
     };
-    let wrapping_key = derive_local_secret_key(passphrase, &kdf)?;
-    let aad = local_secret_aad(secret_kind, path_hint, &kdf);
+    let (wrapping_key, pending_cache_insert) = derive_local_secret_key(passphrase, &kdf)?;
+    let aad = local_secret_aad_v2(secret_kind, path_hint, &kdf);
     let sealed_payload = seal_aes_256_gcm_siv(
         local_secret_key_id(secret_kind, path_hint),
         &wrapping_key,
         plaintext,
         &aad,
     )?;
+    if let Some((gen_before, cache_key, raw_key)) = pending_cache_insert {
+        insert_local_secret_kdf_cache_if_current(gen_before, cache_key, raw_key);
+    }
 
     Ok(serde_json::to_vec_pretty(&PersistedEncryptedLocalSecret {
         schema_version: LOCAL_SECRET_SCHEMA_VERSION,
@@ -128,7 +142,7 @@ pub(crate) fn open_serialized_local_secret(
         return Ok(None);
     };
     if encrypted.storage != LOCAL_SECRET_STORAGE {
-        return Ok(None);
+        return Err(RuntimeError::UnsupportedLocalSecretFile);
     }
     open_local_secret(encrypted, secret_kind, path_hint, passphrase).map(Some)
 }
@@ -155,22 +169,33 @@ fn open_local_secret(
         return Err(RuntimeError::LocalSecretPassphraseRequired);
     };
 
-    let wrapping_key = derive_local_secret_key(passphrase, &encrypted.kdf)?;
-    let aad = local_secret_aad(secret_kind, &encrypted.path_hint, &encrypted.kdf);
-    if encrypted.sealed_payload.aad != aad {
+    let (wrapping_key, pending_cache_insert) = derive_local_secret_key(passphrase, &encrypted.kdf)?;
+    let aad_v2 = local_secret_aad_v2(secret_kind, &encrypted.path_hint, &encrypted.kdf);
+    let aad_v1 = local_secret_aad(secret_kind, &encrypted.path_hint, &encrypted.kdf);
+    let aad = if encrypted.sealed_payload.aad == aad_v2 {
+        aad_v2
+    } else if encrypted.sealed_payload.aad == aad_v1 {
+        aad_v1
+    } else {
         return Err(RuntimeError::InvalidLocalSecretFile);
+    };
+    let plaintext = open_aes_256_gcm_siv_with_aad(&wrapping_key, &encrypted.sealed_payload, &aad)?;
+    if let Some((gen_before, cache_key, raw_key)) = pending_cache_insert {
+        insert_local_secret_kdf_cache_if_current(gen_before, cache_key, raw_key);
     }
-    open_aes_256_gcm_siv(&wrapping_key, &encrypted.sealed_payload).map_err(Into::into)
+    Ok(plaintext)
 }
 
 fn normalize_path_hint(hint: &str) -> String {
     hint.replace('\\', "/")
 }
 
+type PendingLocalSecretCacheInsert = (u64, [u8; 32], Box<Zeroizing<[u8; LOCAL_SECRET_KEY_LEN]>>);
+
 fn derive_local_secret_key(
     passphrase: &str,
     kdf: &LocalSecretKdf,
-) -> Result<ContentKey, RuntimeError> {
+) -> Result<(ContentKey, Option<PendingLocalSecretCacheInsert>), RuntimeError> {
     if kdf.name != LOCAL_SECRET_KDF_ARGON2ID
         || kdf.context != LOCAL_SECRET_KDF_CONTEXT
         || kdf.salt.len() != LOCAL_SECRET_SALT_LEN
@@ -188,10 +213,11 @@ fn derive_local_secret_key(
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some((_, cached)) = cache.iter().find(|(key, _)| *key == cache_key) {
-            return Ok(ContentKey::from_bytes(***cached));
+            return Ok((ContentKey::from_bytes(***cached), None));
         }
     }
 
+    let gen_before = LOCAL_SECRET_KDF_CACHE_GEN.load(Ordering::SeqCst);
     let params = Params::new(
         kdf.memory_cost_kib,
         kdf.time_cost,
@@ -204,18 +230,48 @@ fn derive_local_secret_key(
     argon2
         .hash_password_into(passphrase.as_bytes(), &kdf.salt, &mut *bytes)
         .map_err(|error| RuntimeError::LocalSecretKdf(format!("{error:?}")))?;
-    {
-        let mut cache = local_secret_kdf_cache()
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if !cache.iter().any(|(key, _)| *key == cache_key) {
-            if cache.len() >= LOCAL_SECRET_KDF_CACHE_MAX_ENTRIES {
-                cache.pop_front();
-            }
-            cache.push_back((cache_key, Box::new(bytes.clone())));
-        }
+    let key = ContentKey::from_bytes(*bytes);
+    Ok((key, Some((gen_before, cache_key, Box::new(bytes)))))
+}
+
+fn insert_local_secret_kdf_cache_if_current(
+    gen_before: u64,
+    cache_key: [u8; 32],
+    bytes: Box<Zeroizing<[u8; LOCAL_SECRET_KEY_LEN]>>,
+) {
+    let mut cache = local_secret_kdf_cache()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if LOCAL_SECRET_KDF_CACHE_GEN.load(Ordering::SeqCst) != gen_before {
+        return;
     }
-    Ok(ContentKey::from_bytes(*bytes))
+    if !cache.iter().any(|(key, _)| *key == cache_key) {
+        if cache.len() >= LOCAL_SECRET_KDF_CACHE_MAX_ENTRIES {
+            cache.pop_front();
+        }
+        cache.push_back((cache_key, bytes));
+    }
+}
+
+fn local_secret_aad_v2(secret_kind: &str, path_hint: &str, kdf: &LocalSecretKdf) -> Vec<u8> {
+    let memory_cost = kdf.memory_cost_kib.to_le_bytes();
+    let time_cost = kdf.time_cost.to_le_bytes();
+    let parallelism = kdf.parallelism.to_le_bytes();
+    let output_len = kdf.output_len.to_le_bytes();
+    encode_length_prefixed_aad(
+        b"chaft:v2:local_secret",
+        &[
+            secret_kind.as_bytes(),
+            path_hint.as_bytes(),
+            kdf.name.as_bytes(),
+            kdf.context.as_bytes(),
+            &kdf.salt,
+            &memory_cost,
+            &time_cost,
+            &parallelism,
+            &output_len,
+        ],
+    )
 }
 
 fn local_secret_aad(secret_kind: &str, path_hint: &str, kdf: &LocalSecretKdf) -> Vec<u8> {

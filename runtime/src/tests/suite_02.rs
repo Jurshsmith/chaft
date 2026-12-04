@@ -3,8 +3,7 @@ use super::*;
 #[test]
 fn runtime_encrypts_manual_key_files_when_identity_passphrase_is_supplied() {
     let tempdir = tempfile::tempdir().unwrap();
-    LocalRuntime::open(tempdir.path(), None).unwrap();
-    let runtime =
+    let mut runtime =
         LocalRuntime::open_with_identity_passphrase(tempdir.path(), None, Some("key pass"))
             .unwrap();
     let created = runtime
@@ -27,7 +26,7 @@ fn runtime_encrypts_manual_key_files_when_identity_passphrase_is_supplied() {
     assert!(channel_key_json.contains(LOCAL_SECRET_KIND_CHANNEL_KEY));
     assert!(!channel_key_json.contains("aes_256_gcm_siv_key"));
 
-    let reopened =
+    let mut reopened =
         LocalRuntime::open_with_identity_passphrase(tempdir.path(), None, Some("key pass"))
             .unwrap();
     let exported = reopened.export_workspace_key(workspace_id.clone()).unwrap();
@@ -37,18 +36,45 @@ fn runtime_encrypts_manual_key_files_when_identity_passphrase_is_supplied() {
         .unwrap();
     assert_eq!(exported_channel.channel_id, private_channel_id.0);
 
-    let missing_passphrase = LocalRuntime::open(tempdir.path(), None).unwrap();
     assert!(matches!(
-        missing_passphrase.export_workspace_key(workspace_id.clone()),
-        Err(RuntimeError::LocalSecretPassphraseRequired)
+        LocalRuntime::open(tempdir.path(), None),
+        Err(RuntimeError::Identity(
+            IdentityError::EncryptedIdentityPassphraseRequired
+        ))
+    ));
+    assert!(matches!(
+        LocalRuntime::open_with_identity_passphrase(tempdir.path(), None, Some("wrong pass")),
+        Err(RuntimeError::Identity(IdentityError::Crypto(
+            CryptoError::OpenFailed
+        )))
     ));
 
-    let wrong_passphrase =
-        LocalRuntime::open_with_identity_passphrase(tempdir.path(), None, Some("wrong pass"))
-            .unwrap();
+    reopened.identity_passphrase = None;
     assert!(matches!(
-        wrong_passphrase.export_workspace_key(workspace_id),
+        reopened.export_workspace_key(workspace_id.clone()),
+        Err(RuntimeError::LocalSecretPassphraseRequired)
+    ));
+    reopened.identity_passphrase = Some(Zeroizing::new("wrong pass".to_owned()));
+    assert!(matches!(
+        reopened.export_workspace_key(workspace_id),
         Err(RuntimeError::Crypto(CryptoError::OpenFailed))
+    ));
+    runtime.identity_passphrase = None;
+    assert!(matches!(
+        runtime.export_channel_key(WorkspaceId(created.workspace_id), private_channel_id),
+        Err(RuntimeError::LocalSecretPassphraseRequired)
+    ));
+}
+
+#[test]
+fn runtime_rejects_passphrase_for_plaintext_identity_file() {
+    let tempdir = tempfile::tempdir().unwrap();
+    LocalRuntime::open(tempdir.path(), None).unwrap();
+    assert!(matches!(
+        LocalRuntime::open_with_identity_passphrase(tempdir.path(), None, Some("key pass")),
+        Err(RuntimeError::Identity(
+            IdentityError::PlaintextIdentityNotAllowedWithPassphrase
+        ))
     ));
 }
 
@@ -75,7 +101,6 @@ fn runtime_rejects_oversized_local_secret_file_before_parse() {
 #[test]
 fn runtime_encrypts_openmls_private_state_when_identity_passphrase_is_supplied() {
     let tempdir = tempfile::tempdir().unwrap();
-    LocalRuntime::open(tempdir.path(), None).unwrap();
     let runtime =
         LocalRuntime::open_with_identity_passphrase(tempdir.path(), None, Some("mls pass"))
             .unwrap();
@@ -104,7 +129,7 @@ fn runtime_encrypts_openmls_private_state_when_identity_passphrase_is_supplied()
     assert!(!private_group_json.contains("signatureKeyPair"));
     assert!(!private_group_json.contains("storageEntries"));
 
-    let reopened =
+    let mut reopened =
         LocalRuntime::open_with_identity_passphrase(tempdir.path(), None, Some("mls pass"))
             .unwrap();
     let updated = reopened
@@ -112,17 +137,27 @@ fn runtime_encrypts_openmls_private_state_when_identity_passphrase_is_supplied()
         .unwrap();
     assert_eq!(updated.workspace_id, workspace_id.0);
 
-    let missing_passphrase = LocalRuntime::open(tempdir.path(), None).unwrap();
     assert!(matches!(
-        missing_passphrase.update_openmls_workspace_group(workspace_id.clone()),
-        Err(RuntimeError::LocalSecretPassphraseRequired)
+        LocalRuntime::open(tempdir.path(), None),
+        Err(RuntimeError::Identity(
+            IdentityError::EncryptedIdentityPassphraseRequired
+        ))
+    ));
+    assert!(matches!(
+        LocalRuntime::open_with_identity_passphrase(tempdir.path(), None, Some("wrong pass")),
+        Err(RuntimeError::Identity(IdentityError::Crypto(
+            CryptoError::OpenFailed
+        )))
     ));
 
-    let wrong_passphrase =
-        LocalRuntime::open_with_identity_passphrase(tempdir.path(), None, Some("wrong pass"))
-            .unwrap();
+    reopened.identity_passphrase = None;
     assert!(matches!(
-        wrong_passphrase.update_openmls_workspace_group(workspace_id),
+        reopened.update_openmls_workspace_group(workspace_id.clone()),
+        Err(RuntimeError::LocalSecretPassphraseRequired)
+    ));
+    reopened.identity_passphrase = Some(Zeroizing::new("wrong pass".to_owned()));
+    assert!(matches!(
+        reopened.update_openmls_workspace_group(workspace_id),
         Err(RuntimeError::Crypto(CryptoError::OpenFailed))
     ));
     assert_eq!(group.epoch, 0);

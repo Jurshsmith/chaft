@@ -656,6 +656,8 @@ QtObject {
         var normalized = String(status || "").trim().toLowerCase()
         return normalized.indexOf("fetched ") === 0
             || normalized.indexOf("synced ") === 0
+            || normalized.indexOf("up to date") === 0
+            || normalized.indexOf("shared ") === 0
     }
 
     function maybeClearJoinWaitingForPeerFromStatus() {
@@ -824,7 +826,7 @@ QtObject {
             return
         }
         root.pendingJoinPullCompletion = false
-        if (status.toLowerCase().indexOf("fetched ") === 0) {
+        if (root.historySyncStatusSucceeded(status)) {
             root.clearJoinWaitingForPeer()
             if (chaftController.peerHosting) {
                 chaftController.refreshHostedPeerEndpointHint()

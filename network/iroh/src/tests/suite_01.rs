@@ -998,6 +998,8 @@ async fn native_iroh_fetch_blobs_splits_after_bounded_oversized_response_error()
                     blob_availability: Vec::new(),
                     event_envelopes: Vec::new(),
                     inventory_total_count: None,
+                    inventory_next_cursor: None,
+                    rbsr_results: Vec::new(),
                 }
             } else {
                 let blobs = request
@@ -1019,6 +1021,8 @@ async fn native_iroh_fetch_blobs_splits_after_bounded_oversized_response_error()
                     blob_availability: Vec::new(),
                     event_envelopes: Vec::new(),
                     inventory_total_count: None,
+                    inventory_next_cursor: None,
+                    rbsr_results: Vec::new(),
                 }
             };
             write_native_test_response(&mut stream, response).await;
@@ -1160,6 +1164,8 @@ async fn native_iroh_put_blob_chunked_uploads_repeated_chunk_hash_once() {
                         blob_availability: Vec::new(),
                         event_envelopes: Vec::new(),
                         inventory_total_count: None,
+                        inventory_next_cursor: None,
+                        rbsr_results: Vec::new(),
                     }
                 }
                 1 => {
@@ -1183,6 +1189,8 @@ async fn native_iroh_put_blob_chunked_uploads_repeated_chunk_hash_once() {
                         }],
                         event_envelopes: Vec::new(),
                         inventory_total_count: None,
+                        inventory_next_cursor: None,
+                        rbsr_results: Vec::new(),
                     }
                 }
                 _ => {
@@ -1201,6 +1209,8 @@ async fn native_iroh_put_blob_chunked_uploads_repeated_chunk_hash_once() {
                         blob_availability: Vec::new(),
                         event_envelopes: Vec::new(),
                         inventory_total_count: None,
+                        inventory_next_cursor: None,
+                        rbsr_results: Vec::new(),
                     }
                 }
             };
