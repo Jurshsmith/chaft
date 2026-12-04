@@ -1384,45 +1384,46 @@ bool ChaftController::addBackupPeerEndpoint(const QString &peerEndpoint) {
       return false;
     }
 
+    auto previousEndpoints = m_backupPeerEndpoints;
+    auto previousStatuses = m_backupPeerStatuses;
     m_backupPeerEndpoints.append(normalized);
     m_backupPeerEndpoints =
         normalizedBackupPeerEndpoints(m_backupPeerEndpoints);
     m_backupPeerStatuses =
         pruneBackupPeerStatuses(m_backupPeerStatuses, m_backupPeerEndpoints);
-    persistDesktopConfig();
+    if (!persistDesktopConfig()) {
+      m_backupPeerEndpoints.swap(previousEndpoints);
+      m_backupPeerStatuses.swap(previousStatuses);
+      setSyncStatus(QStringLiteral("could not save the backup address on this device"));
+      return false;
+    }
     emit backupPeerEndpointsChanged();
     emit backupPeerStatusesChanged();
-    if (!m_runtimeAccessSuspendedUntilUnlock && !m_runtimeUnlockRequired &&
-        hasRuntimeWorkspace() && m_publishPeerEndpointJson != nullptr) {
-      const auto generation = ++m_runtimeWriteGeneration;
-      runPeerEndpointPublish(
-          QStringLiteral("backup:") + normalized, normalized,
-          transportLabelForPeerEndpoint(normalized), true, false, 0,
-          QStringLiteral("backup device saved and announced"), generation,
-          QStringLiteral("full_history_with_blobs"),
-          QStringLiteral("operator_saved"));
-    } else if (m_runtimeAccessSuspendedUntilUnlock || m_runtimeUnlockRequired) {
-      setSyncStatus(QStringLiteral("backup device saved; unlock to announce"));
-    } else {
-      setSyncStatus(QStringLiteral("backup device saved"));
-    }
+    setSyncStatus(QStringLiteral("backup address saved on this device"));
     return true;
   }
 
 bool ChaftController::removeBackupPeerEndpoint(const QString &peerEndpoint) {
     const auto normalized = peerEndpoint.trimmed();
+    auto previousEndpoints = m_backupPeerEndpoints;
+    auto previousStatuses = m_backupPeerStatuses;
     const auto removed = m_backupPeerEndpoints.removeAll(normalized);
     if (removed == 0) {
       return false;
     }
 
+    m_backupPeerStatuses.remove(normalized);
+    if (!persistDesktopConfig()) {
+      m_backupPeerEndpoints.swap(previousEndpoints);
+      m_backupPeerStatuses.swap(previousStatuses);
+      setSyncStatus(QStringLiteral("could not remove the backup address from this device"));
+      return false;
+    }
     if (!m_backupPeerEndpoints.isEmpty()) {
       m_nextBackupPeerIndex %= m_backupPeerEndpoints.size();
     } else {
       m_nextBackupPeerIndex = 0;
     }
-    m_backupPeerStatuses.remove(normalized);
-    persistDesktopConfig();
     emit backupPeerEndpointsChanged();
     emit backupPeerStatusesChanged();
     setSyncStatus(QStringLiteral("backup device removed"));
