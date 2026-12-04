@@ -499,10 +499,7 @@ bool UpdateController::applyUpdateFeedPayload(const QByteArray &jsonBytes,
 
   m_updateAvailable = cmp < 0 && hasTrustedDownload;
   if (m_updateAvailable) {
-    m_statusMessage =
-        QStringLiteral("Update available: %1 — downloads open in your "
-                       "browser (your data stays intact).")
-            .arg(m_latestVersion);
+    m_statusMessage = QStringLiteral("Version %1 is available.").arg(m_latestVersion);
   } else {
     m_statusMessage = QStringLiteral("You are up to date (%1).")
                           .arg(m_currentVersion);

@@ -9,6 +9,7 @@ Item {
     visible: false
     property alias attachmentDialog: attachmentDialog
     property alias externalLinkDialog: externalLinkDialog
+    property alias softwareUpdatesDialog: softwareUpdatesDialog
     property alias infoDialog: infoDialog
     property alias pendingAccessRequestSaveDialog: pendingAccessRequestSaveDialog
     property alias postCreateExportDialog: postCreateExportDialog
@@ -151,6 +152,95 @@ Item {
                 highlighted: true
                 text: "OK"
                 onClicked: infoDialog.close()
+            }
+        }
+    }
+
+    Dialog {
+        id: softwareUpdatesDialog
+        objectName: "softwareUpdatesDialog"
+        property string handoffError: ""
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        title: "Software updates"
+        width: Math.min(440, parent.width - Tokens.space4 * 2)
+        closePolicy: Popup.CloseOnEscape
+        onOpened: handoffError = ""
+
+        contentItem: ColumnLayout {
+            spacing: Tokens.space3
+
+            Text {
+                Layout.fillWidth: true
+                text: "Installed version " + updateController.currentVersion
+                color: Tokens.textStrong
+                font.pixelSize: Tokens.fontSizeSm
+                font.weight: Font.DemiBold
+                wrapMode: Text.WordWrap
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: updateController.checking ? "Checking for updates…" : updateController.statusMessage
+                visible: text.length > 0
+                textFormat: Text.PlainText
+                color: Tokens.textMuted
+                font.pixelSize: Tokens.fontSizeSm
+                wrapMode: Text.WordWrap
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: "Downloads open in your browser."
+                visible: updateController.updateAvailable
+                color: Tokens.textMuted
+                font.pixelSize: Tokens.fontSizeSm
+            }
+
+            Text {
+                Layout.fillWidth: true
+                visible: text.length > 0
+                text: softwareUpdatesDialog.handoffError
+                color: Tokens.dangerText
+                font.pixelSize: Tokens.fontSizeSm
+                wrapMode: Text.WordWrap
+                Accessible.role: Accessible.AlertMessage
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+
+                Button {
+                    text: "Release notes"
+                    flat: true
+                    onClicked: {
+                        softwareUpdatesDialog.handoffError = updateController.openReleaseNotes()
+                            ? "" : "Could not open release notes. Try again in your browser."
+                    }
+                }
+
+                Item { Layout.fillWidth: true }
+
+                Button {
+                    text: "Close"
+                    onClicked: softwareUpdatesDialog.close()
+                }
+
+                Button {
+                    highlighted: true
+                    text: updateController.updateAvailable
+                        ? "Download " + updateController.latestVersion : "Check for updates"
+                    enabled: !updateController.checking
+                    onClicked: {
+                        softwareUpdatesDialog.handoffError = ""
+                        if (!updateController.updateAvailable) {
+                            updateController.checkForUpdates()
+                        } else if (!updateController.openUpdateDownload()) {
+                            softwareUpdatesDialog.handoffError = "Could not open the download. Try again or check the release notes."
+                        }
+                    }
+                }
             }
         }
     }

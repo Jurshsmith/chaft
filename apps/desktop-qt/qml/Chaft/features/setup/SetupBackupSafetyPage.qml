@@ -722,97 +722,34 @@ ColumnLayout {
     }
 
     SetupSection {
-        id: updatesAndStorageSection
+        id: storageSection
         Layout.fillWidth: true
         visible: setupScroll.category === "advanced"
-        title: "Software updates & storage format"
+        title: "Local storage"
         collapsible: false
 
         readonly property var formatStatus: chaftController.storageFormatStatus || ({})
 
-        Rectangle {
+        Text {
             Layout.fillWidth: true
-            implicitHeight: versionMetaLayout.implicitHeight + Tokens.space3 * 2
-            radius: Tokens.radiusSm
-            color: Tokens.surfaceBase
-            border.width: 1
-            border.color: Tokens.hairlineBorder
-
-            ColumnLayout {
-                id: versionMetaLayout
-                anchors.fill: parent
-                anchors.margins: Tokens.space3
-                spacing: Tokens.space1
-
-                Text {
-                    Layout.fillWidth: true
-                    text: "Chaft " + updateController.currentVersion
-                        + " (" + updateController.releaseChannel + " • "
-                        + updateController.releaseTarget + ")"
-                    color: Tokens.textStrong
-                    font.pixelSize: Tokens.fontSizeSm
-                    font.weight: Font.DemiBold
-                    wrapMode: Text.WordWrap
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    text: "Storage format v"
-                        + (updatesAndStorageSection.formatStatus.storageFormatVersion || 2)
-                        + " • Pre-upgrade snapshots kept: "
-                        + (updatesAndStorageSection.formatStatus.preUpgradeSnapshotCount || 0)
-                    color: Tokens.textMuted
-                    font.pixelSize: Tokens.fontSizeXs
-                    wrapMode: Text.WordWrap
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    visible: updateController.statusMessage.length > 0
-                    text: updateController.statusMessage
-                    color: updateController.updateAvailable
-                        ? Tokens.accent
-                        : Tokens.textMuted
-                    font.pixelSize: Tokens.fontSizeXs
-                    wrapMode: Text.WordWrap
-                }
-
-                Text {
-                    Layout.fillWidth: true
-                    visible: updateController.updateAvailable
-                        && updateController.latestSha256.length > 0
-                    text: "Signing: " + (updateController.latestSigningStatus || "verified")
-                        + " • SHA-256: " + updateController.latestSha256.slice(0, 16) + "..."
-                    color: Tokens.textMuted
-                    font.family: Tokens.fontMono
-                    font.pixelSize: Tokens.fontSizeXs
-                    wrapMode: Text.WordWrap
-                }
-            }
+            text: "Storage format " + (storageSection.formatStatus.storageFormatVersion || 2)
+            color: Tokens.textStrong
+            font.pixelSize: Tokens.fontSizeSm
         }
 
-        RowLayout {
+        Text {
             Layout.fillWidth: true
-            spacing: Tokens.space2
+            text: "Pre-upgrade snapshots saved on this device · "
+                + (storageSection.formatStatus.preUpgradeSnapshotCount || 0)
+            color: Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeSm
+            wrapMode: Text.WordWrap
+        }
 
-            Button {
-                text: updateController.checking ? "Checking..." : "Check for updates"
-                enabled: !updateController.checking
-                onClicked: updateController.checkForUpdates()
-            }
-
-            Button {
-                highlighted: true
-                visible: updateController.updateAvailable
-                text: "Download " + updateController.latestVersion
-                onClicked: updateController.openUpdateDownload()
-            }
-
-            Button {
-                text: "Release notes"
-                onClicked: updateController.openReleaseNotes()
-            }
+        Button {
+            text: "Open backup settings"
+            flat: true
+            onClicked: app.openSettings("backup")
         }
     }
-
 }

@@ -492,6 +492,19 @@ ColumnLayout {
     SetupSection {
         Layout.fillWidth: true
         visible: setupScroll.category === "preferences"
+        title: "Software updates"
+        collapsible: false
+
+        Button {
+            Layout.fillWidth: true
+            text: "Check for updates"
+            onClicked: app.openSoftwareUpdates(true)
+        }
+    }
+
+    SetupSection {
+        Layout.fillWidth: true
+        visible: setupScroll.category === "preferences"
         title: "Appearance"
         collapsible: false
         defaultExpanded: true

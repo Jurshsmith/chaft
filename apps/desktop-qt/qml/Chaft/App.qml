@@ -40,6 +40,7 @@ ApplicationWindow {
     property alias smokeRequestReviewTimer: smokeTimers.smokeRequestReviewTimer
     property alias attachmentDialog: appDialogs.attachmentDialog
     property alias externalLinkDialog: appDialogs.externalLinkDialog
+    property alias softwareUpdatesDialog: appDialogs.softwareUpdatesDialog
     property alias infoDialog: appDialogs.infoDialog
     property alias pendingAccessRequestSaveDialog: appDialogs.pendingAccessRequestSaveDialog
     property alias postCreateExportDialog: appDialogs.postCreateExportDialog
@@ -756,6 +757,60 @@ ApplicationWindow {
         root.infoDialog.title = String(title || "Details")
         root.infoDialog.message = String(message || "")
         root.infoDialog.open()
+    }
+
+    function openSoftwareUpdates(checkNow) {
+        root.softwareUpdatesDialog.open()
+        if (checkNow) {
+            updateController.checkForUpdates()
+        }
+    }
+
+    function runDesktopMenuAction(action) {
+        switch (String(action)) {
+        case "about":
+            root.showInfo("About Chaft", "Version " + updateController.currentVersion + "\nPrivate workspace chat")
+            break
+        case "settings":
+            root.openSettings("preferences")
+            break
+        case "updates":
+            root.openSoftwareUpdates(true)
+            break
+        case "new-workspace":
+            root.openWorkspaceEntry("create")
+            break
+        case "join-workspace":
+            root.openWorkspaceEntry("join")
+            break
+        case "shortcuts":
+            root.shortcutOverlay.open()
+            break
+        case "close":
+            root.close()
+            break
+        case "minimize":
+            root.showMinimized()
+            break
+        case "zoom":
+            if (root.visibility === Window.Maximized) {
+                root.showNormal()
+            } else {
+                root.showMaximized()
+            }
+            break
+        case "undo":
+        case "redo":
+        case "cut":
+        case "copy":
+        case "paste":
+        case "selectAll":
+            var item = root.activeFocusItem
+            if (item && typeof item[action] === "function") {
+                item[action]()
+            }
+            break
+        }
     }
 
 

@@ -7,11 +7,15 @@
 #include "validation/PeerEndpointValidation.h"
 
 #include <QApplication>
+#include <QAction>
 #include <QCoreApplication>
 #include <QFont>
 #include <QFontDatabase>
 #include <QGuiApplication>
 #include <QIcon>
+#include <QKeySequence>
+#include <QMenu>
+#include <QMenuBar>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickWindow>
@@ -22,6 +26,7 @@
 #include <QWindow>
 
 #include <cstdio>
+#include <memory>
 
 namespace {
 
@@ -51,6 +56,59 @@ bool desktopSmokeRequested() {
   return value == QStringLiteral("1") || value == QStringLiteral("true") ||
          value == QStringLiteral("yes") || value == QStringLiteral("on");
 }
+
+#ifdef Q_OS_MACOS
+std::unique_ptr<QMenuBar> createMacMenuBar(QQmlApplicationEngine &engine) {
+  auto menuBar = std::make_unique<QMenuBar>();
+  menuBar->setNativeMenuBar(true);
+
+  const auto addAction = [&engine](QMenu *menu, const QString &label,
+                                   const QString &command, const QKeySequence &shortcut = {},
+                                   QAction::MenuRole role = QAction::NoRole) {
+    auto *action = menu->addAction(label);
+    action->setMenuRole(role);
+    action->setShortcut(shortcut);
+    QObject::connect(action, &QAction::triggered, &engine, [&engine, command]() {
+      if (auto *window = engine.rootObjects().value(0)) {
+        QMetaObject::invokeMethod(window, "runDesktopMenuAction",
+                                  Q_ARG(QVariant, QVariant(command)));
+      }
+    });
+  };
+
+  auto *fileMenu = menuBar->addMenu(QStringLiteral("File"));
+  addAction(fileMenu, QStringLiteral("About Chaft"), QStringLiteral("about"), {},
+            QAction::AboutRole);
+  addAction(fileMenu, QStringLiteral("Settings…"), QStringLiteral("settings"),
+            QKeySequence(QKeySequence::Preferences), QAction::PreferencesRole);
+  addAction(fileMenu, QStringLiteral("Check for Updates…"), QStringLiteral("updates"), {},
+            QAction::ApplicationSpecificRole);
+  addAction(fileMenu, QStringLiteral("New Workspace…"), QStringLiteral("new-workspace"),
+            QKeySequence(QKeySequence::New));
+  addAction(fileMenu, QStringLiteral("Join Workspace…"), QStringLiteral("join-workspace"));
+  addAction(fileMenu, QStringLiteral("Close Window"), QStringLiteral("close"),
+            QKeySequence(QKeySequence::Close));
+
+  auto *editMenu = menuBar->addMenu(QStringLiteral("Edit"));
+  addAction(editMenu, QStringLiteral("Undo"), QStringLiteral("undo"), QKeySequence(QKeySequence::Undo));
+  addAction(editMenu, QStringLiteral("Redo"), QStringLiteral("redo"), QKeySequence(QKeySequence::Redo));
+  editMenu->addSeparator();
+  addAction(editMenu, QStringLiteral("Cut"), QStringLiteral("cut"), QKeySequence(QKeySequence::Cut));
+  addAction(editMenu, QStringLiteral("Copy"), QStringLiteral("copy"), QKeySequence(QKeySequence::Copy));
+  addAction(editMenu, QStringLiteral("Paste"), QStringLiteral("paste"), QKeySequence(QKeySequence::Paste));
+  addAction(editMenu, QStringLiteral("Select All"), QStringLiteral("selectAll"),
+            QKeySequence(QKeySequence::SelectAll));
+
+  auto *windowMenu = menuBar->addMenu(QStringLiteral("Window"));
+  addAction(windowMenu, QStringLiteral("Minimize"), QStringLiteral("minimize"),
+            QKeySequence(Qt::CTRL | Qt::Key_M));
+  addAction(windowMenu, QStringLiteral("Zoom"), QStringLiteral("zoom"));
+
+  auto *helpMenu = menuBar->addMenu(QStringLiteral("Help"));
+  addAction(helpMenu, QStringLiteral("Keyboard Shortcuts"), QStringLiteral("shortcuts"));
+  return menuBar;
+}
+#endif
 
 } // namespace
 
@@ -137,6 +195,9 @@ int main(int argc, char *argv[]) {
 
   addDesktopQmlImportPaths(&engine);
   loadDesktopQml(&engine);
+#ifdef Q_OS_MACOS
+  const auto menuBar = createMacMenuBar(engine);
+#endif
   for (auto *rootObject : engine.rootObjects()) {
     if (auto *window = qobject_cast<QQuickWindow *>(rootObject)) {
       const bool hasSavedPos =

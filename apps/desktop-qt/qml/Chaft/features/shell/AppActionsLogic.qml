@@ -386,6 +386,7 @@ QtObject {
     function hasOpenModalDialog() {
         var dialogs = [
             root.workspaceEntryDialog,
+            root.softwareUpdatesDialog,
             root.confirmDialog,
             root.externalLinkDialog,
             root.infoDialog,
