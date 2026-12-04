@@ -698,6 +698,9 @@ void ChaftController::loadFfi() {
       m_updateMemberRoleJson =
           reinterpret_cast<RuntimeUpdateMemberRoleResultJsonFn>(
               m_library.resolve("chaft_runtime_update_member_role_result_json"));
+      m_workspaceOwnershipJson =
+          reinterpret_cast<RuntimeWorkspaceOwnershipResultJsonFn>(
+              m_library.resolve("chaft_runtime_workspace_ownership_result_json"));
       m_updateWorkspaceAccessPolicyJson =
           reinterpret_cast<RuntimeUpdateWorkspaceAccessPolicyResultJsonFn>(
               m_library.resolve(

@@ -325,6 +325,9 @@ public:
                                                const QString &workspaceId,
                                                const QString &requestId);
   Q_INVOKABLE bool stageWorkspaceAccessCard();
+  Q_INVOKABLE bool runWorkspaceOwnership(const QString &workspaceId,
+                                         const QString &requestId,
+                                         const QVariantMap &command);
   Q_INVOKABLE bool stageWorkspaceInvitePackage(const QString &deviceId,
                                                const QString &role,
                                                const QString &peerEndpoint,
@@ -619,6 +622,10 @@ signals:
   void syncInFlightChanged();
   void timelineLoadInFlightChanged();
   void workspaceOperationInFlightChanged();
+  void workspaceOwnershipFinished(const QString &workspaceId,
+                                  const QString &requestId,
+                                  const QVariantMap &result,
+                                  const QString &error);
   void workspaceExportAvailableChanged();
   void workspaceExportJobChanged();
   void workspaceExportFinished(bool success, const QString &outputPath,
@@ -1167,6 +1174,7 @@ private:
   RuntimeResolveWorkspaceJoinRequestResultJsonFn
       m_resolveWorkspaceJoinRequestJson = nullptr;
   RuntimeUpdateMemberRoleResultJsonFn m_updateMemberRoleJson = nullptr;
+  RuntimeWorkspaceOwnershipResultJsonFn m_workspaceOwnershipJson = nullptr;
   RuntimeUpdateWorkspaceAccessPolicyResultJsonFn
       m_updateWorkspaceAccessPolicyJson = nullptr;
   RuntimeRemoveMemberResultJsonFn m_removeMemberWithOpenMlsJson = nullptr;

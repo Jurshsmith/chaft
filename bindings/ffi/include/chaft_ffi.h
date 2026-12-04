@@ -565,6 +565,12 @@ char *chaft_runtime_update_member_role_result_json(
     const char *device_id,
     const char *role
 );
+char *chaft_runtime_workspace_ownership_result_json(
+    const char *data_dir,
+    const char *identity_file,
+    const char *workspace_id,
+    const char *command_json
+);
 char *chaft_runtime_update_workspace_access_policy_result_json(
     const char *data_dir,
     const char *identity_file,

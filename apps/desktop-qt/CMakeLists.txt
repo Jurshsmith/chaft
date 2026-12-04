@@ -390,6 +390,7 @@ qt_add_qml_module(ChaftDesktop
         qml/Chaft/features/setup/SetupPeopleHistoryPart.qml
         qml/Chaft/features/setup/SetupProfilePreferencesPage.qml
         qml/Chaft/features/setup/StartupSettingsSection.qml
+        qml/Chaft/features/setup/SetupWorkspaceManagement.qml
         qml/Chaft/features/shell/AppActionsLogic.qml
         qml/Chaft/features/shell/AppControllerConnections.qml
         qml/Chaft/features/shell/AppCredentialLogic.qml

@@ -334,6 +334,27 @@ pub unsafe extern "C" fn chaft_runtime_update_member_role_result_json(
     into_c_string(&result)
 }
 
+/// Reviews local workspace ownership, grants co-ownership, or handles an
+/// acknowledgement from the selected owner's device.
+///
+/// # Safety
+/// Every non-null argument must point to a valid NUL-terminated UTF-8 string
+/// for the duration of this call. `identity_file` may be null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn chaft_runtime_workspace_ownership_result_json(
+    data_dir: *const c_char,
+    identity_file: *const c_char,
+    workspace_id: *const c_char,
+    command_json: *const c_char,
+) -> *mut c_char {
+    into_c_string(&runtime_workspace_ownership_result(
+        data_dir,
+        identity_file,
+        workspace_id,
+        command_json,
+    ))
+}
+
 /// Updates a workspace's access policy in a local runtime.
 ///
 /// `access_policy` accepts `invite_only`, `request_access`, or `discoverable`.

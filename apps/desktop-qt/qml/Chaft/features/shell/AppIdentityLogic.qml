@@ -1011,7 +1011,9 @@ QtObject {
         var options = []
         var role = root.normalizedRole(member ? member.role : "")
         if (root.canManageWorkspaceOwners()) {
-            options.push({ label: "Owner", role: "owner" })
+            if (role === "owner") {
+                options.push({ label: "Owner", role: "owner" })
+            }
             options.push({ label: "Admin", role: "admin" })
         }
         if (role !== "owner" && (role !== "admin" || root.canManageWorkspaceOwners())) {

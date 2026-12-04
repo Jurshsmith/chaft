@@ -16,6 +16,7 @@ use chaft_runtime::{
     ResolvedWorkspaceInvite, ResolvedWorkspaceJoinRequest, SavedAttachment, UpdatedChannelDetails,
     UpdatedDeviceProfile, UpdatedMemberRole, UpdatedPersonProfile, UpdatedWorkspaceAccessPolicy,
     WorkspaceInviteArtifact, WorkspaceInviteClaim, WorkspaceInviteResponse,
+    WorkspaceOwnershipCommand, WorkspaceOwnershipResult,
 };
 use chaft_types::{
     ChannelId, DeviceId, MessageId, REPLICA_RETENTION_HINT_MAX_BYTES, ReplicaStorageClass,
@@ -1056,6 +1057,35 @@ pub(crate) fn runtime_update_workspace_access_policy_result(
                     error.to_string(),
                 )
             })
+    })
+}
+
+pub(crate) fn runtime_workspace_ownership_result(
+    data_dir: *const c_char,
+    identity_file: *const c_char,
+    workspace_id: *const c_char,
+    command_json: *const c_char,
+) -> FfiResult<WorkspaceOwnershipResult> {
+    result_envelope(|| {
+        let workspace_id = ffi_workspace_id_arg(read_c_string(workspace_id, "workspace_id")?)?;
+        let command_json = read_c_string(command_json, "command_json")?;
+        if command_json.len() > 8192 {
+            return Err(ffi_error(
+                "invalid_workspace_ownership_command",
+                "Use a valid ownership acknowledgement.",
+            ));
+        }
+        let command: WorkspaceOwnershipCommand =
+            serde_json::from_str(&command_json).map_err(|_| {
+                ffi_error(
+                    "invalid_workspace_ownership_command",
+                    "Use a valid ownership action.",
+                )
+            })?;
+        let runtime = open_runtime_from_ffi(data_dir, identity_file)?;
+        runtime
+            .workspace_ownership(WorkspaceId(workspace_id), command)
+            .map_err(|error| ffi_error("workspace_ownership_failed", error.to_string()))
     })
 }
 

@@ -202,6 +202,12 @@ ColumnLayout {
         }
     }
 
+    SetupWorkspaceManagement {
+        Layout.fillWidth: true
+        visible: setupScroll.category === "workspace" && chaftController.hasRuntimeWorkspace
+        app: profilePrefsRoot.app
+    }
+
     SetupSection {
         Layout.fillWidth: true
         visible: setupScroll.category === "workspace"

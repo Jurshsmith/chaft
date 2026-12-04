@@ -58,6 +58,14 @@ pub enum RuntimeError {
     InvalidWorkspaceInviteClaim,
     #[error("workspace invite response is invalid")]
     InvalidWorkspaceInviteResponse,
+    #[error("This device or its role changed. Review the member before granting ownership.")]
+    WorkspaceOwnerCandidateChanged,
+    #[error("This ownership change is no longer available. Sync the workspace and try again.")]
+    WorkspaceOwnerGrantUnavailable,
+    #[error(
+        "This acknowledgement does not match the selected workspace and device. Ask the recipient to copy it again."
+    )]
+    WorkspaceOwnerReceiptInvalid,
     #[error("message {message_id:?} was not found in workspace {workspace_id:?}")]
     MessageNotFound {
         workspace_id: WorkspaceId,

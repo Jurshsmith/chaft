@@ -65,6 +65,7 @@ mod trust_snapshot;
 mod workspace_actions;
 mod workspace_invites;
 mod workspace_listing;
+mod workspace_ownership;
 
 pub use attachment_catalog::{RoomFileCursor, RoomFileEntry, RoomFilePage};
 pub(crate) use attachment_runtime::PendingAttachment;
@@ -216,6 +217,9 @@ pub use workspace_invites::{
 pub(crate) use workspace_listing::MAX_WORKSPACE_SUMMARY_PAGE_ROWS;
 pub use workspace_listing::{
     LocalWorkspaceSummary, LocalWorkspaceSummaryPage, LocalWorkspaceUnreadChannelSummary,
+};
+pub use workspace_ownership::{
+    WorkspaceOwnerGrant, WorkspaceOwnershipCommand, WorkspaceOwnershipResult,
 };
 
 #[cfg(test)]
