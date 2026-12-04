@@ -180,16 +180,22 @@ if(APPLE)
         src/platform/MacLoginItems.mm
         src/platform/MacNotifications.h
         src/platform/MacNotifications.mm
+        src/platform/MacRuntimeMonitor.h
+        src/platform/MacRuntimeMonitor.mm
         src/updates/MacUpdateImage.cpp
         src/updates/MacUpdateImage.h
     )
     set_source_files_properties(
         src/platform/MacLoginItems.mm src/platform/MacNotifications.mm
+        src/platform/MacRuntimeMonitor.mm
         PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     find_library(CHAFT_USER_NOTIFICATIONS_FRAMEWORK UserNotifications REQUIRED)
     find_library(CHAFT_SERVICE_MANAGEMENT_FRAMEWORK ServiceManagement REQUIRED)
+    find_library(CHAFT_SYSTEM_CONFIGURATION_FRAMEWORK SystemConfiguration REQUIRED)
+    find_library(CHAFT_APP_KIT_FRAMEWORK AppKit REQUIRED)
     target_link_libraries(ChaftDesktopCore PUBLIC
-        ${CHAFT_USER_NOTIFICATIONS_FRAMEWORK} ${CHAFT_SERVICE_MANAGEMENT_FRAMEWORK})
+        ${CHAFT_USER_NOTIFICATIONS_FRAMEWORK} ${CHAFT_SERVICE_MANAGEMENT_FRAMEWORK}
+        ${CHAFT_SYSTEM_CONFIGURATION_FRAMEWORK} ${CHAFT_APP_KIT_FRAMEWORK})
 endif()
 target_include_directories(ChaftDesktopCore PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src"
@@ -496,6 +502,9 @@ if(BUILD_TESTING)
         qt_add_executable(ChaftDesktopTests
             tests/cpp/tst_DesktopCore.cpp
         )
+        if(APPLE)
+            target_sources(ChaftDesktopTests PRIVATE tests/cpp/MacRuntimeMonitorFixture.mm)
+        endif()
         target_link_libraries(ChaftDesktopTests PRIVATE
             ChaftDesktopCore
             Qt6::Test

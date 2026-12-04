@@ -16,6 +16,8 @@ ApplicationWindow {
     property alias confirmDialog: appDialogs.confirmDialog
     property alias reactionDetailsDialog: appDialogs.reactionDetailsDialog
     property alias hostedPeerHintRefreshTimer: syncTimers.hostedPeerHintRefreshTimer
+    readonly property alias hostedDirectAddressUnavailable: syncTimers.hostedDirectAddressUnavailable
+    readonly property alias localNetworkSettingAvailable: syncTimers.localNetworkSettingAvailable
     property alias hostedRuntimeReconcileTimer: syncTimers.hostedRuntimeReconcileTimer
     property alias immediateSyncDebounce: syncTimers.immediateSyncDebounce
     property alias markReadDebounce: syncTimers.markReadDebounce

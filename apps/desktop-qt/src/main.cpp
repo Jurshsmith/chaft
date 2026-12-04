@@ -6,6 +6,10 @@
 #include "updates/UpdateController.h"
 #include "validation/PeerEndpointValidation.h"
 
+#if defined(Q_OS_MACOS)
+#include "platform/MacRuntimeMonitor.h"
+#endif
+
 #include <QApplication>
 #include <QAction>
 #include <QClipboard>
@@ -301,6 +305,9 @@ int main(int argc, char *argv[]) {
 
   ChaftController chaftController(initialWorkspaceSnapshot());
   UpdateController updateController;
+#ifdef Q_OS_MACOS
+  MacRuntimeMonitor runtimeMonitor;
+#endif
   QQmlApplicationEngine engine;
   engine.rootContext()->setContextProperty("initialWorkspaceSnapshot",
                                            chaftController.workspaceSnapshot());
@@ -309,6 +316,9 @@ int main(int argc, char *argv[]) {
                                            &updateController);
   engine.rootContext()->setContextProperty("workspaceOpenRequests",
                                            &workspaceOpenRequests);
+#ifdef Q_OS_MACOS
+  engine.rootContext()->setContextProperty("desktopRuntimeMonitor", &runtimeMonitor);
+#endif
 
   bool reopenOnActivation = false;
   const auto activateDesktopWindow = [&engine, &reopenOnActivation]() {

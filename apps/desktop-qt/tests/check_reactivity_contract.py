@@ -138,11 +138,21 @@ auto_sync = re.search(
     r"id:\s*autoSyncTimer(?P<body>.*?)(?:\n\s*}\n)", APP, re.DOTALL
 )
 require(auto_sync is not None, "auto-sync recovery timer is required")
-interval = re.search(r"interval:\s*(\d+)", auto_sync.group("body"))
-require(interval is not None, "auto-sync interval is required")
+interval = re.search(
+    r'interval:\s*Qt\.platform\.os !== "osx"\s*\|\|\s*'
+    r'\(root\.visible && Qt\.application\.state === Qt\.ApplicationActive\)\s*'
+    r'\?\s*(\d+)\s*:\s*(\d+)',
+    auto_sync.group("body"),
+)
+require(interval is not None, "macOS must space out fallback checks while inactive or hidden")
 require(
-    int(interval.group(1)) <= 5000,
-    "the missed-wakeup fallback must remain responsive (at most five seconds)",
+    0 < int(interval.group(1)) <= 5000
+    and int(interval.group(1)) < int(interval.group(2)) <= 10000,
+    "the active-window fallback must stay responsive, and background checks must still run",
+)
+require(
+    "function onRecoveryRequested() { recoverRuntimeAfterNetworkChange() }" in APP,
+    "native network or wake notifications must trigger recovery outside the fallback timer",
 )
 require("function scheduleImmediatePeerSync()" in APP, "local writes must sync immediately")
 require(

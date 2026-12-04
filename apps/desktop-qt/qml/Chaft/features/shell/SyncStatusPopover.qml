@@ -220,6 +220,17 @@ Rectangle {
             Accessible.name: text
         }
 
+        Text {
+            Layout.fillWidth: true
+            visible: panel.root.localNetworkSettingAvailable && chaftController.peerUpdateState === "failed"
+                && panel.selectedTeammate !== null
+                && ["direct-tcp", "iroh-direct"].indexOf(panel.root.supportedPeerEndpointRouteKind(panel.selectedTeammate.endpoint)) >= 0
+            text: "For a nearby teammate, make sure you’re on the same network. Check that Chaft is allowed in System Settings › Privacy & Security › Local Network."
+            color: Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeXs
+            wrapMode: Text.WordWrap
+        }
+
         Flow {
             Layout.fillWidth: true
             spacing: Tokens.space2
@@ -386,6 +397,9 @@ Rectangle {
                             ? "Still sharing. Try Stop sharing again in More options."
                             : "This device can still start a connection."
                     }
+                    if (panel.root.hostedDirectAddressUnavailable) {
+                        return "This Mac no longer has the shared address. Open Addresses & options to stop sharing and choose a current address."
+                    }
                     if (chaftController.hostedPeerLoopbackOnly) {
                         return "The current address works on this device only."
                     }
@@ -513,6 +527,7 @@ Rectangle {
                 visible: panel.root.syncAdvancedToolsOpen
                     && chaftController.peerHosting
                     && chaftController.hostedPeerEndpoint.length > 0
+                enabled: !panel.root.hostedDirectAddressUnavailable
                 text: chaftController.hostedPeerLoopbackOnly ? "Copy local address" : "Copy address"
                 onClicked: panel.root.copyTextToClipboard(
                     chaftController.hostedPeerEndpoint,

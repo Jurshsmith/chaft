@@ -14,6 +14,29 @@ Item {
     property alias autoBackupDebounce: autoBackupDebounce
     property alias hostedPeerHintRefreshTimer: hostedPeerHintRefreshTimer
     property alias pendingAccessResponseAutoCheckTimer: pendingAccessResponseAutoCheckTimer
+    property var runtimeMonitor: typeof desktopRuntimeMonitor === "undefined" ? null : desktopRuntimeMonitor
+    readonly property bool hostedDirectAddressUnavailable: runtimeMonitor !== null
+        && runtimeMonitor.networkRevision >= 0 && chaftController.peerHosting
+        && runtimeMonitor.directListenerAddressUnavailable(chaftController.hostedPeerEndpoint)
+    readonly property bool localNetworkSettingAvailable: runtimeMonitor !== null
+        && runtimeMonitor.localNetworkSettingAvailable
+
+    function recoverRuntimeAfterNetworkChange() {
+        if (!root.runtimeWorkReady) {
+            return
+        }
+        if (chaftController.peerHosting) {
+            root.hostedRuntimeReconcileDue = true
+        }
+        if ((!root.autoSyncEnabled || !root.scheduleImmediatePeerSync()) && chaftController.peerHosting) {
+            root.reconcileHostedRuntimeIfReady()
+        }
+    }
+
+    Connections {
+        target: runtimeMonitor
+        function onRecoveryRequested() { recoverRuntimeAfterNetworkChange() }
+    }
 
     Timer {
         id: searchDebounce
@@ -64,7 +87,8 @@ Item {
         id: autoSyncTimer
         // Recovery fallback. Confirmed local mutations sync through the
         // debounce above instead of waiting for this timer.
-        interval: 3000
+        interval: Qt.platform.os !== "osx" || (root.visible && Qt.application.state === Qt.ApplicationActive)
+            ? 3000 : 10000
         repeat: true
         running: root.runtimeWorkReady && root.autoSyncEnabled
         onTriggered: root.syncSelectedPeerIfReady()
@@ -100,7 +124,7 @@ Item {
         id: hostedPeerHintRefreshTimer
         interval: 300000
         repeat: true
-        running: chaftController.peerHosting && root.runtimeWorkReady
+        running: chaftController.peerHosting && root.runtimeWorkReady && !hostedDirectAddressUnavailable
         onTriggered: chaftController.refreshHostedPeerEndpointHint()
     }
 

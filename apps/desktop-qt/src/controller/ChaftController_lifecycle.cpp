@@ -8,6 +8,7 @@
 
 #ifdef Q_OS_MACOS
 #include "platform/MacNotifications.h"
+#include "platform/MacRuntimeMonitor.h"
 #endif
 
 #include <QApplication>
@@ -378,6 +379,11 @@ bool ChaftController::hostedPeerLoopbackOnly() const {
 }
 
 QString ChaftController::shareableHostedPeerEndpoint() const {
+#if defined(Q_OS_MACOS)
+  if (MacRuntimeMonitor::directListenerAddressUnavailable(m_hostedPeerEndpoint)) {
+    return {};
+  }
+#endif
   return hostedPeerLoopbackOnly() && !developmentLoopbackFallbackEnabled()
              ? QString{}
              : m_hostedPeerEndpoint.trimmed();

@@ -7,6 +7,10 @@
 #include "updates/UpdateController.h"
 #include "validation/PeerEndpointValidation.h"
 
+#if defined(Q_OS_MACOS)
+#include "platform/MacRuntimeMonitor.h"
+#endif
+
 #include <QByteArray>
 #include <QCryptographicHash>
 #include <QDir>
@@ -27,6 +31,10 @@
 
 using namespace chaft::desktop;
 
+#if defined(Q_OS_MACOS)
+void postMacWakeNotificationForTest();
+#endif
+
 namespace {
 
 int gFreedCount = 0;
@@ -41,6 +49,30 @@ class DesktopCoreTests : public QObject {
   Q_OBJECT
 
 private slots:
+  void macRuntimeMonitorCoalescesWakeAndDistinguishesLocalAddresses() {
+#if defined(Q_OS_MACOS)
+    MacRuntimeMonitor monitor;
+    QSignalSpy recovery(&monitor, &MacRuntimeMonitor::recoveryRequested);
+    QCOMPARE(monitor.networkRevision(), 0);
+    QVERIFY(!monitor.directListenerAddressUnavailable(QStringLiteral("direct+tcp://127.0.0.1:42000")));
+    QVERIFY(!monitor.directListenerAddressUnavailable(QStringLiteral("localhost:42000")));
+    QVERIFY(!monitor.directListenerAddressUnavailable(QStringLiteral("iroh://not-a-local-bind")));
+    // The documentation-only TEST-NET-1 address is not bound in the fixture.
+    QVERIFY(monitor.directListenerAddressUnavailable(QStringLiteral("tcp://192.0.2.11:42000")));
+
+    postMacWakeNotificationForTest();
+    QTest::qWait(100);
+    postMacWakeNotificationForTest();
+    QCOMPARE(recovery.count(), 0);
+    QTRY_COMPARE(recovery.count(), 1);
+    QCOMPARE(monitor.networkRevision(), 1);
+    QTest::qWait(300);
+    QCOMPARE(recovery.count(), 1);
+#else
+    QSKIP("The native wake signal is available on macOS");
+#endif
+  }
+
   void nativeWorkspaceOpenQueuesOnlySupportedCredentialHandoffs() {
     WorkspaceOpenRequestQueue queue;
     auto *app = QCoreApplication::instance();
