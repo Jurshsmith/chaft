@@ -78,6 +78,18 @@ pub enum RuntimeError {
         "This primary ownership proposal changed, expired, or no longer matches the selected device. Sync and review the current proposal."
     )]
     WorkspacePrimaryTransferProposalUnavailable,
+    #[error("Transfer primary ownership before requesting removal of this device.")]
+    WorkspacePrimaryOwnerCannotDepart,
+    #[error("Only the current primary owner can review a device departure.")]
+    WorkspaceDepartureOwnerRequired,
+    #[error("This request does not contain a valid signature for this workspace.")]
+    WorkspaceDepartureInvalid,
+    #[error("This request has expired. Ask the teammate to copy a new request.")]
+    WorkspaceDepartureExpired,
+    #[error(
+        "The device’s membership or primary owner changed. Ask the teammate to copy a new request."
+    )]
+    WorkspaceDepartureChanged,
     #[error("message {message_id:?} was not found in workspace {workspace_id:?}")]
     MessageNotFound {
         workspace_id: WorkspaceId,
