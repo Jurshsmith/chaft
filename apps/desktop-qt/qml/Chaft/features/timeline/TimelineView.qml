@@ -780,7 +780,9 @@ Item {
             if (!row.hasMessageActions) {
                 return false
             }
-            rowMenu.popup(messageActionsButton, 0, messageActionsButton.height)
+            const focusedItem = messageActionsButton.activeFocus ? messageActionsButton
+                : bodyText.activeFocus ? bodyText : row.activeFocus ? row : null
+            rowMenu.openFromControl(messageActionsButton, focusedItem)
             return true
         }
 
@@ -1418,75 +1420,12 @@ Item {
             }
         }
 
-        Menu {
+        TimelineMessageActionsMenu {
             id: rowMenu
-            objectName: "timelineMessageActionsMenu"
-
-            MenuItem {
-                objectName: "timelineReplyInConversationAction"
-                text: "Reply in conversation"
-                visible: row.canReply
-                onTriggered: root.replyRequested(row.modelData)
-            }
-
-            MenuItem {
-                text: "See reactions"
-                visible: root.reactionTotalCount(row.modelData) > 0 && !row.messageDeleted && !row.warningRow
-                onTriggered: root.reactionDetailsRequested(row.modelData, "", row)
-            }
-
-            MenuItem {
-                text: "Add reaction"
-                visible: root.actionsEnabled && row.rowMessageId.length > 0 && !row.messageDeleted && !row.warningRow
-                onTriggered: reactionPicker.open()
-            }
-
-            MenuItem {
-                text: "Reply in thread"
-                visible: Boolean(row.modelData.messageId) && !row.modelData.deleted && !row.warningRow
-                onTriggered: root.threadRequested(row.modelData)
-            }
-
-            MenuItem {
-                objectName: "timelineCopyMessageAction"
-                text: bodyText.selectedText.length > 0 ? "Copy selection" : "Copy message"
-                visible: String(row.modelData.body || "").length > 0
-                onTriggered: row.copy()
-            }
-
-            MenuItem {
-                text: "Edit message"
-                enabled: root.actionsEnabled && Boolean(row.modelData.canEdit)
-                    && Boolean(row.modelData.messageId)
-                    && !row.modelData.deleted && !Boolean(row.modelData.bodyTruncated)
-                onTriggered: root.editRequested(row.modelData.messageId || "", row.modelData.body || "")
-            }
-
-            MenuItem {
-                objectName: "destructive"
-                text: "Delete message"
-                enabled: root.actionsEnabled && Boolean(row.modelData.canDelete)
-                    && Boolean(row.modelData.messageId)
-                    && !row.modelData.deleted
-                onTriggered: root.deleteRequested(row.modelData.messageId || "")
-            }
-
-            MenuSeparator {
-                visible: root.actionsEnabled && row.rowEventId.length > 0
-            }
-
-            MenuItem {
-                text: "Copy message reference"
-                visible: row.rowEventId.length > 0
-                onTriggered: root.messageReferenceCopyRequested(row.rowEventId)
-            }
-
-            MenuItem {
-                text: "Share message with a peer…"
-                visible: root.actionsEnabled && row.rowEventId.length > 0
-                enabled: root.historyRepairEnabled
-                onTriggered: root.proofPublishRequested(row.rowEventId)
-            }
+            timeline: root
+            messageRow: row
+            messageBody: bodyText
+            picker: reactionPicker
         }
     }
     }

@@ -1195,7 +1195,7 @@ QtObject {
     }
 
     property Connections messageContextSignals: Connections {
-        target: chaftController
+        target: typeof chaftController !== "undefined" ? chaftController : null
         function onTimelineMessageContextFinished(requestId, found) {
             var context = activeTimelineMessageContext
             if (!context || context.requestId !== requestId || context.state !== "loading") {

@@ -81,6 +81,11 @@ TestCase {
         visible: false
     }
 
+    Component {
+        id: replyFocusComponent
+        Item {}
+    }
+
     SignalSpy {
         id: fileFetchSpy
         signalName: "attachmentFetchRequested"
@@ -296,6 +301,31 @@ TestCase {
         compare(conversationReplySpy.count, 1)
         compare(conversationReplySpy.signalArguments[0][0].messageId, "message-1")
         compare(messageDetailsSpy.count, 0)
+    }
+
+    function test_message_actions_restore_focus_on_cancel_and_keep_reply_focus() {
+        timelineView.timelineModel = [message("Keyboard-owned action menu", null)]
+        timelineView.forceLayout()
+        const row = timelineView.itemAtIndex(0)
+        verify(row !== null)
+        const button = findChild(row, "timelineMessageActionsButton")
+        const menu = findChild(row, "timelineMessageActionsMenu")
+        const replyFocusItem = createTemporaryObject(replyFocusComponent, testCase)
+        verify(replyFocusItem !== null)
+        timelineView.replyRequested.connect(function() { replyFocusItem.forceActiveFocus(Qt.TabFocusReason) })
+
+        button.forceActiveFocus(Qt.TabFocusReason)
+        keyClick(Qt.Key_Return)
+        tryCompare(menu, "opened", true)
+        keyClick(Qt.Key_Escape)
+        tryCompare(menu, "visible", false)
+        tryCompare(button, "activeFocus", true)
+
+        keyClick(Qt.Key_Return)
+        tryCompare(menu, "opened", true)
+        if (menu.currentIndex < 0) keyClick(Qt.Key_Down)
+        keyClick(Qt.Key_Return)
+        tryCompare(replyFocusItem, "activeFocus", true)
     }
 
     function test_file_action_changes_from_fetch_to_save_after_arrival() {
