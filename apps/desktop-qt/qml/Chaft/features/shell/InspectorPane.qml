@@ -138,9 +138,7 @@ Rectangle {
 
                         Button {
                             Layout.fillWidth: true
-                            text: inspectorRoot.root.channelAttachments.length > 0
-                                ? "Files (" + String(inspectorRoot.root.channelAttachments.length) + ")"
-                                : "Files"
+                            text: "Recent files"
                             checkable: true
                             checked: inspectorRoot.activeSection === "files"
                             onClicked: inspectorRoot.activeSection = "files"
@@ -172,11 +170,17 @@ Rectangle {
                 ChannelMediaPanel {
                     Layout.fillWidth: true
                     visible: inspectorRoot.activeSection === "files"
-                    attachments: inspectorRoot.root.channelAttachments
                     recentAttachments: inspectorRoot.root.recentChannelAttachments
+                    previewLimit: inspectorRoot.root.recentChannelAttachmentLimit
                     runtimeReady: inspectorRoot.root.runtimeWorkReady
+                    attachmentFetchStatus: function(messageId, selector) {
+                        return inspectorRoot.root.attachmentFetchState(messageId, selector)
+                    }
                     onSaveRequested: function(messageId, attachment) {
                         inspectorRoot.root.openSaveAttachmentDialog(messageId, attachment)
+                    }
+                    onFetchRequested: function(messageId, attachment) {
+                        inspectorRoot.root.fetchAttachment(messageId, attachment)
                     }
                     onCopyRequested: function(attachment) {
                         inspectorRoot.root.copyAttachmentSelector(attachment)
