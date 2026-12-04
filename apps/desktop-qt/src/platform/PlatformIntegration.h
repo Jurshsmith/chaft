@@ -50,6 +50,7 @@ public:
     ActivatedExisting,
     LockedByUnresponsivePeer,
     FailedToCreateDir,
+    FailedToWriteLock,
   };
 
   explicit SingleInstanceGuard(QObject *parent = nullptr);

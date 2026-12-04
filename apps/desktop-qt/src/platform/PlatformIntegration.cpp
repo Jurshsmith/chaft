@@ -233,6 +233,14 @@ SingleInstanceGuard::acquire(const QString &runtimeDir,
   m_lockFile = std::make_unique<QLockFile>(
       QDir(runtimeDir).filePath(QStringLiteral("desktop-runtime.lock")));
   if (!m_lockFile->tryLock(0)) {
+    if (m_lockFile->error() == QLockFile::PermissionError) {
+      if (diagnosticMessage != nullptr) {
+        *diagnosticMessage =
+            QStringLiteral("chaft desktop could not write its profile lock: %1")
+                .arg(runtimeDir);
+      }
+      return AcquireResult::FailedToWriteLock;
+    }
     const auto serverName = singleInstanceServerName(runtimeDir);
     if (allowActivateExisting) {
       constexpr int kMaxConnectAttempts = 5;

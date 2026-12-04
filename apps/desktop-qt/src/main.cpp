@@ -8,7 +8,10 @@
 
 #include <QApplication>
 #include <QAction>
+#include <QClipboard>
 #include <QCoreApplication>
+#include <QDesktopServices>
+#include <QFileInfo>
 #include <QFont>
 #include <QFontDatabase>
 #include <QGuiApplication>
@@ -16,6 +19,8 @@
 #include <QKeySequence>
 #include <QMenu>
 #include <QMenuBar>
+#include <QMessageBox>
+#include <QPushButton>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickWindow>
@@ -55,6 +60,51 @@ bool desktopSmokeRequested() {
       qEnvironmentVariable("CHAFT_DESKTOP_SMOKE").trimmed().toLower();
   return value == QStringLiteral("1") || value == QStringLiteral("true") ||
          value == QStringLiteral("yes") || value == QStringLiteral("on");
+}
+
+bool retryProfileStartup(chaft::desktop::SingleInstanceGuard::AcquireResult result,
+                         const QString &runtimeDir, const QString &diagnostic) {
+  using Result = chaft::desktop::SingleInstanceGuard::AcquireResult;
+  const bool profileBusy = result == Result::LockedByUnresponsivePeer;
+  QMessageBox alert(QMessageBox::Critical,
+                    QStringLiteral("Chaft couldn’t open"),
+                    profileBusy
+                        ? QStringLiteral("This Chaft profile is already in use.")
+                        : QStringLiteral("Chaft couldn’t write to its data folder."));
+  alert.setTextFormat(Qt::PlainText);
+  alert.setInformativeText(
+      profileBusy
+          ? QStringLiteral("Quit the other Chaft window and try again.")
+          : QStringLiteral("Check that you can write to the data folder and that your Mac has free storage."));
+  alert.setDetailedText(diagnostic);
+  auto *retry = alert.addButton(QMessageBox::Retry);
+  alert.addButton(QMessageBox::Close);
+  auto *copy = alert.addButton(QStringLiteral("Copy support details"),
+                               QMessageBox::ActionRole);
+  const QFileInfo profile(runtimeDir);
+  const auto folder = profile.isDir() ? profile.absoluteFilePath()
+                                      : profile.absolutePath();
+  auto *reveal = QFileInfo(folder).isDir()
+      ? alert.addButton(QStringLiteral("Show data folder"), QMessageBox::ActionRole)
+      : nullptr;
+  alert.setDefaultButton(retry);
+
+  while (true) {
+    alert.exec();
+    if (alert.clickedButton() == copy) {
+      QApplication::clipboard()->setText(diagnostic);
+      copy->setText(QStringLiteral("Details copied"));
+      continue;
+    }
+    if (reveal && alert.clickedButton() == reveal) {
+      if (!QDesktopServices::openUrl(QUrl::fromLocalFile(folder))) {
+        alert.setInformativeText(QStringLiteral("Open this folder to check your access: %1")
+                                     .arg(folder));
+      }
+      continue;
+    }
+    return alert.clickedButton() == retry;
+  }
 }
 
 #ifdef Q_OS_MACOS
@@ -142,15 +192,22 @@ int main(int argc, char *argv[]) {
 
   const auto runtimeDir = defaultRuntimeDir();
   SingleInstanceGuard instanceGuard;
+  const bool smoke = desktopSmokeRequested();
   QString lockDiagnostic;
-  const auto acquireResult = instanceGuard.acquire(
-      runtimeDir, !desktopSmokeRequested(), &lockDiagnostic);
-  if (acquireResult == SingleInstanceGuard::AcquireResult::ActivatedExisting) {
-    return 0;
-  }
-  if (acquireResult != SingleInstanceGuard::AcquireResult::AcquiredPrimary) {
+  while (true) {
+    lockDiagnostic.clear();
+    const auto acquireResult = instanceGuard.acquire(
+        runtimeDir, !smoke, &lockDiagnostic);
+    if (acquireResult == SingleInstanceGuard::AcquireResult::ActivatedExisting) {
+      return 0;
+    }
+    if (acquireResult == SingleInstanceGuard::AcquireResult::AcquiredPrimary) {
+      break;
+    }
     std::fprintf(stderr, "%s\n", qPrintable(lockDiagnostic));
-    return 73;
+    if (smoke || !retryProfileStartup(acquireResult, runtimeDir, lockDiagnostic)) {
+      return 73;
+    }
   }
 
   installDesktopFileLogger(runtimeDir);
