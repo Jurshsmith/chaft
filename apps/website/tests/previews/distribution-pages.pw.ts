@@ -74,8 +74,11 @@ test("presents warning-free above-the-fold macOS downloads and compact upcoming 
   const macos = grid.locator('[data-download-card][data-os="macos"]');
   await expect(macos).toHaveAttribute("data-availability", "available");
   await expect(macos.locator("[data-download-option]")).toHaveCount(2);
-  await expect(macos).toContainText("Apple Silicon · arm64");
-  await expect(macos).toContainText("Intel · x86_64");
+  await expect(macos.getByRole("heading", { name: "Mac with Apple Silicon" })).toBeVisible();
+  await expect(macos.getByRole("heading", { name: "Mac with Intel" })).toBeVisible();
+  await expect(macos).toContainText("macOS 12 Monterey or later");
+  await expect(macos).toContainText("Apple menu → About This Mac");
+  await expect(macos.locator(".macos-install-steps li")).toHaveCount(2);
   await expect(grid.locator('[data-download-card][data-platform-match="true"]')).toHaveCount(1);
   await expect(macos.locator("[data-recommended]")).toBeVisible();
   await expect(grid.locator("[data-recommended]:visible")).toHaveCount(1);
@@ -94,7 +97,7 @@ test("presents warning-free above-the-fold macOS downloads and compact upcoming 
     const option = grid.locator(`[data-download-option="${asset.id}"]`);
     await expect(option).toHaveCount(1);
     await expect(option.locator(`a[href="${asset.url}"]`)).toBeVisible();
-    await expect(option.locator(".download-option__summary strong")).toContainText(asset.arch);
+    await expect(option.locator(".download-option__chip")).toContainText(asset.arch);
     await expect(option.getByRole("button", { name: /Copy SHA-256/i })).toBeVisible();
     await expect(option.getByText("Verify this package", { exact: true })).toBeVisible();
     if (asset.filename) {
