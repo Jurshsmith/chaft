@@ -108,7 +108,6 @@ pub use content_keys::{
 };
 pub use desktop_drafts::DESKTOP_DRAFTS_MAX_BYTES;
 pub use error::RuntimeError;
-pub use message_reactions::{MessageReactionGroup, MessageReactionPage};
 pub use full_backup::{
     EncryptedBackupExportSummary, EncryptedBackupRestoreSummary, FULL_BACKUP_KIND,
     FULL_BACKUP_SCHEMA_VERSION,
@@ -125,6 +124,7 @@ pub(crate) use local_secret::{
     LOCAL_SECRET_KIND_OPENMLS_WORKSPACE_GROUP, LOCAL_SECRET_KIND_WORKSPACE_KEY,
     encrypt_local_secret, open_serialized_local_secret, openmls_group_secret_kind,
 };
+pub use message_reactions::{MessageReactionGroup, MessageReactionPage};
 pub(crate) use openmls_actions::validate_openmls_key_package_for_publisher;
 pub use openmls_actions::{
     AddedOpenMlsChannelGroupMember, AddedOpenMlsWorkspaceGroupMember,
@@ -181,8 +181,8 @@ pub(crate) use runtime_validation::{
 #[cfg(test)]
 pub(crate) use search_results::LOCAL_SEARCH_VISIBLE_HIT_LIMIT;
 pub use search_results::{IndexedWorkspaceSearch, SearchedWorkspace, WorkspaceSearchHit};
-pub use snapshot_runtime::WorkspaceThreadPage;
 pub(crate) use search_results::{LOCAL_SEARCH_RAW_HIT_LIMIT, SEARCH_QUERY_MAX_BYTES};
+pub use snapshot_runtime::WorkspaceThreadPage;
 pub use storage_diagnostics::{WorkspaceStorageHealth, WorkspaceStorageRepair};
 pub use storage_format::{
     CURRENT_MIN_READER_STORAGE_FORMAT_VERSION, CURRENT_OPENMLS_STORAGE_VERSION,

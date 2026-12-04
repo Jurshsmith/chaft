@@ -211,14 +211,13 @@ impl BlobStore {
     ) -> Result<Option<Vec<u8>>, MediaError> {
         validate_hash(hash)?;
         let path = self.blob_path(hash)?;
-        let Some(bytes) = read_bounded_regular_file_if_present(
-            &path,
-            byte_limit,
-            |actual_bytes, max_bytes| MediaError::BlobTooLarge {
-                actual_bytes,
-                max_bytes,
-            },
-        )?
+        let Some(bytes) =
+            read_bounded_regular_file_if_present(&path, byte_limit, |actual_bytes, max_bytes| {
+                MediaError::BlobTooLarge {
+                    actual_bytes,
+                    max_bytes,
+                }
+            })?
         else {
             return Ok(None);
         };
