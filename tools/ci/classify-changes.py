@@ -149,6 +149,7 @@ DESKTOP_RUNTIME_TOOLS = frozenset(
         "tools/desktop/launch.sh",
         "tools/desktop/live-sync-smoke.sh",
         "tools/desktop/screenshot-baseline.py",
+        "tools/desktop/screenshot-display.json",
         "tools/desktop/screenshot-smoke.sh",
         "tools/desktop/smoke.sh",
     }
