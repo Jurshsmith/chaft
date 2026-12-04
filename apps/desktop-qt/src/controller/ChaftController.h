@@ -26,6 +26,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 
 namespace chaft::desktop {
 
@@ -387,6 +388,8 @@ public:
   Q_INVOKABLE bool setChannelMuted(const QString &workspaceId,
                                    const QString &channelId, bool muted);
   Q_INVOKABLE bool saveComposerDrafts(const QVariantMap &composerDrafts);
+  Q_INVOKABLE bool queueComposerDraftSave(const QVariantMap &composerDrafts,
+                                          int revision);
   void setKeyKitReminders(const QVariantMap &keyKitReminders);
   Q_INVOKABLE bool
   storeKeyKitReminders(const QVariantMap &keyKitReminders);
@@ -603,6 +606,7 @@ signals:
   void externalLinkSettingsChanged();
   void mutedChannelsChanged();
   void composerDraftsChanged();
+  void composerDraftSaveFinished(int revision, bool success);
   void keyKitRemindersChanged();
   void pendingJoinRequestsChanged();
   void pendingFirstHistoryChanged();
@@ -728,6 +732,9 @@ private:
   void handleRuntimeUnlockFailure(const QString &error);
   void clearRuntimeSensitiveViewState();
   void loadPrivateComposerDrafts();
+  void startQueuedComposerDraftSave();
+  void invalidateComposerDraftSaves();
+  void rememberComposerDraftWrite(const QVariantMap &drafts, bool saved);
   void loadFfi();
   bool ensureFfiReady();
   bool validateFfiPathForDispatch(const QString &path, const QString &label,
@@ -1318,11 +1325,29 @@ private:
   bool m_notificationPreviewEnabled = false;
   bool m_externalLinkConfirmationEnabled = true;
   QVariantMap m_mutedChannels;
+  struct DraftSaveGate {
+    QMutex mutex;
+    quint64 latestTicket = 0;
+  };
+  struct DraftSaveRequest {
+    QVariantMap drafts;
+    int revision;
+  };
+  static bool writeComposerDraftSnapshot(
+      const std::shared_ptr<DraftSaveGate> &gate, quint64 ticket,
+      const QVariantMap &drafts, const QByteArray &runtimeDir,
+      const QByteArray &identityFile, RuntimeSaveDesktopDraftsResultJsonFn save,
+      FreeStringFn freeString);
   QVariantMap m_composerDrafts;
   bool m_composerDraftStoreChecked = false;
   bool m_composerDraftsLoaded = false;
   bool m_draftSaveNeedsRetry = false;
   bool m_removeLegacyComposerDrafts = false;
+  bool m_legacyDraftsAwaitingMigration = false;
+  quint64 m_nextDraftSaveTicket = 0;
+  quint64 m_runningDraftSaveTicket = 0;
+  std::optional<DraftSaveRequest> m_queuedComposerDraftSave;
+  std::shared_ptr<DraftSaveGate> m_draftSaveGate = std::make_shared<DraftSaveGate>();
   QVariantMap m_keyKitReminders;
   QVariantMap m_pendingJoinRequests;
   QVariantMap m_pendingFirstHistory;

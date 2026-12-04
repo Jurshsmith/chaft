@@ -361,6 +361,7 @@ void ChaftController::handleRuntimeUnlockFailure(const QString &error) {
   }
 
 void ChaftController::clearRuntimeSensitiveViewState() {
+    invalidateComposerDraftSaves();
     m_composerDraftStoreChecked = false;
     m_composerDraftsLoaded = false;
     m_draftSaveNeedsRetry = false;

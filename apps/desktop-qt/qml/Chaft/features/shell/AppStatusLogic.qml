@@ -5,6 +5,14 @@ import Chaft
 QtObject {
     id: statusLogicRoot
     required property var root
+    property int composerDraftRevision: 0
+    property Connections composerDraftSaveConnection: Connections {
+        target: typeof chaftController !== "undefined" ? chaftController : null
+        ignoreUnknownSignals: true
+        function onComposerDraftSaveFinished(revision, success) {
+            statusLogicRoot.finishComposerDraftSave(revision, success)
+        }
+    }
     property var pendingNotificationTarget: null
     property Timer notificationOpenTimer: Timer {
         interval: 300
@@ -810,19 +818,38 @@ QtObject {
         root.restoreSelectedDraft(false)
     }
 
-    function persistComposerDrafts() {
-        if (!root.composerDraftsDirty) {
-            return true
-        }
-        var saved = root.runtimeAccessReady && chaftController.saveComposerDrafts({
+    function currentComposerDrafts() {
+        return {
             text: root.composerDrafts,
             replies: root.composerReplyDrafts,
             threads: root.composerThreadDrafts,
             edits: root.composerEditDrafts,
             files: root.composer.attachmentDraftUrls()
-        })
+        }
+    }
+
+    function finishComposerDraftSave(revision, saved) {
+        if (revision !== composerDraftRevision || !root.composerDraftsDirty) {
+            return
+        }
         root.composerDraftSaveFailed = !saved
         root.composerDraftsDirty = !saved
+    }
+
+    function queueComposerDraftSave() {
+        if (root.composerDraftsDirty && (!root.runtimeAccessReady
+                || !chaftController.queueComposerDraftSave(currentComposerDrafts(), composerDraftRevision))) {
+            finishComposerDraftSave(composerDraftRevision, false)
+        }
+    }
+
+    function persistComposerDrafts() {
+        if (!root.composerDraftsDirty) {
+            return true
+        }
+        root.composerDraftPersistTimer.stop()
+        const saved = root.runtimeAccessReady && chaftController.saveComposerDrafts(currentComposerDrafts())
+        finishComposerDraftSave(composerDraftRevision, saved)
         return saved
     }
 
@@ -831,12 +858,14 @@ QtObject {
                 || !chaftController.composerDraftStoreChecked) {
             return
         }
+        composerDraftRevision += 1
         root.composerDraftsDirty = true
         root.composerDraftPersistTimer.restart()
     }
 
     function clearComposerDraftView() {
         root.composerDraftPersistTimer.stop()
+        composerDraftRevision += 1
         root.suppressComposerDraftSave = true
         root.composerDrafts = ({})
         root.composerReplyDrafts = ({})

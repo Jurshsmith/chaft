@@ -628,7 +628,7 @@ ApplicationWindow {
         id: composerDraftPersistTimer
         interval: 450
         repeat: false
-        onTriggered: root.persistComposerDrafts()
+        onTriggered: statusLogic.queueComposerDraftSave()
     }
 
     Timer {

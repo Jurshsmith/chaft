@@ -148,6 +148,7 @@ add_library(ChaftDesktopCore STATIC
     src/controller/ChaftController_lifecycle.cpp
     src/controller/ChaftController_messaging_and_search.cpp
     src/controller/ChaftController_public_access.cpp
+    src/controller/ChaftController_drafts.cpp
     src/controller/ChaftController_public_security_sync.cpp
     src/controller/ChaftController_public_workspace.cpp
     src/controller/ChaftController_security_keys.cpp
