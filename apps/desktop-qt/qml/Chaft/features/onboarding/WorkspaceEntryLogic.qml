@@ -243,8 +243,11 @@ QtObject {
                     root.joinRequestSourceDisplayName(),
                     root.joinRequestSourceApprovalPolicy())
         if (!prepared) {
+            root.joinRequestDirectSubmitError = String(chaftController.syncStatus || "").trim()
+                || "Could not prepare the join request."
             return false
         }
+        root.joinRequestDirectSubmitError = ""
         root.joinRequestPrepared = true
         root.joinRequestPreparedAction = String(action || "prepared")
         root.joinRequestPreparedWorkspaceLabel = root.joinRequestTargetLabel()
@@ -269,17 +272,11 @@ QtObject {
             root.sendPreparedJoinRequest()
             return
         }
-        if (!root.prepareJoinRequest("prepared")) {
-            root.joinRequestDirectSubmitError = String(
-                chaftController.syncStatus || "Could not prepare the join request.")
-        }
+        root.prepareJoinRequest("prepared")
     }
 
     function sendPreparedJoinRequest() {
         if (!root.joinRequestPrepared && !root.prepareJoinRequest("prepared")) {
-            if (root.joinRequestDirectSubmitError.length === 0) {
-                root.joinRequestDirectSubmitError = "Could not prepare the join request."
-            }
             return
         }
         if (root.joinRequestPrepared && !root.app.keyTransferIsJoinRequest()) {
@@ -382,6 +379,10 @@ QtObject {
         }
         var row = root.app.pendingAccessRequestRowByRequestId(
             root.joinRequestPreparedRequestId)
+        if (row.status === "declined" || row.status === "closed") {
+            root.close()
+            return
+        }
         if (row.status === "approved"
                 && root.app.openReceivedApprovalInvite(true, row.requestId)) {
             return

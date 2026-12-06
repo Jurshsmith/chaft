@@ -404,6 +404,11 @@ QtObject {
     }
 
     function openWorkspaceCredentialFile() {
+        if (!root.workspaceEntryDialog.acceptsCredentialReplacement) {
+            return
+        }
+        root.workspaceCredentialDialog.openedForSelection =
+            root.workspaceEntryDialog.credentialSelectionRevision
         root.workspaceCredentialDialog.open()
     }
 
@@ -634,7 +639,8 @@ QtObject {
                 message: "Open or paste an invite, workspace request link, recovery key backup, or access file.",
                 rows: [],
                 canImport: false,
-                warning: true
+                warning: true,
+                unsupported: true
             })
         }
 
@@ -887,7 +893,8 @@ QtObject {
             message: "This file is valid, but it is not an invite, workspace request link, recovery key backup, or access file.",
             rows: [],
             canImport: false,
-            warning: true
+            warning: true,
+            unsupported: true
         })
     }
 
@@ -964,17 +971,19 @@ QtObject {
             var privateRoomCount = normalizedSource === "recovery"
                 ? chaftController.lastRecoveryImportedChannelCount
                 : -1
-            var holdRequestUntilProfileConfirmed =
-                String(root.pendingEntryDisplayName || "").trim().length > 0
-                && root.pendingEntryDisplayNameWorkspaceId
-                    === completedWorkspaceId
-            if (holdRequestUntilProfileConfirmed) {
-                root.pendingEntryDisplayNameRequestId = requestId
-                root.persistPendingEntryDisplayNameState("profile_pending")
-            } else if (requestId.length > 0) {
-                root.clearPendingAccessRequestForRequestId(requestId)
-            } else {
-                root.clearPendingAccessRequestForWorkspace(completedWorkspaceId)
+            if (normalizedSource === "access") {
+                var holdRequestUntilProfileConfirmed =
+                    String(root.pendingEntryDisplayName || "").trim().length > 0
+                    && root.pendingEntryDisplayNameWorkspaceId
+                        === completedWorkspaceId
+                if (holdRequestUntilProfileConfirmed) {
+                    root.pendingEntryDisplayNameRequestId = requestId
+                    root.persistPendingEntryDisplayNameState("profile_pending")
+                } else if (requestId.length > 0) {
+                    root.clearPendingAccessRequestForRequestId(requestId)
+                } else {
+                    root.clearPendingAccessRequestForWorkspace(completedWorkspaceId)
+                }
             }
             // A different approval can arrive while this import is running.
             // Acknowledge only the exact inbox artifact that started it, never
@@ -1013,7 +1022,7 @@ QtObject {
             return
         }
         var failedSource = root.pendingWorkspaceImportSource
-        if (root.pendingEntryDisplayNameWorkspaceId
+        if (normalizedSource === "access" && root.pendingEntryDisplayNameWorkspaceId
                 === root.pendingWorkspaceImportWorkspaceId) {
             root.clearPendingEntryDisplayName()
         }
@@ -1068,8 +1077,27 @@ QtObject {
     }
 
     function loadWorkspaceCredentialUrl(fileUrl) {
+        var entry = root.workspaceEntryDialog
+        if (!entry.acceptsCredentialReplacement) {
+            return false
+        }
         var text = chaftController.readCredentialFile(root.localPathFromUrl(fileUrl))
-        return text.length > 0 && root.loadWorkspaceCredentialText(text)
+        if (text.length === 0) {
+            entry.showCredentialFileOpenFailure(
+                "Check that the file is available, or choose another file.",
+                String(chaftController.syncStatus || ""))
+            return false
+        }
+        if (root.credentialImportSummary(text, "", "").unsupported === true) {
+            entry.showCredentialFileOpenFailure(
+                "Choose a Chaft invite, request link, recovery key backup, or access file.",
+                "")
+            return false
+        }
+        if (entry.credentialFileOpenFailed) {
+            entry.clearCredentialImportFailure()
+        }
+        return root.loadWorkspaceCredentialText(text)
     }
 
     function submitWorkspaceCreate() {

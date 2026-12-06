@@ -105,9 +105,11 @@ ColumnLayout {
         }
 
         Text {
+            objectName: "joinRequestPreparationError"
             Layout.fillWidth: true
             visible: root.joinRequestDirectSubmitError.length > 0
             text: root.joinRequestDirectSubmitError
+            textFormat: Text.PlainText
             color: Tokens.warningText
             font.pixelSize: Tokens.fontSizeXs
             wrapMode: Text.WordWrap
@@ -175,6 +177,7 @@ ColumnLayout {
             Layout.fillWidth: true
             visible: root.joinRequestDirectSubmitError.length > 0
             text: root.joinRequestDirectSubmitError
+            textFormat: Text.PlainText
             color: Tokens.warningText
             font.pixelSize: Tokens.fontSizeXs
             wrapMode: Text.WordWrap

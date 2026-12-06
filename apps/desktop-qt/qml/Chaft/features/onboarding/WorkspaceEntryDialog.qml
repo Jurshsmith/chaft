@@ -154,12 +154,16 @@ Dialog {
     property bool credentialImportPending: false
     property bool createOperationPending: false
     property string createOperationError: ""
+    property bool credentialFileOpenFailed: false
+    property int credentialSelectionRevision: 0
     property string credentialImportFailureTitle: ""
     property string credentialImportFailureMessage: ""
     property string credentialImportFailureDetail: ""
     readonly property bool handoffOperationPending: root.credentialImportPending
         || root.createOperationPending
         || root.joinRequestPreparedAction === "sending"
+    readonly property bool acceptsCredentialReplacement: root.visible
+        && !root.createMode && !root.handoffOperationPending
 
     modal: true
     width: Math.min(root.app.width - 48, 560)
@@ -416,13 +420,41 @@ Dialog {
         }
     }
 
+    function resetCredentialSelection() {
+        root.credentialSelectionRevision += 1
+        peerEndpointField.text = ""
+        recoveryPassphraseField.text = ""
+        root.recoveryPassphraseVisible = false
+        joinRequestNoteArea.text = ""
+        root.joinRequestNoteExpanded = false
+        root.connectionOptionsExpanded = false
+        root.joinRequestPrepared = false
+        root.joinRequestPreparedAction = "prepared"
+        root.joinRequestPreparedWorkspaceLabel = ""
+        root.joinRequestPreparedDisplayName = ""
+        root.joinRequestPreparedRequestId = ""
+        root.joinRequestDirectSubmitError = ""
+        root.joinRequestSaveOperationToken = ""
+        root.joinRequestSavedPath = ""
+        root.clearCredentialImportFailure()
+    }
+
     function clearCredentialImportFailure() {
+        root.credentialFileOpenFailed = false
         root.credentialImportFailureTitle = ""
         root.credentialImportFailureMessage = ""
         root.credentialImportFailureDetail = ""
     }
 
+    function showCredentialFileOpenFailure(message, detail) {
+        root.credentialFileOpenFailed = true
+        root.credentialImportFailureTitle = "Couldn’t open that file"
+        root.credentialImportFailureMessage = message
+        root.credentialImportFailureDetail = detail
+    }
+
     function showCredentialImportFailure(source, status) {
+        root.credentialFileOpenFailed = false
         var summary = root.app
             ? root.app.credentialImportFailureSummary(source, status)
             : ({
@@ -455,11 +487,6 @@ Dialog {
             return
         }
         credentialsArea.forceActiveFocus()
-    }
-
-    function openReplacementCredentialFile() {
-        root.clearCredentialImportFailure()
-        root.app.openWorkspaceCredentialFile()
     }
 
     function joinRequestWorkspaceId() { return entryLogic.joinRequestWorkspaceId() }
@@ -717,7 +744,7 @@ Dialog {
                         visible: !root.credentialTextSummaryVisible
                         text: "Paste"
                         flat: true
-                        enabled: root.app.runtimeAccessReady && !root.credentialImportPending
+                        enabled: root.app.runtimeAccessReady && root.acceptsCredentialReplacement
                         Accessible.name: "Paste invite or key kit"
                         onClicked: {
                             credentialsArea.text = ""
@@ -730,7 +757,7 @@ Dialog {
                         text: root.restoreMode || root.restoreCredentialSelected
                             ? "Open backup"
                             : "Open file"
-                        enabled: root.app.runtimeAccessReady
+                        enabled: root.app.runtimeAccessReady && root.acceptsCredentialReplacement
                         Accessible.name: text
                         Accessible.description: root.restoreMode
                                 || root.restoreCredentialSelected
@@ -750,6 +777,7 @@ Dialog {
                         id: credentialsArea
                         anchors.fill: parent
                         visible: !root.credentialTextSummaryVisible
+                        readOnly: !root.acceptsCredentialReplacement
                         placeholderText: root.restoreMode
                                 || root.restoreCredentialSelected
                             ? "Paste a recovery key backup"
@@ -764,7 +792,7 @@ Dialog {
                         font.pixelSize: Tokens.fontSizeSm
                         wrapMode: TextEdit.WrapAnywhere
                         onTextChanged: {
-                            peerEndpointField.text = ""
+                            root.resetCredentialSelection()
                             if (root.visible) {
                                 credentialIdentityRebindTimer.restart()
                             }
@@ -781,6 +809,7 @@ Dialog {
                     DropArea {
                         id: credentialDropArea
                         anchors.fill: parent
+                        enabled: root.acceptsCredentialReplacement
                         keys: ["text/uri-list", "text/plain"]
                         onDropped: function (drop) {
                             if (drop.hasUrls && drop.urls.length > 0) {
@@ -858,12 +887,10 @@ Dialog {
                             Button {
                                 text: "Clear"
                                 flat: true
-                                enabled: !root.handoffOperationPending
+                                enabled: root.acceptsCredentialReplacement
                                 Accessible.name: "Clear selected credential"
                                 onClicked: {
                                     credentialsArea.text = ""
-                                    recoveryPassphraseField.text = ""
-                                    root.clearCredentialImportFailure()
                                     credentialsArea.forceActiveFocus()
                                 }
                             }
@@ -1013,8 +1040,9 @@ Dialog {
                         label: "Kit passphrase"
                         placeholderText: "Passphrase used when this kit was saved"
                         echoMode: root.recoveryPassphraseVisible ? TextInput.Normal : TextInput.Password
+                        enabled: !root.handoffOperationPending
                         errorText: root.credentialImportFailureTitle.length > 0
-                            && root.restoreCredentialSelected
+                            && !root.credentialFileOpenFailed
                             ? root.credentialImportFailureMessage
                             : ""
                         onAccepted: root.app.submitWorkspaceJoin()
@@ -1112,15 +1140,15 @@ Dialog {
                             spacing: Tokens.space2
 
                             Button {
-                                visible: root.restoreMode
+                                visible: root.restoreMode && !root.credentialFileOpenFailed
                                 text: "Re-enter passphrase"
                                 onClicked: root.retryCredentialImportInput()
                             }
 
                             Button {
                                 text: root.restoreMode ? "Open another kit" : "Open another file"
-                                enabled: root.app.runtimeAccessReady
-                                onClicked: root.openReplacementCredentialFile()
+                                enabled: root.app.runtimeAccessReady && root.acceptsCredentialReplacement
+                                onClicked: root.app.openWorkspaceCredentialFile()
                             }
 
                             Item {
@@ -1420,5 +1448,8 @@ Dialog {
     }
     onCredentialIsRecoveryBundleChanged: root.synchronizeCredentialMode()
 
-    onClosed: root.resetForm()
+    onClosed: {
+        root.credentialSelectionRevision += 1
+        root.resetForm()
+    }
 }
