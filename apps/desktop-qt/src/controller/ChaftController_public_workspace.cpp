@@ -47,6 +47,10 @@ bool ChaftController::selectWorkspace(const QString &workspaceId) {
       setSyncStatus(metadataError);
       return false;
     }
+    if (workspaceIsDeleted(normalizedWorkspaceId)) {
+      setSyncStatus(QStringLiteral("this workspace has been deleted"));
+      return false;
+    }
     if (m_workspaceId == normalizedWorkspaceId) {
       setSyncStatus(QStringLiteral("refreshing workspace..."));
       if (m_rawEventStoreMode) {

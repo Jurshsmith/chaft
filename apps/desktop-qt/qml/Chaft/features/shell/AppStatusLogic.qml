@@ -13,6 +13,18 @@ QtObject {
             statusLogicRoot.finishComposerDraftSave(revision, success)
         }
     }
+    readonly property bool hasRuntimeController: typeof chaftController !== "undefined"
+    readonly property bool runtimeAccessReady: hasRuntimeController
+        && !chaftController.runtimeLocked && !chaftController.runtimeUnlockRequired
+        && !chaftController.rawEventStoreMode
+    readonly property bool workspaceDeleted: hasRuntimeController && !root.demoTourActive
+        && workspaceIsDeleted(chaftController.selectedWorkspaceId)
+    readonly property bool workspaceTransportReady: runtimeAccessReady
+        && chaftController.hasRuntimeWorkspace === true
+    readonly property bool runtimeWorkReady: workspaceTransportReady && !workspaceDeleted
+    readonly property bool hasWorkspaceContent: root.demoTourActive === true || (hasRuntimeController
+        && ((chaftController.hasRuntimeWorkspace === true && !workspaceDeleted)
+            || chaftController.rawEventStoreMode === true))
     property var pendingNotificationTarget: null
     readonly property double demoTime: Date.now()
     readonly property var demoWorkspaceSnapshot: ({
@@ -549,16 +561,28 @@ QtObject {
         return root.workspaceSummaryUnreadCount(row)
     }
 
+    function workspaceIsDeleted(workspaceId) {
+        var id = String(workspaceId || "")
+        if (id.length === 0) {
+            return false
+        }
+        return (String(root.workspaceSnapshot.workspaceId || "") === id
+                && root.workspaceSnapshot.deleted === true)
+            || (chaftController.workspaceSummaries || []).some(function (summary) {
+                return String(summary.workspaceId || "") === id && summary.deleted === true
+            })
+    }
+
     function windowUnreadCount() {
         var selectedWorkspaceId = String(chaftController.selectedWorkspaceId
             || root.workspaceSnapshot.workspaceId
             || "")
-        var total = root.unreadCountFromRows(root.channels, selectedWorkspaceId)
+        var total = root.workspaceDeleted ? 0 : root.unreadCountFromRows(root.channels, selectedWorkspaceId)
         var summaries = chaftController.workspaceSummaries || []
         for (var i = 0; i < summaries.length; i += 1) {
             var summary = summaries[i] || {}
             var summaryId = String(summary.workspaceId || "")
-            if (summaryId.length > 0 && summaryId === selectedWorkspaceId) {
+            if (summary.deleted === true || (summaryId.length > 0 && summaryId === selectedWorkspaceId)) {
                 continue
             }
             total += root.workspaceSummaryUnreadCount(summary)
@@ -572,7 +596,9 @@ QtObject {
     }
 
     function notificationWorkspaceScopeLabel() {
-        var count = (chaftController.workspaceSummaries || []).length
+        var count = (chaftController.workspaceSummaries || []).filter(function (summary) {
+            return !statusLogicRoot.workspaceIsDeleted(summary.workspaceId)
+        }).length
         if (count > 1) {
             return "all " + String(count) + " workspaces"
         }
@@ -598,11 +624,11 @@ QtObject {
         var summaries = chaftController.workspaceSummaries || []
         for (var summary of summaries) {
             var workspaceId = String(summary.workspaceId || "")
-            if (workspaceId.length > 0) {
+            if (workspaceId.length > 0 && !statusLogicRoot.workspaceIsDeleted(workspaceId)) {
                 statusLogicRoot.addNotificationSources(sources, workspaceId, summary.unreadChannels || [], false)
             }
         }
-        if (String(root.workspaceSnapshot.workspaceId || "") === selectedId) {
+        if (!root.workspaceDeleted && String(root.workspaceSnapshot.workspaceId || "") === selectedId) {
             statusLogicRoot.addNotificationSources(sources, selectedId, root.channels || [], true)
         }
         return { workspaceId: selectedId, sources: sources }
@@ -697,6 +723,11 @@ QtObject {
         if (Date.now() >= target.expiresAt) {
             statusLogicRoot.pendingNotificationTarget = null
             root.toastHost.show("info", "Open the conversation from the workspace to see this message.")
+            return
+        }
+        if (statusLogicRoot.workspaceIsDeleted(target.workspaceId)) {
+            statusLogicRoot.pendingNotificationTarget = null
+            root.toastHost.show("info", "This workspace has been deleted.")
             return
         }
         if (!root.runtimeWorkReady || !root.canOpenNotificationTarget()) {

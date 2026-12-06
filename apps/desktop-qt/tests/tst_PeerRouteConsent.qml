@@ -17,6 +17,7 @@ TestCase {
     property QtObject chaftController: QtObject {
         property string deviceId: "local-device"
         property string defaultPeerEndpoint: ""
+        property string shareableHostedPeerEndpoint: ""
         property var backupPeerEndpoints: []
         property bool peerHosting: false
         property string syncStatus: ""
@@ -70,7 +71,9 @@ TestCase {
     }
 
     property bool smokePrivateRoomRepairSavedAddressActive: false
-    property bool runtimeWorkReady: true
+    property bool runtimeWorkReady: !workspaceDeleted
+    property bool workspaceDeleted: false
+    readonly property bool workspaceTransportReady: runtimeWorkReady || workspaceDeleted
     property bool workspaceOperationInFlight: false
     property bool pendingEntryDisplayNameUpdateInFlight: false
     property bool autoSyncEnabled: true
@@ -150,7 +153,9 @@ TestCase {
     function showInfo(title, _message) { lastInfo = title }
 
     function init() {
+        workspaceDeleted = false
         chaftController.defaultPeerEndpoint = savedAddress
+        chaftController.shareableHostedPeerEndpoint = ""
         chaftController.backupPeerEndpoints = [backupAddress]
         chaftController.lastSyncEndpoint = ""
         chaftController.sharedEventId = ""
@@ -220,6 +225,46 @@ TestCase {
         compare(chaftController.lastSyncEndpoint, knownAddress)
         lifecycleLogic.handleFirstHistoryCheckFinished(selectedWorkspace, "failed")
         verify(!lifecycleLogic.pullPendingJoinPeerIfReady())
+    }
+
+    function test_closure_routes_are_scoped_and_exclude_self_expired_and_duplicate_addresses() {
+        chaftController.shareableHostedPeerEndpoint = "direct+tcp://192.0.2.41:4100"
+        chaftController.lastPeerContact = { deviceId: "recent-device", contactedAtMs: 50 }
+        var otherAddress = "direct+tcp://192.0.2.42:4100"
+        peerEndpointHints = [
+            { deviceId: "first-device", endpoint: savedAddress },
+            { deviceId: "second-device", endpoint: otherAddress, physicalMs: 75 },
+            { deviceId: "recent-device", endpoint: knownAddress, physicalMs: 50 },
+            { deviceId: "same-route", endpoint: knownAddress },
+            { deviceId: "local-device", endpoint: draftAddress },
+            { deviceId: "self-address", endpoint: chaftController.shareableHostedPeerEndpoint },
+            { deviceId: "retired-device", endpoint: "direct+tcp://192.0.2.43:4100", expiresAtMs: 1 }
+        ]
+        compare(peerLogic.workspaceClosurePeerEndpoints(selectedWorkspace),
+                [savedAddress, knownAddress, otherAddress])
+        compare(peerLogic.workspaceClosurePeerEndpoints("another-workspace"), [])
+        selectedWorkspace = "another-workspace"
+        compare(peerLogic.workspaceClosurePeerEndpoints(selectedWorkspace), [])
+    }
+
+    function test_unavailable_saved_route_does_not_block_other_closure_recipients() {
+        chaftController.unavailableAddress = savedAddress
+        peerEndpointHints = [
+            { deviceId: "unavailable-device", endpoint: savedAddress },
+            { deviceId: "recipient-one", endpoint: knownAddress },
+            { deviceId: "recipient-two", endpoint: draftAddress }
+        ]
+        compare(peerLogic.workspaceClosurePeerEndpoints(selectedWorkspace),
+                [knownAddress, draftAddress])
+        verify(!peerLogic.workspaceClosurePeerEndpoints(selectedWorkspace).includes(backupAddress))
+    }
+
+    function test_selected_deleted_workspace_keeps_its_saved_transport() {
+        workspaceDeleted = true
+        chaftController.defaultPeerEndpoint = savedAddress
+        verify(!runtimeWorkReady)
+        lifecycleLogic.syncSelectedPeerIfReady()
+        compare(chaftController.lastSyncEndpoint, savedAddress)
     }
 
     function test_sync_and_backup_use_saved_addresses_while_editing() {

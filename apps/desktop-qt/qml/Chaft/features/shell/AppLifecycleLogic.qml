@@ -766,13 +766,13 @@ QtObject {
     }
 
     function syncSelectedPeerIfReady() {
-        if (!root.runtimeWorkReady
+        if (!root.workspaceTransportReady
                 || root.workspaceOperationInFlight
                 || root.pendingEntryDisplayNameUpdateInFlight
                 || !root.autoSyncEnabled) {
             return
         }
-        if (root.pendingJoinPeerEndpointTargetsCurrentWorkspace()
+        if (!root.workspaceDeleted && root.pendingJoinPeerEndpointTargetsCurrentWorkspace()
                 && root.pullPendingJoinPeerIfReady()) {
             return
         }
@@ -783,7 +783,7 @@ QtObject {
             }
             root.hostedRuntimeReconcileDue = false
         }
-        if (firstHistoryBootstrapEndpoints().length > 0) {
+        if (!root.workspaceDeleted && firstHistoryBootstrapEndpoints().length > 0) {
             return
         }
         var endpoint = root.preferredSyncPeerEndpoint()
@@ -837,7 +837,7 @@ QtObject {
     }
 
     function reconcileHostedRuntimeIfReady() {
-        if (root.runtimeWorkReady
+        if (root.workspaceTransportReady
                 && chaftController.peerHosting
                 && !root.workspaceOperationInFlight
                 && !root.pendingEntryDisplayNameUpdateInFlight) {
@@ -1259,7 +1259,7 @@ QtObject {
 
     function backupConfiguredPeerIfReady() {
         var backupPeers = chaftController.backupPeerEndpoints || []
-        if (!root.autoBackupEnabled || !root.runtimeWorkReady
+        if (!root.autoBackupEnabled || !root.workspaceTransportReady
                 || root.workspaceOperationInFlight || !root.hasAutoBackupTargets) {
             return
         }

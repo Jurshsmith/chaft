@@ -327,7 +327,7 @@ QtObject {
 
     function selectWorkspaceId(workspaceId) {
         var normalizedWorkspaceId = String(workspaceId || "")
-        if (normalizedWorkspaceId.length === 0) {
+        if (normalizedWorkspaceId.length === 0 || root.workspaceStatus.workspaceIsDeleted(normalizedWorkspaceId)) {
             return false
         }
         if (normalizedWorkspaceId

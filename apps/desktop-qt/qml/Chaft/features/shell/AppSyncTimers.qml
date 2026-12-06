@@ -90,7 +90,7 @@ Item {
         interval: Qt.platform.os !== "osx" || (root.visible && Qt.application.state === Qt.ApplicationActive)
             ? 3000 : 10000
         repeat: true
-        running: root.runtimeWorkReady && root.autoSyncEnabled
+        running: root.workspaceTransportReady && root.autoSyncEnabled
         onTriggered: root.syncSelectedPeerIfReady()
     }
 
@@ -100,7 +100,7 @@ Item {
         // against dropped platform notifications and removable WAL files.
         interval: 30000
         repeat: true
-        running: root.runtimeWorkReady && chaftController.peerHosting
+        running: root.workspaceTransportReady && chaftController.peerHosting
         onTriggered: root.reconcileHostedRuntimeIfReady()
     }
 
@@ -108,7 +108,7 @@ Item {
         id: autoBackupTimer
         interval: 15000
         repeat: true
-        running: root.autoBackupEnabled && root.runtimeWorkReady
+        running: root.autoBackupEnabled && root.workspaceTransportReady
             && root.hasAutoBackupTargets
         onTriggered: root.backupConfiguredPeerIfReady()
     }

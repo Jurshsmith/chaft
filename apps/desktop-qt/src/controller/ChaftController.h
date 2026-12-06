@@ -426,6 +426,8 @@ public:
   Q_INVOKABLE bool addBackupPeerEndpoint(const QString &peerEndpoint);
   Q_INVOKABLE bool removeBackupPeerEndpoint(const QString &peerEndpoint);
   Q_INVOKABLE bool selectWorkspace(const QString &workspaceId);
+  Q_INVOKABLE bool deleteWorkspace(const QString &workspaceId, const QStringList &closureRoutes = {});
+  Q_INVOKABLE bool workspaceDeletionAvailable() const;
   Q_INVOKABLE bool setWorkspaceHidden(const QString &workspaceId, bool hidden);
   Q_INVOKABLE bool createWorkspace(const QString &name,
                                    const QString &defaultChannelName,
@@ -644,6 +646,7 @@ signals:
   void syncInFlightChanged();
   void timelineLoadInFlightChanged();
   void workspaceOperationInFlightChanged();
+  void workspaceDeletionFinished(const QString &workspaceId, bool success, const QString &error);
   void workspaceOwnershipFinished(const QString &workspaceId,
                                   const QString &requestId,
                                   const QVariantMap &result,
@@ -760,6 +763,8 @@ private:
   bool selectedWorkspaceIdForDispatch(QString *workspaceId, bool allowEmpty,
                                       const QString &emptyStatus);
   bool ensureRuntimeWorkspace();
+  bool workspaceIsDeleted(const QString &workspaceId) const;
+  void queueWorkspaceClosureDelivery(const QString &workspaceId, const QStringList &closureRoutes);
   bool
   callWorkspaceOpenMlsAction(RuntimeOpenMlsWorkspaceActionResultJsonFn function,
                              const QString &unavailableStatus,
@@ -1215,6 +1220,7 @@ private:
       m_resolveWorkspaceJoinRequestJson = nullptr;
   RuntimeUpdateMemberRoleResultJsonFn m_updateMemberRoleJson = nullptr;
   RuntimeWorkspaceOwnershipResultJsonFn m_workspaceOwnershipJson = nullptr;
+  RuntimeDeleteWorkspaceResultJsonFn m_deleteWorkspaceJson = nullptr;
   RuntimeUpdateWorkspaceAccessPolicyResultJsonFn
       m_updateWorkspaceAccessPolicyJson = nullptr;
   RuntimeRemoveMemberResultJsonFn m_removeMemberWithOpenMlsJson = nullptr;

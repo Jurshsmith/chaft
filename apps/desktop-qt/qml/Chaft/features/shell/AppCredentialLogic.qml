@@ -284,16 +284,19 @@ QtObject {
         var selectedId = String(chaftController.selectedWorkspaceId
             || root.workspaceSnapshot.workspaceId || "")
         var hidden = Array.from(chaftController.hiddenWorkspaceIds || [])
+        var selectedDeleted = root.workspaceStatus.workspaceIsDeleted(selectedId)
         var items = []
         for (var i = 0; i < summaries.length; i += 1) {
             var summary = summaries[i]
             var workspaceId = String(summary.workspaceId || "")
-            if (workspaceId === selectedId || hidden.indexOf(workspaceId) < 0) {
+            if (summary.deleted !== true
+                    && !(workspaceId === selectedId && selectedDeleted)
+                    && (workspaceId === selectedId || hidden.indexOf(workspaceId) < 0)) {
                 items.push(summary)
             }
         }
 
-        if (selectedId.length === 0) {
+        if (selectedId.length === 0 || selectedDeleted) {
             return items
         }
 
