@@ -229,6 +229,16 @@ Rectangle {
         visible: root.conversationDestination && !root.searchHasTerms
         spacing: 0
 
+        UpdatePolicyBanner {
+            id: updatePolicyBanner
+            updater: typeof updateController === "undefined" ? null : updateController
+            Layout.margins: Tokens.space2
+            onOpenUpdatesRequested: root.openSoftwareUpdates(false)
+            onCopyCommandRequested: function(command) {
+                root.copyTextToClipboard(command, "Homebrew upgrade command")
+            }
+        }
+
         EmptyWorkspaceView {
             Layout.fillWidth: true
             Layout.fillHeight: true

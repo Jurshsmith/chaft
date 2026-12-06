@@ -29,33 +29,43 @@ not be linked from the website as finished software.
 
 The repository implements these release boundaries:
 
-1. Pull-request and `main` CI build four desktop targets on native runners:
-   Windows x86-64, macOS Intel, macOS Apple Silicon, and Linux x86-64.
+1. Pull-request and `main` CI currently build the active macOS desktop targets
+   on native runners (`macos-x86_64` on Intel and `macos-arm64` on Apple Silicon,
+   where `macos-arm64` also runs the desktop QML contracts and visual screenshot
+   baselines). Windows and Linux desktop CI jobs are temporarily paused during
+   the macOS-only launch window while keeping the cross-OS platform workflow
+   intact.
 2. The `Publish desktop canary` workflow rebuilds the exact reviewed `main`
    commit on clean native runners before it creates any tag or GitHub Release.
+   It defaults to `release_targets=macos-all` (`macos-arm64` and `macos-x86_64`)
+   with `sign_macos=true`, and also supports `macos-arm64` or `all` (all four
+   targets including Windows and Linux).
 3. Package metadata records checksums, a CycloneDX SBOM, provenance, source
-   identity, and platform-specific evidence. Canary receipts state that signing
-   and notarization were not performed on unsigned targets. Linux signing
-   evidence is generated when `sign_linux=true` (the default).
+   identity, and platform-specific verification receipts. Signed macOS DMGs
+   carry Developer ID Application, Hardened Runtime, Apple notarization, and
+   stapled ticket verification receipts; unsigned targets record smoke receipts
+   marking signing and notarization not performed.
 4. The publisher creates one draft, verifies its downloaded package bytes on
-   all four native targets, finalizes an exact 24-file unsigned or 26-file
-   Linux-signed namespace, and only
-   then publishes it as an immutable prerelease that is never `latest`.
-5. A dedicated canary promotion workflow reverifies the published release and
-   publishes an exact website-manifest branch. An authenticated maintainer or
-   approved GitHub integration opens that branch as a pull request before any
-   download is advertised.
-6. Stable publication remains a separate workflow with Authenticode, Apple
-   signing/notarization, and the configured Linux signing policy.
+   the selected native runners, finalizes an exact asset namespace (14 files for
+   `macos-all`, 9 for `macos-arm64`, 24 unsigned or 26 Linux-signed for `all`),
+   and only then publishes it as an immutable prerelease that is never `latest`.
+5. A dedicated canary promotion workflow reverifies the published release
+   (including independent native Apple notarization verification) and publishes
+   an exact website-manifest branch. An authenticated maintainer or approved
+   GitHub integration opens that branch as a pull request before any download is
+   advertised.
+6. Stable publication uses `Build desktop release inputs` and `Promote desktop
+   release to website`, both supporting `macos-all` (default), `macos-arm64`,
+   and `all` target presets with native signing and notarization enforcement.
 
 The current package formats are:
 
-| Target | Canary package | Canary evidence |
+| Target | Package | Active status & evidence |
 | --- | --- | --- |
-| Windows x86-64 | `.zip` | Native draft-download smoke receipt; Authenticode marked not performed |
-| macOS Intel | `.dmg` | Native x86-64 receipt; signing and notarization marked not performed |
-| macOS Apple Silicon | `.dmg` | Native arm64 receipt; signing and notarization marked not performed |
-| Linux x86-64 | `.AppImage` | Native draft-download smoke receipt; OpenPGP signature verification when signing is enabled |
+| macOS Apple Silicon | `.dmg` | Active; Developer ID signed, notarized, stapled `.app` + `.dmg`, native arm64 receipt |
+| macOS Intel | `.dmg` | Active; Developer ID signed, notarized, stapled `.app` + `.dmg`, native x86-64 receipt |
+| Windows x86-64 | `.zip` | Paused in CI (`all` preset still supported); Authenticode verification receipt for stable |
+| Linux x86-64 | `.AppImage` | Paused in CI (`all` preset still supported); OpenPGP signature receipt when signed |
 
 The website and GitHub Releases page remain the source for whether a particular
 canary has completed this automation.
@@ -124,7 +134,8 @@ See the [testing guide](testing.md) for the complete gate selection.
 ## Build non-publishing stable release inputs
 
 The `Build desktop release inputs` workflow is manually dispatched with an
-existing tag formatted as `v<semantic-version>`. It:
+existing tag formatted as `v<semantic-version>` and a `release_targets` preset
+(`macos-all` by default, or `macos-arm64` / `all`). It:
 
 - checks out the current protected default branch first, then uses that trusted
   policy code to resolve and validate the requested tag;
@@ -132,13 +143,13 @@ existing tag formatted as `v<semantic-version>`. It:
   commit, rejecting tags on unreviewed or detached history;
 - treats the validated tag checkout as data until those checks finish, then
   checks that the tag and source versions agree;
-- checks out that immutable commit on all four native target runners;
-- runs the platform desktop gates;
+- checks out that immutable commit on the selected native target runners;
+- runs the desktop QML contracts once on `macos-arm64` (when selected) and the
+  package gates per selected target;
 - creates package metadata and verifies it against the exact source commit;
 - creates and verifies one deterministic Qt 6.8.4 corresponding-source bundle
   on Linux rather than duplicating it in the platform matrix;
-- smoke-tests the Windows ZIP, both macOS DMGs, and Linux AppImage on clean
-  runners;
+- smoke-tests each selected package on a clean runner;
 - verifies the corresponding-source bundle again on a clean runner;
 - includes it in the release-input audit; and
 - uploads non-publishing workflow artifacts with seven-day retention.
@@ -161,8 +172,9 @@ Run `Publish desktop canary` only from the protected default branch. Supply:
 - the next unused tag matching `v<major>.<minor>.<patch>-canary.<positive
   integer>`;
 - the exact current, reviewed `main` commit;
-- `sign_linux=true` (default) to sign Linux, or explicit `false` for an unsigned Linux build;
-- confirmation that Windows/macOS are unsigned and all packages remain canaries; and
+- `release_targets` (`macos-all` by default, or `macos-arm64` / `all`);
+- `sign_macos=true` (default) to Developer ID sign, notarize, and staple macOS DMGs via `macos-release-signing` (and `sign_linux=true` when Linux is included);
+- confirmation of canary prerelease status; and
 - confirmation that immutable GitHub Releases are enabled in repository
   settings.
 
@@ -310,6 +322,47 @@ workflow does not create the pull request with `GITHUB_TOKEN`. The website must
 not show a platform as available until an authenticated reviewer opens and
 merges that branch and the reviewed manifest contains the final direct GitHub
 Release URL, byte size, digest, signing status, and evidence links.
+
+## Signed update feed v2
+
+In addition to legacy unsigned `/releases/updates/v1/*.json` manifests, the
+website publishes policy-bearing update feeds at:
+
+- `/releases/updates/v2/index.json`
+- `/releases/updates/v2/canary.json`
+- `/releases/updates/v2/stable.json`
+
+Channel lifecycle rules (`minimumSupportedVersion`, `recommendedVersion`,
+`deprecatedRanges`, `revokedVersions`, and staged `rollout` percentages) are
+configured in `apps/website/src/data/update-policy.json`, while the two-tier
+Ed25519 root trust store is tracked at
+`packaging/update-keys/root-trust-anchors.json`.
+
+### Key custody, delegation, and signing
+
+Update feed v2 uses an offline root quorum and short-lived delegated feed-signing
+keys:
+
+1. Generate offline root keys and a CI feed-signing key with
+   `chaft-cli update-feed init-key --out <path> --label <name>`. Publish only
+   the public root anchors in `packaging/update-keys/root-trust-anchors.json`.
+2. Sign a time-bounded delegation file (`RootDelegationV2`) binding allowed
+   channels, `delegationVersion`, and `minFeedSequence` using
+   `chaft-cli update-feed delegate`.
+3. Wrap the built channel feed (`UpdateFeedV2`) in a `SignedUpdateFeedEnvelopeV2`
+   using `chaft-cli update-feed sign`, and verify offline against the root trust
+   store with `chaft-cli update-feed verify`.
+
+### Rotation, revocation, and emergency policy updates
+
+- **Key rotation or revocation**: Issue a higher `delegationVersion` adding the
+  retired `keyId` to `revokedKeyIds` and bumping `minFeedSequence`. Clients
+  persist the highest verified `(delegationVersion, sequence)` pair and reject
+  stale or rolled-back feeds.
+- **Emergency CVE or sunset enforcement**: Add the affected version to
+  `revokedVersions` (with `blockSync: true` when incompatible or unsafe peers
+  must not sync) or add a `deprecatedRanges` rule with a UTC RFC 3339
+  `sunsetAt` deadline, bump the channel `sequence`, resign, and publish.
 
 ## Public download policy
 

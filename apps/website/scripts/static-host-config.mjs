@@ -41,6 +41,9 @@ ${withDeploymentBase(base, "/releases/*.json")}
 
 ${withDeploymentBase(base, "/releases/updates/v1/*.json")}
   Cache-Control: public, max-age=0, must-revalidate
+
+${withDeploymentBase(base, "/releases/updates/v2/*.json")}
+  Cache-Control: public, max-age=0, must-revalidate
 `;
 }
 

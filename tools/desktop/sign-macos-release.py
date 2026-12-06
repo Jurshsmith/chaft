@@ -671,7 +671,82 @@ def sign_and_notarize(
             )
             verify_signed_app_metadata(exec_runner, staged_app, team_id)
 
-            # Build the Finder layout around the signed app, then sign the container.
+            # Store notarization credentials in the temporary keychain so
+            # --password is never exposed in process arguments during the wait.
+            run_step(
+                exec_runner,
+                [
+                    "xcrun",
+                    "notarytool",
+                    "store-credentials",
+                    NOTARY_KEYCHAIN_PROFILE,
+                    "--apple-id",
+                    apple_id,
+                    "--team-id",
+                    team_id,
+                    "--password",
+                    notary_password,
+                    "--keychain",
+                    str(keychain_path),
+                ],
+                description="store temporary Apple notarization credentials",
+                redact_failure=True,
+            )
+
+            # Notarize and staple Chaft.app itself before packaging so users
+            # extracting Chaft.app to /Applications get offline Gatekeeper validation.
+            app_notary_zip = stage_dir / "Chaft-app-notary.zip"
+            run_step(
+                exec_runner,
+                [
+                    "ditto",
+                    "-c",
+                    "-k",
+                    "--keepParent",
+                    str(staged_app),
+                    str(app_notary_zip),
+                ],
+                description="archive signed Chaft.app for Apple notarization",
+            )
+            try:
+                app_notary = run_step(
+                    exec_runner,
+                    [
+                        "xcrun",
+                        "notarytool",
+                        "submit",
+                        str(app_notary_zip),
+                        "--keychain-profile",
+                        NOTARY_KEYCHAIN_PROFILE,
+                        "--keychain",
+                        str(keychain_path),
+                        "--wait",
+                        "--output-format",
+                        "json",
+                    ],
+                    description="notarize Chaft.app",
+                    redact_failure=True,
+                )
+            finally:
+                app_notary_zip.unlink(missing_ok=True)
+            app_status, app_submission_id = parse_notary_result(app_notary.stdout)
+            if app_status != "Accepted":
+                raise MacSigningError(
+                    f"Apple notarization did not accept Chaft.app: "
+                    f"status={app_status or 'unknown'} id={app_submission_id or 'unknown'}"
+                )
+            run_step(
+                exec_runner,
+                ["xcrun", "stapler", "staple", str(staged_app)],
+                description="staple notarization ticket to Chaft.app",
+            )
+            run_step(
+                exec_runner,
+                ["xcrun", "stapler", "validate", str(staged_app)],
+                description="validate stapled notarization ticket on Chaft.app",
+            )
+
+            # Build the Finder layout around the stapled app, then sign the container.
             build_installer_dmg(
                 exec_runner,
                 app_path=staged_app,
@@ -696,28 +771,6 @@ def sign_and_notarize(
                 exec_runner,
                 ["codesign", "--verify", "--strict", "--verbose=4", str(signed_dmg)],
                 description=f"verify signed DMG container {package.name}",
-            )
-
-            # Store notarization credentials in the temporary keychain so
-            # --password is never exposed in process arguments during the wait.
-            run_step(
-                exec_runner,
-                [
-                    "xcrun",
-                    "notarytool",
-                    "store-credentials",
-                    NOTARY_KEYCHAIN_PROFILE,
-                    "--apple-id",
-                    apple_id,
-                    "--team-id",
-                    team_id,
-                    "--password",
-                    notary_password,
-                    "--keychain",
-                    str(keychain_path),
-                ],
-                description="store temporary Apple notarization credentials",
-                redact_failure=True,
             )
 
             # Notarize with Apple notarytool and staple ticket to the DMG.

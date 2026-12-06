@@ -109,6 +109,7 @@ pub struct WorkspaceOwnerGrant {
     pub acknowledgement_verified: bool,
 }
 
+// Signatures cover the re-serialized payload, so inner signed fields must remain closed.
 #[derive(Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ReceiptPayload {
@@ -118,7 +119,7 @@ struct ReceiptPayload {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct OwnershipReceipt {
     version: u32,
     payload: ReceiptPayload,
@@ -696,6 +697,18 @@ mod tests {
         };
         assert_eq!(primary_owner_device_id, Some(owner_id));
         assert!(outgoing[0].acknowledgement_verified);
+
+        let mut extended_receipt: serde_json::Value = serde_json::from_str(&receipt).unwrap();
+        extended_receipt["futureReceiptExtension"] = serde_json::json!({ "v": 2 });
+        assert!(
+            owner
+                .workspace_ownership(
+                    workspace_id.clone(),
+                    verify(serde_json::to_string(&extended_receipt).unwrap())
+                )
+                .is_ok()
+        );
+
         owner
             .update_member_role(
                 workspace_id.clone(),

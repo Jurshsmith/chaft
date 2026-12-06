@@ -80,6 +80,21 @@ bool ChaftController::prepareForUpgradeShutdown() {
   return !value.isEmpty() && value.value(QStringLiteral("checkpointed")).toBool();
 }
 
+QString ChaftController::verifyUpdateFeedV2Json(const QString &requestJson) const {
+  if (!m_ffiReady || m_verifyUpdateFeedV2Json == nullptr ||
+      m_freeString == nullptr) {
+    return {};
+  }
+  const auto bytes = requestJson.toUtf8();
+  char *raw = m_verifyUpdateFeedV2Json(bytes.constData());
+  QString error;
+  return takeFfiString(raw, m_freeString, &error);
+}
+
+void ChaftController::setUpdateSyncBlocked(bool blocked) {
+  m_updateSyncBlocked = blocked;
+}
+
 bool ChaftController::exportEncryptedBackup(const QString &destinationPath,
                                             const QString &passphrase,
                                             bool includeBlobs) {

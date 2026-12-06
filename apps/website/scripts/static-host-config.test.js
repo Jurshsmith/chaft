@@ -33,6 +33,7 @@ describe("static-host configuration", () => {
     );
     expect(renderHeaders(base)).toContain("\n/chaft/releases/*.json\n");
     expect(renderHeaders(base)).toContain("\n/chaft/releases/updates/v1/*.json\n");
+    expect(renderHeaders(base)).toContain("\n/chaft/releases/updates/v2/*.json\n");
     expect(renderRedirects(base)).toContain("/chaft/downloads /chaft/download/ 301");
     expect(renderRedirects(base)).toContain("/chaft/source https://github.com/Jurshsmith/chaft 302");
   });

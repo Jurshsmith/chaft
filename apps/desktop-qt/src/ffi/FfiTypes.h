@@ -188,6 +188,8 @@ using RuntimeExportEncryptedBackupResultJsonFn =
     decltype(&::chaft_runtime_export_encrypted_backup_result_json);
 using RuntimeRestoreEncryptedBackupResultJsonFn =
     decltype(&::chaft_runtime_restore_encrypted_backup_result_json);
+using VerifyUpdateFeedV2ResultJsonFn =
+    decltype(&::chaft_verify_update_feed_v2_result_json);
 using RuntimeReindexWorkspaceSearchResultJsonFn =
     decltype(&::chaft_runtime_reindex_workspace_search_result_json);
 using RuntimeSearchWorkspaceResultJsonFn =

@@ -287,6 +287,83 @@ function releaseFixture(mutator) {
         },
       );
     }
+    if (pathname === "/releases/updates/v2/index.json") {
+      return response(
+        JSON.stringify({
+          schemaVersion: 2,
+          storageFormatVersion: 2,
+          protocolVersion: 1,
+          channels: {
+            canary: {
+              feedUrl: `${origin}/releases/updates/v2/canary.json`,
+              signed: false,
+              sequence: 1,
+              publishedAt: manifest.publishedAt ?? "2026-01-01T00:00:00Z",
+              expiresAt: "2026-02-01T00:00:00Z",
+              targets: [],
+            },
+            stable: {
+              feedUrl: `${origin}/releases/updates/v2/stable.json`,
+              signed: false,
+              sequence: 1,
+              publishedAt: "2026-01-01T00:00:00Z",
+              expiresAt: "2026-01-31T00:00:00Z",
+              targets: [],
+            },
+          },
+        }),
+        {
+          headers: {
+            "Cache-Control": "public, max-age=0, must-revalidate",
+            "Content-Type": "application/json; charset=utf-8",
+          },
+        },
+      );
+    }
+    if (pathname === "/releases/updates/v2/canary.json") {
+      return response(
+        JSON.stringify({
+          schemaVersion: 2,
+          feedType: "chaft.update-feed.v2",
+          channel: "canary",
+          sequence: 1,
+          publishedAt: manifest.publishedAt ?? "2026-01-01T00:00:00Z",
+          expiresAt: "2026-02-01T00:00:00Z",
+          storageFormatVersion: 2,
+          protocolVersion: 1,
+          policy: { deprecatedRanges: [], revokedVersions: [] },
+          targets: {},
+        }),
+        {
+          headers: {
+            "Cache-Control": "public, max-age=0, must-revalidate",
+            "Content-Type": "application/json; charset=utf-8",
+          },
+        },
+      );
+    }
+    if (pathname === "/releases/updates/v2/stable.json") {
+      return response(
+        JSON.stringify({
+          schemaVersion: 2,
+          feedType: "chaft.update-feed.v2",
+          channel: "stable",
+          sequence: 1,
+          publishedAt: "2026-01-01T00:00:00Z",
+          expiresAt: "2026-01-31T00:00:00Z",
+          storageFormatVersion: 2,
+          protocolVersion: 1,
+          policy: { deprecatedRanges: [], revokedVersions: [] },
+          targets: {},
+        }),
+        {
+          headers: {
+            "Cache-Control": "public, max-age=0, must-revalidate",
+            "Content-Type": "application/json; charset=utf-8",
+          },
+        },
+      );
+    }
     if (pathname === "/robots.txt") {
       return response(productionRobotsText(`${origin}/sitemap-index.xml`), {
         headers: { "Content-Type": "text/plain; charset=utf-8" },
@@ -884,5 +961,82 @@ describe("public deployment verifier", () => {
     await expect(
       verifyPublicDeployment(verificationOptions(fixture, badSchemaFetch)),
     ).rejects.toThrow(/update-feed-index schemaVersion must equal 1/);
+  });
+
+  it("verifies signed v2 update feeds and rejects invalid v2 caching or channel mismatch", async () => {
+    const fixture = releaseFixture();
+    const signedPayload = {
+      schemaVersion: 2,
+      feedType: "chaft.update-feed.v2",
+      channel: "stable",
+      sequence: 2,
+      publishedAt: "2026-01-01T00:00:00Z",
+      expiresAt: "2026-01-31T00:00:00Z",
+      storageFormatVersion: 2,
+      protocolVersion: 1,
+      policy: { deprecatedRanges: [], revokedVersions: [] },
+      targets: {},
+    };
+    const signedFetch = async (input, options) => {
+      if (new URL(input).pathname === "/releases/updates/v2/stable.json") {
+        return response(
+          JSON.stringify({
+            envelopeVersion: 2,
+            kind: "chaft.signed-update-feed.v2",
+            payloadBase64: Buffer.from(JSON.stringify(signedPayload), "utf8").toString("base64"),
+            keyId: "0123456789abcdef",
+            signatureBase64: "AA==",
+            delegation: { payloadBase64: "e30=", signatures: [] },
+          }),
+          {
+            headers: {
+              "Cache-Control": "public, max-age=0, must-revalidate",
+              "Content-Type": "application/json; charset=utf-8",
+            },
+          },
+        );
+      }
+      return fixture.fetchImpl(input, options);
+    };
+    const signedReport = await verifyPublicDeployment(
+      verificationOptions(fixture, signedFetch),
+    );
+    expect(signedReport.result).toBe("passed");
+
+    const badV2CacheFetch = async (input, options) => {
+      if (new URL(input).pathname === "/releases/updates/v2/canary.json") {
+        return response(
+          JSON.stringify({ ...signedPayload, channel: "canary" }),
+          {
+            headers: {
+              "Cache-Control": "public, max-age=3600",
+              "Content-Type": "application/json; charset=utf-8",
+            },
+          },
+        );
+      }
+      return fixture.fetchImpl(input, options);
+    };
+    await expect(
+      verifyPublicDeployment(verificationOptions(fixture, badV2CacheFetch)),
+    ).rejects.toThrow(/update-feed-v2-canary must revalidate/);
+
+    const badV2ChannelFetch = async (input, options) => {
+      if (new URL(input).pathname === "/releases/updates/v2/stable.json") {
+        return response(
+          JSON.stringify({ ...signedPayload, channel: "canary" }),
+          {
+            headers: {
+              "Cache-Control": "public, max-age=0, must-revalidate",
+              "Content-Type": "application/json; charset=utf-8",
+            },
+          },
+        );
+      }
+      return fixture.fetchImpl(input, options);
+    };
+    await expect(
+      verifyPublicDeployment(verificationOptions(fixture, badV2ChannelFetch)),
+    ).rejects.toThrow(/update-feed-v2-stable channel must equal stable/);
   });
 });

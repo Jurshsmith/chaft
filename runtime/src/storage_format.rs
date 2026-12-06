@@ -44,7 +44,7 @@ pub(crate) const EXTRA_STATE_DIRS: &[&str] = &[
 
 static PRE_UPGRADE_SNAPSHOT_SEQ: AtomicU64 = AtomicU64::new(0);
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StorageFormatEnvelope {
     pub envelope_version: u32,
@@ -56,6 +56,8 @@ pub struct StorageFormatEnvelope {
     pub openmls_storage_version: u32,
     pub created_at_ms: u64,
     pub last_migrated_at_ms: u64,
+    #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra: BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -396,6 +398,11 @@ pub(crate) fn commit_storage_format_envelope(
                 .max(disk.openmls_storage_version),
             created_at_ms: prep.created_at_ms.min(disk.created_at_ms),
             last_migrated_at_ms: prep.last_migrated_at_ms.max(disk.last_migrated_at_ms),
+            extra: {
+                let mut merged = prep.extra.clone();
+                merged.extend(disk.extra.clone());
+                merged
+            },
         }),
         (Some(prep), None) => Some(prep.clone()),
         (None, Some(disk)) => Some(disk.clone()),
@@ -457,6 +464,10 @@ pub(crate) fn commit_storage_format_envelope(
         ),
         created_at_ms,
         last_migrated_at_ms,
+        extra: merged_existing
+            .as_ref()
+            .map(|env| env.extra.clone())
+            .unwrap_or_default(),
     };
 
     let should_write = baseline != Some(&envelope);
@@ -480,6 +491,7 @@ pub(crate) fn inspect_storage_format_status(
         openmls_storage_version: CURRENT_OPENMLS_STORAGE_VERSION,
         created_at_ms: 0,
         last_migrated_at_ms: 0,
+        extra: BTreeMap::new(),
     });
     let snapshots = list_pre_upgrade_snapshots(paths)?;
     let latest_pre_upgrade_snapshot = snapshots

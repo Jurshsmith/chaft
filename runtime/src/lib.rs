@@ -62,6 +62,7 @@ mod sync_results;
 mod sync_runtime;
 mod threshold_governance;
 mod trust_snapshot;
+mod update_policy;
 mod workspace_actions;
 mod workspace_invites;
 mod workspace_listing;
@@ -198,6 +199,17 @@ pub use threshold_governance::{
     ConfiguredThresholdGovernancePolicy, CreatedThresholdGovernanceProposal,
     FinalizedThresholdGovernanceProposal, SubmittedThresholdGovernanceShare,
     ThresholdGovernanceStateSummary,
+};
+pub use update_policy::{
+    DelegatedFeedKey, ROOT_DELEGATION_DOMAIN, RootDelegationV2, RootKeySignature, RootTrustAnchor,
+    RootTrustStore, SIGNED_UPDATE_FEED_ENVELOPE_VERSION, SIGNED_UPDATE_FEED_KIND,
+    SignedRootDelegation, SignedUpdateFeedEnvelopeV2, UPDATE_FEED_DOMAIN, UPDATE_FEED_MAX_BYTES,
+    UPDATE_FEED_V2_TYPE, UpdateDeprecationRule, UpdateFeedTargetV2, UpdateFeedV2,
+    UpdateLifecyclePolicy, UpdatePolicyDecision, UpdatePolicyEvaluationInput, UpdatePolicySeverity,
+    UpdatePolicyState, UpdateRevocationRule, UpdateRolloutPolicy, UpdateSigningKeyFile,
+    VerifiedUpdateFeed, VerifiedUpdatePolicyResult, ed25519_key_id, evaluate_update_policy,
+    format_update_timestamp_utc, generate_update_signing_key_file, sign_root_delegation,
+    sign_update_feed, verify_signed_update_feed,
 };
 pub use workspace_actions::{
     AddedChannelMember, AddedReaction, CreatedChannel, CreatedMessage, CreatedWorkspace,

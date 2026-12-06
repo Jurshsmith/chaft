@@ -31,8 +31,8 @@ def evaluate(needs: object, inputs: object) -> list[str]:
         raise ValueError("platform stage selections must be booleans")
     if not any(flags.values()):
         raise ValueError("a platform run must enable at least one stage")
-    if flags["run-contracts"] and inputs["target"] != "linux-x86_64":
-        raise ValueError("desktop contracts must run on Linux")
+    if flags["run-contracts"] and inputs["target"] != "macos-arm64":
+        raise ValueError("desktop contracts must run on macOS Apple Silicon")
     if set(needs) != set(STAGE_INPUTS):
         raise ValueError("platform dependencies are missing or unmapped")
     errors = []

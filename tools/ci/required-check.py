@@ -54,10 +54,8 @@ JOB_SCOPES: Mapping[str, tuple[str, ...]] = {
     "formal_verification": ("formal",),
     "benchmark_compile": ("benchmark",),
     "macos_local_source": ("local_install",),
-    "desktop_linux": ("desktop_contract", "desktop", "package"),
     "desktop_macos_x86_64": ("desktop", "package"),
-    "desktop_macos_arm64": ("desktop", "package"),
-    "desktop_windows": ("desktop", "package"),
+    "desktop_macos_arm64": ("desktop_contract", "desktop", "package"),
     "release_contracts": ("release_contract", "package"),
 }
 KNOWN_RESULTS = frozenset({"success", "failure", "cancelled", "skipped"})

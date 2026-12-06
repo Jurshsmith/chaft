@@ -1,6 +1,7 @@
 use chaft_types::{
     ChannelId, DeviceId, EVENT_PARENTS_MAX_COUNT, EVENT_V2_SIGNING_DOMAIN, EventBody, EventId,
-    HybridTimestamp, SIGNABLE_EVENT_SCHEMA_VERSION_V2, SignableEvent, SignedEvent, WorkspaceId,
+    HybridTimestamp, MAX_SUPPORTED_SIGNABLE_EVENT_SCHEMA_VERSION, SIGNABLE_EVENT_SCHEMA_VERSION_V2,
+    SignableEvent, SignedEvent, WorkspaceId,
 };
 use prost::Message;
 
@@ -61,7 +62,9 @@ pub fn decode_event_envelope(wire: WireEventEnvelope) -> Result<SignedEvent, Wir
     }
 
     let schema_version = match wire.schema_version {
-        Some(0) => return Err(WireError::InvalidSchemaVersion(0)),
+        Some(version) if version == 0 || version > MAX_SUPPORTED_SIGNABLE_EVENT_SCHEMA_VERSION => {
+            return Err(WireError::InvalidSchemaVersion(version));
+        }
         Some(version) => version,
         None => 1,
     };
@@ -149,7 +152,7 @@ fn validate_raw_signable_bytes(
         ));
     }
 
-    if schema_version >= SIGNABLE_EVENT_SCHEMA_VERSION_V2 {
+    if schema_version == SIGNABLE_EVENT_SCHEMA_VERSION_V2 {
         let Some(json_slice) = raw_signable_bytes.strip_prefix(EVENT_V2_SIGNING_DOMAIN) else {
             return Err(WireError::InvalidRawSignableBytes(
                 "v2 raw_signable_bytes missing mandatory EVENT_V2_SIGNING_DOMAIN prefix".to_owned(),

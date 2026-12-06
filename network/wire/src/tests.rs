@@ -677,6 +677,7 @@ fn sync_request_round_trip_preserves_event_ids() {
         inventory_limit: Some(128),
         inventory_after_rowid: Some(900),
         rbsr_ranges: Vec::new(),
+        peer_capabilities: None,
     };
 
     let decoded = decode_sync_request(&encode_sync_request(&request)).unwrap();
@@ -739,6 +740,7 @@ fn sync_request_round_trip_preserves_typed_event_envelopes() {
         inventory_limit: None,
         inventory_after_rowid: None,
         rbsr_ranges: Vec::new(),
+        peer_capabilities: None,
     };
 
     let decoded = decode_sync_request(&encode_sync_request(&request)).unwrap();
@@ -844,6 +846,17 @@ fn legacy_json_trust_snapshot_verifies_root_event_id_and_schema_version() {
     let json_zero = serde_json::to_vec(&zero_schema).unwrap();
     let error_zero = decode_trust_snapshot(&json_zero).unwrap_err();
     assert!(matches!(error_zero, WireError::InvalidSchemaVersion(0)));
+
+    let mut v3_schema = sample_signed_trust_snapshot();
+    v3_schema.root_event.event.schema_version = 3;
+    v3_schema.root_event = SignedEvent::from_author_signature(
+        v3_schema.root_event.event,
+        v3_schema.root_event.author_public_key,
+        v3_schema.root_event.signature,
+    );
+    let json_v3 = serde_json::to_vec(&v3_schema).unwrap();
+    let error_v3 = decode_trust_snapshot(&json_v3).unwrap_err();
+    assert!(matches!(error_v3, WireError::InvalidSchemaVersion(3)));
 }
 
 #[test]
@@ -894,6 +907,11 @@ fn event_envelope_rejects_conflicting_body_and_zero_schema_version() {
     zero_schema.schema_version = Some(0);
     let error_zero = decode_event_envelope(zero_schema).unwrap_err();
     assert!(matches!(error_zero, WireError::InvalidSchemaVersion(0)));
+
+    let mut v3_schema = encode_event_envelope(&signed);
+    v3_schema.schema_version = Some(3);
+    let error_v3 = decode_event_envelope(v3_schema).unwrap_err();
+    assert!(matches!(error_v3, WireError::InvalidSchemaVersion(3)));
 }
 
 #[test]
@@ -979,6 +997,7 @@ fn rbsr_sync_request_and_response_round_trip() {
         inventory_limit: Some(256),
         inventory_after_rowid: Some(1024),
         rbsr_ranges: vec![range.clone()],
+        peer_capabilities: None,
     };
     let decoded_req = decode_sync_request(&encode_sync_request(&request)).unwrap();
     assert_eq!(decoded_req, request);
@@ -1002,6 +1021,33 @@ fn rbsr_sync_request_and_response_round_trip() {
             subranges: vec![range],
             event_ids: vec!["evt_a".to_owned(), "evt_b".to_owned()],
         }],
+        peer_capabilities: None,
+    };
+    let decoded_resp = decode_sync_response(&encode_sync_response(&response)).unwrap();
+    assert_eq!(decoded_resp, response);
+}
+
+#[test]
+fn peer_hello_sync_request_and_response_round_trip() {
+    let caps = WirePeerCapabilities {
+        protocol_version: 1,
+        min_supported_protocol_version: 1,
+        app_version: "0.1.0".to_owned(),
+        max_event_schema_version: 2,
+        storage_format_version: 2,
+        capabilities: vec!["event-v2".to_owned(), "peer-hello-v1".to_owned()],
+    };
+    let request = WireSyncRequest {
+        kind: WireSyncRequestKind::PeerHello as i32,
+        peer_capabilities: Some(caps.clone()),
+        ..Default::default()
+    };
+    let decoded_req = decode_sync_request(&encode_sync_request(&request)).unwrap();
+    assert_eq!(decoded_req, request);
+
+    let response = WireSyncResponse {
+        peer_capabilities: Some(caps),
+        ..Default::default()
     };
     let decoded_resp = decode_sync_response(&encode_sync_response(&response)).unwrap();
     assert_eq!(decoded_resp, response);

@@ -174,6 +174,9 @@ class MacosReleaseSigningTests(unittest.TestCase):
                 mountpoint = Path(call[call.index("-mountpoint") + 1])
                 populate_mounted_app(mountpoint)
                 return sign_macos.CommandResult(0)
+            if call[0] == "ditto" and "-c" in call:
+                Path(call[-1]).write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+                return sign_macos.CommandResult(0)
             if call[0] == "ditto":
                 shutil.copytree(call[-2], call[-1], symlinks=True)
                 return sign_macos.CommandResult(0)
@@ -200,8 +203,11 @@ class MacosReleaseSigningTests(unittest.TestCase):
                     stdout=json.dumps({"id": "sub-1234", "status": notary_status}),
                 )
             if call[:3] == ("xcrun", "stapler", "staple"):
-                dmg_path = Path(call[-1])
-                dmg_path.write_bytes(dmg_path.read_bytes() + b"+stapled-ticket")
+                target_path = Path(call[-1])
+                if target_path.is_dir():
+                    (target_path / "Contents" / "CodeResources").write_bytes(b"stapled-app")
+                else:
+                    target_path.write_bytes(target_path.read_bytes() + b"+stapled-ticket")
                 return sign_macos.CommandResult(0)
             return sign_macos.CommandResult(0)
 
@@ -247,11 +253,12 @@ class MacosReleaseSigningTests(unittest.TestCase):
         self.assertIn("/usr/bin/codesign", import_calls[0])
         self.assertIn("/usr/bin/security", import_calls[0])
 
-        # ditto strips resource forks/xattrs, followed by xattr -cr.
-        ditto_calls = [call for call in runner.calls if call[0] == "ditto"]
-        self.assertEqual(len(ditto_calls), 1)
-        self.assertIn("--norsrc", ditto_calls[0])
-        self.assertIn("--noextattr", ditto_calls[0])
+        # ditto strips resource forks/xattrs, followed by xattr -cr, and later zips Chaft.app for notarization.
+        extract_ditto_calls = [call for call in runner.calls if call[0] == "ditto" and "--norsrc" in call]
+        zip_ditto_calls = [call for call in runner.calls if call[:4] == ("ditto", "-c", "-k", "--keepParent")]
+        self.assertEqual(len(extract_ditto_calls), 1)
+        self.assertEqual(len(zip_ditto_calls), 1)
+        self.assertIn("--noextattr", extract_ditto_calls[0])
         self.assertTrue(any(call[:2] == ("xattr", "-cr") for call in runner.calls))
 
         # Entitlements check uses XML plist stdout (`--entitlements - --xml`).
@@ -259,22 +266,35 @@ class MacosReleaseSigningTests(unittest.TestCase):
         self.assertEqual(len(ent_calls), 1)
         self.assertEqual(ent_calls[0][:5], ("codesign", "--display", "--entitlements", "-", "--xml"))
 
-        # notarytool uses keychain profile instead of passing --password during submit wait.
+        # notarytool uses keychain profile instead of passing --password during submit wait,
+        # and notarizes + staples both Chaft.app (before DMG creation) and the DMG.
         store_idx = next(
             i for i, call in enumerate(runner.calls) if call[:3] == ("xcrun", "notarytool", "store-credentials")
         )
-        submit_idx = next(
+        submit_indices = [
             i for i, call in enumerate(runner.calls) if call[:3] == ("xcrun", "notarytool", "submit")
-        )
-        self.assertLess(store_idx, submit_idx)
-        submit_call = runner.calls[submit_idx]
-        self.assertIn("--keychain-profile", submit_call)
-        self.assertIn("chaft-notary", submit_call)
-        self.assertIn("--keychain", submit_call)
-        self.assertNotIn("--password", submit_call)
-        self.assertNotIn(self.env["CHAFT_APPLE_NOTARY_PASSWORD"], submit_call)
+        ]
+        staple_indices = [
+            i for i, call in enumerate(runner.calls) if call[:3] == ("xcrun", "stapler", "staple")
+        ]
+        self.assertEqual(len(submit_indices), 2)
+        self.assertEqual(len(staple_indices), 2)
+        app_submit_idx, dmg_submit_idx = submit_indices
+        app_staple_idx, dmg_staple_idx = staple_indices
+        self.assertLess(store_idx, app_submit_idx)
+        self.assertLess(app_submit_idx, app_staple_idx)
+        for submit_idx in submit_indices:
+            submit_call = runner.calls[submit_idx]
+            self.assertIn("--keychain-profile", submit_call)
+            self.assertIn("chaft-notary", submit_call)
+            self.assertIn("--keychain", submit_call)
+            self.assertNotIn("--password", submit_call)
+            self.assertNotIn(self.env["CHAFT_APPLE_NOTARY_PASSWORD"], submit_call)
+        self.assertTrue(runner.calls[app_submit_idx][3].endswith("Chaft-app-notary.zip"))
+        self.assertTrue(runner.calls[app_staple_idx][-1].endswith("Chaft.app"))
+        self.assertTrue(runner.calls[dmg_staple_idx][-1].endswith(".dmg"))
 
-        # The installer must receive the staged and verified signed app.
+        # The installer must receive the staged, signed, and stapled app.
         sign_calls = [call for call in runner.calls if call[0] == "codesign" and "--sign" in call]
         signed_targets = [Path(call[-1]).name for call in sign_calls]
         self.assertIn("libchaft_ffi.dylib", signed_targets)
@@ -292,13 +312,15 @@ class MacosReleaseSigningTests(unittest.TestCase):
         dmg_sign_call = sign_calls[signed_targets.index(dmg_path.name)]
         self.assertEqual(
             builder_call,
-            (*INSTALLER_COMMAND, ditto_calls[0][-1], dmg_path.stem, dmg_sign_call[-1]),
+            (*INSTALLER_COMMAND, extract_ditto_calls[0][-1], dmg_path.stem, dmg_sign_call[-1]),
         )
-        self.assertEqual(app_sign_call[-1], ditto_calls[0][-1])
+        self.assertEqual(app_sign_call[-1], extract_ditto_calls[0][-1])
         self.assertLess(runner.calls.index(app_sign_call), runner.calls.index(ent_calls[0]))
-        self.assertLess(runner.calls.index(ent_calls[0]), builder_index)
+        self.assertLess(runner.calls.index(ent_calls[0]), store_idx)
+        self.assertLess(app_staple_idx, builder_index)
         self.assertLess(builder_index, runner.calls.index(dmg_sign_call))
-        self.assertLess(runner.calls.index(dmg_sign_call), submit_idx)
+        self.assertLess(runner.calls.index(dmg_sign_call), dmg_submit_idx)
+        self.assertLess(dmg_submit_idx, dmg_staple_idx)
 
         # Keychain cleanup always runs.
         self.assertTrue(any(call[:2] == ("security", "delete-keychain") for call in runner.calls))
@@ -389,7 +411,7 @@ class MacosReleaseSigningTests(unittest.TestCase):
         self.assertEqual(dmg_path.read_bytes(), original)
         self.assertTrue(any(call[:2] == ("security", "delete-keychain") for call in runner.calls))
 
-    def test_installer_failure_stops_before_notarization_and_preserves_inputs(self) -> None:
+    def test_installer_failure_stops_before_dmg_notarization_and_preserves_inputs(self) -> None:
         pkg_dir, dmg_path = write_sample_package_dir(self.root)
         original_files = {file.name: file.read_bytes() for file in pkg_dir.iterdir()}
         happy = self.make_happy_handler()
@@ -413,8 +435,11 @@ class MacosReleaseSigningTests(unittest.TestCase):
 
         self.assertEqual({file.name: file.read_bytes() for file in pkg_dir.iterdir()}, original_files)
         self.assertFalse(any(call[:2] == ("hdiutil", "create") for call in runner.calls))
-        self.assertFalse(any(call[:2] == ("xcrun", "notarytool") for call in runner.calls))
-        self.assertFalse(any(call[:2] == ("xcrun", "stapler") for call in runner.calls))
+        notary_submits = [call for call in runner.calls if call[:3] == ("xcrun", "notarytool", "submit")]
+        self.assertEqual(len(notary_submits), 1)
+        self.assertTrue(notary_submits[0][3].endswith(".zip"))
+        stapler_calls = [call for call in runner.calls if call[:2] == ("xcrun", "stapler")]
+        self.assertTrue(all(Path(call[-1]).name == "Chaft.app" for call in stapler_calls))
         self.assertFalse(any(
             call[0] == "codesign" and "--sign" in call and Path(call[-1]).name == dmg_path.name
             for call in runner.calls

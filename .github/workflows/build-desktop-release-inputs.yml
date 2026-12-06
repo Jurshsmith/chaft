@@ -7,6 +7,15 @@ on:
         description: Existing stable tag to build, such as v0.1.0
         required: true
         type: string
+      release_targets:
+        description: Canonical release target set to build
+        required: false
+        default: macos-all
+        type: choice
+        options:
+          - macos-all
+          - macos-arm64
+          - all
 
 permissions:
   contents: read
@@ -28,6 +37,13 @@ jobs:
       commit: ${{ steps.release.outputs.commit }}
       tag: ${{ steps.release.outputs.tag }}
       version: ${{ steps.release.outputs.distribution_version }}
+      selected_targets: ${{ steps.targets.outputs.selected_targets }}
+      build_matrix: ${{ steps.targets.outputs.build_matrix }}
+      clean_smoke_matrix: ${{ steps.targets.outputs.clean_smoke_matrix }}
+      has_windows_x86_64: ${{ steps.targets.outputs.has_windows_x86_64 }}
+      has_macos_x86_64: ${{ steps.targets.outputs.has_macos_x86_64 }}
+      has_macos_arm64: ${{ steps.targets.outputs.has_macos_arm64 }}
+      has_linux_x86_64: ${{ steps.targets.outputs.has_linux_x86_64 }}
     steps:
       - name: Checkout the current default branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -69,6 +85,61 @@ jobs:
             --expected-commit "${tag_commit}" \
             --output build/release-context.json \
             --github-output "$GITHUB_OUTPUT"
+
+      - name: Compute canonical stable release target matrix
+        id: targets
+        env:
+          RELEASE_TARGETS: ${{ inputs.release_targets || 'macos-all' }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "${GITHUB_OUTPUT}"
+          import json
+          import os
+          import sys
+
+          sys.path.insert(0, "tools/desktop")
+          import release_targets
+
+          selection = release_targets.resolve_target_selection(os.environ["RELEASE_TARGETS"])
+          selected_names = [t.name for t in selection]
+          platform_labels = {"windows": "Windows", "macos": "macOS", "linux": "Linux"}
+          smoke_timeouts = {"windows": "60000", "macos": "", "linux": ""}
+
+          build_rows = [
+              {
+                  "target": t.name,
+                  "display-name": t.display_name,
+                  "runner": t.runner,
+                  "architecture": t.architecture,
+                  "package-platform": platform_labels[t.platform],
+                  "artifact-prefix": (
+                      "checksummed" if t.platform == "linux" else "unsigned"
+                  ) + f"-{t.name}-release-input",
+                  "smoke-timeout-ms": smoke_timeouts[t.platform],
+              }
+              for t in selection
+          ]
+          clean_rows = [
+              {
+                  key: row[key]
+                  for key in (
+                      "target",
+                      "display-name",
+                      "runner",
+                      "architecture",
+                      "package-platform",
+                      "artifact-prefix",
+                  )
+              }
+              for row in build_rows
+          ]
+          print("selected_targets=" + " ".join(selected_names))
+          print("build_matrix=" + json.dumps({"include": build_rows}, separators=(",", ":")))
+          print("clean_smoke_matrix=" + json.dumps({"include": clean_rows}, separators=(",", ":")))
+          for target in release_targets.TARGETS:
+              key = "has_" + target.name.replace("-", "_")
+              print(f"{key}={'true' if target.name in selected_names else 'false'}")
+          PY
 
       - name: Show validated context
         run: cat build/release-context.json
@@ -163,38 +234,7 @@ jobs:
     timeout-minutes: 180
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - target: windows-x86_64
-            display-name: Windows x86-64
-            runner: windows-2022
-            architecture: x86_64
-            package-platform: Windows
-            artifact-prefix: unsigned-windows-x86_64-release-input
-            # A cold offscreen QML activation can block the hosted runner's
-            # event loop for longer than the portable 15-second default.
-            smoke-timeout-ms: "60000"
-          - target: macos-x86_64
-            display-name: macOS Intel
-            runner: macos-15-intel
-            architecture: x86_64
-            package-platform: macOS
-            artifact-prefix: unsigned-macos-x86_64-release-input
-            smoke-timeout-ms: ""
-          - target: macos-arm64
-            display-name: macOS Apple Silicon
-            runner: macos-15
-            architecture: arm64
-            package-platform: macOS
-            artifact-prefix: unsigned-macos-arm64-release-input
-            smoke-timeout-ms: ""
-          - target: linux-x86_64
-            display-name: Linux x86-64
-            runner: ubuntu-22.04
-            architecture: x86_64
-            package-platform: Linux
-            artifact-prefix: checksummed-linux-x86_64-release-input
-            smoke-timeout-ms: ""
+      matrix: ${{ fromJson(needs.validate.outputs.build_matrix) }}
     steps:
       - name: Checkout validated commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -360,8 +400,9 @@ jobs:
           rm -rf -- "${RUNNER_TEMP:?RUNNER_TEMP must be non-empty}/chaft-qt-build"
 
       - name: Run platform-independent desktop contracts once
-        if: runner.os == 'Linux'
-        run: tools/desktop/ci-gates.sh --stage contracts Linux
+        if: matrix.target == 'macos-arm64'
+        shell: bash
+        run: tools/desktop/ci-gates.sh --stage contracts macOS
 
       - name: Validate Linux desktop metadata
         if: runner.os == 'Linux'
@@ -421,28 +462,7 @@ jobs:
     timeout-minutes: 15
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - target: windows-x86_64
-            display-name: Windows x86-64
-            runner: windows-2022
-            architecture: x86_64
-            artifact-prefix: unsigned-windows-x86_64-release-input
-          - target: macos-x86_64
-            display-name: macOS Intel
-            runner: macos-15-intel
-            architecture: x86_64
-            artifact-prefix: unsigned-macos-x86_64-release-input
-          - target: macos-arm64
-            display-name: macOS Apple Silicon
-            runner: macos-15
-            architecture: arm64
-            artifact-prefix: unsigned-macos-arm64-release-input
-          - target: linux-x86_64
-            display-name: Linux x86-64
-            runner: ubuntu-22.04
-            architecture: x86_64
-            artifact-prefix: checksummed-linux-x86_64-release-input
+      matrix: ${{ fromJson(needs.validate.outputs.clean_smoke_matrix) }}
     steps:
       - name: Checkout validated commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -547,6 +567,7 @@ jobs:
           digest-mismatch: error
 
       - name: Download Windows x86-64 release input
+        if: needs.validate.outputs.has_windows_x86_64 == 'true'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: unsigned-windows-x86_64-release-input-${{ needs.validate.outputs.version }}-${{ needs.validate.outputs.commit }}
@@ -554,6 +575,7 @@ jobs:
           digest-mismatch: error
 
       - name: Download macOS Intel release input
+        if: needs.validate.outputs.has_macos_x86_64 == 'true'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: unsigned-macos-x86_64-release-input-${{ needs.validate.outputs.version }}-${{ needs.validate.outputs.commit }}
@@ -561,6 +583,7 @@ jobs:
           digest-mismatch: error
 
       - name: Download macOS Apple Silicon release input
+        if: needs.validate.outputs.has_macos_arm64 == 'true'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: unsigned-macos-arm64-release-input-${{ needs.validate.outputs.version }}-${{ needs.validate.outputs.commit }}
@@ -568,6 +591,7 @@ jobs:
           digest-mismatch: error
 
       - name: Download Linux x86-64 release input
+        if: needs.validate.outputs.has_linux_x86_64 == 'true'
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: checksummed-linux-x86_64-release-input-${{ needs.validate.outputs.version }}-${{ needs.validate.outputs.commit }}
@@ -588,6 +612,7 @@ jobs:
           EXPECTED_COMMIT: ${{ needs.validate.outputs.commit }}
           EXPECTED_TAG: ${{ needs.validate.outputs.tag }}
           EXPECTED_VERSION: ${{ needs.validate.outputs.version }}
+          SELECTED_TARGETS: ${{ needs.validate.outputs.selected_targets }}
         run: |
           python3 tools/desktop/release-version.py \
             --tag "$EXPECTED_TAG" \
@@ -596,7 +621,14 @@ jobs:
             > /dev/null
           python3 -c '
           import json
+          import os
+          import sys
           from pathlib import Path
+          sys.path.insert(0, "tools/desktop")
+          import release_targets
+          selected = os.environ["SELECTED_TARGETS"].split()
+          if release_targets.preset_for_targets(selected) is None:
+              raise SystemExit(f"selected targets do not match a canonical preset: {selected!r}")
           context = json.loads(
               Path("build/release-input-audit/context/release-context.json")
               .read_text(encoding="utf-8")
@@ -608,12 +640,7 @@ jobs:
           if context != revalidated:
               raise SystemExit("release context differs from the audited checkout")
           '
-          for target in \
-            windows-x86_64 \
-            macos-x86_64 \
-            macos-arm64 \
-            linux-x86_64
-          do
+          for target in ${SELECTED_TARGETS}; do
             if [[ ! -d "build/release-input-audit/$target" ]]; then
               echo "::error::Missing audited release-input bundle for $target."
               exit 1

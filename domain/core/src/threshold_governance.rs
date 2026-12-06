@@ -76,7 +76,7 @@ pub(crate) fn authorize_threshold_governance_event(
     ctx: &GovernanceValidationContext<'_>,
     event: &SignedEvent,
 ) -> Result<(), AuthorizationError> {
-    if event.event.schema_version < SIGNABLE_EVENT_SCHEMA_VERSION_V2 {
+    if event.event.schema_version != SIGNABLE_EVENT_SCHEMA_VERSION_V2 {
         return Err(AuthorizationError::InvalidSchemaVersion {
             version: event.event.schema_version,
         });

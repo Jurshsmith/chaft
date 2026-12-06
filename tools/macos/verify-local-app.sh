@@ -151,6 +151,10 @@ for key, value in expected.items():
 for key in ("CFBundleShortVersionString", "CFBundleVersion"):
     if not isinstance(plist.get(key), str) or not plist[key]:
         raise SystemExit(f"Chaft app Info.plist is missing {key}")
+if re.fullmatch(r"[1-9][0-9]*", plist["CFBundleVersion"]) is None:
+    raise SystemExit(
+        f"Chaft app Info.plist CFBundleVersion must be a positive integer, got {plist['CFBundleVersion']!r}"
+    )
 
 icon = icon_path.read_bytes()
 if len(icon) < 8 or icon[:4] != b"icns":

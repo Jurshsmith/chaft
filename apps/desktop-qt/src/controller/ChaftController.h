@@ -587,6 +587,9 @@ public:
   Q_INVOKABLE bool restoreEncryptedBackup(const QString &backupPath,
                                           const QString &targetDataDir,
                                           const QString &passphrase);
+  QString verifyUpdateFeedV2Json(const QString &requestJson) const;
+  void setUpdateSyncBlocked(bool blocked);
+  bool updateSyncBlocked() const { return m_updateSyncBlocked; }
 
 signals:
   void workspaceSnapshotChanged();
@@ -1471,8 +1474,10 @@ private:
   RuntimeExportEncryptedBackupResultJsonFn m_exportEncryptedBackupJson = nullptr;
   RuntimeRestoreEncryptedBackupResultJsonFn m_restoreEncryptedBackupJson =
       nullptr;
+  VerifyUpdateFeedV2ResultJsonFn m_verifyUpdateFeedV2Json = nullptr;
   QVariantMap m_storageFormatStatus;
   bool m_encryptedBackupInFlight = false;
+  bool m_updateSyncBlocked = false;
   bool m_profileRestartPending = false;
   bool m_shutDown = false;
 };

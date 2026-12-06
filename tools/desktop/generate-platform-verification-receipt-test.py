@@ -83,7 +83,7 @@ def write_macos_app(
     *,
     bundle_identifier: str = native.MACOS_APPLICATION_BUNDLE_IDENTIFIER,
     short_version: str = VERSION,
-    bundle_version: str = VERSION,
+    bundle_version: str = native.release_targets.macos_bundle_version(VERSION),
     icon: bytes | None = None,
     nested_payloads: bool = False,
 ) -> Path:
@@ -422,9 +422,9 @@ class NativeReceiptTests(unittest.TestCase):
         commands = [" ".join(call) for call in runner.calls]
         self.assertEqual(sum("codesign --verify" in command for command in commands), 2)
         self.assertEqual(sum("spctl --assess" in command for command in commands), 2)
-        # Apple direct-DMG guidance: validate stapled ticket on the DMG only,
-        # and assess the enclosed .app with codesign + Gatekeeper.
-        self.assertEqual(sum("xcrun stapler validate" in command for command in commands), 1)
+        # Both the DMG container and enclosed Chaft.app carry stapled
+        # notarization tickets validated here.
+        self.assertEqual(sum("xcrun stapler validate" in command for command in commands), 2)
         self.assertEqual(sum("hdiutil detach" in command for command in commands), 1)
         self.assertEqual(
             sum("codesign --display --verbose=4" in command for command in commands), 2
@@ -441,7 +441,7 @@ class NativeReceiptTests(unittest.TestCase):
         app = receipt["verificationDetails"][0]["verifiedApplications"][0]
         self.assertEqual(app["bundleIdentifier"], "app.chaft.desktop")
         self.assertEqual(app["bundleShortVersion"], VERSION)
-        self.assertEqual(app["bundleVersion"], VERSION)
+        self.assertEqual(app["bundleVersion"], "100203900")
         self.assertEqual(app["icon"]["filename"], "Chaft.icns")
         self.assertEqual(
             [row["path"] for row in app["machOPayloads"]],
@@ -475,7 +475,11 @@ class NativeReceiptTests(unittest.TestCase):
                 return native.CommandResult(0, stderr=self._codesign_display_output())
             if call[0].endswith("hdiutil") and "attach" in call:
                 mountpoint = Path(call[call.index("-mountpoint") + 1])
-                write_macos_app(mountpoint, short_version=VERSION, bundle_version=VERSION)
+                write_macos_app(
+                    mountpoint,
+                    short_version=VERSION,
+                    bundle_version="100203004",
+                )
                 return native.CommandResult(0, mounted_plist(mountpoint))
             if call[0].endswith("lipo"):
                 return native.CommandResult(0, "arm64\n")
@@ -495,6 +499,10 @@ class NativeReceiptTests(unittest.TestCase):
         self.assertEqual(
             receipt["verificationDetails"][0]["verifiedApplications"][0]["bundleShortVersion"],
             VERSION,
+        )
+        self.assertEqual(
+            receipt["verificationDetails"][0]["verifiedApplications"][0]["bundleVersion"],
+            "100203004",
         )
 
     def test_macos_rejects_missing_hardened_runtime_timestamp_or_debug_entitlement(self) -> None:

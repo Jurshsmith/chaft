@@ -440,6 +440,25 @@ Item {
         }
     }
 
+    UpdateRequiredOverlay {
+        id: updateRequiredOverlay
+        updater: typeof updateController === "undefined" ? null : updateController
+        onExportBackupRequested: root.openSettings("backup")
+        onCopyCommandRequested: function(command) {
+            root.copyTextToClipboard(command, "Homebrew upgrade command")
+        }
+        onVerifyImageRequested: updateDiskImagePicker.open()
+    }
+
+    Connections {
+        target: root
+        function onMainDestinationChanged() {
+            if (!root.settingsDestination && updateRequiredOverlay.backupEscapeActive) {
+                updateRequiredOverlay.backupEscapeActive = false
+            }
+        }
+    }
+
     Dialog {
         id: softwareUpdatesDialog
         objectName: "softwareUpdatesDialog"
@@ -451,7 +470,7 @@ Item {
         anchors.centerIn: parent
         modal: true
         title: "Software updates"
-        width: Math.min(468, parent.width - Tokens.space4 * 2)
+        width: Math.min(480, parent.width - Tokens.space4 * 2)
         closePolicy: Popup.CloseOnEscape
         onOpened: {
             handoffError = ""
@@ -470,6 +489,58 @@ Item {
                 wrapMode: Text.WordWrap
             }
 
+            Rectangle {
+                Layout.fillWidth: true
+                visible: updateController.policyState !== "up_to_date"
+                    && updateController.policyState !== "rollout_deferred"
+                implicitHeight: policyBadgeText.implicitHeight + Tokens.space2 * 2
+                radius: Tokens.radiusSm
+                color: updateController.updateRequired
+                    ? Tokens.dangerSurface
+                    : (updateController.policyState === "deprecated"
+                        || updateController.policyState === "os_unsupported"
+                            ? Tokens.warningSurface
+                            : Tokens.accentSoft)
+
+                Text {
+                    id: policyBadgeText
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: Tokens.space2
+                    text: {
+                        if (updateController.policyState === "security_required") {
+                            return updateController.policyCve.length > 0
+                                ? "Required security update (" + updateController.policyCve + ")"
+                                : "Required security update"
+                        }
+                        if (updateController.policyState === "sunset_required") {
+                            return "Version no longer supported"
+                        }
+                        if (updateController.policyState === "deprecated") {
+                            return updateController.policySunsetAt.length > 0
+                                ? "Deprecated — support ends " + updateController.policySunsetAt
+                                : "Deprecated version"
+                        }
+                        if (updateController.policyState === "os_unsupported") {
+                            return "macOS update required for Chaft " + updateController.latestVersion
+                        }
+                        return updateController.feedSignatureVerified
+                            ? "Signed release available"
+                            : "Update available"
+                    }
+                    color: updateController.updateRequired
+                        ? Tokens.dangerText
+                        : (updateController.policyState === "deprecated"
+                            || updateController.policyState === "os_unsupported"
+                                ? Tokens.warningText
+                                : Tokens.textStrong)
+                    font.pixelSize: Tokens.fontSizeXs
+                    font.weight: Font.DemiBold
+                    wrapMode: Text.WordWrap
+                }
+            }
+
             Text {
                 Layout.fillWidth: true
                 text: updateController.checking ? "Checking for updates…" : updateController.statusMessage
@@ -480,14 +551,65 @@ Item {
                 wrapMode: Text.WordWrap
             }
 
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: updateController.updateAvailable
+                    && updateController.installMode === "homebrew"
+                spacing: Tokens.space1
+
+                Text {
+                    Layout.fillWidth: true
+                    text: "Managed by Homebrew Cask. Run this command to upgrade:"
+                    color: Tokens.textMuted
+                    font.pixelSize: Tokens.fontSizeSm
+                    wrapMode: Text.WordWrap
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    implicitHeight: brewCmdLabel.implicitHeight + Tokens.space2 * 2
+                    radius: Tokens.radiusXs
+                    color: Tokens.controlFill
+                    border.width: 1
+                    border.color: Tokens.cardBorder
+
+                    Text {
+                        id: brewCmdLabel
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.top: parent.top
+                        anchors.margins: Tokens.space2
+                        text: updateController.homebrewUpgradeCommand
+                        color: Tokens.textStrong
+                        font.family: Tokens.fontMono
+                        font.pixelSize: Tokens.fontSizeSm
+                        wrapMode: Text.WrapAnywhere
+                    }
+                }
+            }
+
+            ProgressBar {
+                Layout.fillWidth: true
+                visible: updateController.downloadingUpdate
+                from: 0.0
+                to: 1.0
+                value: updateController.downloadProgress
+            }
+
             Text {
                 Layout.fillWidth: true
                 text: softwareUpdatesDialog.downloadOpened
                     ? (updateController.updateImageVerificationAvailable
                         ? "When the download finishes, choose the disk image to verify it."
                         : "Opened the download in your browser.")
-                    : "Download opens in your browser."
-                visible: updateController.updateAvailable && updateController.updateImageStatus.length === 0
+                    : (updateController.installMode === "atomic_bundle"
+                        && updateController.updateImageVerificationAvailable
+                            ? "Chaft can download, verify, and install this update automatically."
+                            : "Download opens in your browser.")
+                visible: updateController.updateAvailable
+                    && updateController.updateImageStatus.length === 0
+                    && updateController.installMode !== "homebrew"
+                    && !updateController.downloadingUpdate
                 color: Tokens.textMuted
                 font.pixelSize: Tokens.fontSizeSm
                 wrapMode: Text.WordWrap
@@ -511,7 +633,7 @@ Item {
                 Button {
                     objectName: "chooseUpdateDiskImageButton"
                     visible: updateController.updateImageVerificationAvailable
-                    enabled: !updateController.verifyingUpdateImage
+                    enabled: !updateController.verifyingUpdateImage && !updateController.downloadingUpdate
                     text: updateController.updateImageVerified ? "Choose another disk image…" : "Verify downloaded disk image…"
                     onClicked: updateDiskImagePicker.open()
                 }
@@ -563,23 +685,53 @@ Item {
                 Item { Layout.fillWidth: true }
 
                 Button {
-                    text: "Close"
-                    onClicked: softwareUpdatesDialog.close()
+                    text: updateController.downloadingUpdate ? "Cancel download" : "Close"
+                    onClicked: {
+                        if (updateController.downloadingUpdate) {
+                            updateController.cancelUpdateDownload()
+                        } else {
+                            softwareUpdatesDialog.close()
+                        }
+                    }
                 }
 
                 Button {
                     objectName: "softwareUpdatesPrimaryButton"
                     highlighted: true
-                    text: updateController.updateImageVerified ? "Open verified disk image"
-                        : (updateController.updateAvailable ? "Download " + updateController.latestVersion : "Check for updates")
-                    enabled: !updateController.checking && !updateController.verifyingUpdateImage
+                    text: updateController.stagedUpdateReady ? "Install & restart"
+                        : (updateController.updateImageVerified ? "Open verified disk image"
+                            : (updateController.updateAvailable && updateController.installMode === "homebrew"
+                                ? "Copy Homebrew command"
+                                : (updateController.updateAvailable
+                                    && updateController.installMode === "atomic_bundle"
+                                    && updateController.updateImageVerificationAvailable
+                                        ? "Download & install " + updateController.latestVersion
+                                        : (updateController.updateAvailable
+                                            ? "Download " + updateController.latestVersion
+                                            : "Check for updates"))))
+                    enabled: !updateController.checking
+                        && !updateController.verifyingUpdateImage
+                        && !updateController.downloadingUpdate
+                        && !updateController.installingUpdate
                     onClicked: {
                         softwareUpdatesDialog.handoffError = ""
-                        if (updateController.updateImageVerified) {
+                        if (updateController.stagedUpdateReady) {
+                            updateController.applyStagedUpdateAndRestart()
+                        } else if (updateController.updateImageVerified) {
                             updateController.openVerifiedUpdateImage()
                         } else if (!updateController.updateAvailable) {
                             softwareUpdatesDialog.downloadOpened = false
                             updateController.checkForUpdates()
+                        } else if (updateController.installMode === "homebrew") {
+                            root.copyTextToClipboard(
+                                updateController.homebrewUpgradeCommand,
+                                "Homebrew upgrade command")
+                        } else if (updateController.installMode === "atomic_bundle"
+                                && updateController.updateImageVerificationAvailable) {
+                            if (!updateController.downloadAndStageUpdate()) {
+                                softwareUpdatesDialog.handoffError =
+                                    "Could not start the update download."
+                            }
                         } else {
                             softwareUpdatesDialog.downloadOpened = updateController.openUpdateDownload()
                             if (!softwareUpdatesDialog.downloadOpened) {

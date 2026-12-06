@@ -148,19 +148,20 @@ pub fn validate_empty_ack_response(response: &WireSyncResponse) -> Result<(), Ne
 
 #[derive(Clone, Copy)]
 pub(crate) struct AllowedResponseFields {
-    event_ids: bool,
-    events: bool,
-    blobs: bool,
-    blob_descriptors: bool,
-    blob_availability: bool,
-    event_envelopes: bool,
-    inventory_total_count: bool,
-    inventory_next_cursor: bool,
-    rbsr_results: bool,
+    pub(crate) event_ids: bool,
+    pub(crate) events: bool,
+    pub(crate) blobs: bool,
+    pub(crate) blob_descriptors: bool,
+    pub(crate) blob_availability: bool,
+    pub(crate) event_envelopes: bool,
+    pub(crate) inventory_total_count: bool,
+    pub(crate) inventory_next_cursor: bool,
+    pub(crate) rbsr_results: bool,
+    pub(crate) peer_capabilities: bool,
 }
 
 impl AllowedResponseFields {
-    const fn empty() -> Self {
+    pub(crate) const fn empty() -> Self {
         Self {
             event_ids: false,
             events: false,
@@ -171,6 +172,7 @@ impl AllowedResponseFields {
             inventory_total_count: false,
             inventory_next_cursor: false,
             rbsr_results: false,
+            peer_capabilities: false,
         }
     }
 }
@@ -207,6 +209,9 @@ pub(crate) fn validate_response_shape(
     }
     if !allowed.rbsr_results && !response.rbsr_results.is_empty() {
         fields.push("rbsr_results");
+    }
+    if !allowed.peer_capabilities && response.peer_capabilities.is_some() {
+        fields.push("peer_capabilities");
     }
 
     if fields.is_empty() {
@@ -315,6 +320,7 @@ pub(crate) fn put_blob_envelopes_request(blobs: Vec<WireBlobEnvelope>) -> WireSy
         inventory_limit: None,
         inventory_after_rowid: None,
         rbsr_ranges: Vec::new(),
+        peer_capabilities: None,
     }
 }
 
@@ -450,6 +456,7 @@ pub(crate) async fn fetch_blobs_response_once(
             inventory_total_count: None,
             inventory_next_cursor: None,
             rbsr_results: Vec::new(),
+            peer_capabilities: None,
         });
     }
 
@@ -477,6 +484,7 @@ pub(crate) async fn fetch_blob_availability_response_once(
             inventory_total_count: None,
             inventory_next_cursor: None,
             rbsr_results: Vec::new(),
+            peer_capabilities: None,
         });
     }
 
@@ -644,6 +652,7 @@ pub(crate) fn fetch_blobs_request(hashes: Vec<String>) -> WireSyncRequest {
         inventory_limit: None,
         inventory_after_rowid: None,
         rbsr_ranges: Vec::new(),
+        peer_capabilities: None,
     }
 }
 
@@ -665,6 +674,7 @@ pub(crate) fn fetch_blob_availability_request(hashes: Vec<String>) -> WireSyncRe
         inventory_limit: None,
         inventory_after_rowid: None,
         rbsr_ranges: Vec::new(),
+        peer_capabilities: None,
     }
 }
 
@@ -686,6 +696,7 @@ pub(crate) fn fetch_events_request(event_ids: Vec<EventId>) -> WireSyncRequest {
         inventory_limit: None,
         inventory_after_rowid: None,
         rbsr_ranges: Vec::new(),
+        peer_capabilities: None,
     }
 }
 
@@ -710,6 +721,7 @@ pub fn rbsr_reconcile_request(
         inventory_limit: None,
         inventory_after_rowid: None,
         rbsr_ranges,
+        peer_capabilities: None,
     }
 }
 
@@ -728,7 +740,7 @@ pub fn response_error_may_be_oversized_response(error: &NetError) -> bool {
                 || message.contains("connection reset")
                 || message.contains("broken pipe")
         }
-        NetError::Unavailable(_) => false,
+        NetError::Unavailable(_) | NetError::IncompatibleProtocol { .. } => false,
     }
 }
 

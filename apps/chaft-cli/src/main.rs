@@ -1,4 +1,5 @@
 use anyhow::{Result, anyhow};
+use chaft_net::ChaftTransport;
 use chaft_runtime::{
     ChannelKeyExport, PublishPeerEndpointRequest, WorkspaceKeyExport, WorkspaceRecoveryBundle,
 };
@@ -11,9 +12,11 @@ use secret_input::TerminalPrompter;
 mod args_helpers;
 mod cli_args;
 mod peer_transport;
+mod update_feed_cli;
 use args_helpers::*;
 use cli_args::*;
 use peer_transport::*;
+use update_feed_cli::*;
 
 #[cfg(windows)]
 fn main() -> Result<()> {
@@ -30,9 +33,27 @@ fn main() -> Result<()> {
     run_cli()
 }
 
+fn print_version_json() -> Result<()> {
+    let payload = serde_json::json!({
+        "name": env!("CARGO_PKG_NAME"),
+        "version": env!("CARGO_PKG_VERSION"),
+        "storageFormatVersion": chaft_runtime::CURRENT_STORAGE_FORMAT_VERSION,
+        "minReaderStorageFormatVersion": chaft_runtime::CURRENT_MIN_READER_STORAGE_FORMAT_VERSION,
+        "openmlsStorageVersion": chaft_runtime::CURRENT_OPENMLS_STORAGE_VERSION,
+    });
+    println!("{}", serde_json::to_string_pretty(&payload)?);
+    Ok(())
+}
+
 #[tokio::main]
 async fn run_cli() -> Result<()> {
     let mut cli = Cli::parse();
+    if matches!(cli.command, Command::Version) {
+        return print_version_json();
+    }
+    if let Command::UpdateFeed { ref action } = cli.command {
+        return run_update_feed_command(action);
+    }
     validate_secret_source_selection(&cli)?;
     let data_dir = checked_cli_path_arg(cli.data_dir.clone(), "data directory")?;
     let identity_file = checked_optional_cli_path_arg(cli.identity_file.clone(), "identity file")?;
@@ -1240,6 +1261,26 @@ async fn run_cli() -> Result<()> {
             for event_id in fetch_inventory_with_transport(&transport, &peer).await? {
                 println!("{event_id}");
             }
+        }
+        Command::PeerHello { peer } => {
+            let peer = peer_address(peer)?;
+            let transport = cli_peer_transport();
+            let payload = match transport.peer_hello(&peer).await? {
+                Some(capabilities) => serde_json::json!({
+                    "supported": true,
+                    "capabilities": capabilities,
+                }),
+                None => serde_json::json!({
+                    "supported": false,
+                }),
+            };
+            println!("{}", serde_json::to_string_pretty(&payload)?);
+        }
+        Command::UpdateFeed { ref action } => {
+            run_update_feed_command(action)?;
+        }
+        Command::Version => {
+            print_version_json()?;
         }
     }
 

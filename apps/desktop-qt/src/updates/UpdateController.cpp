@@ -4,16 +4,28 @@
 #include "updates/MacUpdateImage.h"
 #endif
 
+#include <QCoreApplication>
+#include <QDateTime>
 #include <QDesktopServices>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRegularExpression>
 #include <QSysInfo>
-#include <QUrl>
+#include <QTemporaryDir>
 
 #include <algorithm>
+#include <limits>
+#include <utility>
+
+static inline void chaftEnsureUpdateResourcesInitialized() {
+  Q_INIT_RESOURCE(chaft_update_trust_anchors);
+}
 
 namespace chaft::desktop {
 
@@ -21,6 +33,10 @@ namespace {
 
 #ifndef CHAFT_DISTRIBUTION_VERSION
 #define CHAFT_DISTRIBUTION_VERSION CHAFT_DESKTOP_VERSION
+#endif
+
+#ifndef CHAFT_BUNDLE_VERSION
+#define CHAFT_BUNDLE_VERSION "1"
 #endif
 
 #ifndef CHAFT_RELEASE_CHANNEL
@@ -34,6 +50,9 @@ namespace {
 #ifndef CHAFT_GIT_COMMIT
 #define CHAFT_GIT_COMMIT "local"
 #endif
+
+constexpr qint64 kMaxUpdateFeedBytes = 256 * 1024;
+constexpr int kUpdateCheckIntervalMs = 6 * 60 * 60 * 1000;
 
 struct ParsedSemVer {
   qulonglong major = 0;
@@ -96,7 +115,67 @@ bool isSafeHttpsUrl(const QUrl &url) {
          !url.authority().contains(QLatin1Char('@'));
 }
 
-bool isTrustedUpdateHost(const QUrl &url) {
+bool isAllowedUpdateFeedUrl(const QUrl &url) {
+  if (isSafeHttpsUrl(url)) {
+    return true;
+  }
+#if !defined(CHAFT_RELEASE_HARDENED)
+  if (url.isValid() && url.scheme() == QStringLiteral("http") &&
+      url.userInfo().isEmpty() &&
+      !url.authority().contains(QLatin1Char('@'))) {
+    const auto host = url.host().toLower();
+    return host == QStringLiteral("127.0.0.1") ||
+           host == QStringLiteral("localhost") ||
+           host == QStringLiteral("::1");
+  }
+#endif
+  return false;
+}
+
+bool trustStoreHasActiveRoots(const QByteArray &trustStoreJson) {
+  const auto doc = QJsonDocument::fromJson(trustStoreJson);
+  if (!doc.isObject()) {
+    return false;
+  }
+  const auto obj = doc.object();
+  if (obj.value(QStringLiteral("ceremonyPending")).toBool(false)) {
+    return false;
+  }
+  return !obj.value(QStringLiteral("roots")).toArray().isEmpty();
+}
+
+QString statusForPolicyDecision(const QString &state,
+                                const QString &currentVersion,
+                                const QString &latestVersion,
+                                const QString &reason) {
+  const auto suffix =
+      reason.trimmed().isEmpty() ? QString() : QStringLiteral(" ") + reason.trimmed();
+  if (state == QStringLiteral("security_required")) {
+    return QStringLiteral("Security update required: Chaft %1 is blocked; upgrade to %2.%3")
+        .arg(currentVersion, latestVersion, suffix);
+  }
+  if (state == QStringLiteral("sunset_required")) {
+    return QStringLiteral("Update required: Chaft %1 has reached end of support; upgrade to %2.%3")
+        .arg(currentVersion, latestVersion, suffix);
+  }
+  if (state == QStringLiteral("deprecated")) {
+    return QStringLiteral("Update recommended: Chaft %1 is deprecated; %2 is available.%3")
+        .arg(currentVersion, latestVersion, suffix);
+  }
+  if (state == QStringLiteral("os_unsupported")) {
+    return QStringLiteral("OS upgrade required: Chaft %1 is unsupported on this macOS version.%2")
+        .arg(latestVersion, suffix);
+  }
+  if (state == QStringLiteral("update_available")) {
+    return QStringLiteral("Chaft %1 is available (currently running %2).")
+        .arg(latestVersion, currentVersion);
+  }
+  return QStringLiteral("Chaft %1 is up to date.").arg(currentVersion);
+}
+
+} // namespace
+
+bool UpdateController::isTrustedUpdateHost(const QUrl &url) {
   if (!isSafeHttpsUrl(url)) {
     return false;
   }
@@ -119,41 +198,34 @@ bool isTrustedUpdateHost(const QUrl &url) {
   return false;
 }
 
-bool isAllowedUpdateFeedUrl(const QUrl &url) {
-  if (isSafeHttpsUrl(url)) {
-    return true;
-  }
-#if !defined(CHAFT_RELEASE_HARDENED)
-  if (url.isValid() && url.scheme() == QStringLiteral("http") &&
-      url.userInfo().isEmpty() &&
-      !url.authority().contains(QLatin1Char('@'))) {
-    const auto host = url.host().toLower();
-    if (host == QStringLiteral("127.0.0.1") ||
-        host == QStringLiteral("localhost") ||
-        host == QStringLiteral("::1")) {
-      return true;
-    }
-  }
-#endif
-  return false;
-}
-
-} // namespace
-
 UpdateController::UpdateController(QObject *parent)
     : QObject(parent),
       m_currentVersion(QStringLiteral(CHAFT_DISTRIBUTION_VERSION)),
+      m_currentBundleVersion(QStringLiteral(CHAFT_BUNDLE_VERSION)),
       m_releaseChannel(QStringLiteral(CHAFT_RELEASE_CHANNEL)),
       m_releaseTarget(QStringLiteral(CHAFT_RELEASE_TARGET).isEmpty()
                           ? detectPlatformTarget()
                           : QStringLiteral(CHAFT_RELEASE_TARGET)),
-      m_gitCommit(QStringLiteral(CHAFT_GIT_COMMIT)) {}
+      m_gitCommit(QStringLiteral(CHAFT_GIT_COMMIT)) {
+  chaftEnsureUpdateResourcesInitialized();
+#if defined(Q_OS_MACOS)
+  m_installContext = detectMacInstallContext();
+#endif
+  m_state = loadUpdateState(QString());
+  m_periodicCheckTimer.setInterval(kUpdateCheckIntervalMs);
+  m_periodicCheckTimer.setSingleShot(false);
+  connect(&m_periodicCheckTimer, &QTimer::timeout, this,
+          &UpdateController::checkForUpdates);
+}
 
 UpdateController::~UpdateController() {
 #if defined(Q_OS_MACOS)
   m_verificationStopping.store(true);
   m_verificationWorker.waitForDone();
 #endif
+  m_periodicCheckTimer.stop();
+  abortDownloadInternal();
+  clearStagedBundle();
   if (!m_activeReply.isNull()) {
     m_activeReply->disconnect(this);
     m_activeReply->abort();
@@ -197,7 +269,7 @@ int UpdateController::compareSemVer(const QString &lhs, const QString &rhs) {
     return 0;
   }
   if (a.prerelease.isEmpty()) {
-    return 1; // Stable > prerelease
+    return 1;
   }
   if (b.prerelease.isEmpty()) {
     return -1;
@@ -244,6 +316,139 @@ int UpdateController::compareSemVer(const QString &lhs, const QString &rhs) {
   return 0;
 }
 
+QString UpdateController::installMode() const {
+  if (m_installContextOverridden) {
+    return m_overrideInstallMode;
+  }
+#if defined(Q_OS_MACOS)
+  return m_installContext.mode.isEmpty() ? QStringLiteral("manual_dmg")
+                                         : m_installContext.mode;
+#else
+  return QStringLiteral("manual_dmg");
+#endif
+}
+
+QString UpdateController::installModeReason() const {
+  if (m_installContextOverridden) {
+    return m_overrideInstallReason;
+  }
+#if defined(Q_OS_MACOS)
+  return m_installContext.reason;
+#else
+  return {};
+#endif
+}
+
+QString UpdateController::homebrewUpgradeCommand() const {
+  return QStringLiteral("brew upgrade --cask chaft");
+}
+
+bool UpdateController::snoozed() const {
+  return m_policyState == QStringLiteral("update_available") &&
+         !m_updateRequired && !m_latestVersion.isEmpty() &&
+         m_state.snoozedVersion == m_latestVersion;
+}
+
+void UpdateController::setRuntimeDir(const QString &runtimeDir) {
+  m_runtimeDir = runtimeDir.trimmed();
+  if (m_runtimeDir.isEmpty()) {
+    return;
+  }
+  m_state = loadUpdateState(m_runtimeDir);
+  if (!m_state.enforcedForVersion.isEmpty() &&
+      m_state.enforcedForVersion != m_currentVersion) {
+    m_state.enforcedForVersion.clear();
+    m_state.enforcedState.clear();
+    m_state.enforcedSyncBlocked = false;
+    m_state.enforcedReason.clear();
+    m_state.enforcedCve.clear();
+    m_state.enforcedAdvisoryUrl.clear();
+    m_state.enforcedLatestVersion.clear();
+  } else if (m_state.enforcedForVersion == m_currentVersion &&
+             (m_state.enforcedState == QStringLiteral("security_required") ||
+              m_state.enforcedState == QStringLiteral("sunset_required"))) {
+    m_policyState = m_state.enforcedState;
+    m_policySeverity = QStringLiteral("critical");
+    m_updateRequired = true;
+    m_syncBlocked = m_state.enforcedSyncBlocked;
+    m_policyReason = m_state.enforcedReason;
+    m_policyCve = m_state.enforcedCve;
+    m_policyAdvisoryUrl =
+        isTrustedUpdateHost(QUrl(m_state.enforcedAdvisoryUrl))
+            ? m_state.enforcedAdvisoryUrl
+            : QString();
+    m_latestVersion = m_state.enforcedLatestVersion;
+    m_feedSignatureVerified = true;
+    m_statusMessage = statusForPolicyDecision(m_policyState, m_currentVersion,
+                                              m_latestVersion, m_policyReason);
+    emit stateChanged();
+  }
+  saveUpdateState(m_runtimeDir, m_state);
+}
+
+void UpdateController::setFeedVerifier(
+    std::function<QString(const QString &)> verifier) {
+  m_feedVerifier = std::move(verifier);
+}
+
+void UpdateController::setUpgradeShutdownHandler(std::function<bool()> handler) {
+  m_upgradeShutdownHandler = std::move(handler);
+}
+
+void UpdateController::setQuitHandler(std::function<void()> handler) {
+  m_quitHandler = std::move(handler);
+}
+
+void UpdateController::setTrustStoreJson(const QByteArray &trustStoreJson) {
+  m_trustStoreOverrideJson = trustStoreJson;
+}
+
+void UpdateController::setNowUnixSecsOverride(std::optional<qint64> nowSecs) {
+  m_nowUnixSecsOverride = nowSecs;
+}
+
+void UpdateController::setCurrentOsVersionOverride(const QString &osVersion) {
+  m_currentOsVersionOverride = osVersion.trimmed();
+}
+
+void UpdateController::setInstallContextOverride(const QString &mode,
+                                               const QString &appBundlePath,
+                                               const QString &helperPath,
+                                               const QString &reason) {
+  m_installContextOverridden = true;
+  m_overrideInstallMode = mode.trimmed();
+  m_overrideInstallReason = reason.trimmed();
+#if defined(Q_OS_MACOS)
+  m_installContext.mode = m_overrideInstallMode;
+  m_installContext.appBundlePath = appBundlePath;
+  m_installContext.helperPath = helperPath;
+  m_installContext.reason = m_overrideInstallReason;
+#else
+  Q_UNUSED(appBundlePath);
+  Q_UNUSED(helperPath);
+#endif
+  emit stateChanged();
+}
+
+void UpdateController::startPeriodicChecks() {
+  if (!m_periodicCheckTimer.isActive()) {
+    m_periodicCheckTimer.start();
+  }
+  QTimer::singleShot(5000, this, &UpdateController::checkForUpdates);
+}
+
+QByteArray UpdateController::effectiveTrustStoreJson() const {
+  if (!m_trustStoreOverrideJson.isEmpty()) {
+    return m_trustStoreOverrideJson;
+  }
+  QFile resourceFile(QStringLiteral(":/update-keys/root-trust-anchors.json"));
+  if (resourceFile.open(QIODevice::ReadOnly)) {
+    return resourceFile.readAll();
+  }
+  return QByteArrayLiteral(
+      "{\"schemaVersion\":2,\"threshold\":1,\"ceremonyPending\":true,\"roots\":[]}");
+}
+
 QString UpdateController::configuredFeedUrl() const {
 #if !defined(CHAFT_RELEASE_HARDENED)
   const auto overrideUrl =
@@ -256,7 +461,7 @@ QString UpdateController::configuredFeedUrl() const {
       (m_releaseChannel == QStringLiteral("stable"))
           ? QStringLiteral("stable")
           : QStringLiteral("canary");
-  return QStringLiteral("https://chaft.ai/releases/updates/v1/%1.json")
+  return QStringLiteral("https://chaft.ai/releases/updates/v2/%1.json")
       .arg(channel);
 }
 
@@ -286,7 +491,6 @@ void UpdateController::checkForUpdates() {
                     QStringLiteral("ChaftDesktop/%1 (%2)")
                         .arg(m_currentVersion, m_releaseTarget));
 
-  constexpr qint64 kMaxUpdateFeedBytes = 256 * 1024;
   auto *reply = m_network.get(request);
   m_activeReply = reply;
 
@@ -324,17 +528,22 @@ void UpdateController::checkForUpdates() {
     }
     reply->deleteLater();
     m_checking = false;
-    if (m_responseTooLarge) {
+
+    auto failCheck = [this](const QString &msg) {
       m_responseBuffer.clear();
-      clearLatestReleaseMetadata();
-      m_statusMessage =
-          QStringLiteral("Update feed response exceeded the 256 KB safety limit.");
+      if (!m_updateRequired) {
+        clearLatestReleaseMetadata();
+      }
+      m_statusMessage = msg;
       emit stateChanged();
+    };
+
+    if (m_responseTooLarge) {
+      failCheck(
+          QStringLiteral("Update feed response exceeded the 256 KB safety limit."));
       return;
     }
     if (reply->error() != QNetworkReply::NoError) {
-      m_responseBuffer.clear();
-      clearLatestReleaseMetadata();
       QString friendlyError;
       switch (reply->error()) {
       case QNetworkReply::TimeoutError:
@@ -349,36 +558,30 @@ void UpdateController::checkForUpdates() {
             QStringLiteral("check your internet connection and try again.");
         break;
       case QNetworkReply::SslHandshakeFailedError:
-        friendlyError = QStringLiteral("a secure connection could not be verified.");
+        friendlyError =
+            QStringLiteral("a secure connection could not be verified.");
         break;
       default:
         friendlyError = QStringLiteral("please try again later.");
         break;
       }
-      m_statusMessage =
-          QStringLiteral("Could not check for updates: %1").arg(friendlyError);
-      emit stateChanged();
+      failCheck(
+          QStringLiteral("Could not check for updates: %1").arg(friendlyError));
       return;
     }
     const int statusCode =
         reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     if (statusCode >= 300 && statusCode < 400) {
-      m_responseBuffer.clear();
-      clearLatestReleaseMetadata();
-      m_statusMessage =
-          QStringLiteral("Could not check for updates: unexpected redirect.");
-      emit stateChanged();
+      failCheck(
+          QStringLiteral("Could not check for updates: unexpected redirect."));
       return;
     }
     const auto contentLengthHeader =
         reply->header(QNetworkRequest::ContentLengthHeader);
     if (contentLengthHeader.isValid() &&
         contentLengthHeader.toLongLong() > kMaxUpdateFeedBytes) {
-      m_responseBuffer.clear();
-      clearLatestReleaseMetadata();
-      m_statusMessage =
-          QStringLiteral("Update feed response exceeded the 256 KB safety limit.");
-      emit stateChanged();
+      failCheck(
+          QStringLiteral("Update feed response exceeded the 256 KB safety limit."));
       return;
     }
     const qint64 remaining =
@@ -389,27 +592,47 @@ void UpdateController::checkForUpdates() {
     const QByteArray payload = std::move(m_responseBuffer);
     m_responseBuffer.clear();
     if (payload.size() > kMaxUpdateFeedBytes) {
-      clearLatestReleaseMetadata();
-      m_statusMessage =
-          QStringLiteral("Update feed response exceeded the 256 KB safety limit.");
-      emit stateChanged();
+      failCheck(
+          QStringLiteral("Update feed response exceeded the 256 KB safety limit."));
       return;
     }
     QString parseError;
     if (!applyUpdateFeedPayload(payload, &parseError)) {
-      clearLatestReleaseMetadata();
-      m_statusMessage = parseError.isEmpty()
-                            ? QStringLiteral("Update feed response was invalid.")
-                            : parseError;
-      emit stateChanged();
+      failCheck(parseError.isEmpty()
+                    ? QStringLiteral("Update feed response was invalid.")
+                    : parseError);
     }
   });
+}
+
+void UpdateController::clearPolicyMetadata() {
+  m_updateRequired = false;
+  m_syncBlocked = false;
+  m_feedSignatureVerified = false;
+  m_policyState = QStringLiteral("up_to_date");
+  m_policySeverity = QStringLiteral("none");
+  m_policyReason.clear();
+  m_policyCve.clear();
+  m_policyAdvisoryUrl.clear();
+  m_policySunsetAt.clear();
+  m_minimumSupportedVersion.clear();
+  m_recommendedVersion.clear();
+}
+
+void UpdateController::clearStagedBundle() {
+  if (!m_stagedBundleDir.isEmpty()) {
+    QDir(m_stagedBundleDir).removeRecursively();
+  }
+  m_stagedBundleDir.clear();
+  m_stagedAppPath.clear();
 }
 
 void UpdateController::clearLatestReleaseMetadata() {
   clearImageVerification();
   m_updateAvailable = false;
+  clearPolicyMetadata();
   m_latestVersion.clear();
+  m_latestBundleVersion.clear();
   m_latestSigningStatus.clear();
   m_latestDownloadUrl.clear();
   m_latestReleasePageUrl.clear();
@@ -421,39 +644,268 @@ void UpdateController::clearImageVerification() {
   ++m_releaseRevision;
   m_verifiedUpdatePath.clear();
   m_verifiedUpdateStaging.reset();
+  clearStagedBundle();
   m_updateImageStatus.clear();
   m_updateImageError = false;
 }
 
 bool UpdateController::applyUpdateFeedPayload(const QByteArray &jsonBytes,
                                               QString *errorMessage) {
+  auto fail = [errorMessage](const QString &msg) {
+    if (errorMessage != nullptr) {
+      *errorMessage = msg;
+    }
+    return false;
+  };
+
+  if (jsonBytes.size() > kMaxUpdateFeedBytes) {
+    return fail(QStringLiteral("Update feed payload exceeds the 256 KB limit."));
+  }
   const auto doc = QJsonDocument::fromJson(jsonBytes);
   if (!doc.isObject()) {
-    if (errorMessage != nullptr) {
-      *errorMessage = QStringLiteral("Update feed is not a JSON object.");
-    }
-    return false;
+    return fail(QStringLiteral("Update feed is not a JSON object."));
   }
   const auto root = doc.object();
-  if (root.value(QStringLiteral("schemaVersion")).toInt() != 1) {
+  const auto trustStoreJson = effectiveTrustStoreJson();
+  const bool hasActiveRoots = trustStoreHasActiveRoots(trustStoreJson);
+
+  if (root.value(QStringLiteral("envelopeVersion")).toInt() == 2 &&
+      root.value(QStringLiteral("kind")).toString() ==
+          QStringLiteral("chaft.signed-update-feed.v2")) {
+    return applySignedUpdateFeedV2(jsonBytes, trustStoreJson, errorMessage);
+  }
+
+  if (hasActiveRoots) {
+    return fail(QStringLiteral("Update feed must be cryptographically signed."));
+  }
+
+#if defined(CHAFT_RELEASE_HARDENED)
+  if (m_releaseChannel == QStringLiteral("stable")) {
+    return fail(QStringLiteral(
+        "Update trust anchors are not configured in this release build."));
+  }
+#endif
+
+  if (root.value(QStringLiteral("schemaVersion")).toInt() == 2 &&
+      root.value(QStringLiteral("feedType")).toString() ==
+          QStringLiteral("chaft.update-feed.v2")) {
+    return applyUnsignedUpdateFeedV2(root, errorMessage);
+  }
+  return applyLegacyUpdateFeedV1(root, errorMessage);
+}
+
+bool UpdateController::applySignedUpdateFeedV2(const QByteArray &jsonBytes,
+                                               const QByteArray &trustStoreJson,
+                                               QString *errorMessage) {
+  auto fail = [errorMessage](const QString &msg) {
     if (errorMessage != nullptr) {
-      *errorMessage = QStringLiteral("Unsupported update feed schema version.");
+      *errorMessage = msg;
     }
     return false;
+  };
+  if (!m_feedVerifier) {
+    return fail(QStringLiteral("Update signature verifier is unavailable."));
   }
+  if (!parseSemVer(m_currentVersion).valid) {
+    return fail(
+        QStringLiteral("Current application version is not a valid SemVer."));
+  }
+
+  QJsonObject req;
+  req.insert(QStringLiteral("envelopeJson"), QString::fromUtf8(jsonBytes));
+  req.insert(QStringLiteral("trustStoreJson"), QString::fromUtf8(trustStoreJson));
+  req.insert(QStringLiteral("expectedChannel"), m_releaseChannel);
+  req.insert(QStringLiteral("currentVersion"), m_currentVersion);
+  req.insert(QStringLiteral("target"), m_releaseTarget);
+  const QString osVersion = !m_currentOsVersionOverride.isEmpty()
+                                ? m_currentOsVersionOverride
+                                : QSysInfo::productVersion().trimmed();
+  if (!osVersion.isEmpty()) {
+    req.insert(QStringLiteral("currentOsVersion"), osVersion);
+  }
+  if (!m_state.installBucket.isEmpty()) {
+    req.insert(QStringLiteral("installBucket"), m_state.installBucket);
+  }
+  if (m_nowUnixSecsOverride.has_value()) {
+    req.insert(QStringLiteral("nowUnixSecs"), m_nowUnixSecsOverride.value());
+  }
+  req.insert(QStringLiteral("minSeenDelegationVersion"),
+             static_cast<qint64>(m_state.minSeenDelegationVersion));
+  req.insert(QStringLiteral("minSeenFeedSequence"),
+             static_cast<qint64>(m_state.minSeenFeedSequence));
+
+  const QString responseJson =
+      m_feedVerifier(QString::fromUtf8(QJsonDocument(req).toJson(QJsonDocument::Compact)));
+  if (responseJson.trimmed().isEmpty()) {
+    return fail(QStringLiteral("Update signature verifier returned no response."));
+  }
+  const auto responseDoc = QJsonDocument::fromJson(responseJson.toUtf8());
+  if (!responseDoc.isObject()) {
+    return fail(QStringLiteral("Update signature verifier returned invalid JSON."));
+  }
+  const auto responseObj = responseDoc.object();
+  if (!responseObj.value(QStringLiteral("ok")).toBool(false)) {
+    const auto errMsg = responseObj.value(QStringLiteral("error"))
+                            .toObject()
+                            .value(QStringLiteral("message"))
+                            .toString()
+                            .trimmed();
+    return fail(errMsg.isEmpty()
+                    ? QStringLiteral("Update feed signature verification failed.")
+                    : errMsg);
+  }
+
+  const auto value = responseObj.value(QStringLiteral("value")).toObject();
+  const auto verified = value.value(QStringLiteral("verified")).toObject();
+  const auto feedObj = verified.value(QStringLiteral("feed")).toObject();
+  const auto decision = value.value(QStringLiteral("decision")).toObject();
+  if (decision.isEmpty() || feedObj.isEmpty()) {
+    return fail(QStringLiteral("Verified update feed result was incomplete."));
+  }
+
+  const auto targetEntry = decision.value(QStringLiteral("targetEntry")).toObject();
+  const QString downloadUrl =
+      targetEntry.value(QStringLiteral("downloadUrl")).toString().trimmed();
+  const QString releasePageUrl =
+      targetEntry.value(QStringLiteral("releasePageUrl")).toString().trimmed();
+  const QString advisoryUrl =
+      decision.value(QStringLiteral("advisoryUrl")).toString().trimmed();
+
+  if (!downloadUrl.isEmpty() && !isTrustedUpdateHost(QUrl(downloadUrl))) {
+    return fail(QStringLiteral("Update download URL is not from a trusted host."));
+  }
+  if (!releasePageUrl.isEmpty() && !isTrustedUpdateHost(QUrl(releasePageUrl))) {
+    return fail(
+        QStringLiteral("Update release page URL is not from a trusted host."));
+  }
+  if (!advisoryUrl.isEmpty() && !isTrustedUpdateHost(QUrl(advisoryUrl))) {
+    return fail(QStringLiteral("Update advisory URL is not from a trusted host."));
+  }
+
+  clearImageVerification();
+  m_policyState = decision.value(QStringLiteral("state"))
+                      .toString(QStringLiteral("up_to_date"))
+                      .trimmed();
+  m_policySeverity = decision.value(QStringLiteral("severity"))
+                         .toString(QStringLiteral("none"))
+                         .trimmed();
+  m_updateRequired =
+      decision.value(QStringLiteral("updateRequired")).toBool(false);
+  m_syncBlocked = decision.value(QStringLiteral("blockSync")).toBool(false);
+  m_feedSignatureVerified = true;
+  m_policyReason =
+      decision.value(QStringLiteral("reason")).toString().trimmed();
+  m_policyCve = decision.value(QStringLiteral("cve")).toString().trimmed();
+  m_policyAdvisoryUrl = advisoryUrl;
+  m_policySunsetAt =
+      decision.value(QStringLiteral("sunsetAt")).toString().trimmed();
+  m_minimumSupportedVersion =
+      decision.value(QStringLiteral("minimumSupportedVersion"))
+          .toString()
+          .trimmed();
+  m_recommendedVersion = decision.value(QStringLiteral("recommendedVersion"))
+                             .toString()
+                             .trimmed();
+
+  if (!targetEntry.isEmpty()) {
+    m_latestVersion =
+        targetEntry.value(QStringLiteral("version")).toString().trimmed();
+    m_latestBundleVersion =
+        targetEntry.value(QStringLiteral("bundleVersion")).toString().trimmed();
+    m_latestSigningStatus =
+        targetEntry.value(QStringLiteral("signingStatus")).toString().trimmed();
+    m_latestDownloadUrl = downloadUrl;
+    m_latestReleasePageUrl = releasePageUrl;
+    m_latestSha256 =
+        targetEntry.value(QStringLiteral("sha256")).toString().trimmed();
+    m_latestSizeBytes =
+        targetEntry.value(QStringLiteral("sizeBytes")).toInteger(0);
+  } else {
+    m_latestVersion =
+        decision.value(QStringLiteral("latestVersion")).toString().trimmed();
+    m_latestBundleVersion.clear();
+    m_latestSigningStatus.clear();
+    m_latestDownloadUrl.clear();
+    m_latestReleasePageUrl.clear();
+    m_latestSha256.clear();
+    m_latestSizeBytes = 0;
+  }
+
+  const bool hasTrustedDownload = isTrustedUpdateHost(QUrl(m_latestDownloadUrl));
+  m_updateAvailable =
+      decision.value(QStringLiteral("updateAvailable")).toBool(false) &&
+      hasTrustedDownload;
+  m_statusMessage = statusForPolicyDecision(m_policyState, m_currentVersion,
+                                            m_latestVersion, m_policyReason);
+
+  const qint64 delegationVersion =
+      verified.value(QStringLiteral("delegationVersion")).toInteger(0);
+  const qint64 feedSequence =
+      feedObj.value(QStringLiteral("sequence")).toInteger(0);
+  if (delegationVersion > 0) {
+    m_state.minSeenDelegationVersion = std::max(
+        m_state.minSeenDelegationVersion,
+        static_cast<quint64>(delegationVersion));
+  }
+  if (feedSequence > 0) {
+    m_state.minSeenFeedSequence =
+        std::max(m_state.minSeenFeedSequence, static_cast<quint64>(feedSequence));
+  }
+  if (m_updateRequired || m_state.snoozedVersion != m_latestVersion) {
+    m_state.snoozedVersion.clear();
+  }
+  m_state.lastCheckedUnixSecs =
+      m_nowUnixSecsOverride.value_or(QDateTime::currentSecsSinceEpoch());
+  m_state.lastVerifiedState = m_policyState;
+  m_state.lastVerifiedVersion = m_latestVersion;
+  if (m_updateRequired) {
+    m_state.enforcedForVersion = m_currentVersion;
+    m_state.enforcedState = m_policyState;
+    m_state.enforcedSyncBlocked = m_syncBlocked;
+    m_state.enforcedReason = m_policyReason;
+    m_state.enforcedCve = m_policyCve;
+    m_state.enforcedAdvisoryUrl = m_policyAdvisoryUrl;
+    m_state.enforcedLatestVersion = m_latestVersion;
+  } else {
+    m_state.enforcedForVersion.clear();
+    m_state.enforcedState.clear();
+    m_state.enforcedSyncBlocked = false;
+    m_state.enforcedReason.clear();
+    m_state.enforcedCve.clear();
+    m_state.enforcedAdvisoryUrl.clear();
+    m_state.enforcedLatestVersion.clear();
+  }
+  if (!m_runtimeDir.isEmpty()) {
+    saveUpdateState(m_runtimeDir, m_state);
+  }
+
+  emit stateChanged();
+  return true;
+}
+
+bool UpdateController::applyUnsignedUpdateFeedV2(const QJsonObject &root,
+                                                 QString *errorMessage) {
+  auto fail = [errorMessage](const QString &msg) {
+    if (errorMessage != nullptr) {
+      *errorMessage = msg;
+    }
+    return false;
+  };
   const auto channel = root.value(QStringLiteral("channel")).toString().trimmed();
   if (channel != m_releaseChannel) {
-    if (errorMessage != nullptr) {
-      *errorMessage = QStringLiteral("Update feed channel mismatch.");
-    }
-    return false;
+    return fail(QStringLiteral("Update feed channel mismatch."));
   }
+  if (!parseSemVer(m_currentVersion).valid) {
+    return fail(
+        QStringLiteral("Current application version is not a valid SemVer."));
+  }
+
   const auto targets = root.value(QStringLiteral("targets")).toObject();
   const auto entryVal = targets.value(m_releaseTarget);
   if (!entryVal.isObject()) {
     clearLatestReleaseMetadata();
-    m_statusMessage = QStringLiteral("No published package found for %1.")
-                          .arg(m_releaseTarget);
+    m_statusMessage =
+        QStringLiteral("No published package found for %1.").arg(m_releaseTarget);
     emit stateChanged();
     return true;
   }
@@ -461,17 +913,101 @@ bool UpdateController::applyUpdateFeedPayload(const QByteArray &jsonBytes,
   const auto entry = entryVal.toObject();
   const auto version = entry.value(QStringLiteral("version")).toString().trimmed();
   if (version.isEmpty() || !parseSemVer(version).valid) {
+    return fail(QStringLiteral("Update entry has an invalid version."));
+  }
+  const auto downloadUrl =
+      entry.value(QStringLiteral("downloadUrl")).toString().trimmed();
+  const auto releasePageUrl =
+      entry.value(QStringLiteral("releasePageUrl")).toString().trimmed();
+  if (!releasePageUrl.isEmpty() && !isTrustedUpdateHost(QUrl(releasePageUrl))) {
+    return fail(
+        QStringLiteral("Update release page URL is not from a trusted host."));
+  }
+  const int cmp = compareSemVer(m_currentVersion, version);
+  const bool hasTrustedDownload = isTrustedUpdateHost(QUrl(downloadUrl));
+  if (!downloadUrl.isEmpty() && !hasTrustedDownload) {
+    return fail(
+        QStringLiteral("Update download URL is not from a trusted host."));
+  }
+  if (cmp < 0 && !hasTrustedDownload) {
+    return fail(QStringLiteral("Update entry is missing a trusted download URL."));
+  }
+
+  clearImageVerification();
+  clearPolicyMetadata();
+  m_latestVersion = version;
+  m_latestBundleVersion =
+      entry.value(QStringLiteral("bundleVersion")).toString().trimmed();
+  m_latestSigningStatus =
+      entry.value(QStringLiteral("signingStatus")).toString().trimmed();
+  m_latestDownloadUrl = downloadUrl;
+  m_latestReleasePageUrl = releasePageUrl;
+  m_latestSha256 = entry.value(QStringLiteral("sha256")).toString().trimmed();
+  m_latestSizeBytes = entry.value(QStringLiteral("sizeBytes")).toInteger(0);
+  m_updateAvailable = cmp < 0 && hasTrustedDownload;
+  m_policyState = m_updateAvailable ? QStringLiteral("update_available")
+                                    : QStringLiteral("up_to_date");
+  m_policySeverity =
+      m_updateAvailable ? QStringLiteral("info") : QStringLiteral("none");
+
+  const auto policyObj = root.value(QStringLiteral("policy")).toObject();
+  m_minimumSupportedVersion =
+      policyObj.value(QStringLiteral("minimumSupportedVersion"))
+          .toString()
+          .trimmed();
+  m_recommendedVersion = policyObj.value(QStringLiteral("recommendedVersion"))
+                             .toString()
+                             .trimmed();
+
+  if (m_updateAvailable) {
+    m_statusMessage =
+        QStringLiteral("Version %1 is available.").arg(m_latestVersion);
+  } else if (cmp > 0) {
+    m_statusMessage =
+        QStringLiteral(
+            "Installed version %1 is newer than the published version %2.")
+            .arg(m_currentVersion, m_latestVersion);
+  } else {
+    m_statusMessage =
+        QStringLiteral("You are up to date (%1).").arg(m_currentVersion);
+  }
+  emit stateChanged();
+  return true;
+}
+
+bool UpdateController::applyLegacyUpdateFeedV1(const QJsonObject &root,
+                                               QString *errorMessage) {
+  auto fail = [errorMessage](const QString &msg) {
     if (errorMessage != nullptr) {
-      *errorMessage = QStringLiteral("Update entry has an invalid version.");
+      *errorMessage = msg;
     }
     return false;
+  };
+  if (root.value(QStringLiteral("schemaVersion")).toInt() != 1) {
+    return fail(QStringLiteral("Unsupported update feed schema version."));
+  }
+  const auto channel = root.value(QStringLiteral("channel")).toString().trimmed();
+  if (channel != m_releaseChannel) {
+    return fail(QStringLiteral("Update feed channel mismatch."));
+  }
+  const auto targets = root.value(QStringLiteral("targets")).toObject();
+  const auto entryVal = targets.value(m_releaseTarget);
+  if (!entryVal.isObject()) {
+    clearLatestReleaseMetadata();
+    m_statusMessage =
+        QStringLiteral("No published package found for %1.").arg(m_releaseTarget);
+    emit stateChanged();
+    return true;
+  }
+
+  const auto entry = entryVal.toObject();
+  const auto version = entry.value(QStringLiteral("version")).toString().trimmed();
+  if (version.isEmpty() || !parseSemVer(version).valid) {
+    return fail(QStringLiteral("Update entry has an invalid version."));
   }
   if (!parseSemVer(m_currentVersion).valid) {
-    if (errorMessage != nullptr) {
-      *errorMessage =
-          QStringLiteral("Current application version is not a valid SemVer.");
-    }
-    return false;
+    return fail(
+        QStringLiteral("Current application version is not a valid SemVer."));
   }
 
   const auto downloadUrl =
@@ -479,166 +1015,62 @@ bool UpdateController::applyUpdateFeedPayload(const QByteArray &jsonBytes,
   const auto releasePageUrl =
       entry.value(QStringLiteral("releasePageUrl")).toString().trimmed();
   if (!releasePageUrl.isEmpty() && !isTrustedUpdateHost(QUrl(releasePageUrl))) {
-    if (errorMessage != nullptr) {
-      *errorMessage =
-          QStringLiteral("Update release page URL is not from a trusted host.");
-    }
-    return false;
+    return fail(
+        QStringLiteral("Update release page URL is not from a trusted host."));
   }
 
   const int cmp = compareSemVer(m_currentVersion, version);
   const bool hasTrustedDownload = isTrustedUpdateHost(QUrl(downloadUrl));
   if (!downloadUrl.isEmpty() && !hasTrustedDownload) {
-    if (errorMessage != nullptr) {
-      *errorMessage =
-          QStringLiteral("Update download URL is not from a trusted host.");
-    }
-    return false;
+    return fail(
+        QStringLiteral("Update download URL is not from a trusted host."));
   }
   if (cmp < 0 && !hasTrustedDownload) {
-    if (errorMessage != nullptr) {
-      *errorMessage =
-          QStringLiteral("Update entry is missing a trusted download URL.");
-    }
-    return false;
+    return fail(QStringLiteral("Update entry is missing a trusted download URL."));
   }
 
   clearImageVerification();
+  clearPolicyMetadata();
   m_latestVersion = version;
+  m_latestBundleVersion.clear();
   m_latestSigningStatus =
       entry.value(QStringLiteral("signingStatus")).toString().trimmed();
   m_latestDownloadUrl = downloadUrl;
   m_latestReleasePageUrl = releasePageUrl;
-  m_latestSha256 =
-      entry.value(QStringLiteral("sha256")).toString().trimmed();
+  m_latestSha256 = entry.value(QStringLiteral("sha256")).toString().trimmed();
   m_latestSizeBytes = entry.value(QStringLiteral("sizeBytes")).toInteger();
 
   m_updateAvailable = cmp < 0 && hasTrustedDownload;
+  m_policyState = m_updateAvailable ? QStringLiteral("update_available")
+                                    : QStringLiteral("up_to_date");
+  m_policySeverity =
+      m_updateAvailable ? QStringLiteral("info") : QStringLiteral("none");
   if (m_updateAvailable) {
-    m_statusMessage = QStringLiteral("Version %1 is available.").arg(m_latestVersion);
+    m_statusMessage =
+        QStringLiteral("Version %1 is available.").arg(m_latestVersion);
   } else if (cmp > 0) {
-    m_statusMessage = QStringLiteral("Installed version %1 is newer than the published version %2.")
-                          .arg(m_currentVersion, m_latestVersion);
+    m_statusMessage =
+        QStringLiteral(
+            "Installed version %1 is newer than the published version %2.")
+            .arg(m_currentVersion, m_latestVersion);
   } else {
-    m_statusMessage = QStringLiteral("You are up to date (%1).")
-                          .arg(m_currentVersion);
+    m_statusMessage =
+        QStringLiteral("You are up to date (%1).").arg(m_currentVersion);
   }
   emit stateChanged();
   return true;
 }
 
-bool UpdateController::openUpdateDownload() {
-  if (!m_updateAvailable || m_checking) {
-    return false;
-  }
-  const QUrl url(m_latestDownloadUrl);
-  if (!isTrustedUpdateHost(url)) {
-    m_statusMessage =
-        QStringLiteral("Download link is missing or not from a trusted host.");
-    emit stateChanged();
-    return false;
-  }
-  if (!QDesktopServices::openUrl(url)) {
-    m_statusMessage =
-        QStringLiteral("Could not open your web browser for the download link.");
-    emit stateChanged();
-    return false;
-  }
-  return true;
-}
-
-bool UpdateController::updateImageVerificationAvailable() const {
-#if defined(Q_OS_MACOS)
-  static const QRegularExpression checksum(QStringLiteral("^[0-9a-fA-F]{64}$"));
-  const QUrl download(m_latestDownloadUrl);
-  return m_updateAvailable && !m_checking &&
-         (m_releaseTarget == QStringLiteral("macos-arm64") ||
-          m_releaseTarget == QStringLiteral("macos-x86_64")) &&
-         m_latestSigningStatus == QStringLiteral("notarized") &&
-         m_latestSizeBytes > 0 && m_latestSizeBytes <= kMaxMacUpdateImageBytes &&
-         checksum.match(m_latestSha256).hasMatch() &&
-         download.path().endsWith(QStringLiteral(".dmg"), Qt::CaseInsensitive);
-#else
-  return false;
-#endif
-}
-
-void UpdateController::verifyUpdateImage(const QUrl &file) {
-#if defined(Q_OS_MACOS)
-  if (!updateImageVerificationAvailable() || m_verifyingUpdateImage) {
+void UpdateController::snoozeCurrentUpdate() {
+  if (m_updateRequired || m_policyState != QStringLiteral("update_available") ||
+      m_latestVersion.isEmpty()) {
     return;
   }
-  clearImageVerification();
-  if (!file.isLocalFile() || !file.host().isEmpty()) {
-    m_updateImageError = true;
-    m_updateImageStatus = QStringLiteral("Choose a local Chaft disk image (.dmg).");
-    emit stateChanged();
-    return;
+  m_state.snoozedVersion = m_latestVersion;
+  if (!m_runtimeDir.isEmpty()) {
+    saveUpdateState(m_runtimeDir, m_state);
   }
-
-  m_verifyingUpdateImage = true;
-  m_updateImageStatus = QStringLiteral("Verifying the disk image and its Apple signature…");
-  const auto revision = m_releaseRevision;
-  const MacUpdateExpectation expected{
-      m_latestVersion, m_releaseChannel, m_releaseTarget,
-      QByteArray::fromHex(m_latestSha256.toLatin1()), m_latestSizeBytes};
-  m_verificationWorker.start([this, path = file.toLocalFile(), expected, revision]() {
-    const auto result = verifyMacUpdateImage(path, expected, m_verificationStopping);
-    if (m_verificationStopping.load()) {
-      return;
-    }
-    QMetaObject::invokeMethod(this, [this, result, revision]() {
-      m_verifyingUpdateImage = false;
-      if (revision == m_releaseRevision && updateImageVerificationAvailable()) {
-        m_verifiedUpdatePath = result.path;
-        m_verifiedUpdateStaging = result.staging;
-        m_updateImageError = !result.error.isEmpty();
-        m_updateImageStatus = m_updateImageError
-                                  ? result.error
-                                  : QStringLiteral("Chaft %1 verified. The Apple-notarized disk image is ready to open.").arg(m_latestVersion);
-      }
-      emit stateChanged();
-    }, Qt::QueuedConnection);
-  });
   emit stateChanged();
-#else
-  Q_UNUSED(file);
-#endif
-}
-
-bool UpdateController::openVerifiedUpdateImage() {
-  if (!updateImageVerificationAvailable() || !updateImageVerified()) {
-    return false;
-  }
-  const bool opened = QDesktopServices::openUrl(QUrl::fromLocalFile(m_verifiedUpdatePath));
-  if (opened) {
-    m_openedUpdateStaging = m_verifiedUpdateStaging;
-  }
-  m_updateImageError = !opened;
-  m_updateImageStatus = opened
-                            ? QStringLiteral("Wait for the disk image to appear in Finder. Quit Chaft, replace it in Applications, then reopen it.")
-                            : QStringLiteral("Could not open the verified disk image. Try opening it again.");
-  emit stateChanged();
-  return opened;
-}
-
-bool UpdateController::openReleaseNotes() {
-  const QUrl url(m_latestReleasePageUrl.isEmpty()
-                     ? QStringLiteral("https://chaft.ai/releases")
-                     : m_latestReleasePageUrl);
-  if (!isTrustedUpdateHost(url)) {
-    m_statusMessage =
-        QStringLiteral("Release notes link is not from a trusted host.");
-    emit stateChanged();
-    return false;
-  }
-  if (!QDesktopServices::openUrl(url)) {
-    m_statusMessage =
-        QStringLiteral("Could not open your web browser for release notes.");
-    emit stateChanged();
-    return false;
-  }
-  return true;
 }
 
 } // namespace chaft::desktop

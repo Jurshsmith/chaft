@@ -500,6 +500,7 @@ pub(crate) struct AllowedRequestFields {
     pub(crate) inventory_limit: bool,
     pub(crate) inventory_after_rowid: bool,
     pub(crate) rbsr_ranges: bool,
+    pub(crate) peer_capabilities: bool,
 }
 
 impl AllowedRequestFields {
@@ -520,6 +521,7 @@ impl AllowedRequestFields {
             inventory_limit: false,
             inventory_after_rowid: false,
             rbsr_ranges: false,
+            peer_capabilities: false,
         }
     }
 }
@@ -576,6 +578,9 @@ pub(crate) fn validate_request_shape(
     }
     if !allowed.rbsr_ranges && !request.rbsr_ranges.is_empty() {
         fields.push("rbsr_ranges");
+    }
+    if !allowed.peer_capabilities && request.peer_capabilities.is_some() {
+        fields.push("peer_capabilities");
     }
 
     if fields.is_empty() {
@@ -1316,6 +1321,7 @@ pub(crate) fn publish_events_request_from_envelopes(
         inventory_limit: None,
         inventory_after_rowid: None,
         rbsr_ranges: Vec::new(),
+        peer_capabilities: None,
     }
 }
 
@@ -1353,6 +1359,7 @@ pub(crate) fn put_blob_chunks_request(
         inventory_limit: None,
         inventory_after_rowid: None,
         rbsr_ranges: Vec::new(),
+        peer_capabilities: None,
     }
 }
 

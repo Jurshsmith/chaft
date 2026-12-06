@@ -23,7 +23,7 @@ pub enum WireError {
     SealedPayloadMissing,
     #[error("event envelope has both typed body and non-empty legacy body_json")]
     ConflictingEventBody,
-    #[error("event envelope schema_version must be >= 1, got {0}")]
+    #[error("unsupported event envelope schema_version {0} (supported: 1..=2)")]
     InvalidSchemaVersion(u32),
     #[error("event parent_id is not valid UTF-8: {0}")]
     InvalidParentIdUtf8(#[from] std::str::Utf8Error),

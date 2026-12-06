@@ -11,6 +11,12 @@ use crate::{
     validate_workspace_id_reference,
 };
 
+fn should_fallback_rbsr_to_inventory(message: &str) -> bool {
+    message.contains("exceeded max rounds")
+        || message.contains("unknown sync request kind")
+        || message.contains("unsupported sync request kind")
+}
+
 impl LocalRuntime {
     pub(super) async fn plan_workspace_sync_rbsr<T>(
         &self,
@@ -32,14 +38,14 @@ impl LocalRuntime {
             )
             .map_err(Into::into),
             Err(chaft_net::NetError::Protocol(message))
-                if message.contains("exceeded max rounds") =>
+                if should_fallback_rbsr_to_inventory(&message) =>
             {
                 tracing::warn!(
                     workspace_id = %workspace_id.0,
                     peer_id = %peer.peer_id.0,
                     endpoint = %peer.endpoint,
                     reason = %message,
-                    "rbsr reconciliation exceeded max rounds; falling back to inventory sync"
+                    "rbsr reconciliation unavailable or exceeded max rounds; falling back to inventory sync"
                 );
                 let remote_event_ids = transport
                     .fetch_workspace_inventory(peer, workspace_id)
@@ -89,5 +95,92 @@ impl LocalRuntime {
             .await?;
         self.sync_workspace_direct_with_initial_plan(transport, peer, workspace_id, initial_plan)
             .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use async_trait::async_trait;
+    use chaft_net::{ChaftTransport, NetError, PeerId};
+    use chaft_net_direct::{WireRbsrRange, WireRbsrRangeResult};
+
+    use super::*;
+
+    struct UnsupportedRbsrTransport {
+        inventory: Vec<chaft_types::EventId>,
+    }
+
+    #[async_trait]
+    impl ChaftTransport for UnsupportedRbsrTransport {
+        async fn connect(&self, _peer: PeerAddress) -> Result<(), NetError> {
+            Ok(())
+        }
+
+        async fn fetch_inventory(
+            &self,
+            _peer: &PeerAddress,
+        ) -> Result<Vec<chaft_types::EventId>, NetError> {
+            Ok(self.inventory.clone())
+        }
+
+        async fn fetch_workspace_inventory(
+            &self,
+            _peer: &PeerAddress,
+            _workspace_id: &WorkspaceId,
+        ) -> Result<Vec<chaft_types::EventId>, NetError> {
+            Ok(self.inventory.clone())
+        }
+
+        async fn publish_event(
+            &self,
+            _peer: &PeerAddress,
+            _event: chaft_types::SignedEvent,
+        ) -> Result<(), NetError> {
+            Ok(())
+        }
+
+        async fn fetch_events(
+            &self,
+            _peer: &PeerAddress,
+            _event_ids: Vec<chaft_types::EventId>,
+        ) -> Result<Vec<chaft_types::SignedEvent>, NetError> {
+            Ok(Vec::new())
+        }
+    }
+
+    #[async_trait]
+    impl RbsrTransport for UnsupportedRbsrTransport {
+        async fn reconcile_rbsr_ranges(
+            &self,
+            _peer: &PeerAddress,
+            _workspace_id: Option<&WorkspaceId>,
+            _ranges: Vec<WireRbsrRange>,
+        ) -> Result<Vec<WireRbsrRangeResult>, NetError> {
+            Err(NetError::Protocol("unknown sync request kind 11".into()))
+        }
+    }
+
+    #[tokio::test]
+    async fn plan_workspace_sync_rbsr_falls_back_to_inventory_when_peer_lacks_rbsr() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = LocalRuntime::open(dir.path(), None).unwrap();
+        let created = runtime
+            .create_workspace("RBSR Fallback", "general")
+            .unwrap();
+        let workspace_id = WorkspaceId(created.workspace_id);
+        let peer = PeerAddress {
+            peer_id: PeerId("peer_legacy".into()),
+            endpoint: "direct+tcp://127.0.0.1:9999".into(),
+        };
+        let remote_id = chaft_types::EventId(format!("evt_{}", "a".repeat(64)));
+        let transport = UnsupportedRbsrTransport {
+            inventory: vec![remote_id.clone()],
+        };
+
+        let plan = runtime
+            .plan_workspace_sync_rbsr(&transport, &peer, &workspace_id)
+            .await
+            .unwrap();
+        assert_eq!(plan.request_event_ids(), &[remote_id]);
     }
 }

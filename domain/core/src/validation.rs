@@ -11,13 +11,13 @@ use chaft_types::{
     DEVICE_DISPLAY_NAME_MAX_BYTES, DEVICE_ID_MAX_BYTES, DEVICE_KEY_PACKAGE_ID_MAX_BYTES,
     DEVICE_KEY_PACKAGE_PROTOCOL_MAX_BYTES, DeviceId, DeviceKeyPackageId,
     EVENT_AUTHOR_PUBLIC_KEY_MAX_BYTES, EVENT_ID_MAX_BYTES, EVENT_PARENTS_MAX_COUNT,
-    EVENT_SIGNATURE_MAX_BYTES, EventBody, EventId, MESSAGE_ATTACHMENT_MAX_COUNT,
-    MESSAGE_ID_MAX_BYTES, MESSAGE_MARKDOWN_MAX_BYTES, MessageId, OPENMLS_CIPHERSUITE_MAX_BYTES,
-    OPENMLS_COMMIT_MAX_BYTES, OPENMLS_GROUP_ID_MAX_BYTES, OPENMLS_KEY_PACKAGE_MAX_BYTES,
-    OPENMLS_KEY_PACKAGE_REF_MAX_BYTES, OPENMLS_PROTOCOL_MAX_BYTES, OPENMLS_RATCHET_TREE_MAX_BYTES,
-    OPENMLS_WELCOME_MAX_BYTES, PEER_ENDPOINT_ID_MAX_BYTES, PEER_ENDPOINT_MAX_BYTES,
-    PEER_ENDPOINT_TRANSPORT_MAX_BYTES, PERSON_ID_MAX_BYTES, PersonId, REACTION_TEXT_MAX_BYTES,
-    REPLICA_RETENTION_HINT_MAX_BYTES, SEALED_MESSAGE_MARKDOWN_MAX_BYTES,
+    EVENT_SIGNATURE_MAX_BYTES, EventBody, EventId, MAX_SUPPORTED_SIGNABLE_EVENT_SCHEMA_VERSION,
+    MESSAGE_ATTACHMENT_MAX_COUNT, MESSAGE_ID_MAX_BYTES, MESSAGE_MARKDOWN_MAX_BYTES, MessageId,
+    OPENMLS_CIPHERSUITE_MAX_BYTES, OPENMLS_COMMIT_MAX_BYTES, OPENMLS_GROUP_ID_MAX_BYTES,
+    OPENMLS_KEY_PACKAGE_MAX_BYTES, OPENMLS_KEY_PACKAGE_REF_MAX_BYTES, OPENMLS_PROTOCOL_MAX_BYTES,
+    OPENMLS_RATCHET_TREE_MAX_BYTES, OPENMLS_WELCOME_MAX_BYTES, PEER_ENDPOINT_ID_MAX_BYTES,
+    PEER_ENDPOINT_MAX_BYTES, PEER_ENDPOINT_TRANSPORT_MAX_BYTES, PERSON_ID_MAX_BYTES, PersonId,
+    REACTION_TEXT_MAX_BYTES, REPLICA_RETENTION_HINT_MAX_BYTES, SEALED_MESSAGE_MARKDOWN_MAX_BYTES,
     SEALED_PAYLOAD_AAD_MAX_BYTES, SEALED_PAYLOAD_KEY_ID_MAX_BYTES, SEALED_PAYLOAD_NONCE_MAX_BYTES,
     SIGNABLE_EVENT_SCHEMA_VERSION_V2, SealedPayload, SignedEvent, StrictIdValidationError,
     THRESHOLD_GOVERNANCE_COMMITMENT_AND_SHARE_MAX_BYTES, THRESHOLD_GOVERNANCE_MAX_GUARDIANS,
@@ -62,8 +62,11 @@ pub(crate) fn require_event_channel(event: &SignedEvent) -> Result<&ChannelId, A
 }
 
 pub(crate) fn validate_signed_event_ids(event: &SignedEvent) -> Result<(), AuthorizationError> {
-    if event.event.schema_version == 0 {
-        return Err(AuthorizationError::InvalidSchemaVersion { version: 0 });
+    let schema_version = event.event.schema_version;
+    if schema_version == 0 || schema_version > MAX_SUPPORTED_SIGNABLE_EVENT_SCHEMA_VERSION {
+        return Err(AuthorizationError::InvalidSchemaVersion {
+            version: schema_version,
+        });
     }
     if matches!(event.event.body, EventBody::WorkspaceDetailsUpdated { .. }) {
         if event.event.channel_id.is_some() {
@@ -90,7 +93,7 @@ pub(crate) fn validate_signed_event_ids(event: &SignedEvent) -> Result<(), Autho
             reason: "author_seq must be >= 1 and seq == 1 must not specify author_prev_event_id",
         });
     }
-    if event.event.schema_version >= SIGNABLE_EVENT_SCHEMA_VERSION_V2 {
+    if event.event.schema_version == SIGNABLE_EVENT_SCHEMA_VERSION_V2 {
         validate_strict_signed_event_ids(event).map_err(|err| match err {
             StrictIdValidationError::Empty { field } => {
                 AuthorizationError::EventPayloadRequired { label: field }
