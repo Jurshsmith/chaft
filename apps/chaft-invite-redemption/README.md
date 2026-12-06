@@ -43,3 +43,20 @@ automatically. Invites issued before this setup still use their original
 issuer. The issuer can revoke a coordinated invite through the same service.
 
 An authenticated claim receives a signed denial if the invite is expired, revoked, or exhausted. Expired and revoked invites return HTTP 410. Exhausted invites return HTTP 409. Invalid proofs and temporary failures receive ordinary error responses. An exact retry of a previously issued permit still returns the original permit.
+
+## Railway deployment
+
+1. Use the repository root as the build context and set `RAILWAY_DOCKERFILE_PATH=/apps/chaft-invite-redemption/Dockerfile`. Attach one persistent volume at `/data`. Keep a single replica.
+2. Set `RAILWAY_RUN_UID=0` so the container entrypoint can assign ownership of the volume mount to its dedicated `chaft` account. The entrypoint then drops privileges before starting the service.
+3. Generate 32 random bytes as 64 lowercase hexadecimal characters and set them once as the service's secret `CHAFT_INVITE_REDEMPTION_SIGNING_SEED_HEX`. Keep the secret available for ordinary redeployments. The image only needs this value at runtime.
+4. On the first deployment only, set `CHAFT_INVITE_REDEMPTION_MODE=initialize`. The initialization starts with the mounted volume, creates `redemptions.sqlite`, prints the coordinator public key and deployment ledger ID to the deployment log, and exits without serving requests. An existing database file makes initialization fail.
+5. Set `CHAFT_INVITE_REDEMPTION_LEDGER_ID` to the printed ledger ID, remove the initialization mode, and enable the `/healthz` deployment healthcheck. Normal startup uses Railway's `PORT` and requires the existing ledger to match both the ID and the signing key. An uninitialized volume, changed seed, or different ledger ID prevents startup.
+6. Once the deployment passes its healthcheck, use the public HTTPS origin and the printed coordinator public key to configure Chaft clients.
+
+Use Railway's start command for initialization because the volume is available at container startup. Deployments sharing the SQLite ledger require the same volume, signing seed, and ledger ID. An old snapshot of the original ledger keeps its ID, so restoring it with the same signing seed can allow previously redeemed invites to be used again. If the ledger is lost, create a new deployment with a new signing seed and reissue links. [Railway Dockerfiles](https://docs.railway.com/builds/dockerfiles) · [Railway volumes](https://docs.railway.com/volumes) · [Railway healthchecks](https://docs.railway.com/deployments/healthchecks)
+
+To build the image locally from the repository root:
+
+```sh
+docker build -f apps/chaft-invite-redemption/Dockerfile -t chaft-invite-redemption .
+```

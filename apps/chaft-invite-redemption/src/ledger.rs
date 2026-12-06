@@ -20,6 +20,10 @@ CREATE TABLE IF NOT EXISTS coordinator_identity (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
     public_key TEXT NOT NULL
 ) STRICT;
+CREATE TABLE IF NOT EXISTS deployment_identity (
+    singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+    ledger_id TEXT NOT NULL
+) STRICT;
 CREATE TABLE IF NOT EXISTS registrations (
     workspace_id TEXT NOT NULL,
     invite_id TEXT NOT NULL,
@@ -56,6 +60,8 @@ pub(crate) enum LedgerError {
     Conflict,
     #[error("database belongs to a different coordinator key")]
     CoordinatorKeyMismatch,
+    #[error("database does not match the pinned deployment ledger ID")]
+    DeploymentLedgerMismatch,
     #[error("coordinator clock is unavailable")]
     Clock,
     #[error("could not access the coordinator database file")]
@@ -70,49 +76,137 @@ pub(crate) struct Ledger {
     path: PathBuf,
     identity: DeviceIdentity,
     public_key: String,
+    deployment_ledger_id: Option<String>,
 }
 
 impl Ledger {
     pub(crate) fn open(path: &Path, identity: DeviceIdentity) -> Result<Self, LedgerError> {
+        let (ledger, mut connection) = Self::prepare_storage(path, identity, false)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        ledger.install_schema(&transaction)?;
+        transaction.commit()?;
+        Ok(ledger)
+    }
+
+    pub(crate) fn initialize(path: &Path, identity: DeviceIdentity) -> Result<String, LedgerError> {
+        let (ledger, mut connection) = Self::prepare_storage(path, identity, true)?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        ledger.install_schema(&transaction)?;
+        transaction.execute(
+            "INSERT INTO deployment_identity (singleton, ledger_id)
+             VALUES (1, lower(hex(randomblob(16))))",
+            [],
+        )?;
+        let ledger_id = Self::stored_deployment_ledger_id(&transaction)?;
+        transaction.commit()?;
+        Ok(ledger_id)
+    }
+
+    pub(crate) fn open_pinned(
+        path: &Path,
+        identity: DeviceIdentity,
+        expected_ledger_id: String,
+    ) -> Result<Self, LedgerError> {
+        if expected_ledger_id.len() != 32
+            || !expected_ledger_id
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        {
+            return Err(LedgerError::DeploymentLedgerMismatch);
+        }
+        let mut ledger = Self::new(path, identity);
+        ledger.deployment_ledger_id = Some(expected_ledger_id);
+        ledger.check_ready()?;
+        Ok(ledger)
+    }
+
+    pub(crate) fn check_ready(&self) -> Result<(), LedgerError> {
+        let connection = self.connect()?;
+        connection.prepare(
+            "SELECT registration_json, permit_json FROM registrations, redemptions LIMIT 0",
+        )?;
+        Ok(())
+    }
+
+    fn new(path: &Path, identity: DeviceIdentity) -> Self {
+        Self {
+            path: path.to_owned(),
+            public_key: encode_hex(&identity.verifying_key_bytes()),
+            identity,
+            deployment_ledger_id: None,
+        }
+    }
+
+    fn prepare_storage(
+        path: &Path,
+        identity: DeviceIdentity,
+        create_new: bool,
+    ) -> Result<(Self, Connection), LedgerError> {
         let mut options = OpenOptions::new();
-        options.write(true).create(true).truncate(false);
+        options
+            .write(true)
+            .create(true)
+            .create_new(create_new)
+            .truncate(false);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
         options.open(path)?;
-        let ledger = Self {
-            path: path.to_owned(),
-            public_key: encode_hex(&identity.verifying_key_bytes()),
-            identity,
-        };
-        let mut connection = ledger.connect()?;
+        let ledger = Self::new(path, identity);
+        let connection = ledger.configured_connection()?;
         connection.pragma_update(None, "journal_mode", "WAL")?;
-        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        transaction.execute_batch(SCHEMA)?;
-        transaction.execute(
+        Ok((ledger, connection))
+    }
+
+    fn install_schema(&self, connection: &Connection) -> Result<(), LedgerError> {
+        connection.execute_batch(SCHEMA)?;
+        connection.execute(
             "INSERT OR IGNORE INTO coordinator_identity (singleton, public_key) VALUES (1, ?1)",
-            [&ledger.public_key],
+            [&self.public_key],
         )?;
-        let stored_key: String = transaction.query_row(
+        self.verify_coordinator_key(connection)
+    }
+
+    fn verify_coordinator_key(&self, connection: &Connection) -> Result<(), LedgerError> {
+        let stored_key: String = connection.query_row(
             "SELECT public_key FROM coordinator_identity WHERE singleton = 1",
             [],
             |row| row.get(0),
         )?;
-        if stored_key != ledger.public_key {
-            return Err(LedgerError::CoordinatorKeyMismatch);
+        if stored_key == self.public_key {
+            Ok(())
+        } else {
+            Err(LedgerError::CoordinatorKeyMismatch)
         }
-        transaction.commit()?;
-        Ok(ledger)
     }
 
-    fn connect(&self) -> Result<Connection, LedgerError> {
+    fn stored_deployment_ledger_id(connection: &Connection) -> Result<String, LedgerError> {
+        Ok(connection.query_row(
+            "SELECT ledger_id FROM deployment_identity WHERE singleton = 1",
+            [],
+            |row| row.get(0),
+        )?)
+    }
+
+    fn configured_connection(&self) -> Result<Connection, LedgerError> {
         let connection =
             Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         connection.busy_timeout(Duration::from_secs(3))?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
         connection.pragma_update(None, "synchronous", "FULL")?;
+        Ok(connection)
+    }
+
+    fn connect(&self) -> Result<Connection, LedgerError> {
+        let connection = self.configured_connection()?;
+        self.verify_coordinator_key(&connection)?;
+        if let Some(expected) = &self.deployment_ledger_id
+            && Self::stored_deployment_ledger_id(&connection)? != *expected
+        {
+            return Err(LedgerError::DeploymentLedgerMismatch);
+        }
         Ok(connection)
     }
 

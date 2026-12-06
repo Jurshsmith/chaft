@@ -300,6 +300,63 @@ fn rejects_authenticated_registration_for_a_different_coordinator() -> anyhow::R
     Ok(())
 }
 
+#[test]
+fn production_requires_the_initialized_volume_and_its_original_signing_key() -> anyhow::Result<()> {
+    let fixture = Fixture::new()?;
+    let invented_id = "ab".repeat(16);
+    assert!(
+        Ledger::open_pinned(
+            &fixture.path,
+            fixture.coordinator.clone(),
+            invented_id.clone()
+        )
+        .is_err()
+    );
+    assert!(!fixture.path.exists());
+
+    let empty = fixture.path.with_file_name("empty.sqlite");
+    std::fs::File::create_new(&empty)?;
+    assert!(Ledger::open_pinned(&empty, fixture.coordinator.clone(), invented_id).is_err());
+    assert!(Ledger::initialize(&empty, fixture.coordinator.clone()).is_err());
+    assert_eq!(std::fs::metadata(&empty)?.len(), 0);
+
+    let ledger_id = Ledger::initialize(&fixture.path, fixture.coordinator.clone())?;
+    assert!(Ledger::initialize(&fixture.path, fixture.coordinator.clone()).is_err());
+    assert!(matches!(
+        Ledger::open_pinned(&fixture.path, DeviceIdentity::generate(), ledger_id.clone()),
+        Err(LedgerError::CoordinatorKeyMismatch)
+    ));
+    let ledger = Ledger::open_pinned(
+        &fixture.path,
+        fixture.coordinator.clone(),
+        ledger_id.clone(),
+    )?;
+    ledger.check_ready()?;
+
+    let registration = fixture.future_registration(1)?;
+    ledger.register(&registration)?;
+    let claim = fixture.claim(&DeviceIdentity::generate(), "req_first")?;
+    let permit = ledger.redeem(&claim)?;
+
+    let different_path = fixture.path.with_file_name("other.sqlite");
+    let different_id = Ledger::initialize(&different_path, fixture.coordinator.clone())?;
+    assert_ne!(different_id, ledger_id);
+    assert!(matches!(
+        Ledger::open_pinned(
+            &different_path,
+            fixture.coordinator.clone(),
+            ledger_id.clone()
+        ),
+        Err(LedgerError::DeploymentLedgerMismatch)
+    ));
+    assert_eq!(
+        Ledger::open_pinned(&fixture.path, fixture.coordinator.clone(), ledger_id)?
+            .redeem(&claim)?,
+        permit,
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn serves_the_signed_protocol_and_limits_request_bodies() -> anyhow::Result<()> {
     use hyper::StatusCode;
@@ -349,6 +406,21 @@ async fn serves_the_signed_protocol_and_limits_request_bodies() -> anyhow::Resul
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let address = listener.local_addr()?;
     let server = tokio::spawn(crate::http::serve(listener, Arc::new(fixture.open()?)));
+    let mut health = TcpStream::connect(address).await?;
+    health
+        .write_all(b"GET /healthz HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .await?;
+    let mut health_response = String::new();
+    health.read_to_string(&mut health_response).await?;
+    let (headers, body) = health_response
+        .split_once("\r\n\r\n")
+        .context("health response expected")?;
+    assert!(headers.starts_with("HTTP/1.1 200 OK"));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(body)?,
+        serde_json::json!({"ok": true})
+    );
+
     let expired = fixture.registration(1, now_ms()?.saturating_sub(1))?;
     let (status, body) = post_json(address, "/v1/register", &expired).await?;
     assert_eq!(status, StatusCode::GONE);

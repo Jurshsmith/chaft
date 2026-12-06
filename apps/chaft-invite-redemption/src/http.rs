@@ -66,6 +66,24 @@ async fn handle(
     request: Request<Incoming>,
     ledger: Arc<Ledger>,
 ) -> Result<JsonResponse, Infallible> {
+    if request.uri().path() == "/healthz" {
+        if request.method() != Method::GET {
+            let mut response = error(StatusCode::METHOD_NOT_ALLOWED, "method_not_allowed");
+            response
+                .headers_mut()
+                .insert(ALLOW, hyper::header::HeaderValue::from_static("GET"));
+            return Ok(response);
+        }
+        let available = matches!(
+            spawn_blocking(move || ledger.check_ready()).await,
+            Ok(Ok(()))
+        );
+        return Ok(if available {
+            json_value(StatusCode::OK, &Success { ok: true })
+        } else {
+            error(StatusCode::SERVICE_UNAVAILABLE, "temporarily_unavailable")
+        });
+    }
     let route = match request.uri().path() {
         "/v1/register" => Route::Register,
         "/v1/redeem" => Route::Redeem,
