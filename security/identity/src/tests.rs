@@ -825,3 +825,66 @@ fn v2_domain_separated_signatures_prevent_cross_domain_replay() {
         .unwrap();
     verify_self_contained_trust_snapshot_v2(&signed_snapshot).unwrap();
 }
+
+#[test]
+fn encrypted_identity_kdf_accepts_stronger_bounded_params_and_rejects_out_of_bounds() {
+    let base = EncryptedIdentityKdf {
+        name: "argon2id".to_owned(),
+        context: "Chaft device identity file v1".to_owned(),
+        salt: vec![0x55; 16],
+        memory_cost_kib: 64 * 1024,
+        time_cost: 4,
+        parallelism: 2,
+        output_len: 32,
+    };
+    let derived = derive_encrypted_identity_key_with_generation("bound-pass", &base).unwrap();
+    assert!(!derived.from_cache);
+
+    for bad in [
+        EncryptedIdentityKdf {
+            memory_cost_kib: 32 * 1024,
+            ..base.clone()
+        },
+        EncryptedIdentityKdf {
+            time_cost: 2,
+            ..base.clone()
+        },
+        EncryptedIdentityKdf {
+            parallelism: 0,
+            ..base.clone()
+        },
+        EncryptedIdentityKdf {
+            memory_cost_kib: 512 * 1024 + 1,
+            ..base.clone()
+        },
+        EncryptedIdentityKdf {
+            time_cost: 33,
+            ..base.clone()
+        },
+        EncryptedIdentityKdf {
+            parallelism: 17,
+            ..base
+        },
+    ] {
+        assert!(matches!(
+            derive_encrypted_identity_key_with_generation("bound-pass", &bad),
+            Err(IdentityError::UnsupportedEncryptedIdentity)
+        ));
+    }
+}
+
+#[test]
+fn raw_ed25519_primitives_sign_and_verify_strictly() {
+    let (seed, public_key) = crate::generate_ed25519_keypair();
+    assert_eq!(crate::ed25519_verifying_key_from_seed(&seed), public_key);
+
+    let message = b"chaft:v2:test-message";
+    let mut signature = crate::sign_raw_ed25519(&seed, message);
+    crate::verify_raw_ed25519_strict(&public_key, message, &signature).unwrap();
+
+    signature[0] ^= 0x01;
+    assert!(matches!(
+        crate::verify_raw_ed25519_strict(&public_key, message, &signature),
+        Err(IdentityError::InvalidSignature)
+    ));
+}

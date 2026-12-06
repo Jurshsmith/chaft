@@ -68,6 +68,8 @@ FirstSyncWaitingBanner 1.0 features/shell/FirstSyncWaitingBanner.qml
 InspectorPane 1.0 features/shell/InspectorPane.qml
 PostCreateOnboardingBanner 1.0 features/shell/PostCreateOnboardingBanner.qml
 SyncStatusPopover 1.0 features/shell/SyncStatusPopover.qml
+UpdatePolicyBanner 1.0 features/shell/UpdatePolicyBanner.qml
+UpdateRequiredOverlay 1.0 features/shell/UpdateRequiredOverlay.qml
 WorkspaceRailPane 1.0 features/shell/WorkspaceRailPane.qml
 SettingsView 1.0 features/setup/SettingsView.qml
 InvitePeopleDialog 1.0 features/setup/InvitePeopleDialog.qml

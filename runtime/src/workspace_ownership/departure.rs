@@ -11,6 +11,7 @@ const DEPARTURE_MAX_BYTES: usize = 4096;
 const DEPARTURE_LIFETIME_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const MAX_CLOCK_SKEW_MS: u64 = 5 * 60 * 1000;
 
+// Signatures cover the re-serialized payload, so inner signed fields must remain closed.
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct DeparturePayload {
@@ -22,7 +23,7 @@ struct DeparturePayload {
 }
 
 #[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 struct DepartureRequest {
     version: u32,
     payload: DeparturePayload,
@@ -167,6 +168,15 @@ mod tests {
         };
         sign(&mut request);
         assert!(verify(&request).is_ok());
+        let mut with_outer_extension = serde_json::to_value(&request).unwrap();
+        with_outer_extension["futureEnvelopeHint"] = serde_json::json!("v2-hint");
+        assert!(
+            verify_departure_request(
+                &workspace_id,
+                &serde_json::to_string(&with_outer_extension).unwrap(),
+            )
+            .is_ok()
+        );
         request.payload.primary_owner_device_id = DeviceId("dev_other".into());
         assert!(matches!(
             verify(&request),

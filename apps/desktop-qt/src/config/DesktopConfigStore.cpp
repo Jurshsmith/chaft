@@ -888,10 +888,13 @@ bool saveDesktopConfig(const QString &runtimeDir, const QString &workspaceId,
       QStringLiteral("workspaceInviteArtifacts"),
       QStringLiteral("windowGeometry"),
   };
+  const int existingSchemaVersion =
+      config.value(QStringLiteral("schemaVersion")).toInt(0);
   for (const auto &knownKey : kKnownDesktopConfigKeys) {
     config.remove(knownKey);
   }
-  config.insert(QStringLiteral("schemaVersion"), kDesktopConfigSchemaVersion);
+  config.insert(QStringLiteral("schemaVersion"),
+                std::max(existingSchemaVersion, kDesktopConfigSchemaVersion));
   if (!workspaceId.isEmpty()) {
     config.insert(QStringLiteral("workspaceId"), workspaceId);
   }

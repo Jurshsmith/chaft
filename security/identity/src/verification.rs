@@ -1,10 +1,13 @@
 use chaft_crypto::encode_length_prefixed_aad;
 use chaft_types::{
     DeviceId, EVENT_AUTHOR_PUBLIC_KEY_MAX_BYTES, EVENT_SIGNATURE_MAX_BYTES, EventBody,
-    SIGNABLE_EVENT_SCHEMA_VERSION_V2, SignableEvent, SignedEvent, SignedTrustSnapshot,
-    TrustSnapshot,
+    MAX_SUPPORTED_SIGNABLE_EVENT_SCHEMA_VERSION, SIGNABLE_EVENT_SCHEMA_VERSION_V2, SignableEvent,
+    SignedEvent, SignedTrustSnapshot, TrustSnapshot,
 };
-use ed25519_dalek::{Signature, VerifyingKey};
+use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+use getrandom::SysRng;
+use rand_core::{Rng, UnwrapErr};
+use zeroize::Zeroizing;
 
 use crate::IdentityError;
 
@@ -12,7 +15,7 @@ const SIG_DOMAIN_TRUST_SNAPSHOT_V2: &[u8] = b"chaft:v2:trust_snapshot_sig";
 const SIG_DOMAIN_DETACHED_V2: &[u8] = b"chaft:v2:detached_sig";
 
 pub fn event_signing_bytes_v2(event: &SignableEvent) -> Vec<u8> {
-    if event.schema_version >= SIGNABLE_EVENT_SCHEMA_VERSION_V2 {
+    if event.schema_version == SIGNABLE_EVENT_SCHEMA_VERSION_V2 {
         event.signing_bytes()
     } else {
         event
@@ -35,6 +38,11 @@ pub fn verify_event(
     event: &SignedEvent,
     verifying_key_bytes: &[u8; 32],
 ) -> Result<(), IdentityError> {
+    if event.event.schema_version == 0
+        || event.event.schema_version > MAX_SUPPORTED_SIGNABLE_EVENT_SCHEMA_VERSION
+    {
+        return Err(IdentityError::InvalidSignature);
+    }
     verify_raw_signature(
         verifying_key_bytes,
         &event.event.signing_bytes(),
@@ -46,7 +54,7 @@ pub fn verify_event_v2(
     event: &SignedEvent,
     verifying_key_bytes: &[u8; 32],
 ) -> Result<(), IdentityError> {
-    if event.event.schema_version < SIGNABLE_EVENT_SCHEMA_VERSION_V2 {
+    if event.event.schema_version != SIGNABLE_EVENT_SCHEMA_VERSION_V2 {
         return Err(IdentityError::InvalidSignature);
     }
     verify_raw_signature(
@@ -257,4 +265,31 @@ fn validate_trust_snapshot_root_inner(
         return Err(IdentityError::InvalidTrustSnapshotRoot);
     }
     Ok(())
+}
+
+pub fn generate_ed25519_keypair() -> (Zeroizing<[u8; 32]>, [u8; 32]) {
+    let mut seed = Zeroizing::new([0u8; 32]);
+    UnwrapErr(SysRng).fill_bytes(&mut *seed);
+    let public_key = ed25519_verifying_key_from_seed(&seed);
+    (seed, public_key)
+}
+
+pub fn ed25519_verifying_key_from_seed(seed: &[u8; 32]) -> [u8; 32] {
+    SigningKey::from_bytes(seed).verifying_key().to_bytes()
+}
+
+pub fn sign_raw_ed25519(seed: &[u8; 32], message: &[u8]) -> [u8; 64] {
+    SigningKey::from_bytes(seed).sign(message).to_bytes()
+}
+
+pub fn verify_raw_ed25519_strict(
+    verifying_key_bytes: &[u8; 32],
+    message: &[u8],
+    signature_bytes: &[u8; 64],
+) -> Result<(), IdentityError> {
+    let key = VerifyingKey::from_bytes(verifying_key_bytes)
+        .map_err(|_| IdentityError::InvalidVerifyingKey)?;
+    let signature = Signature::from_bytes(signature_bytes);
+    key.verify_strict(message, &signature)
+        .map_err(|_| IdentityError::InvalidSignature)
 }

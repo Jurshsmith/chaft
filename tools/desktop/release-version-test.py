@@ -143,6 +143,7 @@ class ReleaseVersionTest(unittest.TestCase):
         self.assertEqual(context["schemaVersion"], 2)
         self.assertEqual(context["sourceVersion"], "1.2.3")
         self.assertEqual(context["distributionVersion"], "1.2.3")
+        self.assertEqual(context["bundleVersion"], "100203900")
         self.assertEqual(context["tag"], "v1.2.3")
         self.assertEqual(
             context["repository"], "https://github.com/Jurshsmith/chaft"
@@ -154,10 +155,35 @@ class ReleaseVersionTest(unittest.TestCase):
             [
                 "source_version=1.2.3",
                 "distribution_version=1.2.3",
+                "bundle_version=100203900",
                 "tag=v1.2.3",
                 f"commit={context['commit']}",
             ],
         )
+
+    def test_macos_bundle_version_is_strictly_monotonic_across_channels(self):
+        import release_targets
+
+        ordered = [
+            "0.1.0-canary.1",
+            "0.1.0-canary.7",
+            "0.1.0-canary.499",
+            "0.1.0-beta.1",
+            "0.1.0-rc.1",
+            "0.1.0",
+            "0.1.1-canary.1",
+            "0.1.1",
+            "0.2.0-canary.1",
+            "0.2.0",
+            "1.0.0",
+        ]
+        values = [int(release_targets.macos_bundle_version(v)) for v in ordered]
+        self.assertEqual(values, sorted(values))
+        self.assertEqual(len(values), len(set(values)))
+        self.assertEqual(release_targets.macos_bundle_version("0.1.0"), "100900")
+        self.assertEqual(release_targets.macos_bundle_version("0.1.0-canary.7"), "100007")
+        result = self.run_script("--distribution-version", "1.2.3-canary.2", "--print-bundle-version")
+        self.assertEqual(result.stdout.strip(), "100203002")
 
     def test_validates_existing_prerelease_tag(self):
         self.initialize_git()

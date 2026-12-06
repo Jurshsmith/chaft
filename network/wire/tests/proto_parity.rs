@@ -13,10 +13,10 @@ use chaft_types::{
     TrustSnapshotPersonDeviceLink, TrustSnapshotRole, WorkspaceId, WorkspaceRole,
 };
 use chaft_wire::{
-    TRUST_SNAPSHOT_WIRE_MAGIC, WireRbsrBound, WireRbsrRange, WireRbsrRangeResult, WireSyncRequest,
-    WireSyncRequestKind, WireSyncResponse, decode_event, decode_sync_request, decode_sync_response,
-    decode_trust_snapshot, encode_event, encode_sync_request, encode_sync_response,
-    encode_trust_snapshot,
+    TRUST_SNAPSHOT_WIRE_MAGIC, WirePeerCapabilities, WireRbsrBound, WireRbsrRange,
+    WireRbsrRangeResult, WireSyncRequest, WireSyncRequestKind, WireSyncResponse, decode_event,
+    decode_sync_request, decode_sync_response, decode_trust_snapshot, encode_event,
+    encode_sync_request, encode_sync_response, encode_trust_snapshot,
 };
 
 fn repo_root() -> PathBuf {
@@ -401,6 +401,7 @@ fn protoc_sync_request_and_response_rbsr_byte_parity() {
         inventory_limit: Some(64),
         inventory_after_rowid: Some(512),
         rbsr_ranges: vec![range.clone()],
+        peer_capabilities: None,
     };
     let req_bytes = encode_sync_request(&request);
     let protoc_req = protoc_roundtrip(&protoc, "chaft.v1.SyncRequest", &req_bytes);
@@ -429,6 +430,7 @@ fn protoc_sync_request_and_response_rbsr_byte_parity() {
             subranges: vec![range],
             event_ids: vec!["evt_a".to_owned(), "evt_b".to_owned(), "evt_c".to_owned()],
         }],
+        peer_capabilities: None,
     };
     let resp_bytes = encode_sync_response(&response);
     let protoc_resp = protoc_roundtrip(&protoc, "chaft.v1.SyncResponse", &resp_bytes);
@@ -436,6 +438,39 @@ fn protoc_sync_request_and_response_rbsr_byte_parity() {
     assert_eq!(
         decode_sync_response(&protoc_resp).expect("decode protoc resp"),
         response
+    );
+
+    let hello_caps = WirePeerCapabilities {
+        protocol_version: 1,
+        min_supported_protocol_version: 1,
+        app_version: "0.1.0".to_owned(),
+        max_event_schema_version: 2,
+        storage_format_version: 2,
+        capabilities: vec!["event-v2".to_owned(), "peer-hello-v1".to_owned()],
+    };
+    let hello_req = WireSyncRequest {
+        kind: WireSyncRequestKind::PeerHello as i32,
+        peer_capabilities: Some(hello_caps.clone()),
+        ..Default::default()
+    };
+    let hello_req_bytes = encode_sync_request(&hello_req);
+    let protoc_hello_req = protoc_roundtrip(&protoc, "chaft.v1.SyncRequest", &hello_req_bytes);
+    assert_eq!(protoc_hello_req, hello_req_bytes);
+    assert_eq!(
+        decode_sync_request(&protoc_hello_req).expect("decode protoc hello req"),
+        hello_req
+    );
+
+    let hello_resp = WireSyncResponse {
+        peer_capabilities: Some(hello_caps),
+        ..Default::default()
+    };
+    let hello_resp_bytes = encode_sync_response(&hello_resp);
+    let protoc_hello_resp = protoc_roundtrip(&protoc, "chaft.v1.SyncResponse", &hello_resp_bytes);
+    assert_eq!(protoc_hello_resp, hello_resp_bytes);
+    assert_eq!(
+        decode_sync_response(&protoc_hello_resp).expect("decode protoc hello resp"),
+        hello_resp
     );
 }
 

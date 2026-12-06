@@ -17,7 +17,7 @@ policy = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(policy)
 
 
-def fixture(target="linux-x86_64", contracts=False, desktop=True, package=False):
+def fixture(target="macos-arm64", contracts=False, desktop=True, package=False):
     inputs = {"target": target, "run-contracts": contracts, "run-desktop": desktop, "run-package": package}
     required = {"sdk": True, "contracts": contracts, "debug": desktop, "package": package, "smoke": package}
     return {name: {"result": "success" if enabled else "skipped"} for name, enabled in required.items()}, inputs
@@ -27,7 +27,7 @@ class PlatformCheckTests(unittest.TestCase):
     def test_every_valid_platform_and_stage_combination(self):
         for target in policy.TARGETS:
             for contracts, desktop, package in itertools.product((False, True), repeat=3):
-                if not any((contracts, desktop, package)) or (contracts and target != "linux-x86_64"):
+                if not any((contracts, desktop, package)) or (contracts and target != "macos-arm64"):
                     continue
                 with self.subTest(target=target, contracts=contracts, desktop=desktop, package=package):
                     self.assertEqual(policy.evaluate(*fixture(target, contracts, desktop, package)), [])
@@ -77,8 +77,13 @@ class PlatformCheckTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         policy.evaluate(needs, inputs)
 
-    def test_empty_workload_and_non_linux_contracts_fail(self):
-        for args in (("linux-x86_64", False, False, False), ("windows-x86_64", True, True, True)):
+    def test_empty_workload_and_non_macos_arm64_contracts_fail(self):
+        for args in (
+            ("macos-arm64", False, False, False),
+            ("macos-x86_64", True, True, True),
+            ("linux-x86_64", True, True, True),
+            ("windows-x86_64", True, True, True),
+        ):
             with self.assertRaises(ValueError):
                 policy.evaluate(*fixture(*args))
 

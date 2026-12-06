@@ -42,6 +42,78 @@ if(NOT "${CHAFT_DISTRIBUTION_VERSION_CORE}" STREQUAL "${PROJECT_VERSION}")
 endif()
 
 set(
+    CHAFT_BUNDLE_BUILD_NUMBER
+    "0"
+    CACHE STRING
+    "Optional 0..99 build number within a stable SemVer release"
+)
+if(NOT CHAFT_BUNDLE_BUILD_NUMBER MATCHES "^(0|[1-9][0-9]?)$")
+    message(FATAL_ERROR
+        "CHAFT_BUNDLE_BUILD_NUMBER must be an integer in 0..99: "
+        "${CHAFT_BUNDLE_BUILD_NUMBER}"
+    )
+endif()
+string(
+    REGEX MATCH
+    "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-([0-9A-Za-z-]+(\\.[0-9A-Za-z-]+)*))?"
+    _chaft_ver_match
+    "${CHAFT_DISTRIBUTION_VERSION}"
+)
+set(_chaft_ver_major "${CMAKE_MATCH_1}")
+set(_chaft_ver_minor "${CMAKE_MATCH_2}")
+set(_chaft_ver_patch "${CMAKE_MATCH_3}")
+set(_chaft_ver_pre "${CMAKE_MATCH_5}")
+if(_chaft_ver_major GREATER 9999 OR _chaft_ver_minor GREATER 999 OR _chaft_ver_patch GREATER 99)
+    message(FATAL_ERROR
+        "CHAFT_DISTRIBUTION_VERSION core out of bounds for macOS CFBundleVersion: "
+        "${CHAFT_DISTRIBUTION_VERSION}"
+    )
+endif()
+if(_chaft_ver_pre STREQUAL "")
+    math(EXPR _chaft_bundle_offset "900 + ${CHAFT_BUNDLE_BUILD_NUMBER}")
+elseif(_chaft_ver_pre MATCHES "^canary\\.([1-9][0-9]*)$")
+    if(CMAKE_MATCH_1 GREATER 499)
+        message(FATAL_ERROR "Canary prerelease number exceeds 499: ${CHAFT_DISTRIBUTION_VERSION}")
+    endif()
+    set(_chaft_bundle_offset "${CMAKE_MATCH_1}")
+elseif(_chaft_ver_pre MATCHES "^beta\\.([1-9][0-9]*)$")
+    if(CMAKE_MATCH_1 GREATER 199)
+        message(FATAL_ERROR "Beta prerelease number exceeds 199: ${CHAFT_DISTRIBUTION_VERSION}")
+    endif()
+    math(EXPR _chaft_bundle_offset "500 + ${CMAKE_MATCH_1}")
+elseif(_chaft_ver_pre MATCHES "^rc\\.([1-9][0-9]*)$")
+    if(CMAKE_MATCH_1 GREATER 199)
+        message(FATAL_ERROR "RC prerelease number exceeds 199: ${CHAFT_DISTRIBUTION_VERSION}")
+    endif()
+    math(EXPR _chaft_bundle_offset "700 + ${CMAKE_MATCH_1}")
+else()
+    message(FATAL_ERROR
+        "Unsupported prerelease format for macOS CFBundleVersion: "
+        "${CHAFT_DISTRIBUTION_VERSION}"
+    )
+endif()
+math(
+    EXPR _chaft_computed_bundle_version
+    "${_chaft_ver_major} * 100000000 + ${_chaft_ver_minor} * 100000 + ${_chaft_ver_patch} * 1000 + ${_chaft_bundle_offset}"
+)
+set(
+    CHAFT_BUNDLE_VERSION
+    ""
+    CACHE STRING
+    "Optional explicit positive-integer CFBundleVersion override (derived when empty)"
+)
+if(CHAFT_BUNDLE_VERSION STREQUAL "")
+    set(_chaft_effective_bundle_version "${_chaft_computed_bundle_version}")
+else()
+    set(_chaft_effective_bundle_version "${CHAFT_BUNDLE_VERSION}")
+endif()
+if(NOT _chaft_effective_bundle_version MATCHES "^[1-9][0-9]*$")
+    message(FATAL_ERROR
+        "CHAFT_BUNDLE_VERSION must be a positive integer: ${_chaft_effective_bundle_version}"
+    )
+endif()
+
+set(
     CHAFT_QT_POLICY
     "release"
     CACHE STRING
@@ -170,6 +242,9 @@ add_library(ChaftDesktopCore STATIC
     src/smoke/DesktopSmokeHarness.h
     src/updates/UpdateController.cpp
     src/updates/UpdateController.h
+    src/updates/UpdateController_install.cpp
+    src/updates/UpdateStateStore.cpp
+    src/updates/UpdateStateStore.h
     src/validation/PeerEndpointValidation.cpp
     src/validation/PeerEndpointValidation.h
 )
@@ -183,6 +258,8 @@ if(APPLE)
         src/platform/MacNotifications.mm
         src/platform/MacRuntimeMonitor.h
         src/platform/MacRuntimeMonitor.mm
+        src/updates/MacBundleUpdater.cpp
+        src/updates/MacBundleUpdater.h
         src/updates/MacUpdateImage.cpp
         src/updates/MacUpdateImage.h
     )
@@ -211,9 +288,20 @@ target_link_libraries(ChaftDesktopCore PUBLIC
 target_compile_definitions(ChaftDesktopCore PUBLIC
     CHAFT_DESKTOP_VERSION="${PROJECT_VERSION}"
     CHAFT_DISTRIBUTION_VERSION="${CHAFT_DISTRIBUTION_VERSION}"
+    CHAFT_BUNDLE_VERSION="${_chaft_effective_bundle_version}"
     CHAFT_RELEASE_CHANNEL="${CHAFT_RELEASE_CHANNEL}"
     CHAFT_RELEASE_TARGET="${CHAFT_RELEASE_TARGET}"
     CHAFT_GIT_COMMIT="${CHAFT_GIT_COMMIT}"
+)
+configure_file(
+    "${CMAKE_SOURCE_DIR}/packaging/update-keys/root-trust-anchors.json"
+    "${CMAKE_CURRENT_BINARY_DIR}/update-keys/root-trust-anchors.json"
+    COPYONLY
+)
+qt_add_resources(ChaftDesktopCore "chaft_update_trust_anchors"
+    PREFIX "/update-keys"
+    BASE "${CMAKE_CURRENT_BINARY_DIR}/update-keys"
+    FILES "${CMAKE_CURRENT_BINARY_DIR}/update-keys/root-trust-anchors.json"
 )
 if(CHAFT_ENABLE_DESKTOP_SMOKE)
     target_compile_definitions(ChaftDesktopCore PUBLIC CHAFT_ENABLE_DESKTOP_SMOKE=1)
@@ -279,6 +367,19 @@ if(APPLE)
         PROPERTIES MACOSX_PACKAGE_LOCATION "Resources"
     )
     target_sources(ChaftDesktop PRIVATE "${CHAFT_MACOS_ICON}")
+
+    add_executable(ChaftUpdateHelper src/updates/MacUpdateHelperMain.cpp)
+    set_target_properties(ChaftUpdateHelper PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+    )
+    target_compile_options(ChaftUpdateHelper PRIVATE -Wall -Wextra)
+    add_dependencies(ChaftDesktop ChaftUpdateHelper)
+    add_custom_command(TARGET ChaftDesktop POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:ChaftUpdateHelper>"
+            "$<TARGET_BUNDLE_CONTENT_DIR:ChaftDesktop>/MacOS/ChaftUpdateHelper"
+    )
 endif()
 
 target_compile_definitions(ChaftDesktop PRIVATE
@@ -319,7 +420,7 @@ endif()
 set_target_properties(ChaftDesktop PROPERTIES
     MACOSX_BUNDLE TRUE
     MACOSX_BUNDLE_BUNDLE_NAME "Chaft"
-    MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+    MACOSX_BUNDLE_BUNDLE_VERSION "${_chaft_effective_bundle_version}"
     MACOSX_BUNDLE_GUI_IDENTIFIER "app.chaft.desktop"
     MACOSX_BUNDLE_ICON_FILE "Chaft.icns"
     MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
@@ -423,6 +524,8 @@ qt_add_qml_module(ChaftDesktop
         qml/Chaft/features/shell/InspectorPane.qml
         qml/Chaft/features/shell/PostCreateOnboardingBanner.qml
         qml/Chaft/features/shell/SyncStatusPopover.qml
+        qml/Chaft/features/shell/UpdatePolicyBanner.qml
+        qml/Chaft/features/shell/UpdateRequiredOverlay.qml
         qml/Chaft/features/shell/WorkspaceRailPane.qml
         qml/Chaft/features/setup/InvitePeopleDialog.qml
         qml/Chaft/features/setup/ReviewAccessRequestDialog.qml
@@ -521,6 +624,36 @@ if(BUILD_TESTING)
             COMMAND ChaftDesktopTests
         )
         set_tests_properties(ChaftDesktopCoreTests PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+        )
+
+        qt_add_executable(ChaftUpdateTests
+            tests/cpp/tst_UpdateLifecycle.cpp
+        )
+        target_link_libraries(ChaftUpdateTests PRIVATE
+            ChaftDesktopCore
+            Qt6::Test
+        )
+        target_compile_definitions(ChaftUpdateTests PRIVATE
+            CHAFT_TEST_FFI_LIBRARY_PATH="${CHAFT_FFI_LIBRARY_PATH}"
+            CHAFT_TEST_FIXTURES_PATH="${CMAKE_CURRENT_SOURCE_DIR}/tests/cpp/update_feed_v2_test_fixtures.json"
+        )
+        if(APPLE)
+            target_compile_definitions(ChaftUpdateTests PRIVATE
+                CHAFT_TEST_UPDATE_HELPER_PATH="$<TARGET_FILE:ChaftUpdateHelper>"
+            )
+            add_dependencies(ChaftUpdateTests ChaftUpdateHelper)
+        endif()
+        if(MSVC)
+            target_compile_options(ChaftUpdateTests PRIVATE /W4)
+        else()
+            target_compile_options(ChaftUpdateTests PRIVATE -Wall -Wextra)
+        endif()
+        add_test(
+            NAME ChaftUpdateLifecycleTests
+            COMMAND ChaftUpdateTests
+        )
+        set_tests_properties(ChaftUpdateLifecycleTests PROPERTIES
             ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
         )
     endif()
@@ -682,6 +815,26 @@ endif()
 install(FILES ${CHAFT_PACKAGE_DOCUMENTATION}
     DESTINATION "${CHAFT_PACKAGE_DOCUMENTATION_DESTINATION}"
 )
+
+if(APPLE)
+    install(TARGETS ChaftUpdateHelper
+        RUNTIME DESTINATION "Chaft.app/Contents/MacOS"
+    )
+    if(NOT CHAFT_MACOS_SKIP_ADHOC_SIGN)
+        install(CODE "
+            set(_chaft_helper_installed \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/Chaft.app/Contents/MacOS/ChaftUpdateHelper\")
+            if(EXISTS \"\${_chaft_helper_installed}\")
+                execute_process(
+                    COMMAND /usr/bin/codesign --force --sign - \"\${_chaft_helper_installed}\"
+                    RESULT_VARIABLE _chaft_helper_cs_res
+                )
+                if(NOT _chaft_helper_cs_res EQUAL 0)
+                    message(FATAL_ERROR \"codesign failed for \${_chaft_helper_installed}\")
+                endif()
+            endif()
+        ")
+    endif()
+endif()
 
 if(APPLE OR WIN32)
     set(CHAFT_DEPLOY_OPTIONS)

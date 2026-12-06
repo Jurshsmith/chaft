@@ -17,6 +17,7 @@ use crate::ids::{
 };
 
 pub const SIGNABLE_EVENT_SCHEMA_VERSION_V2: u32 = 2;
+pub const MAX_SUPPORTED_SIGNABLE_EVENT_SCHEMA_VERSION: u32 = SIGNABLE_EVENT_SCHEMA_VERSION_V2;
 pub const EVENT_V2_SIGNING_DOMAIN: &[u8] = b"chaft:v2:event\0";
 pub const EVENT_V2_ID_DOMAIN: &[u8] = b"chaft:v2:event_id\0";
 
@@ -716,7 +717,7 @@ impl SignableEvent {
     }
 
     pub fn signing_bytes_with_version(&self) -> Vec<u8> {
-        if self.schema_version >= SIGNABLE_EVENT_SCHEMA_VERSION_V2 {
+        if self.schema_version == SIGNABLE_EVENT_SCHEMA_VERSION_V2 {
             let canonical = self.canonical_signable_bytes();
             let mut out = Vec::with_capacity(EVENT_V2_SIGNING_DOMAIN.len() + canonical.len());
             out.extend_from_slice(EVENT_V2_SIGNING_DOMAIN);
@@ -756,7 +757,7 @@ impl SignedEvent {
     ) -> Self {
         let signable = event.signing_bytes();
         let mut hasher = blake3::Hasher::new();
-        if event.schema_version >= SIGNABLE_EVENT_SCHEMA_VERSION_V2 {
+        if event.schema_version == SIGNABLE_EVENT_SCHEMA_VERSION_V2 {
             hasher.update(EVENT_V2_ID_DOMAIN);
             update_len_prefixed_field(&mut hasher, &author_public_key);
             update_len_prefixed_field(&mut hasher, &signable);

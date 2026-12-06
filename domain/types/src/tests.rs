@@ -330,6 +330,16 @@ fn peer_endpoint_hint_policy_accepts_default_p2p_routes_only() {
         supported_peer_endpoint_hint_route(&format!("iroh://{VALID_IROH_ENDPOINT_ID}")),
         Some(SupportedPeerEndpointHintRoute::NativeIrohDiscovery)
     );
+    assert_eq!(
+        supported_peer_endpoint_hint_route(&format!(
+            "iroh://{VALID_IROH_ENDPOINT_ID}?addr=127.0.0.1:7777&v=2&alpn=dev.chaft.sync.v2&x-cap=rbsr"
+        )),
+        Some(SupportedPeerEndpointHintRoute::NativeIrohDirect)
+    );
+    assert_eq!(
+        supported_peer_endpoint_hint_route(&format!("iroh://{VALID_IROH_ENDPOINT_ID}?v=2")),
+        Some(SupportedPeerEndpointHintRoute::NativeIrohDiscovery)
+    );
 
     let rejected_endpoints = vec![
         "".to_owned(),
@@ -363,6 +373,13 @@ fn peer_endpoint_hint_policy_accepts_default_p2p_routes_only() {
         format!("iroh://{VALID_IROH_ENDPOINT_ID}?addr=127.0.0.1"),
         format!("iroh://{VALID_IROH_ENDPOINT_ID}?addr=127.0.0.1:0"),
         format!("iroh://{VALID_IROH_ENDPOINT_ID}?addr=127.0.0.1:7777&foo=bar"),
+        format!("iroh://{VALID_IROH_ENDPOINT_ID}?addr=127.0.0.1:7777&v=0"),
+        format!("iroh://{VALID_IROH_ENDPOINT_ID}?v=01"),
+        format!("iroh://{VALID_IROH_ENDPOINT_ID}?alpn=BAD"),
+        format!("iroh://{VALID_IROH_ENDPOINT_ID}?x-a=bad space"),
+        format!(
+            "iroh://{VALID_IROH_ENDPOINT_ID}?x-1=a&x-2=b&x-3=c&x-4=d&x-5=e&x-6=f&x-7=g&x-8=h&x-9=i"
+        ),
         "iroh://?addr=127.0.0.1:7777".to_owned(),
         "unsupported://peer".to_owned(),
     ];

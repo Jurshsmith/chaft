@@ -12,7 +12,7 @@ use chaft_net_direct::{
     MAX_SYNC_RESPONSE_ERROR_BYTES, SyncPeerStore, validate_decoded_event_size,
     validate_wire_blob_availability_hashes, validate_wire_blob_descriptor_hashes,
 };
-use chaft_types::{EventId, SignedEvent, WorkspaceId};
+use chaft_types::{EventId, SignedEvent, WorkspaceId, validate_reserved_native_iroh_query_param};
 use chaft_wire::{
     WireBlobAvailability, WireBlobDescriptor, WireBlobEnvelope, WireEventEnvelope, WireSyncRequest,
     WireSyncRequestKind, decode_event, decode_event_envelope,
@@ -190,6 +190,7 @@ pub(crate) fn inventory_request(
         inventory_limit: inventory_limit.map(|value| value as u64),
         inventory_after_rowid: None,
         rbsr_ranges: Vec::new(),
+        peer_capabilities: None,
     }
 }
 
@@ -215,6 +216,7 @@ pub(crate) fn inventory_after_rowid_request(
         inventory_limit: Some(inventory_limit as u64),
         inventory_after_rowid: Some(inventory_after_rowid),
         rbsr_ranges: Vec::new(),
+        peer_capabilities: None,
     }
 }
 
@@ -236,6 +238,7 @@ pub(crate) fn fetch_events_request(event_ids: Vec<EventId>) -> WireSyncRequest {
         inventory_limit: None,
         inventory_after_rowid: None,
         rbsr_ranges: Vec::new(),
+        peer_capabilities: None,
     }
 }
 
@@ -257,6 +260,7 @@ pub(crate) fn put_blob_envelopes_request(blobs: Vec<WireBlobEnvelope>) -> WireSy
         inventory_limit: None,
         inventory_after_rowid: None,
         rbsr_ranges: Vec::new(),
+        peer_capabilities: None,
     }
 }
 
@@ -278,6 +282,7 @@ pub(crate) fn fetch_blobs_request(hashes: Vec<String>) -> WireSyncRequest {
         inventory_limit: None,
         inventory_after_rowid: None,
         rbsr_ranges: Vec::new(),
+        peer_capabilities: None,
     }
 }
 
@@ -299,6 +304,7 @@ pub(crate) fn fetch_blob_availability_request(hashes: Vec<String>) -> WireSyncRe
         inventory_limit: None,
         inventory_after_rowid: None,
         rbsr_ranges: Vec::new(),
+        peer_capabilities: None,
     }
 }
 
@@ -320,6 +326,7 @@ pub(crate) fn put_blob_manifest_request(descriptor: &BlobDescriptor) -> WireSync
         inventory_limit: None,
         inventory_after_rowid: None,
         rbsr_ranges: Vec::new(),
+        peer_capabilities: None,
     }
 }
 
@@ -344,6 +351,7 @@ pub(crate) fn put_blob_chunks_request(
         inventory_limit: None,
         inventory_after_rowid: None,
         rbsr_ranges: Vec::new(),
+        peer_capabilities: None,
     }
 }
 
@@ -440,6 +448,7 @@ pub(crate) fn parse_native_endpoint(
         .map_err(|error| NetError::Protocol(format!("invalid native iroh endpoint ID: {error}")))?;
 
     let mut addrs = Vec::new();
+    let mut reserved_ext_count = 0usize;
     for pair in query.split('&').filter(|pair| !pair.is_empty()) {
         let (key, value) = pair.split_once('=').ok_or_else(|| {
             NetError::Protocol(format!("invalid native iroh endpoint query: {pair}"))
@@ -468,11 +477,19 @@ pub(crate) fn parse_native_endpoint(
                 })?;
                 addrs.push(TransportAddr::Relay(relay));
             }
-            unknown => {
-                return Err(NetError::Protocol(format!(
-                    "unsupported native iroh endpoint query key: {unknown}"
-                )));
-            }
+            other => match validate_reserved_native_iroh_query_param(
+                other,
+                value,
+                &mut reserved_ext_count,
+            ) {
+                Some(Ok(())) => {}
+                Some(Err(reason)) => return Err(NetError::Protocol(reason.to_owned())),
+                None => {
+                    return Err(NetError::Protocol(format!(
+                        "unsupported native iroh endpoint query key: {other}"
+                    )));
+                }
+            },
         }
     }
     if addrs.is_empty() && !config.allow_public_discovery {

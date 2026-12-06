@@ -360,3 +360,21 @@ pub unsafe extern "C" fn chaft_runtime_restore_encrypted_backup_result_json(
     let result = runtime_restore_encrypted_backup_result(backup_path, target_data_dir, passphrase);
     into_c_string(&result)
 }
+
+/// Verifies a 2-tier Ed25519 signed v2 update feed envelope against a root trust
+/// store and evaluates lifecycle/revocation/rollout policy for the active build.
+///
+/// The caller owns the returned string and must release it with
+/// `chaft_string_free`.
+///
+/// # Safety
+///
+/// `request_json` must be a valid, non-null pointer to a NUL-terminated UTF-8
+/// JSON string.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn chaft_verify_update_feed_v2_result_json(
+    request_json: *const c_char,
+) -> *mut c_char {
+    let result = verify_update_feed_v2_result(request_json);
+    into_c_string(&result)
+}

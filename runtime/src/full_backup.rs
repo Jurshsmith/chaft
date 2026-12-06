@@ -31,7 +31,8 @@ use crate::{
     paths::{RUNTIME_PASSPHRASE_MAX_BYTES, validate_runtime_path},
     pending_commit::WorkspaceCommitLock,
     storage_format::{
-        CURRENT_STORAGE_FORMAT_VERSION, EXTRA_STATE_DIRS, read_storage_format_envelope,
+        CURRENT_MIN_READER_STORAGE_FORMAT_VERSION, CURRENT_STORAGE_FORMAT_VERSION,
+        EXTRA_STATE_DIRS, read_storage_format_envelope,
     },
 };
 
@@ -95,6 +96,8 @@ struct FullBackupHeader {
     kind: String,
     schema_version: u32,
     storage_format_version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    min_reader_storage_format_version: Option<u32>,
     app_version: String,
     created_at_ms: u64,
     includes_blobs: bool,
@@ -168,7 +171,7 @@ impl LocalRuntime {
 
         let staging_dir = tempfile::tempdir()?;
         let snapshot_db = staging_dir.path().join("events.db");
-        let (payload_files, storage_format_version) = {
+        let (payload_files, storage_format_version, min_reader_storage_format_version) = {
             let _commit_lock = WorkspaceCommitLock::acquire(&self.paths.data_dir)?;
             self.store.snapshot_vacuum_into(&snapshot_db)?;
 
@@ -220,11 +223,22 @@ impl LocalRuntime {
             }
 
             let payload_files = payload_plan.read_all_bounded()?;
-            let storage_format_version = read_storage_format_envelope(&self.paths)?
+            let existing_envelope = read_storage_format_envelope(&self.paths)?;
+            let storage_format_version = existing_envelope
+                .as_ref()
                 .map_or(CURRENT_STORAGE_FORMAT_VERSION, |env| {
                     env.storage_format_version
                 });
-            (payload_files, storage_format_version)
+            let min_reader_storage_format_version = existing_envelope
+                .as_ref()
+                .map_or(CURRENT_MIN_READER_STORAGE_FORMAT_VERSION, |env| {
+                    env.min_reader_version
+                });
+            (
+                payload_files,
+                storage_format_version,
+                min_reader_storage_format_version,
+            )
         };
 
         let manifest = FullBackupInnerManifest {
@@ -283,6 +297,7 @@ impl LocalRuntime {
             FULL_BACKUP_KIND,
             FULL_BACKUP_SCHEMA_VERSION,
             storage_format_version,
+            Some(min_reader_storage_format_version),
             &app_version,
             created_at_ms,
             include_blobs,
@@ -295,6 +310,7 @@ impl LocalRuntime {
             kind: FULL_BACKUP_KIND.to_owned(),
             schema_version: FULL_BACKUP_SCHEMA_VERSION,
             storage_format_version,
+            min_reader_storage_format_version: Some(min_reader_storage_format_version),
             app_version,
             created_at_ms,
             includes_blobs: include_blobs,
@@ -388,10 +404,13 @@ impl LocalRuntime {
         {
             return Err(RuntimeError::UnsupportedEncryptedBackup);
         }
-        if header.storage_format_version > CURRENT_STORAGE_FORMAT_VERSION {
+        let required_reader = header
+            .min_reader_storage_format_version
+            .unwrap_or(header.storage_format_version);
+        if required_reader > CURRENT_STORAGE_FORMAT_VERSION {
             return Err(RuntimeError::NewerStorageFormat {
                 found_format_version: header.storage_format_version,
-                min_reader_version: header.storage_format_version,
+                min_reader_version: required_reader,
                 max_supported_version: CURRENT_STORAGE_FORMAT_VERSION,
                 last_writer_app_version: header.app_version,
             });
@@ -409,6 +428,7 @@ impl LocalRuntime {
             &header.kind,
             header.schema_version,
             header.storage_format_version,
+            header.min_reader_storage_format_version,
             &header.app_version,
             header.created_at_ms,
             header.includes_blobs,
@@ -878,6 +898,7 @@ fn full_backup_aad(
     kind: &str,
     schema_version: u32,
     storage_format_version: u32,
+    min_reader_storage_format_version: Option<u32>,
     app_version: &str,
     created_at_ms: u64,
     includes_blobs: bool,
@@ -899,6 +920,10 @@ fn full_backup_aad(
     aad.extend_from_slice(&kdf.time_cost.to_le_bytes());
     aad.extend_from_slice(&kdf.parallelism.to_le_bytes());
     aad.extend_from_slice(&kdf.output_len.to_le_bytes());
+    if let Some(min_reader) = min_reader_storage_format_version {
+        push_aad_bytes(&mut aad, b"min_reader_storage_format_version");
+        aad.extend_from_slice(&min_reader.to_le_bytes());
+    }
     aad
 }
 

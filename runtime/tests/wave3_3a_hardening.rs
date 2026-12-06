@@ -438,6 +438,13 @@ fn backup_restore_rejects_traversal_entries_and_atomically_swaps_existing_empty_
     aad.extend_from_slice(&(kdf["timeCost"].as_u64().unwrap() as u32).to_le_bytes());
     aad.extend_from_slice(&(kdf["parallelism"].as_u64().unwrap() as u32).to_le_bytes());
     aad.extend_from_slice(&(kdf["outputLen"].as_u64().unwrap() as u32).to_le_bytes());
+    if let Some(min_reader) = header
+        .get("minReaderStorageFormatVersion")
+        .and_then(|v| v.as_u64())
+    {
+        push_bytes(&mut aad, "min_reader_storage_format_version");
+        aad.extend_from_slice(&(min_reader as u32).to_le_bytes());
+    }
 
     let sealed = seal_aes_256_gcm_siv("chaft-full-backup-v1", &key, &evil_zip, &aad).unwrap();
     let mut evil_header = header.clone();

@@ -8,6 +8,7 @@
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QTemporaryDir>
+#include <QUuid>
 
 #include <utility>
 
@@ -74,7 +75,7 @@ CommandResult runMacTool(const QString &program, const QStringList &arguments,
 }
 
 VerifiedMacUpdateImage rejected(const QString &error) {
-  return {nullptr, {}, error};
+  return {nullptr, {}, {}, {}, error};
 }
 
 bool hasSignature(const QString &path, const QString &requirement,
@@ -100,6 +101,19 @@ QString plistValue(const QString &plist, const QString &key, const std::atomic<b
 
 bool matchesRelease(const QString &candidateInfo, const MacUpdateExpectation &expected,
                     const std::atomic<bool> &stopping) {
+  if (!expected.minBundleVersion.trimmed().isEmpty()) {
+    bool expectedOk = false;
+    bool candidateOk = false;
+    const auto expectedBundle =
+        expected.minBundleVersion.trimmed().toULongLong(&expectedOk);
+    const auto candidateBundleStr =
+        plistValue(candidateInfo, QStringLiteral("CFBundleVersion"), stopping);
+    const auto candidateBundle = candidateBundleStr.toULongLong(&candidateOk);
+    if (!expectedOk || !candidateOk || candidateBundle == 0 ||
+        candidateBundle < expectedBundle) {
+      return false;
+    }
+  }
   const auto version =
       plistValue(candidateInfo, QStringLiteral("ChaftDistributionVersion"), stopping);
   const auto channel = plistValue(candidateInfo, QStringLiteral("ChaftReleaseChannel"), stopping);
@@ -231,6 +245,48 @@ VerifiedMacUpdateImage verifyMacUpdateImage(const QString &sourcePath,
       hasSignature(candidate, kDeveloperIdRequirement + kBundleRequirement, stopping, true);
   const bool matchingRelease = matchingBundle && matchesRelease(candidateInfo, expected, stopping);
 
+  QString stagedBundleDir;
+  QString stagedAppPath;
+  QString stageError;
+  if (matchingRelease && !expected.stageAppParentDir.trimmed().isEmpty()) {
+    const QString parentDir = expected.stageAppParentDir.trimmed();
+    stagedBundleDir = QDir(parentDir).filePath(
+        QStringLiteral(".Chaft-update-%1")
+            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces)));
+    stagedAppPath = QDir(stagedBundleDir).filePath(kBundleName);
+    if (!QDir().mkpath(stagedBundleDir)) {
+      stageError = QStringLiteral(
+          "Could not create temporary staging directory inside %1.")
+                       .arg(parentDir);
+    } else {
+      ::chmod(QFile::encodeName(stagedBundleDir).constData(), 0700);
+      const auto copied =
+          runMacTool(QStringLiteral("/usr/bin/ditto"),
+                     {QStringLiteral("--norsrc"), candidate, stagedAppPath},
+                     stopping, 120000);
+      if (!copied.ok) {
+        stageError =
+            QStringLiteral("Could not stage the verified Chaft app bundle.");
+      } else {
+        runMacTool(QStringLiteral("/usr/bin/xattr"),
+                   {QStringLiteral("-dr"), QStringLiteral("com.apple.quarantine"),
+                    stagedAppPath},
+                   stopping, 20000);
+        if (!hasSignature(stagedAppPath,
+                          kDeveloperIdRequirement + kBundleRequirement, stopping,
+                          true)) {
+          stageError = QStringLiteral(
+              "The staged Chaft app bundle failed post-copy signature verification.");
+        }
+      }
+      if (!stageError.isEmpty()) {
+        QDir(stagedBundleDir).removeRecursively();
+        stagedBundleDir.clear();
+        stagedAppPath.clear();
+      }
+    }
+  }
+
   // Cleanup must run even if the app is quitting or attach only partially finished.
   const std::atomic<bool> cleanupStopping{false};
   const auto detached = runMacTool(QLatin1String(kDiskUtility),
@@ -241,6 +297,9 @@ VerifiedMacUpdateImage verifyMacUpdateImage(const QString &sourcePath,
                3000);
     if (!QDir().rmdir(mountPath)) {
       staging->setAutoRemove(false);
+    }
+    if (!stagedBundleDir.isEmpty()) {
+      QDir(stagedBundleDir).removeRecursively();
     }
     return rejected(QStringLiteral(
         "Could not close the inspected disk image. Eject it in Disk Utility and try again."));
@@ -253,7 +312,10 @@ VerifiedMacUpdateImage verifyMacUpdateImage(const QString &sourcePath,
     return rejected(QStringLiteral("The signed app does not identify the selected version, release "
                                    "channel, and Mac package."));
   }
-  return {std::move(staging), stagedPath, {}};
+  if (!stageError.isEmpty()) {
+    return rejected(stageError);
+  }
+  return {std::move(staging), stagedPath, stagedBundleDir, stagedAppPath, {}};
 }
 
 } // namespace chaft::desktop

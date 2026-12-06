@@ -827,6 +827,23 @@ pub enum WireSyncRequestKind {
     FetchJoinRequests = 9,
     FetchJoinResponses = 10,
     RbsrReconcile = 11,
+    PeerHello = 12,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct WirePeerCapabilities {
+    #[prost(uint32, tag = "1")]
+    pub protocol_version: u32,
+    #[prost(uint32, tag = "2")]
+    pub min_supported_protocol_version: u32,
+    #[prost(string, tag = "3")]
+    pub app_version: String,
+    #[prost(uint32, tag = "4")]
+    pub max_event_schema_version: u32,
+    #[prost(uint32, tag = "5")]
+    pub storage_format_version: u32,
+    #[prost(string, repeated, tag = "6")]
+    pub capabilities: Vec<String>,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -935,6 +952,8 @@ pub struct WireSyncRequest {
     pub inventory_after_rowid: Option<u64>,
     #[prost(message, repeated, tag = "16")]
     pub rbsr_ranges: Vec<WireRbsrRange>,
+    #[prost(message, optional, tag = "17")]
+    pub peer_capabilities: Option<WirePeerCapabilities>,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -1135,4 +1154,6 @@ pub struct WireSyncResponse {
     pub inventory_next_cursor: Option<u64>,
     #[prost(message, repeated, tag = "10")]
     pub rbsr_results: Vec<WireRbsrRangeResult>,
+    #[prost(message, optional, tag = "11")]
+    pub peer_capabilities: Option<WirePeerCapabilities>,
 }

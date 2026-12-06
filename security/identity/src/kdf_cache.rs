@@ -263,9 +263,12 @@ pub(crate) fn derive_encrypted_identity_key_with_generation(
     if kdf.name != ENCRYPTED_IDENTITY_KDF_ARGON2ID
         || kdf.context != ENCRYPTED_IDENTITY_KDF_CONTEXT
         || kdf.salt.len() != ENCRYPTED_IDENTITY_SALT_LEN
-        || kdf.memory_cost_kib != ENCRYPTED_IDENTITY_ARGON2_MEMORY_COST_KIB
-        || kdf.time_cost != ENCRYPTED_IDENTITY_ARGON2_TIME_COST
-        || kdf.parallelism != ENCRYPTED_IDENTITY_ARGON2_PARALLELISM
+        || kdf.memory_cost_kib < ENCRYPTED_IDENTITY_ARGON2_MEMORY_COST_KIB
+        || kdf.memory_cost_kib > 512 * 1024
+        || kdf.time_cost < ENCRYPTED_IDENTITY_ARGON2_TIME_COST
+        || kdf.time_cost > 32
+        || kdf.parallelism < 1
+        || kdf.parallelism > 16
         || kdf.output_len != ENCRYPTED_IDENTITY_KDF_OUTPUT_LEN
     {
         return Err(IdentityError::UnsupportedEncryptedIdentity);

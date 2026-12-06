@@ -331,9 +331,12 @@ fn derive_recovery_bundle_key_argon2id(
 ) -> Result<ContentKey, RuntimeError> {
     if kdf.context != RECOVERY_BUNDLE_KDF_CONTEXT
         || kdf.salt.len() != RECOVERY_BUNDLE_SALT_LEN
-        || kdf.memory_cost_kib != RECOVERY_BUNDLE_ARGON2_MEMORY_COST_KIB
-        || kdf.time_cost != RECOVERY_BUNDLE_ARGON2_TIME_COST
-        || kdf.parallelism != RECOVERY_BUNDLE_ARGON2_PARALLELISM
+        || kdf.memory_cost_kib < RECOVERY_BUNDLE_ARGON2_MEMORY_COST_KIB
+        || kdf.memory_cost_kib > 512 * 1024
+        || kdf.time_cost < RECOVERY_BUNDLE_ARGON2_TIME_COST
+        || kdf.time_cost > 32
+        || kdf.parallelism < 1
+        || kdf.parallelism > 16
         || kdf.output_len != RECOVERY_BUNDLE_KDF_OUTPUT_LEN
     {
         return Err(RuntimeError::UnsupportedWorkspaceRecoveryBundle);
@@ -499,5 +502,51 @@ mod tests {
         let unpadded = derive_recovery_bundle_key("significant passphrase", &kdf).unwrap();
 
         assert!(padded != unpadded);
+    }
+
+    #[test]
+    fn recovery_bundle_kdf_accepts_stronger_bounded_params_and_rejects_out_of_bounds() {
+        let valid = WorkspaceRecoveryBundleKdf {
+            name: RECOVERY_BUNDLE_KDF_ARGON2ID.to_owned(),
+            context: RECOVERY_BUNDLE_KDF_CONTEXT.to_owned(),
+            salt: vec![0x44; RECOVERY_BUNDLE_SALT_LEN],
+            memory_cost_kib: RECOVERY_BUNDLE_ARGON2_MEMORY_COST_KIB,
+            time_cost: 4,
+            parallelism: 2,
+            output_len: RECOVERY_BUNDLE_KDF_OUTPUT_LEN,
+        };
+        assert!(derive_recovery_bundle_key("recovery-pass", &valid).is_ok());
+
+        for bad in [
+            WorkspaceRecoveryBundleKdf {
+                memory_cost_kib: 32 * 1024,
+                ..valid.clone()
+            },
+            WorkspaceRecoveryBundleKdf {
+                time_cost: 2,
+                ..valid.clone()
+            },
+            WorkspaceRecoveryBundleKdf {
+                parallelism: 0,
+                ..valid.clone()
+            },
+            WorkspaceRecoveryBundleKdf {
+                memory_cost_kib: 512 * 1024 + 1,
+                ..valid.clone()
+            },
+            WorkspaceRecoveryBundleKdf {
+                time_cost: 33,
+                ..valid.clone()
+            },
+            WorkspaceRecoveryBundleKdf {
+                parallelism: 17,
+                ..valid
+            },
+        ] {
+            assert!(matches!(
+                derive_recovery_bundle_key("recovery-pass", &bad),
+                Err(RuntimeError::UnsupportedWorkspaceRecoveryBundle)
+            ));
+        }
     }
 }

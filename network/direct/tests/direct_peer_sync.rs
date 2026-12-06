@@ -250,6 +250,7 @@ async fn direct_peer_workspace_inventory_fetches_paged_responses() {
                 inventory_total_count: Some(2),
                 inventory_next_cursor: None,
                 rbsr_results: Vec::new(),
+                peer_capabilities: None,
             };
             let response = encode_sync_response(&response);
             stream.write_u32(response.len() as u32).await.unwrap();
@@ -310,6 +311,7 @@ async fn direct_peer_full_inventory_fetches_paged_responses() {
                 inventory_total_count: Some(2),
                 inventory_next_cursor: None,
                 rbsr_results: Vec::new(),
+                peer_capabilities: None,
             };
             let response = encode_sync_response(&response);
             stream.write_u32(response.len() as u32).await.unwrap();
@@ -357,6 +359,7 @@ async fn direct_peer_rejects_noncanonical_inventory_response() {
             inventory_total_count: None,
             inventory_next_cursor: None,
             rbsr_results: Vec::new(),
+            peer_capabilities: None,
         };
         let response = encode_sync_response(&response);
         stream.write_u32(response.len() as u32).await.unwrap();
@@ -404,6 +407,7 @@ async fn direct_peer_connect_rejects_inventory_error_response() {
             inventory_total_count: None,
             inventory_next_cursor: None,
             rbsr_results: Vec::new(),
+            peer_capabilities: None,
         };
         let response = encode_sync_response(&response);
         stream.write_u32(response.len() as u32).await.unwrap();
@@ -447,6 +451,7 @@ async fn direct_peer_connect_requests_empty_inventory_page() {
             inventory_total_count: Some(5000),
             inventory_next_cursor: None,
             rbsr_results: Vec::new(),
+            peer_capabilities: None,
         };
         let response = encode_sync_response(&response);
         stream.write_u32(response.len() as u32).await.unwrap();
@@ -501,6 +506,7 @@ async fn direct_peer_connect_rejects_inventory_ids_in_empty_page_response() {
             inventory_total_count: Some(1),
             inventory_next_cursor: None,
             rbsr_results: Vec::new(),
+            peer_capabilities: None,
         };
         let response = encode_sync_response(&response);
         stream.write_u32(response.len() as u32).await.unwrap();
@@ -553,6 +559,7 @@ async fn direct_peer_rejects_non_empty_publish_ack_response() {
             inventory_total_count: None,
             inventory_next_cursor: None,
             rbsr_results: Vec::new(),
+            peer_capabilities: None,
         };
         let response = encode_sync_response(&response);
         stream.write_u32(response.len() as u32).await.unwrap();
@@ -687,6 +694,7 @@ async fn direct_peer_rejects_unrequested_fetch_event_response() {
             inventory_total_count: None,
             inventory_next_cursor: None,
             rbsr_results: Vec::new(),
+            peer_capabilities: None,
         };
         let response = encode_sync_response(&response);
         stream.write_u32(response.len() as u32).await.unwrap();
@@ -746,6 +754,7 @@ async fn direct_peer_rejects_unexpected_fetch_event_response_fields() {
             inventory_total_count: None,
             inventory_next_cursor: None,
             rbsr_results: Vec::new(),
+            peer_capabilities: None,
         };
         let response = encode_sync_response(&response);
         stream.write_u32(response.len() as u32).await.unwrap();

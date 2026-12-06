@@ -579,6 +579,16 @@ enum SyncRequestKind {
   SYNC_REQUEST_KIND_FETCH_JOIN_REQUESTS = 9;
   SYNC_REQUEST_KIND_FETCH_JOIN_RESPONSES = 10;
   SYNC_REQUEST_KIND_RBSR_RECONCILE = 11;
+  SYNC_REQUEST_KIND_PEER_HELLO = 12;
+}
+
+message PeerCapabilities {
+  uint32 protocol_version = 1;
+  uint32 min_supported_protocol_version = 2;
+  string app_version = 3;
+  uint32 max_event_schema_version = 4;
+  uint32 storage_format_version = 5;
+  repeated string capabilities = 6;
 }
 
 message BlobEnvelope {
@@ -643,6 +653,7 @@ message SyncRequest {
   optional uint64 inventory_limit = 14;
   optional uint64 inventory_after_rowid = 15;
   repeated RbsrRange rbsr_ranges = 16;
+  optional PeerCapabilities peer_capabilities = 17;
 }
 
 message SyncResponse {
@@ -657,4 +668,5 @@ message SyncResponse {
   optional uint64 inventory_total_count = 8;
   optional uint64 inventory_next_cursor = 9;
   repeated RbsrRangeResult rbsr_results = 10;
+  optional PeerCapabilities peer_capabilities = 11;
 }

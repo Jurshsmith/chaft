@@ -19,10 +19,11 @@ use zeroize::Zeroizing;
 pub use crate::kdf_cache::clear_identity_kdf_cache;
 pub use crate::peer_invites::{validate_peer_invite_capability_key, verify_peer_invite_claim};
 pub use crate::verification::{
-    detached_signing_bytes_v2, event_signing_bytes_v2, trust_snapshot_signing_bytes_v2,
+    detached_signing_bytes_v2, ed25519_verifying_key_from_seed, event_signing_bytes_v2,
+    generate_ed25519_keypair, sign_raw_ed25519, trust_snapshot_signing_bytes_v2,
     verify_detached_signature, verify_detached_signature_v2, verify_device_detached_signature,
     verify_device_detached_signature_v2, verify_event, verify_event_v1_or_v2, verify_event_v2,
-    verify_self_contained_event, verify_self_contained_event_v2,
+    verify_raw_ed25519_strict, verify_self_contained_event, verify_self_contained_event_v2,
     verify_self_contained_trust_snapshot, verify_self_contained_trust_snapshot_v2,
 };
 

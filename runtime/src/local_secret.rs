@@ -199,9 +199,12 @@ fn derive_local_secret_key(
     if kdf.name != LOCAL_SECRET_KDF_ARGON2ID
         || kdf.context != LOCAL_SECRET_KDF_CONTEXT
         || kdf.salt.len() != LOCAL_SECRET_SALT_LEN
-        || kdf.memory_cost_kib != LOCAL_SECRET_ARGON2_MEMORY_COST_KIB
-        || kdf.time_cost != LOCAL_SECRET_ARGON2_TIME_COST
-        || kdf.parallelism != LOCAL_SECRET_ARGON2_PARALLELISM
+        || kdf.memory_cost_kib < LOCAL_SECRET_ARGON2_MEMORY_COST_KIB
+        || kdf.memory_cost_kib > 512 * 1024
+        || kdf.time_cost < LOCAL_SECRET_ARGON2_TIME_COST
+        || kdf.time_cost > 32
+        || kdf.parallelism < 1
+        || kdf.parallelism > 16
         || kdf.output_len != LOCAL_SECRET_KDF_OUTPUT_LEN
     {
         return Err(RuntimeError::UnsupportedLocalSecretFile);
@@ -293,5 +296,56 @@ pub(crate) fn openmls_group_secret_kind(path: &Path) -> &'static str {
         LOCAL_SECRET_KIND_OPENMLS_WORKSPACE_GROUP
     } else {
         LOCAL_SECRET_KIND_OPENMLS_CHANNEL_GROUP
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn local_secret_kdf_accepts_stronger_bounded_params_and_rejects_out_of_bounds() {
+        let valid = LocalSecretKdf {
+            name: LOCAL_SECRET_KDF_ARGON2ID.to_owned(),
+            context: LOCAL_SECRET_KDF_CONTEXT.to_owned(),
+            salt: vec![0x33; LOCAL_SECRET_SALT_LEN],
+            memory_cost_kib: LOCAL_SECRET_ARGON2_MEMORY_COST_KIB,
+            time_cost: 4,
+            parallelism: 2,
+            output_len: LOCAL_SECRET_KDF_OUTPUT_LEN,
+        };
+        assert!(derive_local_secret_key("secret-pass", &valid).is_ok());
+
+        for bad in [
+            LocalSecretKdf {
+                memory_cost_kib: 32 * 1024,
+                ..valid.clone()
+            },
+            LocalSecretKdf {
+                time_cost: 2,
+                ..valid.clone()
+            },
+            LocalSecretKdf {
+                parallelism: 0,
+                ..valid.clone()
+            },
+            LocalSecretKdf {
+                memory_cost_kib: 512 * 1024 + 1,
+                ..valid.clone()
+            },
+            LocalSecretKdf {
+                time_cost: 33,
+                ..valid.clone()
+            },
+            LocalSecretKdf {
+                parallelism: 17,
+                ..valid
+            },
+        ] {
+            assert!(matches!(
+                derive_local_secret_key("secret-pass", &bad),
+                Err(RuntimeError::UnsupportedLocalSecretFile)
+            ));
+        }
     }
 }

@@ -145,6 +145,8 @@ fn supported_native_iroh_hint_route(endpoint: &str) -> Option<SupportedPeerEndpo
         .unwrap_or(query_and_fragment);
     let mut has_direct_addr = false;
     let mut has_relay = false;
+    let mut has_reserved = false;
+    let mut reserved_ext_count = 0usize;
     for parameter in query.split('&') {
         let (key, value) = parameter
             .split_once('=')
@@ -159,14 +161,79 @@ fn supported_native_iroh_hint_route(endpoint: &str) -> Option<SupportedPeerEndpo
                 has_relay = true;
             }
             "relay" => return None,
-            _ => return None,
+            other => match validate_reserved_native_iroh_query_param(
+                other,
+                value,
+                &mut reserved_ext_count,
+            ) {
+                Some(Ok(())) => {
+                    has_reserved = true;
+                }
+                Some(Err(_)) | None => return None,
+            },
         }
     }
 
     if has_relay {
         Some(SupportedPeerEndpointHintRoute::NativeIrohRelay)
+    } else if has_direct_addr {
+        Some(SupportedPeerEndpointHintRoute::NativeIrohDirect)
     } else {
-        has_direct_addr.then_some(SupportedPeerEndpointHintRoute::NativeIrohDirect)
+        has_reserved.then_some(SupportedPeerEndpointHintRoute::NativeIrohDiscovery)
+    }
+}
+
+pub fn validate_reserved_native_iroh_query_param(
+    key: &str,
+    value: &str,
+    ext_count: &mut usize,
+) -> Option<Result<(), &'static str>> {
+    match key {
+        "v" => {
+            let valid = !value.is_empty()
+                && !value.starts_with('0')
+                && value.bytes().all(|byte| byte.is_ascii_digit())
+                && value
+                    .parse::<u16>()
+                    .is_ok_and(|version| (1..=9999).contains(&version));
+            Some(if valid {
+                Ok(())
+            } else {
+                Err("invalid native iroh version query value")
+            })
+        }
+        "alpn" => {
+            let valid = (1..=64).contains(&value.len())
+                && value.bytes().all(|byte| {
+                    byte.is_ascii_lowercase()
+                        || byte.is_ascii_digit()
+                        || matches!(byte, b'.' | b'_' | b'-')
+                });
+            Some(if valid {
+                Ok(())
+            } else {
+                Err("invalid native iroh ALPN query value")
+            })
+        }
+        other if other.starts_with("x-") => {
+            *ext_count = ext_count.saturating_add(1);
+            let key_valid = (3..=32).contains(&other.len())
+                && other.bytes().all(|byte| {
+                    byte.is_ascii_lowercase()
+                        || byte.is_ascii_digit()
+                        || matches!(byte, b'.' | b'_' | b'-')
+                });
+            let value_valid = (1..=128).contains(&value.len())
+                && value.bytes().all(|byte| {
+                    byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b':' | b'-')
+                });
+            Some(if *ext_count <= 8 && key_valid && value_valid {
+                Ok(())
+            } else {
+                Err("invalid native iroh extension query parameter")
+            })
+        }
+        _ => None,
     }
 }
 

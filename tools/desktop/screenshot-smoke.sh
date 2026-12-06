@@ -49,6 +49,8 @@ require_tool "$python_bin"
 screenshot_platform="${QT_QPA_PLATFORM:-}"
 if [ -z "$screenshot_platform" ] && [ "$(uname -s)" = "Linux" ] && [ -z "${DISPLAY:-}" ]; then
   screenshot_platform=offscreen
+elif [ -z "$screenshot_platform" ] && [ "$(uname -s)" = "Darwin" ] && [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+  screenshot_platform=offscreen
 fi
 if [ "$screenshot_platform" = "offscreen" ]; then
   export QT_QPA_PLATFORM="offscreen:configfile=$script_dir/screenshot-display.json"

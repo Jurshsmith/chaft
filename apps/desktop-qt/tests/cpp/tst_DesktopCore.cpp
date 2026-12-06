@@ -23,6 +23,7 @@
 #include <QScopeGuard>
 #include <QSet>
 #include <QSignalSpy>
+#include <QSslSocket>
 #include <QTemporaryDir>
 #include <QVariantList>
 #include <QVariantMap>
@@ -851,6 +852,32 @@ private slots:
              QStringLiteral("direct+tcp://127.0.0.1:4102"));
   }
 
+  void desktopConfigPreservesNewerSchemaVersionAndUnknownKeys() {
+    QTemporaryDir tempDir;
+    QVERIFY(tempDir.isValid());
+    const QString configPath = QDir(tempDir.path()).filePath(QStringLiteral("desktop.json"));
+    QFile file(configPath);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    file.write(QJsonDocument(QJsonObject{
+                                 {QStringLiteral("schemaVersion"), 3},
+                                 {QStringLiteral("futureFlag"), true},
+                             })
+                   .toJson(QJsonDocument::Compact));
+    file.close();
+
+    QVERIFY(saveDesktopConfig(
+        tempDir.path(), QStringLiteral("wrk_alpha"), QString(), {}, {}, {},
+        false, QStringLiteral("chaft-signal"), QStringLiteral("manual"),
+        QStringLiteral("chaft-signal"), QStringLiteral("chaft-canvas"), false,
+        false, true, true, false, true, {}, {}, {}, {}, {}));
+
+    QFile updatedFile(configPath);
+    QVERIFY(updatedFile.open(QIODevice::ReadOnly));
+    const auto parsed = QJsonDocument::fromJson(updatedFile.readAll()).object();
+    QCOMPARE(parsed.value(QStringLiteral("schemaVersion")).toInt(), 3);
+    QCOMPARE(parsed.value(QStringLiteral("futureFlag")).toBool(), true);
+  }
+
   void peerEndpointValidationDistinguishesPolicyFromUnsupportedSyntax() {
     const auto prevRelays = qEnvironmentVariable("CHAFT_IROH_ALLOW_PUBLIC_RELAYS");
     qputenv("CHAFT_IROH_ALLOW_PUBLIC_RELAYS", "0");
@@ -1012,6 +1039,13 @@ private slots:
       QCOMPARE(readSym.readAll(), QByteArray("from-symlink"));
     }
   }
+
+#if defined(Q_OS_MACOS)
+  void macosTlsBackendSupportsSsl() {
+    QVERIFY(QSslSocket::supportsSsl());
+    QVERIFY(!QSslSocket::sslLibraryVersionString().isEmpty());
+  }
+#endif
 };
 
 QTEST_MAIN(DesktopCoreTests)

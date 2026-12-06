@@ -5,8 +5,66 @@ from __future__ import annotations
 
 import os
 import platform
+import re
 from dataclasses import dataclass
 from typing import Iterable
+
+
+_BUNDLE_SEMVER_RE = re.compile(
+    r"^(?P<major>0|[1-9]\d*)\.(?P<minor>0|[1-9]\d*)\.(?P<patch>0|[1-9]\d*)"
+    r"(?:-(?P<prerelease>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?"
+    r"(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$"
+)
+
+
+def macos_bundle_version(distribution_version: str, build_number: int = 0) -> str:
+    """Compute a strictly monotonic numeric macOS CFBundleVersion from SemVer.
+
+    Layout: ``X * 100_000_000 + Y * 100_000 + Z * 1_000 + offset`` where:
+    - ``canary.<N>`` (1..499): ``offset = N``
+    - ``beta.<N>`` (1..199): ``offset = 500 + N``
+    - ``rc.<N>`` (1..199): ``offset = 700 + N``
+    - stable (no prerelease): ``offset = 900 + build_number`` (0..99)
+    """
+    if isinstance(build_number, bool) or not isinstance(build_number, int) or not (0 <= build_number <= 99):
+        raise ValueError(f"build_number must be in 0..99, got {build_number!r}")
+    match = _BUNDLE_SEMVER_RE.fullmatch(distribution_version.strip())
+    if match is None:
+        raise ValueError(f"invalid SemVer for macOS bundle version: {distribution_version!r}")
+    major = int(match.group("major"))
+    minor = int(match.group("minor"))
+    patch = int(match.group("patch"))
+    if not (0 <= major <= 9999 and 0 <= minor <= 999 and 0 <= patch <= 99):
+        raise ValueError(
+            f"SemVer core out of bounds for macOS bundle version: {major}.{minor}.{patch}"
+        )
+    base = major * 100_000_000 + minor * 100_000 + patch * 1_000
+    prerelease = match.group("prerelease")
+    if prerelease is None:
+        offset = 900 + build_number
+    else:
+        parts = prerelease.split(".")
+        if len(parts) != 2 or not parts[1].isdigit():
+            raise ValueError(
+                f"unsupported prerelease format for macOS bundle version: {distribution_version!r}"
+            )
+        channel, num_str = parts[0], parts[1]
+        if num_str.startswith("0"):
+            raise ValueError(
+                f"prerelease number must not have leading zeros: {distribution_version!r}"
+            )
+        num = int(num_str)
+        if channel == "canary" and 1 <= num <= 499:
+            offset = num
+        elif channel == "beta" and 1 <= num <= 199:
+            offset = 500 + num
+        elif channel == "rc" and 1 <= num <= 199:
+            offset = 700 + num
+        else:
+            raise ValueError(
+                f"unsupported prerelease channel/number for macOS bundle version: {distribution_version!r}"
+            )
+    return str(base + offset)
 
 
 ARCHITECTURE_ALIASES = {

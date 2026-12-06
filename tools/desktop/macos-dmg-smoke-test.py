@@ -58,6 +58,7 @@ class MacosDmgSmokeTests(unittest.TestCase):
         )
         (self.app / "Contents" / "Frameworks").mkdir(parents=True)
         (self.app / "Contents" / "PlugIns" / "platforms").mkdir(parents=True)
+        (self.app / "Contents" / "PlugIns" / "tls").mkdir(parents=True)
         self.compliance.mkdir(parents=True)
         (self.app / "Contents" / "Info.plist").write_bytes(
             plistlib.dumps(
@@ -66,7 +67,7 @@ class MacosDmgSmokeTests(unittest.TestCase):
                     "CFBundleExecutable": "Chaft",
                     "CFBundleIconFile": "Chaft.icns",
                     "CFBundleShortVersionString": "0.1.0",
-                    "CFBundleVersion": "0.1.0",
+                    "CFBundleVersion": "100900",
                 }
             )
         )
@@ -78,6 +79,13 @@ class MacosDmgSmokeTests(unittest.TestCase):
             / "platforms"
             / "libqcocoa.dylib"
         ).write_bytes(b"synthetic cocoa plugin")
+        (
+            self.app
+            / "Contents"
+            / "PlugIns"
+            / "tls"
+            / "libqsecuretransportbackend.dylib"
+        ).write_bytes(b"synthetic tls plugin")
         (self.app / "Contents" / "Resources" / "dmg-origin-marker").write_text(
             "from mounted DMG\n", encoding="utf-8"
         )
@@ -305,6 +313,17 @@ class MacosDmgSmokeTests(unittest.TestCase):
     def test_accepts_prerelease_distribution_name_with_stable_embedded_version(
         self,
     ) -> None:
+        (self.app / "Contents" / "Info.plist").write_bytes(
+            plistlib.dumps(
+                {
+                    "CFBundleName": "Chaft",
+                    "CFBundleExecutable": "Chaft",
+                    "CFBundleIconFile": "Chaft.icns",
+                    "CFBundleShortVersionString": "0.1.0",
+                    "CFBundleVersion": "100001",
+                }
+            )
+        )
         stable_path = self.package_dir / "Chaft-0.1.0-macOS-x86_64.dmg"
         canary_path = self.package_dir / "Chaft-0.1.0-canary.1-macOS-x86_64.dmg"
         stable_path.rename(canary_path)
@@ -316,6 +335,39 @@ class MacosDmgSmokeTests(unittest.TestCase):
         )
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertIn(canary_path.name, completed.stdout)
+
+    def test_rejects_missing_tls_plugin_or_non_monotonic_bundle_version(self) -> None:
+        (self.app / "Contents" / "Info.plist").write_bytes(
+            plistlib.dumps(
+                {
+                    "CFBundleName": "Chaft",
+                    "CFBundleExecutable": "Chaft",
+                    "CFBundleIconFile": "Chaft.icns",
+                    "CFBundleShortVersionString": "0.1.0",
+                    "CFBundleVersion": "0.1.0",
+                }
+            )
+        )
+        wrong_ver = self.run_smoke()
+        self.assertNotEqual(wrong_ver.returncode, 0)
+        self.assertIn("expected embedded macOS bundle version 100900", wrong_ver.stderr)
+
+        (self.app / "Contents" / "Info.plist").write_bytes(
+            plistlib.dumps(
+                {
+                    "CFBundleName": "Chaft",
+                    "CFBundleExecutable": "Chaft",
+                    "CFBundleIconFile": "Chaft.icns",
+                    "CFBundleShortVersionString": "0.1.0",
+                    "CFBundleVersion": "100900",
+                }
+            )
+        )
+        tls_plugin = self.app / "Contents" / "PlugIns" / "tls" / "libqsecuretransportbackend.dylib"
+        tls_plugin.unlink()
+        missing_tls = self.run_smoke()
+        self.assertNotEqual(missing_tls.returncode, 0)
+        self.assertIn("libqsecuretransportbackend.dylib", missing_tls.stderr)
 
     def test_accepts_native_apple_silicon_package_and_rejects_mixed_payload(
         self,

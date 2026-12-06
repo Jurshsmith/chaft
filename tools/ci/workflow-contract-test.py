@@ -668,7 +668,7 @@ class CiWorkflowContractTests(unittest.TestCase):
         desktop = job_block(self.platform, "debug")
         package = job_block(self.platform, "package")
         clean = job_block(self.platform, "smoke")
-        self.assertIn("--stage contracts Linux", contracts)
+        self.assertIn('--stage contracts "${CHAFT_PACKAGE_PLATFORM}"', contracts)
         self.assertNotIn("rustup", contracts)
         self.assertIn("--stage debug", desktop)
         self.assertIn("--stage package", package)
@@ -748,19 +748,21 @@ class CiWorkflowContractTests(unittest.TestCase):
     def test_windows_desktop_jobs_are_pinned_to_server_2022(self) -> None:
         desktop_workflows = "\n".join((self.ci, self.platform, self.release_inputs, self.promotion))
         self.assertNotIn("windows-latest", desktop_workflows)
-        self.assertIn("runner: windows-2022", job_block(self.ci, "desktop_windows"))
+        ci_jobs = workflow_job_ids(self.ci)
+        self.assertNotIn("desktop_windows", ci_jobs)
+        self.assertNotIn("desktop_linux", ci_jobs)
+        self.assertEqual(release_targets.TARGET_BY_NAME["windows-x86_64"].runner, "windows-2022")
+        self.assertIn("release_targets.resolve_target_selection", self.release_inputs)
+        self.assertIn("runs-on: windows-2022", self.promotion)
         self.assertIn("runs-on: ${{ inputs.runner }}", self.platform)
-
 
     def test_qt_sdk_is_built_once_per_needed_target_then_restored_only(self) -> None:
         classify = job_block(self.ci, "classify")
         for tool in ("tools/qt/build_qt_test.py", "tools/qt/source_bundle_test.py", QT_COMPATIBILITY_TEST):
             self.assertIn(f"python3 {tool}", classify)
         expected = {
-            "desktop_linux": ("linux-x86_64", "ubuntu-22.04"),
             "desktop_macos_x86_64": ("macos-x86_64", "macos-15-intel"),
             "desktop_macos_arm64": ("macos-arm64", "macos-15"),
-            "desktop_windows": ("windows-x86_64", "windows-2022"),
         }
         for job, (target, runner) in expected.items():
             with self.subTest(job=job):
@@ -773,7 +775,9 @@ class CiWorkflowContractTests(unittest.TestCase):
                 self.assertIn("needs.classify.outputs.package", block)
                 for other in expected:
                     self.assertNotIn(f"needs.{other}", block)
-                if target != "linux-x86_64":
+                if target == "macos-arm64":
+                    self.assertIn("needs.classify.outputs.desktop_contract", block)
+                else:
                     self.assertIn("run-contracts: false", block)
         sdk = job_block(self.platform, "sdk")
         self.assertIn("timeout-minutes: 120", sdk)
@@ -851,14 +855,15 @@ class CiWorkflowContractTests(unittest.TestCase):
         ).group(1)
         observed = {}
         for job in (
-            "desktop_linux", "desktop_macos_x86_64",
-            "desktop_macos_arm64", "desktop_windows",
+            "desktop_macos_x86_64",
+            "desktop_macos_arm64",
         ):
             block = job_block(self.ci, job)
             caller_name = re.search(r"^    name: (.+)$", block, re.MULTILINE).group(1)
             target = re.search(r"^      target: (.+)$", block, re.MULTILINE).group(1)
             observed[target] = f"{caller_name} / {sdk_name}"
-        self.assertEqual(observed, artifact.SDK_JOB_NAMES)
+        self.assertTrue(observed)
+        self.assertLessEqual(observed.items(), artifact.SDK_JOB_NAMES.items())
 
     def test_expensive_platform_jobs_allow_superseded_runs_to_cancel(self) -> None:
         for job in ("contracts", "debug", "package", "smoke"):

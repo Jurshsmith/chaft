@@ -355,7 +355,8 @@ def generate_receipt(
                 version,
                 architecture,
                 apple_team_id,
-                expected_bundle_version=source_version,
+                expected_short_version=source_version,
+                expected_bundle_version=release_targets.macos_bundle_version(version),
             )
             signature_evidence = []
         else:

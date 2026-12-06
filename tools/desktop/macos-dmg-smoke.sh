@@ -227,6 +227,7 @@ for required_path in \
   Contents/Info.plist \
   Contents/PlugIns \
   Contents/PlugIns/platforms/libqcocoa.dylib \
+  Contents/PlugIns/tls/libqsecuretransportbackend.dylib \
   Contents/Resources
 do
   if [ ! -e "$mounted_app/$required_path" ]; then
@@ -285,6 +286,11 @@ if [ "${CHAFT_REQUIRE_BRANDED_INSTALLER:-false}" = "true" ]; then
     exit 1
   fi
 fi
+expected_bundle_version="$(
+  python3 "$script_dir/release-version.py" \
+    --distribution-version "$distribution_version" \
+    --print-bundle-version
+)"
 short_version="$(printf '%s\n' "$plist_versions" | sed -n '1p')"
 bundle_version="$(printf '%s\n' "$plist_versions" | sed -n '2p')"
 if [ "$short_version" != "$source_version" ]; then
@@ -292,9 +298,9 @@ if [ "$short_version" != "$source_version" ]; then
     "$source_version" "$short_version" >&2
   exit 1
 fi
-if [ "$bundle_version" != "$source_version" ]; then
+if [ "$bundle_version" != "$expected_bundle_version" ]; then
   printf 'expected embedded macOS bundle version %s, got %s\n' \
-    "$source_version" "$bundle_version" >&2
+    "$expected_bundle_version" "$bundle_version" >&2
   exit 1
 fi
 

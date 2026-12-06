@@ -621,6 +621,7 @@ mod tests {
                 inventory_total_count: None,
                 inventory_next_cursor: None,
                 rbsr_results: results,
+                peer_capabilities: None,
             };
             session.apply_batch_results(&batch, &response).unwrap();
         }

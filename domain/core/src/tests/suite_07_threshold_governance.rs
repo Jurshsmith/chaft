@@ -627,6 +627,19 @@ fn revoked_guardian_commitment_forged_share_epoch_max_v1_downgrade_and_snapshot_
         ))
     );
 
+    let mut bad_v3 = configure_policy_event(&workspace_id, &owner, 1_100, &guardians, &pkg, 1);
+    bad_v3.event.schema_version = 3;
+    assert_eq!(
+        authorize_event_with_history(&history, &bad_v3),
+        Err(AuthorizationError::InvalidSchemaVersion { version: 3 })
+    );
+    assert_eq!(
+        WorkspaceState::new(workspace_id.clone()).apply_batch(&[history[0].clone(), bad_v3]),
+        Err(CoreError::Authorization(
+            AuthorizationError::InvalidSchemaVersion { version: 3 }
+        ))
+    );
+
     // governance_epoch == u64::MAX must be rejected.
     let bad_max_epoch =
         configure_policy_event(&workspace_id, &owner, 1_100, &guardians, &pkg, u64::MAX);
