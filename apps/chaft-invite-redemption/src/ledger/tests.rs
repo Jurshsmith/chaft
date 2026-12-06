@@ -5,7 +5,9 @@ use std::{
 };
 
 use anyhow::Context;
-use chaft_identity::{InvitationCapability, verify_coordination_permit};
+use chaft_identity::{
+    InvitationCapability, verify_coordination_denial, verify_coordination_permit,
+};
 use chaft_types::{
     CoordinationClaimFields, CoordinationRegistrationFields, CoordinationRevocationFields,
 };
@@ -143,7 +145,11 @@ fn concurrent_distinct_claimants_get_one_use_and_exact_retry_survives_reopen() -
                 assert!(winner.is_none());
                 winner = Some((claim, permit));
             }
-            Err(LedgerError::Exhausted) => rejected += 1,
+            Err(LedgerError::Denied(denial)) => {
+                assert_eq!(denial.fields.reason, CoordinationDenialReason::Exhausted);
+                assert!(verify_coordination_denial(&registration, &claim, &denial));
+                rejected += 1;
+            }
             Err(error) => return Err(error.into()),
         }
     }
@@ -216,7 +222,12 @@ fn only_the_registered_issuer_can_revoke_and_register_retries_cannot_clear_revoc
         Err(LedgerError::Conflict)
     ));
     let late = fixture.claim(&DeviceIdentity::generate(), "req_late")?;
-    assert!(matches!(ledger.redeem(&late), Err(LedgerError::Revoked)));
+    let Err(LedgerError::Denied(denial)) = ledger.redeem(&late) else {
+        anyhow::bail!("revoked claim expected a signed denial");
+    };
+    assert_eq!(denial.fields.reason, CoordinationDenialReason::Revoked);
+    assert!(verify_coordination_denial(&registration, &late, &denial));
+    assert!(!verify_coordination_denial(&registration, &claim, &denial));
     Ok(())
 }
 
@@ -228,20 +239,31 @@ fn exact_expiry_boundary_and_invalid_claims_leave_slots_untouched() -> anyhow::R
     let expired = fixture.registration(1, expires - 120_000)?;
     assert!(matches!(
         ledger.register(&expired),
-        Err(LedgerError::Expired)
+        Err(LedgerError::RegistrationExpired)
     ));
-    ledger.register(&fixture.registration(1, expires)?)?;
+    let registration = fixture.registration(1, expires)?;
+    ledger.register(&registration)?;
     let claimant = DeviceIdentity::generate();
     let valid = fixture.claim(&claimant, "req_first")?;
-    assert!(matches!(
-        ledger.redeem_with_clock(&valid, || Ok(expires)),
-        Err(LedgerError::Expired)
+    let Err(LedgerError::Denied(denial)) = ledger.redeem_with_clock(&valid, || Ok(expires)) else {
+        anyhow::bail!("expired claim expected a signed denial");
+    };
+    assert_eq!(denial.fields.reason, CoordinationDenialReason::Expired);
+    assert_eq!(denial.fields.denied_at_ms, expires);
+    assert!(verify_coordination_denial(&registration, &valid, &denial));
+
+    let mut tampered = denial.as_ref().clone();
+    tampered.fields.reason = CoordinationDenialReason::Revoked;
+    assert!(!verify_coordination_denial(
+        &registration,
+        &valid,
+        &tampered
     ));
 
     let mut wrong_signature = valid.clone();
     wrong_signature.capability_signature = "11".repeat(64);
     assert!(matches!(
-        ledger.redeem(&wrong_signature),
+        ledger.redeem_with_clock(&wrong_signature, || Ok(expires)),
         Err(LedgerError::InvalidProof)
     ));
 
@@ -327,6 +349,11 @@ async fn serves_the_signed_protocol_and_limits_request_bodies() -> anyhow::Resul
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let address = listener.local_addr()?;
     let server = tokio::spawn(crate::http::serve(listener, Arc::new(fixture.open()?)));
+    let expired = fixture.registration(1, now_ms()?.saturating_sub(1))?;
+    let (status, body) = post_json(address, "/v1/register", &expired).await?;
+    assert_eq!(status, StatusCode::GONE);
+    assert_eq!(body, serde_json::json!({"error": "invite_expired"}));
+
     let (status, body) = post_json(address, "/v1/register", &registration).await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, serde_json::json!({"ok": true}));
@@ -337,14 +364,44 @@ async fn serves_the_signed_protocol_and_limits_request_bodies() -> anyhow::Resul
     let permit: CoordinationPermit = serde_json::from_value(body)?;
     assert!(verify_coordination_permit(&registration, &claim, &permit));
 
+    let fresh_claim = fixture.claim(&DeviceIdentity::generate(), "req_fresh")?;
+    let (status, body) = post_json(address, "/v1/redeem", &fresh_claim).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let denial: CoordinationDenial = serde_json::from_value(body)?;
+    assert_eq!(denial.fields.reason, CoordinationDenialReason::Exhausted);
+    assert!(verify_coordination_denial(
+        &registration,
+        &fresh_claim,
+        &denial
+    ));
+
+    let mut forged = fresh_claim.clone();
+    forged.device_signature = "11".repeat(64);
+    let (status, body) = post_json(address, "/v1/redeem", &forged).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body, serde_json::json!({"error": "invalid_proof"}));
+
     let (status, body) =
         post_json(address, "/v1/revoke", &fixture.revocation(&fixture.issuer)?).await?;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body, serde_json::json!({"ok": true}));
-    let fresh_claim = fixture.claim(&DeviceIdentity::generate(), "req_fresh")?;
     let (status, body) = post_json(address, "/v1/redeem", &fresh_claim).await?;
     assert_eq!(status, StatusCode::GONE);
-    assert_eq!(body["error"], "invite_revoked");
+    let denial: CoordinationDenial = serde_json::from_value(body)?;
+    assert_eq!(denial.fields.reason, CoordinationDenialReason::Revoked);
+    assert!(verify_coordination_denial(
+        &registration,
+        &fresh_claim,
+        &denial
+    ));
+
+    let (status, body) = post_json(address, "/v1/redeem", &forged).await?;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body, serde_json::json!({"error": "invalid_proof"}));
+
+    let (status, body) = post_json(address, "/v1/redeem", &claim).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(serde_json::from_value::<CoordinationPermit>(body)?, permit);
 
     let (status, body) = post(address, "/v1/redeem", b"[").await?;
     assert_eq!(status, StatusCode::BAD_REQUEST);

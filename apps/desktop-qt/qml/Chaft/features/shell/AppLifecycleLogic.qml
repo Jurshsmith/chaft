@@ -14,6 +14,8 @@ QtObject {
     function requestHasRecordedResponse(status) {
         return status === "unverified_response" || status === "approved"
             || status === "declined" || status === "closed"
+            || status === "invite_denied_revoked" || status === "invite_denied_expired"
+            || status === "invite_denied_exhausted"
             || status === "profile_pending" || status === "profile_written"
     }
 
@@ -411,11 +413,13 @@ QtObject {
             return false
         }
         var workspace = String((row && row.workspaceLabel) || "this workspace").trim()
+        var denied = row.isVerifiedInviteDenial === true
         root.confirmDialog.ask(
-            "Stop tracking this request?",
-            "Chaft will remove the saved request for " + workspace
-                + " from this Mac and stop checking for approval. Keep a copy if you want to send it later.",
-            "Stop tracking",
+            denied ? "Remove this request?" : "Stop tracking this request?",
+            denied ? "Remove the finished request for " + workspace + " from Pending access on this Mac."
+                : "Chaft will remove the saved request for " + workspace
+                    + " from this Mac and stop checking for approval. Keep a copy if you want to send it later.",
+            denied ? "Remove request" : "Stop tracking",
             "dismiss-pending-access-request:" + key,
             true)
         return true

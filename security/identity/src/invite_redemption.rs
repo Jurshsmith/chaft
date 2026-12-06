@@ -1,7 +1,7 @@
 use chaft_types::{
-    CoordinationAdmission, CoordinationClaim, CoordinationPermit, CoordinationRegistration,
-    CoordinationRevocation, DeviceId, WORKSPACE_INVITE_MAX_CLAIMS, validate_device_id_str,
-    validate_workspace_id_str,
+    COORDINATION_DENIAL_KIND, CoordinationAdmission, CoordinationClaim, CoordinationDenial,
+    CoordinationDenialReason, CoordinationPermit, CoordinationRegistration, CoordinationRevocation,
+    DeviceId, WORKSPACE_INVITE_MAX_CLAIMS, validate_device_id_str, validate_workspace_id_str,
 };
 
 use crate::{verify_detached_signature, verify_device_detached_signature};
@@ -141,4 +141,28 @@ pub fn verify_coordination_revocation(
             &signature,
         )
         .is_ok()
+}
+
+pub fn verify_coordination_denial(
+    registration: &CoordinationRegistration,
+    claim: &CoordinationClaim,
+    denial: &CoordinationDenial,
+) -> bool {
+    let fields = &denial.fields;
+    let (Some(coordinator_key), Some(signature), Ok(message)) = (
+        decode_hex::<32>(&registration.fields.coordinator_public_key),
+        decode_hex::<64>(&denial.coordinator_signature),
+        fields.signing_bytes(),
+    ) else {
+        return false;
+    };
+    denial.kind == COORDINATION_DENIAL_KIND
+        && denial.schema_version == 1
+        && fields.claim == claim.fields
+        && fields.claim.workspace_id == registration.fields.workspace_id
+        && fields.claim.invite_id == registration.fields.invite_id
+        && fields.denied_at_ms > 0
+        && (fields.reason != CoordinationDenialReason::Expired
+            || fields.denied_at_ms >= registration.fields.expires_at_ms)
+        && verify_detached_signature(&coordinator_key, &message, &signature).is_ok()
 }

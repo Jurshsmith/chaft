@@ -149,6 +149,23 @@ pub unsafe extern "C" fn chaft_runtime_import_workspace_invite_response_result_j
     into_c_string(&result)
 }
 
+/// Verifies a coordinator-signed denial for a locally prepared invite claim.
+///
+/// # Safety
+///
+/// All non-null arguments must be valid pointers to NUL-terminated UTF-8
+/// strings for the duration of this call. `identity_file` may be null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn chaft_runtime_verify_workspace_invite_denial_result_json(
+    data_dir: *const c_char,
+    identity_file: *const c_char,
+    denial_json: *const c_char,
+) -> *mut c_char {
+    let result =
+        runtime_verify_workspace_invite_denial_result(data_dir, identity_file, denial_json);
+    into_c_string(&result)
+}
+
 /// Records a workspace join request in a local runtime.
 ///
 /// # Safety

@@ -7,7 +7,8 @@ use std::{
 use chaft_access_queue::{AccessInbox, AccessInboxConfig, AccessQueueError, InboxRecord};
 use chaft_net::NetError;
 use chaft_net_direct::{JoinResponseInbox, MAX_JOIN_RESPONSE_SUBMISSION_BYTES};
-use chaft_runtime::WorkspaceInviteResponse;
+use chaft_runtime::{WorkspaceInviteDenial, WorkspaceInviteResponse};
+use chaft_types::COORDINATION_DENIAL_KIND;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -265,7 +266,7 @@ fn write_join_response_inbox_entry(
 ) -> Result<JoinResponseInboxEntry, FfiError> {
     let metadata = validate_join_response_payload(response_text)?;
     let workspace_id = resolve_join_response_workspace_id(workspace_id, metadata.workspace_id)?;
-    let entry_id = metadata.request_id;
+    let entry_id = metadata.entry_id;
     let inbox = open_join_response_inbox(data_dir, "join_response_inbox_write_failed")?;
 
     inbox
@@ -277,7 +278,7 @@ fn write_join_response_inbox_entry(
                 Ok(JoinResponseInboxEntry {
                     schema_version: JOIN_RESPONSE_INBOX_SCHEMA_VERSION,
                     entry_id: entry_id.clone(),
-                    request_id: entry_id.clone(),
+                    request_id: metadata.request_id.clone(),
                     workspace_id: workspace_id.clone(),
                     received_at_unix_ms: current_unix_ms(),
                     response_text: response_text.to_owned(),
@@ -371,17 +372,11 @@ fn validate_join_response_inbox_entry(entry: &JoinResponseInboxEntry) -> Result<
     }
     validate_join_response_entry_id(&entry.entry_id)?;
     validate_join_response_entry_id(&entry.request_id)?;
-    if entry.entry_id != entry.request_id {
-        return Err(ffi_error(
-            "join_response_inbox_entry_id_mismatch",
-            "join response inbox entry ID must match request ID",
-        ));
-    }
     if let Some(workspace_id) = &entry.workspace_id {
         direct_workspace_id_arg(workspace_id.clone())?;
     }
     let metadata = validate_join_response_payload(&entry.response_text)?;
-    if metadata.request_id != entry.request_id {
+    if metadata.request_id != entry.request_id || metadata.entry_id != entry.entry_id {
         return Err(ffi_error(
             "join_response_inbox_payload_id_mismatch",
             "join response payload request ID must match the inbox entry",
@@ -398,6 +393,7 @@ fn validate_join_response_inbox_entry(entry: &JoinResponseInboxEntry) -> Result<
 
 pub(crate) struct JoinResponseMetadata {
     pub(crate) request_id: String,
+    entry_id: String,
     pub(crate) workspace_id: Option<String>,
     invitee_device_id: Option<String>,
 }
@@ -445,6 +441,7 @@ pub(crate) fn validate_join_response_payload(
     if kind != "chaft.workspace-invite.v1"
         && kind != "chaft.workspace-invite-response.v1"
         && kind != "chaft.workspace-join-response.v1"
+        && kind != COORDINATION_DENIAL_KIND
     {
         return Err(ffi_error(
             "join_response_payload_invalid",
@@ -471,6 +468,7 @@ pub(crate) fn validate_join_response_payload(
         .to_owned();
     direct_workspace_id_arg(workspace_id.clone())?;
     let mut invitee_device_id = None;
+    let mut denial_entry_id = None;
     if kind == "chaft.workspace-invite.v1" {
         for field in ["inviteId", "inviteeDeviceId", "role"] {
             if object
@@ -518,6 +516,19 @@ pub(crate) fn validate_join_response_payload(
         }
         invitee_device_id = Some(ffi_device_id_arg(response.invitee_device_id().to_owned())?);
     }
+    if kind == COORDINATION_DENIAL_KIND {
+        let denial = serde_json::from_value::<WorkspaceInviteDenial>(value.clone())
+            .map_err(|_| ffi_error("join_response_payload_invalid", "invalid invite denial"))?;
+        let digest = denial.transport_digest().map_err(|_| {
+            ffi_error(
+                "join_response_payload_invalid",
+                "invalid invite denial scope",
+            )
+        })?;
+        invitee_device_id = Some(ffi_device_id_arg(denial.invitee_device_id().to_owned())?);
+        // Unverified denial artifacts must not occupy the response slot.
+        denial_entry_id = Some(format!("denial-{digest}"));
+    }
     if kind == "chaft.workspace-join-response.v1" {
         let resolution = object
             .get("resolution")
@@ -551,6 +562,7 @@ pub(crate) fn validate_join_response_payload(
         .to_owned();
     validate_join_response_entry_id(&request_id)?;
     Ok(JoinResponseMetadata {
+        entry_id: denial_entry_id.unwrap_or_else(|| request_id.clone()),
         request_id,
         workspace_id: Some(workspace_id),
         invitee_device_id,
@@ -631,4 +643,63 @@ fn current_unix_ms() -> u64 {
         .as_millis()
         .try_into()
         .unwrap_or(u64::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invite_denial_does_not_occupy_the_grant_response_slot() {
+        let profile = tempfile::tempdir().unwrap();
+        let workspace_id = "workspace-unit";
+        let request_id = "request-unit";
+        let proof = serde_json::json!({
+            "kind": COORDINATION_DENIAL_KIND,
+            "schemaVersion": 1,
+            "reason": "revoked",
+            "deniedAtMs": 1,
+            "coordinatorSignature": "unverified",
+            "claim": {
+                "workspaceId": workspace_id,
+                "requestId": request_id,
+                "inviteId": "invite-unit",
+                "claimantDeviceId": "device-unit",
+                "claimantPublicKey": "",
+                "responsePublicKey": "",
+                "requestDigest": "",
+            },
+        });
+        let denial = serde_json::json!({
+            "kind": COORDINATION_DENIAL_KIND,
+            "schemaVersion": 1,
+            "workspaceId": workspace_id,
+            "requestId": request_id,
+            "inviteId": "invite-unit",
+            "inviteeDeviceId": "device-unit",
+            "createdAt": "1970-01-01T00:00:00.001Z",
+            "proof": proof,
+        });
+        let approval = serde_json::json!({
+            "kind": "chaft.workspace-join-response.v1",
+            "schemaVersion": 1,
+            "workspaceId": workspace_id,
+            "requestId": request_id,
+            "resolution": "approved",
+        });
+        let inbox = FileJoinResponseInbox::new(profile.path());
+        inbox
+            .submit_join_response(Some(workspace_id), denial.to_string().into_bytes())
+            .unwrap();
+        inbox
+            .submit_join_response(Some(workspace_id), approval.to_string().into_bytes())
+            .unwrap();
+
+        let responses = inbox
+            .list_join_responses_for_requests(workspace_id, &[request_id.to_owned()], 2)
+            .unwrap();
+        assert_eq!(responses.len(), 2);
+        assert!(responses.contains(&denial.to_string().into_bytes()));
+        assert!(responses.contains(&approval.to_string().into_bytes()));
+    }
 }

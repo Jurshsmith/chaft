@@ -674,6 +674,9 @@ void ChaftController::loadFfi() {
           reinterpret_cast<RuntimeWorkspaceInviteEnvelopeResultJsonFn>(
               m_library.resolve(
                   "chaft_runtime_claim_workspace_invite_result_json"));
+      m_verifyWorkspaceInviteDenialJson =
+          reinterpret_cast<RuntimeWorkspaceInviteEnvelopeResultJsonFn>(
+              m_library.resolve("chaft_runtime_verify_workspace_invite_denial_result_json"));
       m_importWorkspaceInviteResponseJson =
           reinterpret_cast<RuntimeWorkspaceInviteEnvelopeResultJsonFn>(
               m_library.resolve(

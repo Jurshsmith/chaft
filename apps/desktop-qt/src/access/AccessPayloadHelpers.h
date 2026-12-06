@@ -28,6 +28,8 @@ bool workspaceMemberCanManageAccess(const QVariantMap &snapshot,
 QStringList workspaceInviteHandoffEndpoints(const QJsonObject &artifact,
                                             const QString &legacyEndpoint,
                                             qint64 nowMs);
+QString verifiedInviteDenialStatus(const QString &reason);
+bool isVerifiedInviteDenialStatus(const QString &status);
 bool workspaceInviteClaimErrorIsTerminal(const QString &message);
 QIcon desktopNotificationIcon();
 QVariantMap initialWorkspaceSnapshot();

@@ -61,6 +61,40 @@ pub struct CoordinationPermit {
     pub coordinator_signature: String,
 }
 
+pub const COORDINATION_DENIAL_KIND: &str = "chaft.workspace-invite-denial.v1";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CoordinationDenialReason {
+    Expired,
+    Revoked,
+    Exhausted,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoordinationDenialFields {
+    pub claim: CoordinationClaimFields,
+    pub reason: CoordinationDenialReason,
+    pub denied_at_ms: u64,
+}
+
+impl CoordinationDenialFields {
+    pub fn signing_bytes(&self) -> Result<Vec<u8>, serde_json::Error> {
+        serde_json::to_vec(&("Chaft invite coordination denial v1", self))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CoordinationDenial {
+    pub kind: String,
+    pub schema_version: u32,
+    #[serde(flatten)]
+    pub fields: CoordinationDenialFields,
+    pub coordinator_signature: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CoordinationRevocationFields {

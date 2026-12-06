@@ -281,6 +281,22 @@ if(APPLE)
     target_sources(ChaftDesktop PRIVATE "${CHAFT_MACOS_ICON}")
 endif()
 
+file(READ "${CMAKE_SOURCE_DIR}/packaging/invite-redemption.json" CHAFT_COORDINATOR_CONFIG)
+string(JSON CHAFT_COORDINATOR_ENABLED GET "${CHAFT_COORDINATOR_CONFIG}" enabled)
+if(CHAFT_COORDINATOR_ENABLED)
+    string(JSON CHAFT_COORDINATOR_ORIGIN GET "${CHAFT_COORDINATOR_CONFIG}" origin)
+    string(JSON CHAFT_COORDINATOR_PUBLIC_KEY GET "${CHAFT_COORDINATOR_CONFIG}" publicKey)
+    string(LENGTH "${CHAFT_COORDINATOR_PUBLIC_KEY}" CHAFT_COORDINATOR_KEY_LENGTH)
+    if(NOT CHAFT_COORDINATOR_ORIGIN MATCHES "^https://[a-z0-9][a-z0-9.-]*[/]$" OR
+       NOT CHAFT_COORDINATOR_PUBLIC_KEY MATCHES "^[0-9a-f]+$" OR
+       NOT CHAFT_COORDINATOR_KEY_LENGTH EQUAL 64)
+        message(FATAL_ERROR "The invite coordinator must use an HTTPS origin and a pinned Ed25519 public key")
+    endif()
+    target_compile_definitions(ChaftDesktop PRIVATE
+        CHAFT_BUNDLED_COORDINATOR_URL="${CHAFT_COORDINATOR_ORIGIN}"
+        CHAFT_BUNDLED_COORDINATOR_KEY="${CHAFT_COORDINATOR_PUBLIC_KEY}")
+endif()
+
 target_compile_definitions(ChaftDesktop PRIVATE
     CHAFT_DESKTOP_VERSION="${PROJECT_VERSION}"
 )

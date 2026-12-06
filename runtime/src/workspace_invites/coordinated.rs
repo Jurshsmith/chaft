@@ -1,14 +1,15 @@
 use std::{io::Read, time::Duration};
 
 use chaft_identity::{
-    verify_coordination_admission, verify_coordination_claim, verify_coordination_registration,
+    verify_coordination_admission, verify_coordination_claim, verify_coordination_denial,
+    verify_coordination_registration,
 };
 use chaft_types::{
-    CoordinationAdmission, CoordinationClaim, CoordinationClaimFields, CoordinationPermit,
-    CoordinationRegistration, CoordinationRegistrationFields, CoordinationRevocation,
-    CoordinationRevocationFields,
+    COORDINATION_DENIAL_KIND, CoordinationAdmission, CoordinationClaim, CoordinationClaimFields,
+    CoordinationDenial, CoordinationDenialReason, CoordinationPermit, CoordinationRegistration,
+    CoordinationRegistrationFields, CoordinationRevocation, CoordinationRevocationFields,
 };
-use reqwest::{Url, blocking::Client, redirect::Policy};
+use reqwest::{StatusCode, Url, blocking::Client, redirect::Policy};
 use serde::de::DeserializeOwned;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
@@ -33,6 +34,90 @@ pub struct CoordinatedWorkspaceClaim {
     pub peers: Vec<WorkspaceInviteBootstrapRoute>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub creation_event: Option<chaft_types::SignedEvent>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkspaceInviteDenial {
+    kind: String,
+    schema_version: u32,
+    workspace_id: String,
+    invite_id: String,
+    request_id: String,
+    invitee_device_id: String,
+    created_at: String,
+    proof: CoordinationDenial,
+}
+
+impl WorkspaceInviteDenial {
+    fn from_proof(proof: CoordinationDenial) -> Result<Self, RuntimeError> {
+        let claim = &proof.fields.claim;
+        Ok(Self {
+            kind: COORDINATION_DENIAL_KIND.to_owned(),
+            schema_version: 1,
+            workspace_id: claim.workspace_id.clone(),
+            invite_id: claim.invite_id.clone(),
+            request_id: claim.request_id.clone(),
+            invitee_device_id: claim.claimant_device_id.clone(),
+            created_at: denial_timestamp(&proof)?,
+            proof,
+        })
+    }
+
+    pub fn invitee_device_id(&self) -> &str {
+        &self.invitee_device_id
+    }
+
+    pub fn transport_digest(&self) -> Result<String, RuntimeError> {
+        self.validate_transport_fields()?;
+        Ok(blake3::hash(&serde_json::to_vec(self)?)
+            .to_hex()
+            .to_string())
+    }
+
+    fn validate_transport_fields(&self) -> Result<(), RuntimeError> {
+        let claim = &self.proof.fields.claim;
+        if self.kind != COORDINATION_DENIAL_KIND
+            || self.schema_version != 1
+            || self.proof.kind != COORDINATION_DENIAL_KIND
+            || self.proof.schema_version != 1
+            || self.workspace_id != claim.workspace_id
+            || self.invite_id != claim.invite_id
+            || self.request_id != claim.request_id
+            || self.invitee_device_id != claim.claimant_device_id
+            || self.created_at != denial_timestamp(&self.proof)?
+        {
+            return Err(RuntimeError::InvalidWorkspaceInviteResponse);
+        }
+        Ok(())
+    }
+
+    pub(super) fn http_status(&self) -> u16 {
+        denial_http_status(self.proof.fields.reason).as_u16()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VerifiedWorkspaceInviteDenial {
+    pub workspace_id: String,
+    pub invite_id: String,
+    pub request_id: String,
+    pub reason: CoordinationDenialReason,
+}
+
+fn denial_timestamp(proof: &CoordinationDenial) -> Result<String, RuntimeError> {
+    OffsetDateTime::from_unix_timestamp_nanos(i128::from(proof.fields.denied_at_ms) * 1_000_000)
+        .ok()
+        .and_then(|timestamp| timestamp.format(&Rfc3339).ok())
+        .ok_or(RuntimeError::InvalidWorkspaceInviteResponse)
+}
+
+fn denial_http_status(reason: CoordinationDenialReason) -> StatusCode {
+    match reason {
+        CoordinationDenialReason::Expired | CoordinationDenialReason::Revoked => StatusCode::GONE,
+        CoordinationDenialReason::Exhausted => StatusCode::CONFLICT,
+    }
 }
 
 pub(super) fn expiry_ms(expires_at: &str) -> Result<u64, RuntimeError> {
@@ -62,11 +147,62 @@ fn coordinator_url(value: &str) -> Result<Url, RuntimeError> {
     Ok(url)
 }
 
-fn request<T: Serialize + Sync, R: DeserializeOwned + Send>(
+fn request<T: Serialize + Sync, R: DeserializeOwned>(
     service: &str,
     path: &str,
     data: &T,
 ) -> Result<R, RuntimeError> {
+    let (status, bytes) = request_bytes(service, path, data)?;
+    if !status.is_success() {
+        return Err(coordinator_request_error(status));
+    }
+    serde_json::from_slice(&bytes).map_err(|_| RuntimeError::InviteRedemptionUnavailable)
+}
+
+fn coordinator_request_error(status: StatusCode) -> RuntimeError {
+    if status.is_server_error() {
+        RuntimeError::InviteRedemptionUnavailable
+    } else {
+        RuntimeError::InviteRedemptionRejected {
+            status: status.as_u16(),
+        }
+    }
+}
+
+enum RedemptionDecision {
+    Permit(CoordinationPermit),
+    Denial(WorkspaceInviteDenial),
+}
+
+fn request_redemption(
+    submitted: &CoordinatedWorkspaceClaim,
+) -> Result<RedemptionDecision, RuntimeError> {
+    let registration = &submitted.registration;
+    let (status, bytes) = request_bytes(
+        &registration.fields.coordinator_url,
+        "v1/redeem",
+        &submitted.claim,
+    )?;
+    if status.is_success() {
+        return serde_json::from_slice(&bytes)
+            .map(RedemptionDecision::Permit)
+            .map_err(|_| RuntimeError::InviteRedemptionUnavailable);
+    }
+    if matches!(status, StatusCode::GONE | StatusCode::CONFLICT)
+        && let Ok(proof) = serde_json::from_slice::<CoordinationDenial>(&bytes)
+        && status == denial_http_status(proof.fields.reason)
+        && verify_coordination_denial(registration, &submitted.claim, &proof)
+    {
+        return WorkspaceInviteDenial::from_proof(proof).map(RedemptionDecision::Denial);
+    }
+    Err(coordinator_request_error(status))
+}
+
+fn request_bytes<T: Serialize + Sync>(
+    service: &str,
+    path: &str,
+    data: &T,
+) -> Result<(StatusCode, Vec<u8>), RuntimeError> {
     std::thread::scope(|scope| {
         scope
             .spawn(|| request_blocking(service, path, data))
@@ -75,11 +211,11 @@ fn request<T: Serialize + Sync, R: DeserializeOwned + Send>(
     })
 }
 
-fn request_blocking<T: Serialize, R: DeserializeOwned>(
+fn request_blocking<T: Serialize>(
     service: &str,
     path: &str,
     data: &T,
-) -> Result<R, RuntimeError> {
+) -> Result<(StatusCode, Vec<u8>), RuntimeError> {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         let _ = rustls::crypto::ring::default_provider().install_default();
     }
@@ -92,13 +228,9 @@ fn request_blocking<T: Serialize, R: DeserializeOwned>(
         .build()
         .and_then(|client| client.post(url).json(data).send())
         .map_err(|_| RuntimeError::InviteRedemptionUnavailable)?;
-    if !result.status().is_success() {
-        let status = result.status().as_u16();
-        return Err(if status >= 500 {
-            RuntimeError::InviteRedemptionUnavailable
-        } else {
-            RuntimeError::InviteRedemptionRejected { status }
-        });
+    let status = result.status();
+    if !status.is_success() && !matches!(status, StatusCode::GONE | StatusCode::CONFLICT) {
+        return Err(coordinator_request_error(status));
     }
     let mut bytes = Vec::new();
     result
@@ -108,7 +240,7 @@ fn request_blocking<T: Serialize, R: DeserializeOwned>(
     if bytes.len() > MAX_COORDINATION_RESULT_BYTES {
         return Err(RuntimeError::InviteRedemptionUnavailable);
     }
-    serde_json::from_slice(&bytes).map_err(|_| RuntimeError::InviteRedemptionUnavailable)
+    Ok((status, bytes))
 }
 
 fn configured_coordinator() -> Result<Option<(String, String)>, RuntimeError> {
@@ -147,6 +279,45 @@ pub(super) fn bind_claim_fields(
 }
 
 impl LocalRuntime {
+    pub fn verify_workspace_invite_denial(
+        &self,
+        denial: WorkspaceInviteDenial,
+    ) -> Result<VerifiedWorkspaceInviteDenial, RuntimeError> {
+        denial.validate_transport_fields()?;
+        validate_safe_invite_claim_identifier(&denial.workspace_id, WORKSPACE_ID_MAX_BYTES)?;
+        validate_safe_invite_claim_identifier(&denial.invite_id, WORKSPACE_INVITE_ID_MAX_BYTES)?;
+        validate_safe_invite_claim_identifier(
+            &denial.request_id,
+            WORKSPACE_JOIN_REQUEST_ID_MAX_BYTES,
+        )?;
+        if denial.invitee_device_id != self.identity.device_id().0 {
+            return Err(RuntimeError::InvalidWorkspaceInviteResponse);
+        }
+        let _guard = INVITE_RESPONSE_IMPORT_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let receipt = self.workspace_invite_claim_receipt(&denial.invite_id, &denial.request_id)?;
+        let Some(local) = receipt.coordination else {
+            return Err(RuntimeError::InvalidWorkspaceInviteResponse);
+        };
+        if receipt.response_imported
+            || receipt.workspace_id != denial.workspace_id
+            || receipt.invite_id != denial.invite_id
+            || receipt.request_id != denial.request_id
+            || !verify_coordination_registration(&local.registration)
+            || !verify_coordination_claim(&local.registration, &local.claim)
+            || !verify_coordination_denial(&local.registration, &local.claim, &denial.proof)
+        {
+            return Err(RuntimeError::InvalidWorkspaceInviteResponse);
+        }
+        Ok(VerifiedWorkspaceInviteDenial {
+            workspace_id: denial.workspace_id,
+            invite_id: denial.invite_id,
+            request_id: denial.request_id,
+            reason: denial.proof.fields.reason,
+        })
+    }
+
     pub(super) fn register_coordinated_invite(
         &self,
         fields: CoordinationRegistrationFields,
@@ -286,7 +457,7 @@ impl LocalRuntime {
         &self,
         claim: &WorkspaceInviteClaim,
         submitted: &CoordinatedWorkspaceClaim,
-    ) -> Result<ClaimedWorkspaceInvite, RuntimeError> {
+    ) -> Result<WorkspaceInviteClaimOutcome, RuntimeError> {
         if !verify_coordination_registration(&submitted.registration)
             || !verify_coordination_claim(&submitted.registration, &submitted.claim)
             || submitted.claim.fields != bind_claim_fields(&claim.payload)?
@@ -337,12 +508,19 @@ impl LocalRuntime {
         {
             return Err(RuntimeError::InvalidWorkspaceInviteClaim);
         }
-        if invite.status == WorkspaceInviteStatus::Revoked {
-            return Err(RuntimeError::WorkspaceInviteNotClaimable {
-                invite_id: invite.invite_id.clone(),
-            });
-        }
         validate_workspace_invite_claim_record_fields(claim, &invitee)?;
+        if invite.status == WorkspaceInviteStatus::Revoked {
+            // A local revocation blocks all grants. Ask the coordinator only
+            // for authenticated evidence the requester can act on.
+            return match request_redemption(submitted)? {
+                RedemptionDecision::Denial(denial) => Ok(WorkspaceInviteClaimOutcome::Denied {
+                    denial: Box::new(denial),
+                }),
+                RedemptionDecision::Permit(_) => Err(RuntimeError::WorkspaceInviteNotClaimable {
+                    invite_id: invite.invite_id.clone(),
+                }),
+            };
+        }
         let existing = context.events.iter().find(|event| matches!(
             &event.event.body,
             EventBody::WorkspaceInviteRedeemed { invite_id, request_id, invitee_device_id, .. }
@@ -377,8 +555,14 @@ impl LocalRuntime {
             });
         }
         let workspace_key = self.export_workspace_key(workspace_id.clone())?;
-        let permit: CoordinationPermit =
-            request(&registered.coordinator_url, "v1/redeem", &submitted.claim)?;
+        let permit = match request_redemption(submitted)? {
+            RedemptionDecision::Permit(permit) => permit,
+            RedemptionDecision::Denial(denial) => {
+                return Ok(WorkspaceInviteClaimOutcome::Denied {
+                    denial: Box::new(denial),
+                });
+            }
+        };
         let admission = CoordinationAdmission {
             registration: submitted.registration.clone(),
             claim: submitted.claim.clone(),
@@ -429,15 +613,17 @@ impl LocalRuntime {
             &invite.expires_at,
             Some(response),
         )?;
-        Ok(ClaimedWorkspaceInvite {
-            workspace_id: workspace_id.0,
-            invite_id: claim.payload.invite_id.clone(),
-            request_id: claim.payload.request_id.clone(),
-            invitee_device_id: invitee.0,
-            role: invite.role,
-            claim_event_id: member_event_id.clone(),
-            member_event_id,
-            response,
-        })
+        Ok(WorkspaceInviteClaimOutcome::Granted(Box::new(
+            ClaimedWorkspaceInvite {
+                workspace_id: workspace_id.0,
+                invite_id: claim.payload.invite_id.clone(),
+                request_id: claim.payload.request_id.clone(),
+                invitee_device_id: invitee.0,
+                role: invite.role,
+                claim_event_id: member_event_id.clone(),
+                member_event_id,
+                response,
+            },
+        )))
     }
 }

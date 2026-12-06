@@ -1,4 +1,5 @@
 #include "config/DesktopConfigStore.h"
+#include "access/AccessPayloadHelpers.h"
 #include "ffi/FfiJsonHelpers.h"
 #include "validation/PeerEndpointValidation.h"
 
@@ -390,8 +391,11 @@ QVariantMap sanitizedPendingJoinRequests(const QVariantMap &requests) {
     if (!sourceApprovalPolicy.isEmpty()) {
       row.insert(QStringLiteral("sourceApprovalPolicy"), sourceApprovalPolicy);
     }
+    const bool invalidDenial =
+        isVerifiedInviteDenialStatus(status) && (sourceType != QStringLiteral("invite_claim") ||
+            sourceInviteId.isEmpty() || workspaceId.isEmpty() || requestId.isEmpty());
     const auto normalizedStatus =
-        status == QStringLiteral("approved") ||
+        invalidDenial || status == QStringLiteral("approved") ||
                 status == QStringLiteral("declined") ||
                 status == QStringLiteral("closed")
             ? QStringLiteral("unverified_response")

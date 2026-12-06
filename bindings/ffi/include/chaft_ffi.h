@@ -504,6 +504,11 @@ char *chaft_runtime_import_workspace_invite_response_result_json(
     const char *identity_file,
     const char *response_json
 );
+char *chaft_runtime_verify_workspace_invite_denial_result_json(
+    const char *data_dir,
+    const char *identity_file,
+    const char *denial_json
+);
 char *chaft_runtime_record_workspace_join_request_result_json(
     const char *data_dir,
     const char *identity_file,

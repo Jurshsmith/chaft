@@ -619,12 +619,20 @@ QtObject {
             && String(parsed.kind || "") === "chaft.workspace-invite-response.v1"
     }
 
+    function keyTransferIsInviteDenial() {
+        var parsed = setupScroll.keyTransferObject()
+        return parsed !== null
+            && String(parsed.kind || "") === "chaft.workspace-invite-denial.v1"
+    }
+
     function hasUnreturnedInviteResponse() {
-        return setupScroll.keyTransferIsInviteResponse()
+        return setupScroll.keyTransferIsInviteResponse() || setupScroll.keyTransferIsInviteDenial()
     }
 
     function unreturnedInviteResponseReason() {
-        return "Return or save the encrypted access response before starting another access handoff."
+        return setupScroll.keyTransferIsInviteDenial()
+            ? "Return or save the invite response before starting another access handoff."
+            : "Return or save the encrypted access response before starting another access handoff."
     }
 
     function discardSecureInviteResponse() {
@@ -654,9 +662,11 @@ QtObject {
         if (!setupScroll.hasUnreturnedInviteResponse()) {
             return false
         }
+        var denial = setupScroll.keyTransferIsInviteDenial()
         setupScroll.app.confirmSetupAction(
-            "Clear encrypted access",
-            "Clear this encrypted access response? Do this only after you copied, saved, or returned it. Otherwise the recipient cannot finish joining.",
+            denial ? "Clear invite response" : "Clear encrypted access",
+            denial ? "Clear this invite response after you’ve copied, saved, or returned it to the requester."
+                : "Clear this encrypted access response? Do this only after you copied, saved, or returned it. Otherwise the recipient cannot finish joining.",
             "Clear response",
             "discard-secure-invite-response")
         return true
@@ -724,6 +734,9 @@ QtObject {
         }
         if (setupScroll.keyTransferIsInviteResponse()) {
             return "secure access"
+        }
+        if (setupScroll.keyTransferIsInviteDenial()) {
+            return "invite response"
         }
         if (setupScroll.keyTransferIsJoinRequest()) {
             return setupScroll.joinRequestIsSecureClaim(

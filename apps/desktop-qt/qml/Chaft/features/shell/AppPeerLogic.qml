@@ -215,6 +215,9 @@ QtObject {
         if (status === "closed" && resolvedAt.length > 0) {
             return "Closed " + resolvedAt
         }
+        if (row && row.isVerifiedInviteDenial && resolvedAt.length > 0) {
+            return "Verified " + resolvedAt
+        }
         if (status === "unverified_response" && resolvedAt.length > 0) {
             return "Notice received " + resolvedAt
         }
@@ -252,6 +255,15 @@ QtObject {
                 ? "Encrypted workspace access is ready. Open it here to finish joining."
                 : "An admin approved this request. Open the received invite here to finish joining."
         }
+        if (status === "invite_denied_revoked") {
+            return "The inviter revoked this invite. Ask the inviter or a workspace admin for a fresh one."
+        }
+        if (status === "invite_denied_expired") {
+            return "This invite expired before you joined. Ask the inviter or a workspace admin for a fresh one."
+        }
+        if (status === "invite_denied_exhausted") {
+            return "This invite has reached its join limit. Ask the inviter or a workspace admin for a fresh one."
+        }
         if (status === "unverified_response") {
             var notice = String((row && row.error) || "").trim()
             return notice.length > 0
@@ -270,7 +282,7 @@ QtObject {
         if (status === "sent") {
             if (secureClaim) {
                 return "Join request delivered to " + label
-                    + ". Keep Chaft open while it checks for encrypted workspace access."
+                    + ". If their device is offline or still syncing, check again later."
             }
             return row.canSendDirect
                 ? "Sent to " + label

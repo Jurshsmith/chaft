@@ -6,16 +6,17 @@ use std::{
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chaft_runtime::{
-    AddedChannelMember, AddedReaction, ClaimedWorkspaceInvite, CreatedChannel, CreatedMessage,
-    CreatedWorkspace, CreatedWorkspaceInvite, DeletedMessage, EditedMessage,
-    ImportedWorkspaceInviteResponse, InvitedMember, MarkedChannelRead, PrunedBlobCache,
-    PublishPeerEndpointRequest, PublishedDeviceKeyPackage, PublishedPeerEndpoint,
-    RecordedWorkspaceInvite, RecordedWorkspaceJoinRequest, RemovedChannelMember,
-    RemovedChannelMemberWithKeyRotation, RemovedChannelMemberWithOpenMls, RemovedMember,
-    RemovedMemberWithKeyRotation, RemovedMemberWithOpenMls, RemovedReaction,
-    ResolvedWorkspaceInvite, ResolvedWorkspaceJoinRequest, SavedAttachment, UpdatedChannelDetails,
-    UpdatedDeviceProfile, UpdatedMemberRole, UpdatedPersonProfile, UpdatedWorkspaceAccessPolicy,
-    WorkspaceInviteArtifact, WorkspaceInviteClaim, WorkspaceInviteResponse,
+    AddedChannelMember, AddedReaction, CreatedChannel, CreatedMessage, CreatedWorkspace,
+    CreatedWorkspaceInvite, DeletedMessage, EditedMessage, ImportedWorkspaceInviteResponse,
+    InvitedMember, MarkedChannelRead, PrunedBlobCache, PublishPeerEndpointRequest,
+    PublishedDeviceKeyPackage, PublishedPeerEndpoint, RecordedWorkspaceInvite,
+    RecordedWorkspaceJoinRequest, RemovedChannelMember, RemovedChannelMemberWithKeyRotation,
+    RemovedChannelMemberWithOpenMls, RemovedMember, RemovedMemberWithKeyRotation,
+    RemovedMemberWithOpenMls, RemovedReaction, ResolvedWorkspaceInvite,
+    ResolvedWorkspaceJoinRequest, SavedAttachment, UpdatedChannelDetails, UpdatedDeviceProfile,
+    UpdatedMemberRole, UpdatedPersonProfile, UpdatedWorkspaceAccessPolicy,
+    VerifiedWorkspaceInviteDenial, WorkspaceInviteArtifact, WorkspaceInviteClaim,
+    WorkspaceInviteClaimOutcome, WorkspaceInviteDenial, WorkspaceInviteResponse,
     WorkspaceOwnershipCommand, WorkspaceOwnershipResult,
 };
 use chaft_types::{
@@ -32,6 +33,7 @@ use crate::{
     input::{
         optional_c_string, parse_workspace_access_policy, parse_workspace_invite_resolution,
         parse_workspace_join_request_resolution, parse_workspace_role, read_c_string,
+        read_c_string_with_max_bytes,
     },
     open_runtime_from_ffi,
     peer_endpoint::validate_peer_endpoint_hint_inputs,
@@ -817,15 +819,40 @@ pub(crate) fn runtime_claim_workspace_invite_result(
     data_dir: *const c_char,
     identity_file: *const c_char,
     claim_json: *const c_char,
-) -> FfiResult<ClaimedWorkspaceInvite> {
+) -> FfiResult<WorkspaceInviteClaimOutcome> {
     result_envelope(|| {
         let runtime = open_runtime_from_ffi(data_dir, identity_file)?;
         let claim_json = read_c_string(claim_json, "claim_json")?;
         let claim = serde_json::from_str::<WorkspaceInviteClaim>(&claim_json)
             .map_err(|error| ffi_error("workspace_invite_claim_invalid", error.to_string()))?;
         runtime
-            .claim_workspace_invite(claim)
+            .claim_workspace_invite_outcome(claim)
             .map_err(|error| ffi_error("runtime_claim_workspace_invite_failed", error.to_string()))
+    })
+}
+
+pub(crate) fn runtime_verify_workspace_invite_denial_result(
+    data_dir: *const c_char,
+    identity_file: *const c_char,
+    denial_json: *const c_char,
+) -> FfiResult<VerifiedWorkspaceInviteDenial> {
+    result_envelope(|| {
+        let runtime = open_runtime_from_ffi(data_dir, identity_file)?;
+        let denial_json = read_c_string_with_max_bytes(
+            denial_json,
+            "denial_json",
+            16 * 1024,
+            "workspace_invite_denial_too_large",
+            "workspace invite denial",
+        )?;
+        let denial = serde_json::from_str::<WorkspaceInviteDenial>(&denial_json)
+            .map_err(|_| ffi_error("workspace_invite_denial_invalid", "invalid invite denial"))?;
+        runtime.verify_workspace_invite_denial(denial).map_err(|_| {
+            ffi_error(
+                "workspace_invite_denial_unverified",
+                "invite denial could not be verified for this request",
+            )
+        })
     })
 }
 

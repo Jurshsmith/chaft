@@ -113,9 +113,9 @@ async fn sealed_invite_bootstraps_history_from_a_regular_member_with_the_issuer_
     member
         .publish_peer_endpoint(
             workspace_id.clone(),
-            "member-iroh".to_owned(),
+            "member-iroh",
             endpoint.clone(),
-            "iroh-direct".to_owned(),
+            "iroh-direct",
             false,
             Some(expiry),
         )
@@ -123,9 +123,9 @@ async fn sealed_invite_bootstraps_history_from_a_regular_member_with_the_issuer_
     member
         .publish_peer_endpoint(
             workspace_id.clone(),
-            "unreachable-loopback".to_owned(),
-            "direct+tcp://127.0.0.1:44944".to_owned(),
-            "direct-tcp".to_owned(),
+            "unreachable-loopback",
+            "direct+tcp://127.0.0.1:44944",
+            "direct-tcp",
             false,
             Some(expiry),
         )

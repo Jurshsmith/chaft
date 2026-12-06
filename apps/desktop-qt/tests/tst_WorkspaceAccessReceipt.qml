@@ -17,6 +17,8 @@ TestCase {
         property string keyTransferJson: ""
         property int writes: 0
         property bool accessEnvelopePullInFlight: false
+        property bool keyTransferFromJoinResponseInbox: false
+        property string deviceId: "this-device"
         property var offeredEndpoints: []
         property var pulls: []
 
@@ -45,18 +47,28 @@ TestCase {
             joinRequestPreparedRequestId)
         property bool preparedAccessResponseReceived:
             preparedAccessRequest.status === "unverified_response"
+            || preparedAccessRequest.isTerminalStatus === true
         property bool closed: false
 
         function close() { closed = true }
     }
     property AppLifecycleLogic lifecycleLogic: AppLifecycleLogic { root: testCase }
+    property AppActionsLogic actionsLogic: AppActionsLogic { root: testCase }
+    property AppPeerLogic peerLogic: AppPeerLogic { root: testCase }
     property WorkspaceEntryLogic entryLogic: WorkspaceEntryLogic { root: entry }
     property var toastHost: ({ show: function() {} })
-    property bool approvalStaged: false
     property var pendingAccessRequests: []
     property string pendingAccessRequestSentUnpersistedKey: ""
+    property string pendingAccessRequestSendingKey: ""
+    property bool runtimeAccessReady: true
 
     function copyMap(value) { return Object.assign({}, value) }
+    function shortAccessIdentifier(value) { return value }
+    function localDeviceDisplayName() { return "Teammate" }
+    function joinRequestSourceLabel(_row) { return "Invite" }
+    function backupPeerTimeLabel(value) { return String(value || "") }
+    function pendingAccessRequestStatusMessage(row) { return peerLogic.pendingAccessRequestStatusMessage(row) }
+    function pendingAccessRequestReceiptLabel(row) { return peerLogic.pendingAccessRequestReceiptLabel(row) }
     function parsedCredentialObject(text) { return JSON.parse(text) }
     function pendingAccessRequestPayload(row) { return parsedCredentialObject(row.artifact) }
     function keyTransferFileText() { return chaftController.keyTransferJson }
@@ -71,11 +83,8 @@ TestCase {
         if (!row) {
             return ({})
         }
-        var result = Object.assign({key: key}, row)
-        if (approvalStaged) {
-            result.status = "approved"
-        }
-        return result
+        var rows = actionsLogic.pendingAccessRequestRows(chaftController.pendingJoinRequests)
+        return rows.find(candidate => candidate.key === key) || ({})
     }
 
     function pendingAccessRequestRowByRequestId(id) {
@@ -83,7 +92,7 @@ TestCase {
     }
 
     function init() {
-        approvalStaged = false
+        chaftController.keyTransferFromJoinResponseInbox = false
         chaftController.pendingJoinRequests = ({})
         chaftController.keyTransferJson = requestArtifact
         chaftController.writes = 0
@@ -98,6 +107,9 @@ TestCase {
         var requests = {}
         requests[requestId] = {
             requestId: requestId,
+            workspaceId: "workspace-one",
+            sourceType: "invite_claim",
+            deliveryPeerEndpoint: "peer-address",
             artifact: requestArtifact,
             status: status,
             error: "Unverified closure notice",
@@ -164,10 +176,53 @@ TestCase {
         compare(chaftController.pulls[1].userInitiated, true)
     }
 
+    function stageMatchingApproval() {
+        chaftController.keyTransferJson = JSON.stringify({
+            kind: "chaft.workspace-invite-response.v1",
+            workspaceId: "workspace-one",
+            requestId: requestId,
+            inviteeDeviceId: chaftController.deviceId
+        })
+        chaftController.keyTransferFromJoinResponseInbox = true
+    }
+
+    function test_verifiedDenialDisplaysSpecificRecoveryAndCanBeRemoved_data() {
+        return [
+            {tag: "revoked", status: "invite_denied_revoked", title: "Invite revoked", detail: "revoked"},
+            {tag: "expired", status: "invite_denied_expired", title: "Invite expired", detail: "expired"},
+            {tag: "full", status: "invite_denied_exhausted", title: "Invite limit reached", detail: "join limit"}
+        ]
+    }
+
+    function test_verifiedDenialDisplaysSpecificRecoveryAndCanBeRemoved(testRow) {
+        trackRequest(testRow.status)
+        stageMatchingApproval()
+        var row = pendingAccessRequestRowByRequestId(requestId)
+        compare(row.status, testRow.status)
+        verify(row.isVerifiedInviteDenial)
+        verify(!row.canSendDirect && !row.canShareRequest && !row.canCheckResponse && !row.canOpenInvite)
+        compare(entryLogic.joinRequestPreparedTitle(), testRow.title)
+        verify(entryLogic.joinRequestPreparedMessage().includes(testRow.detail))
+        verify(entryLogic.joinRequestPreparedMessage().includes("fresh one"))
+        compare(entryLogic.preparedAccessActionLabel(), "Close")
+        verify(lifecycleLogic.updatePendingAccessRequestStatus(row, "sent", ""))
+        compare(chaftController.writes, 0)
+        verify(lifecycleLogic.dismissPendingAccessRequest(row))
+        compare(pendingAccessRequestRowByRequestId(requestId), ({}))
+    }
+
+    function test_unsignedClosureRemainsRetryable() {
+        trackRequest("unverified_response")
+        var row = pendingAccessRequestRowByRequestId(requestId)
+        verify(!row.isVerifiedInviteDenial && !row.isTerminalStatus)
+        verify(row.canCheckResponse)
+        compare(row.statusTitle, "Unverified response")
+    }
+
     function test_approvalArrivingWhileDismissIsOpenKeepsTheRequestTracked() {
         trackRequest("sent")
         var capturedRow = pendingAccessRequestRowByKey(requestId)
-        approvalStaged = true
+        stageMatchingApproval()
         verify(!lifecycleLogic.dismissPendingAccessRequest(capturedRow))
         compare(chaftController.writes, 0)
         compare(chaftController.pendingJoinRequests[requestId].artifact, requestArtifact)

@@ -211,8 +211,9 @@ pub use workspace_actions::{
 };
 pub use workspace_invites::{
     ClaimedWorkspaceInvite, CoordinatedWorkspaceClaim, CoordinatedWorkspaceInvite,
-    CreatedWorkspaceInvite, ImportedWorkspaceInviteResponse, WorkspaceInviteArtifact,
-    WorkspaceInviteBootstrapRoute, WorkspaceInviteClaim, WorkspaceInviteResponse,
+    CreatedWorkspaceInvite, ImportedWorkspaceInviteResponse, VerifiedWorkspaceInviteDenial,
+    WorkspaceInviteArtifact, WorkspaceInviteBootstrapRoute, WorkspaceInviteClaim,
+    WorkspaceInviteClaimOutcome, WorkspaceInviteDenial, WorkspaceInviteResponse,
 };
 #[cfg(test)]
 pub(crate) use workspace_listing::MAX_WORKSPACE_SUMMARY_PAGE_ROWS;

@@ -1,5 +1,6 @@
 use std::{convert::Infallible, sync::Arc, time::Duration};
 
+use chaft_types::CoordinationDenialReason;
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::{
     Method, Request, Response, StatusCode,
@@ -128,19 +129,23 @@ fn execute<T: DeserializeOwned, R: Serialize>(
         return error(StatusCode::BAD_REQUEST, "invalid_json");
     };
     match operation(&request) {
-        Ok(value) => match serde_json::to_vec(&value) {
-            Ok(body) => json(StatusCode::OK, body.into()),
-            Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
-        },
+        Ok(value) => json_value(StatusCode::OK, &value),
+        Err(LedgerError::Denied(denial)) => {
+            let status = match denial.fields.reason {
+                CoordinationDenialReason::Expired | CoordinationDenialReason::Revoked => {
+                    StatusCode::GONE
+                }
+                CoordinationDenialReason::Exhausted => StatusCode::CONFLICT,
+            };
+            json_value(status, denial.as_ref())
+        }
         Err(cause) => {
             let (status, code) = match cause {
                 LedgerError::InvalidRequest => (StatusCode::BAD_REQUEST, "invalid_request"),
                 LedgerError::InvalidProof => (StatusCode::FORBIDDEN, "invalid_proof"),
                 LedgerError::NotFound => (StatusCode::NOT_FOUND, "invite_not_found"),
                 LedgerError::Conflict => (StatusCode::CONFLICT, "invite_conflict"),
-                LedgerError::Exhausted => (StatusCode::CONFLICT, "invite_exhausted"),
-                LedgerError::Expired => (StatusCode::GONE, "invite_expired"),
-                LedgerError::Revoked => (StatusCode::GONE, "invite_revoked"),
+                LedgerError::RegistrationExpired => (StatusCode::GONE, "invite_expired"),
                 LedgerError::Database(rusqlite::Error::SqliteFailure(db, _))
                     if matches!(db.code, ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) =>
                 {
@@ -150,6 +155,13 @@ fn execute<T: DeserializeOwned, R: Serialize>(
             };
             error(status, code)
         }
+    }
+}
+
+fn json_value(status: StatusCode, value: &impl Serialize) -> JsonResponse {
+    match serde_json::to_vec(value) {
+        Ok(body) => json(status, body.into()),
+        Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
     }
 }
 

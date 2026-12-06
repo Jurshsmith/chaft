@@ -513,7 +513,7 @@ SetupSection {
     Rectangle {
         Layout.fillWidth: true
         visible: setupScroll.peopleAccessTab === "requests"
-            && setupScroll.keyTransferIsInviteResponse()
+            && setupScroll.hasUnreturnedInviteResponse()
             && !setupScroll.secureAccessReadyDismissed
         implicitHeight: secureAccessReadyColumn.implicitHeight
             + Tokens.space3 * 2
@@ -538,15 +538,18 @@ SetupSection {
 
                 Text {
                     Layout.fillWidth: true
-                    text: "Approval ready to send"
+                    text: setupScroll.keyTransferIsInviteDenial()
+                        ? "Invite response ready to send" : "Approval ready to send"
                     color: Tokens.textStrong
                     font.pixelSize: Tokens.fontSizeSm
                     font.weight: Font.DemiBold
                 }
 
                 StatusChip {
-                    text: "Device-bound"
-                    description: "Only the requesting device can open it"
+                    text: setupScroll.keyTransferIsInviteDenial() ? "Signed" : "Device-bound"
+                    description: setupScroll.keyTransferIsInviteDenial()
+                        ? "The requester can verify this response"
+                        : "Only the requesting device can open it"
                     secure: true
                     minWidth: 104
                     maxWidth: 132
@@ -555,7 +558,9 @@ SetupSection {
 
             Text {
                 Layout.fillWidth: true
-                text: "Send the encrypted response to the requester. Copy it or save a file before clearing this handoff."
+                text: setupScroll.keyTransferIsInviteDenial()
+                    ? "Return this signed response so the requester can see why the invite could not be used."
+                    : "Send the encrypted response to the requester. Copy it or save a file before clearing this handoff."
                 color: Tokens.textMuted
                 font.pixelSize: Tokens.fontSizeXs
                 wrapMode: Text.WordWrap
@@ -576,14 +581,16 @@ SetupSection {
 
                 Button {
                     Layout.fillWidth: true
-                    text: "Copy access"
-                    onClicked: app.copyKeyTransferArtifact("secure access")
+                    text: setupScroll.keyTransferIsInviteDenial() ? "Copy response" : "Copy access"
+                    onClicked: app.copyKeyTransferArtifact(
+                        setupScroll.keyTransferIsInviteDenial() ? "invite response" : "secure access")
                 }
 
                 Button {
                     Layout.fillWidth: true
-                    text: "Save access file"
-                    onClicked: app.openSaveKeyTransferDialog("secure access")
+                    text: setupScroll.keyTransferIsInviteDenial() ? "Save response file" : "Save access file"
+                    onClicked: app.openSaveKeyTransferDialog(
+                        setupScroll.keyTransferIsInviteDenial() ? "invite response" : "secure access")
                 }
 
                 Button {

@@ -361,12 +361,15 @@ public:
       const QString &peerEndpoint, const QString &expiresAt);
   Q_INVOKABLE bool prepareClaimableWorkspaceInviteWithMaxClaims(
       const QString &inviteLabel, const QString &role,
-      const QString &peerEndpoint, const QString &expiresAt, int maxClaims);
+      const QString &peerEndpoint, const QString &expiresAt, int maxClaims,
+      bool redeemThroughTeammates = false);
+  Q_INVOKABLE bool coordinatedInvitesAvailable() const;
   Q_INVOKABLE bool prepareWorkspaceInviteClaim(
       const QString &artifactJson, const QString &displayName,
       const QString &note);
   Q_INVOKABLE bool acceptWorkspaceInviteClaim(const QString &claimJson);
   Q_INVOKABLE bool importWorkspaceInviteResponse(const QString &responseJson);
+  Q_INVOKABLE bool verifyWorkspaceInviteDenial(const QString &denialJson);
   Q_INVOKABLE bool prepareApprovalInvitePackage(const QString &deviceId,
                                                 const QString &role,
                                                 const QString &peerEndpoint,
@@ -417,7 +420,8 @@ public:
                                        const QString &workspaceId,
                                        const QString &status,
                                        const QString &message,
-                                       const QString &resolvedAt);
+                                       const QString &resolvedAt,
+                                       const QString &verifiedInviteId = {});
   void setWindowGeometry(const QVariantMap &windowGeometry);
   void setThemeMode(const QString &themeMode);
   void setDarkThemeId(const QString &darkThemeId);
@@ -661,6 +665,8 @@ signals:
   void joinRequestDirectSubmitFinished(bool success, const QString &message);
   void joinRequestDirectSubmitCompleted(const QString &requestId, bool success,
                                         const QString &message);
+  void workspaceInviteDenialFinished(const QString &requestId, bool success,
+                                    const QString &message);
   void workspaceCredentialImportFinished(const QString &source,
                                          const QString &workspaceId,
                                          bool success,
@@ -1018,7 +1024,7 @@ private:
                                    const QString &peerEndpoint,
                                    const QString &expiresAt,
                                    std::uint32_t maxClaims,
-                                   quint64 generation);
+                                   bool redeemThroughTeammates, quint64 generation);
   void runWorkspaceInviteClaim(const QString &claimJson, quint64 generation);
   void runWorkspaceApprovalInvitePackage(const QString &deviceId,
                                          const QString &role,
@@ -1195,6 +1201,7 @@ private:
   RuntimePrepareWorkspaceInviteClaimResultJsonFn
       m_prepareWorkspaceInviteClaimJson = nullptr;
   RuntimeWorkspaceInviteEnvelopeResultJsonFn m_claimWorkspaceInviteJson = nullptr;
+  RuntimeWorkspaceInviteEnvelopeResultJsonFn m_verifyWorkspaceInviteDenialJson = nullptr;
   RuntimeWorkspaceInviteEnvelopeResultJsonFn
       m_importWorkspaceInviteResponseJson = nullptr;
   RuntimeRecordWorkspaceInviteResultJsonFn

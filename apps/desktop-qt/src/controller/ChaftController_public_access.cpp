@@ -378,9 +378,15 @@ bool ChaftController::prepareClaimableWorkspaceInvite(
         inviteLabel, role, peerEndpoint, expiresAt, 1);
   }
 
+bool ChaftController::coordinatedInvitesAvailable() const {
+    return !qEnvironmentVariableIsEmpty("CHAFT_INVITE_REDEMPTION_URL") &&
+           !qEnvironmentVariableIsEmpty("CHAFT_INVITE_REDEMPTION_PUBLIC_KEY");
+}
+
 bool ChaftController::prepareClaimableWorkspaceInviteWithMaxClaims(
       const QString &inviteLabel, const QString &role,
-      const QString &peerEndpoint, const QString &expiresAt, int maxClaims) {
+      const QString &peerEndpoint, const QString &expiresAt, int maxClaims,
+      bool redeemThroughTeammates) {
     if (isWorkspaceInviteResponseText(m_keyTransferJson)) {
       setSyncStatus(QStringLiteral(
           "return or save the current secure access response first"));
@@ -436,7 +442,7 @@ bool ChaftController::prepareClaimableWorkspaceInviteWithMaxClaims(
     runClaimableWorkspaceInvite(normalizedInviteLabel, normalizedRole,
                                 normalizedPeerEndpoint, normalizedExpiresAt,
                                 static_cast<std::uint32_t>(maxClaims),
-                                generation);
+                                redeemThroughTeammates, generation);
     return true;
   }
 
@@ -1162,10 +1168,16 @@ bool ChaftController::applyPendingJoinRequestResponse(const QString &requestId,
                                        const QString &workspaceId,
                                        const QString &status,
                                        const QString &message,
-                                       const QString &resolvedAt) {
+                                       const QString &resolvedAt,
+                                       const QString &verifiedInviteId) {
     const auto normalizedRequestId = requestId.trimmed();
     const auto normalizedWorkspaceId = workspaceId.trimmed();
     const auto normalizedStatus = status.trimmed();
+    const auto verifiedDenial = isVerifiedInviteDenialStatus(normalizedStatus);
+    if (verifiedDenial && (normalizedRequestId.isEmpty() ||
+                          normalizedWorkspaceId.isEmpty() || verifiedInviteId.isEmpty())) {
+      return false;
+    }
     if (normalizedStatus.isEmpty() ||
         (normalizedRequestId.isEmpty() && normalizedWorkspaceId.isEmpty())) {
       return false;
@@ -1178,14 +1190,18 @@ bool ChaftController::applyPendingJoinRequestResponse(const QString &requestId,
         const auto row = it.value().toMap();
         auto rowRequestId =
             row.value(QStringLiteral("requestId")).toString().trimmed();
-        if (rowRequestId.isEmpty() && it.key() == normalizedRequestId) {
+        if (!verifiedDenial && rowRequestId.isEmpty() && it.key() == normalizedRequestId) {
           rowRequestId = it.key();
         }
         const auto rowWorkspaceId =
             row.value(QStringLiteral("workspaceId")).toString().trimmed();
         if (rowRequestId == normalizedRequestId &&
-            (normalizedWorkspaceId.isEmpty() || rowWorkspaceId.isEmpty() ||
-             rowWorkspaceId == normalizedWorkspaceId)) {
+            (verifiedDenial
+                 ? (rowWorkspaceId == normalizedWorkspaceId &&
+                    row.value(QStringLiteral("sourceInviteId")).toString() == verifiedInviteId &&
+                    row.value(QStringLiteral("sourceType")).toString() == QStringLiteral("invite_claim"))
+                 : (normalizedWorkspaceId.isEmpty() || rowWorkspaceId.isEmpty() ||
+                    rowWorkspaceId == normalizedWorkspaceId))) {
           key = it.key();
           break;
         }
@@ -1218,6 +1234,14 @@ bool ChaftController::applyPendingJoinRequestResponse(const QString &requestId,
         resolvedAt.trimmed().isEmpty() ? currentUtcTimestamp()
                                        : resolvedAt.trimmed();
     const auto oldStatus = row.value(QStringLiteral("status")).toString();
+    if (isVerifiedInviteDenialStatus(oldStatus)) {
+      return verifiedDenial && oldStatus == normalizedStatus;
+    }
+    if (verifiedDenial && (oldStatus == QStringLiteral("profile_pending") ||
+                           oldStatus == QStringLiteral("profile_written") ||
+                           oldStatus == QStringLiteral("approved"))) {
+      return false;
+    }
     const auto oldMessage = row.value(QStringLiteral("error")).toString();
     const auto oldResolvedAt =
         row.value(QStringLiteral("resolvedAt")).toString();

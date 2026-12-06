@@ -29,6 +29,42 @@
 #include <utility>
 
 namespace chaft::desktop {
+namespace {
+
+const auto kInviteDenialKind = QStringLiteral("chaft.workspace-invite-denial.v1");
+
+QJsonObject verifiedDenialUpdate(RuntimeWorkspaceInviteEnvelopeResultJsonFn verifyFn,
+                                 FreeStringFn freeString, const QByteArray &runtimeDir,
+                                 const QByteArray &identityFile, const QJsonObject &response) {
+  if (verifyFn == nullptr || response.value(QStringLiteral("kind")).toString() != kInviteDenialKind) {
+    return {};
+  }
+  const auto bytes = QJsonDocument(response).toJson(QJsonDocument::Compact);
+  QString error;
+  const auto result = takeFfiString(
+      verifyFn(runtimeDir.constData(), identityFile.isEmpty() ? nullptr : identityFile.constData(),
+               bytes.constData()), freeString, &error, kMaxKeyTransferJsonBytes);
+  auto verified = error.isEmpty() ? resultValueFromJson(result, &error) : QJsonObject{};
+  if (verified.isEmpty()) {
+    return {};
+  }
+  for (const auto &field : {QStringLiteral("workspaceId"), QStringLiteral("inviteId"),
+                            QStringLiteral("requestId")}) {
+    const auto value = verified.value(field).toString();
+    if (value.isEmpty() || value != response.value(field).toString()) {
+      return {};
+    }
+  }
+  const auto status = verifiedInviteDenialStatus(verified.value(QStringLiteral("reason")).toString());
+  if (status.isEmpty()) {
+    return {};
+  }
+  verified.insert(QStringLiteral("status"), status);
+  verified.insert(QStringLiteral("resolvedAt"), response.value(QStringLiteral("createdAt")));
+  return verified;
+}
+
+} // namespace
 
 void ChaftController::runJoinRequestInboxRefresh(const QString &workspaceId,
                                   quint64 generation, bool userInitiated) {
@@ -68,6 +104,7 @@ void ChaftController::runJoinRequestInboxRefresh(const QString &workspaceId,
                               : QJsonObject();
           int recordedCount = 0;
           int claimedCount = 0;
+          int deniedCount = 0;
           int queuedClaimResponseCount = 0;
           int skippedCount = 0;
           QString firstRecordError;
@@ -139,8 +176,11 @@ void ChaftController::runJoinRequestInboxRefresh(const QString &workspaceId,
                     claimError.isEmpty()
                         ? resultValueFromJson(claimJson, &claimError)
                         : QJsonObject();
-                const auto response =
-                    claimValue.value(QStringLiteral("response")).toObject();
+                const auto denial = claimValue.value(QStringLiteral("denial")).toObject();
+                const bool denied = coordinatedClaim &&
+                    denial.value(QStringLiteral("kind")).toString() == kInviteDenialKind;
+                const auto response = denied
+                    ? denial : claimValue.value(QStringLiteral("response")).toObject();
                 if (claimValue.isEmpty() || response.isEmpty()) {
                   if (firstRecordError.isEmpty()) {
                     firstRecordError = claimError;
@@ -227,8 +267,12 @@ void ChaftController::runJoinRequestInboxRefresh(const QString &workspaceId,
                   }
                   continue;
                 }
-                ++recordedCount;
-                ++claimedCount;
+                if (denied) {
+                  ++deniedCount;
+                } else {
+                  ++recordedCount;
+                  ++claimedCount;
+                }
                 continue;
               }
 
@@ -362,7 +406,7 @@ void ChaftController::runJoinRequestInboxRefresh(const QString &workspaceId,
               guard.data(),
               [guard, workspaceId, generation, userInitiated, inboxValue, error,
                firstRecordError, snapshotValue, snapshotError, recordedCount,
-               skippedCount, claimedCount, queuedClaimResponseCount]() {
+               skippedCount, claimedCount, deniedCount, queuedClaimResponseCount]() {
                 if (guard.isNull()) {
                   return;
                 }
@@ -399,6 +443,10 @@ void ChaftController::runJoinRequestInboxRefresh(const QString &workspaceId,
                                  : QStringLiteral("%1 access requests received")
                                        .arg(recordedCount));
                   guard->setSyncStatus(status);
+                  return;
+                }
+                if (userInitiated && deniedCount > 0) {
+                  guard->setSyncStatus(QStringLiteral("signed invite denial ready for the requester"));
                   return;
                 }
                 if (userInitiated && !firstRecordError.isEmpty()) {
@@ -678,7 +726,8 @@ QStringList ChaftController::pendingJoinResponseRequestIds(
           status == QStringLiteral("declined") ||
           status == QStringLiteral("closed") ||
           status == QStringLiteral("profile_pending") ||
-          status == QStringLiteral("profile_written")) {
+          status == QStringLiteral("profile_written") ||
+          isVerifiedInviteDenialStatus(status)) {
         continue;
       }
       const auto rowWorkspaceId =
@@ -726,15 +775,18 @@ QByteArray ChaftController::joinResponseRequestIdsJson(const QStringList &reques
 void ChaftController::runJoinResponseInboxRefresh(bool userInitiated) {
     const QPointer<ChaftController> guard(this);
     const auto listFn = m_listJoinResponseInboxScopedJson;
+    const auto verifyDenialFn = m_verifyWorkspaceInviteDenialJson;
     const auto freeString = m_freeString;
     const auto runtimeDir = m_runtimeDir;
+    const auto identityFile = m_identityFile;
     const auto localDeviceId = m_deviceId.trimmed();
     const auto pendingRequestIdsJson =
         joinResponseRequestIdsJson(pendingJoinResponseRequestIds());
     m_executor.submit(
-        [guard, listFn, freeString, runtimeDir, localDeviceId,
+        [guard, listFn, verifyDenialFn, freeString, runtimeDir, identityFile, localDeviceId,
          pendingRequestIdsJson, userInitiated]() {
       const auto runtimeDirBytes = runtimeDir.toUtf8();
+      const auto identityFileBytes = identityFile.toUtf8();
       const auto localDeviceIdBytes = localDeviceId.toUtf8();
       QString error;
       const auto listJson = takeWorkerFfiString(
@@ -749,6 +801,7 @@ void ChaftController::runJoinResponseInboxRefresh(bool userInitiated) {
       QJsonArray inviteCandidates;
       QJsonArray responseUpdates;
       int responseCount = 0;
+      bool unverifiedDenial = false;
       if (!listValue.isEmpty()) {
         const auto entries = listValue.value(QStringLiteral("entries")).toArray();
         for (const auto &entryValue : entries) {
@@ -783,6 +836,19 @@ void ChaftController::runJoinResponseInboxRefresh(bool userInitiated) {
                                             : responseWorkspaceId;
           const auto createdAt =
               response.value(QStringLiteral("createdAt")).toString().trimmed();
+          if (kind == kInviteDenialKind) {
+            auto update = verifiedDenialUpdate(verifyDenialFn, freeString, runtimeDirBytes,
+                                               identityFileBytes, response);
+            if (update.isEmpty() || workspaceId != update.value(QStringLiteral("workspaceId")).toString()
+                || (!entryWorkspaceId.isEmpty() && entryWorkspaceId != workspaceId)) {
+              unverifiedDenial = true;
+              continue;
+            }
+            update.insert(QStringLiteral("entryId"), entryId);
+            responseUpdates.append(update);
+            ++responseCount;
+            continue;
+          }
           if (kind == QStringLiteral("chaft.workspace-invite.v1") ||
               kind == QStringLiteral("chaft.workspace-invite-response.v1")) {
             const auto inviteeDeviceId =
@@ -800,6 +866,8 @@ void ChaftController::runJoinResponseInboxRefresh(bool userInitiated) {
             QJsonObject candidate;
             candidate.insert(QStringLiteral("entryId"), entryId);
             candidate.insert(QStringLiteral("responseText"), responseText);
+            candidate.insert(QStringLiteral("requestId"), requestId);
+            candidate.insert(QStringLiteral("workspaceId"), workspaceId);
             inviteCandidates.append(candidate);
             continue;
           }
@@ -842,7 +910,7 @@ void ChaftController::runJoinResponseInboxRefresh(bool userInitiated) {
       QMetaObject::invokeMethod(
           guard.data(),
           [guard, listValue, error, userInitiated, inviteCandidates,
-           responseUpdates, responseCount]() {
+           responseUpdates, responseCount, unverifiedDenial]() {
             if (guard.isNull()) {
               return;
             }
@@ -875,7 +943,8 @@ void ChaftController::runJoinResponseInboxRefresh(bool userInitiated) {
                           .trimmed(),
                       update.value(QStringLiteral("resolvedAt"))
                           .toString()
-                          .trimmed())) {
+                          .trimmed(),
+                      update.value(QStringLiteral("inviteId")).toString())) {
                 ++appliedResponseCount;
                 lastAppliedStatus = status;
                 const auto entryId =
@@ -900,6 +969,19 @@ void ChaftController::runJoinResponseInboxRefresh(bool userInitiated) {
                   candidate.value(QStringLiteral("entryId"))
                       .toString()
                       .trimmed();
+              const auto rejected = std::any_of(
+                  guard->m_pendingJoinRequests.cbegin(), guard->m_pendingJoinRequests.cend(),
+                  [&candidate](const QVariant &pending) {
+                    const auto row = pending.toMap();
+                    return isVerifiedInviteDenialStatus(row.value(QStringLiteral("status")).toString()) &&
+                        row.value(QStringLiteral("requestId")).toString() ==
+                            candidate.value(QStringLiteral("requestId")).toString() &&
+                        row.value(QStringLiteral("workspaceId")).toString() ==
+                            candidate.value(QStringLiteral("workspaceId")).toString();
+                  });
+              if (rejected) {
+                continue;
+              }
               const auto currentHandoff = guard->m_keyTransferJson.trimmed();
               const auto matchesCurrentHandoff =
                   accessApprovalMatchesCurrentHandoff(currentHandoff,
@@ -941,6 +1023,8 @@ void ChaftController::runJoinResponseInboxRefresh(bool userInitiated) {
               if (lastAppliedStatus == QStringLiteral("unverified_response")) {
                 guard->setSyncStatus(
                     QStringLiteral("unverified access response received"));
+              } else if (isVerifiedInviteDenialStatus(lastAppliedStatus)) {
+                guard->setSyncStatus(QStringLiteral("signed invite denial verified"));
               } else if (lastAppliedStatus == QStringLiteral("declined")) {
                 guard->setSyncStatus(QStringLiteral("access request declined"));
               } else if (lastAppliedStatus == QStringLiteral("closed")) {
@@ -960,12 +1044,75 @@ void ChaftController::runJoinResponseInboxRefresh(bool userInitiated) {
                   "no approval matched an active access request"));
               return;
             }
-            if (userInitiated && responseCount == 0) {
+            if (userInitiated && unverifiedDenial) {
+              guard->setSyncStatus(QStringLiteral("could not verify the invite response; the request is still pending"));
+            } else if (userInitiated && responseCount == 0) {
               guard->setSyncStatus(QStringLiteral("no access approvals found"));
             }
           },
           Qt::QueuedConnection);
         });
+  }
+
+bool ChaftController::verifyWorkspaceInviteDenial(const QString &denialJson) {
+    if (!ensureFfiReady() || m_verifyWorkspaceInviteDenialJson == nullptr) {
+      setSyncStatus(QStringLiteral("invite response verification is unavailable"));
+      return false;
+    }
+    if (workspaceOperationInFlight()) {
+      setSyncStatus(QStringLiteral("access handoff already running"));
+      return false;
+    }
+    const auto text = denialJson.trimmed();
+    QString error;
+    if (!validateJsonTextForImport(text, kMaxKeyTransferJsonBytes,
+                                   QStringLiteral("invite response"), QStringLiteral("256 KB"), &error)) {
+      setSyncStatus(error);
+      return false;
+    }
+    const auto response = QJsonDocument::fromJson(text.toUtf8()).object();
+    const auto requestId = response.value(QStringLiteral("requestId")).toString();
+    if (response.value(QStringLiteral("kind")).toString() != kInviteDenialKind || requestId.isEmpty()) {
+      setSyncStatus(QStringLiteral("invalid invite response"));
+      return false;
+    }
+
+    setKeyTransferInFlight(true);
+    const QPointer<ChaftController> guard(this);
+    const auto verifyFn = m_verifyWorkspaceInviteDenialJson;
+    const auto freeString = m_freeString;
+    const auto runtimeDir = m_runtimeDir.toUtf8();
+    const auto identityFile = m_identityFile.toUtf8();
+    const auto submitted = m_executor.submit(
+        [guard, verifyFn, freeString, runtimeDir, identityFile, response, requestId]() {
+          const auto verified = verifiedDenialUpdate(verifyFn, freeString, runtimeDir, identityFile, response);
+          if (guard.isNull()) {
+            return;
+          }
+          QMetaObject::invokeMethod(guard.data(), [guard, verified, requestId]() {
+            if (guard.isNull()) {
+              return;
+            }
+            guard->setKeyTransferInFlight(false);
+            QString message;
+            if (verified.isEmpty()) {
+              message = QStringLiteral("Couldn’t verify this response. The request is still pending.");
+            } else if (!guard->applyPendingJoinRequestResponse(
+                           requestId, verified.value(QStringLiteral("workspaceId")).toString(),
+                           verified.value(QStringLiteral("status")).toString(), {},
+                           verified.value(QStringLiteral("resolvedAt")).toString(),
+                           verified.value(QStringLiteral("inviteId")).toString())) {
+              message = QStringLiteral("Couldn’t update the matching pending request. Check Pending access and try again.");
+            }
+            guard->setSyncStatus(message.isEmpty() ? QStringLiteral("signed invite denial verified") : message);
+            emit guard->workspaceInviteDenialFinished(requestId, message.isEmpty(), message);
+          }, Qt::QueuedConnection);
+        });
+    if (!submitted) {
+      setKeyTransferInFlight(false);
+      setSyncStatus(QStringLiteral("could not start invite response verification"));
+    }
+    return submitted;
   }
 
 void ChaftController::runJoinResponseOutboxDrain() {

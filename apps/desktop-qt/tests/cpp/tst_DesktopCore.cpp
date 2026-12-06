@@ -50,6 +50,31 @@ class DesktopCoreTests : public QObject {
   Q_OBJECT
 
 private slots:
+  void signedDenialStatusSurvivesConfigOnlyForTheExactKindOfRequest() {
+    const auto status = verifiedInviteDenialStatus(QStringLiteral("exhausted"));
+    QCOMPARE(status, QStringLiteral("invite_denied_exhausted"));
+    QVERIFY(verifiedInviteDenialStatus(QStringLiteral("unavailable")).isEmpty());
+    const auto requestId = QStringLiteral("request-one");
+    QVariantMap row{
+        {QStringLiteral("requestId"), requestId},
+        {QStringLiteral("workspaceId"), QStringLiteral("workspace-one")},
+        {QStringLiteral("sourceInviteId"), QStringLiteral("invite-one")},
+        {QStringLiteral("sourceType"), QStringLiteral("invite_claim")},
+        {QStringLiteral("status"), status},
+        {QStringLiteral("artifact"), QStringLiteral("{}")},
+    };
+    const auto snapshot = [&]() {
+      return sanitizedPendingJoinRequests({{requestId, row}}).value(requestId).toMap();
+    };
+    QCOMPARE(snapshot().value(QStringLiteral("status")).toString(), status);
+    row.remove(QStringLiteral("sourceInviteId"));
+    QCOMPARE(snapshot().value(QStringLiteral("status")).toString(),
+             QStringLiteral("unverified_response"));
+    row.insert(QStringLiteral("status"), QStringLiteral("closed"));
+    QCOMPARE(snapshot().value(QStringLiteral("status")).toString(),
+             QStringLiteral("unverified_response"));
+  }
+
   void coordinatedInviteHandoffFiltersRoutesAtUseTime() {
     const auto expired = QStringLiteral("direct+tcp://192.0.2.10:4000");
     const auto first = QStringLiteral("direct+tcp://192.0.2.20:4000");

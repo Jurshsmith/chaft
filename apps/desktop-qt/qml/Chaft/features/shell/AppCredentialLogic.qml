@@ -40,6 +40,7 @@ QtObject {
         var invite = kind === "chaft.workspace-invite.v1"
             || kind === "chaft.workspace-invite.v2"
             || kind === "chaft.workspace-invite-response.v1"
+            || kind === "chaft.workspace-invite-denial.v1"
         var accessRequest = kind === "chaft.workspace-join-request.v1"
             || kind === "chaft.workspace-invite-claim.v1"
         var recoverKeys = request.format === "recovery"
@@ -815,6 +816,20 @@ QtObject {
             })
         }
 
+        if (kind === "chaft.workspace-invite-denial.v1") {
+            var denialTargetsThisDevice = String(parsed.inviteeDeviceId || "").trim()
+                === String(chaftController.deviceId || "").trim()
+            return ({
+                title: "Invite response",
+                message: denialTargetsThisDevice
+                    ? "Verify this response against the request sent from this Mac."
+                    : "Open this response on the Mac that requested access.",
+                rows: rows,
+                canImport: denialTargetsThisDevice,
+                warning: !denialTargetsThisDevice
+            })
+        }
+
         if (kind === "chaft.workspace-invite-response.v1") {
             var responseTargetsThisDevice = String(parsed.inviteeDeviceId || "").trim()
                 === String(chaftController.deviceId || "").trim()
@@ -914,6 +929,13 @@ QtObject {
         var detail = rawStatus.length > 160
             ? rawStatus.slice(0, 157) + "..."
             : rawStatus
+        if (String(source || "") === "invite_denial") {
+            return ({
+                title: "Couldn’t verify invite response",
+                message: "Your request stays in Pending access. Check again or ask the inviter to resend the response.",
+                detail: detail
+            })
+        }
         var passphraseLike = normalized.indexOf("open failed") >= 0
             || normalized.indexOf("openfailed") >= 0
             || normalized.indexOf("crypto") >= 0

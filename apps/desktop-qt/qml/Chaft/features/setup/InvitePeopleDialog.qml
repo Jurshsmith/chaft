@@ -92,6 +92,7 @@ Dialog {
         root.createdInvite = ({})
         root.createdInviteLink = ""
         highRiskConfirmation.checked = false
+        teammateRedemption.checked = false
     }
 
     function selectGroupClaimLimit(value) {
@@ -495,6 +496,24 @@ Dialog {
             wrapMode: Text.WordWrap
         }
 
+        CheckBox {
+            id: teammateRedemption
+            Layout.fillWidth: true
+            visible: !root.adminInvite && !root.inviteNeverExpires
+                && chaftController.coordinatedInvitesAvailable()
+            enabled: root.formEditable
+            text: "Allow teammates to complete the join"
+        }
+
+        Text {
+            Layout.fillWidth: true
+            visible: teammateRedemption.visible && teammateRedemption.checked
+            text: "Use this after everyone in the workspace updates. The invite can work while you’re offline if a synced teammate is reachable."
+            color: Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeXs
+            wrapMode: Text.WordWrap
+        }
+
         ColumnLayout {
             Layout.fillWidth: true
             visible: root.groupInvite
@@ -700,7 +719,8 @@ Dialog {
                             role,
                             root.app.preferredInvitePeerEndpoint(),
                             root.app.inviteExpiresAtIso(days),
-                            root.selectedMaxClaims)
+                            root.selectedMaxClaims,
+                            teammateRedemption.visible && teammateRedemption.checked)
                     root.creationDispatching = false
                     if (accepted) {
                         if (!chaftController.keyTransferInFlight) {

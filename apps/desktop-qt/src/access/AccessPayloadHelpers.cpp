@@ -267,6 +267,9 @@ QString keyTransferStatusLabel(const QByteArray &bytes) {
   if (kind == QStringLiteral("chaft.workspace-invite-response.v1")) {
     return QStringLiteral("secure access");
   }
+  if (kind == QStringLiteral("chaft.workspace-invite-denial.v1")) {
+    return QStringLiteral("invite response");
+  }
   if (object.value(QStringLiteral("kind")).toString() ==
       QStringLiteral("chaft.workspace-card.v1")) {
     return QStringLiteral("request card");
@@ -289,9 +292,12 @@ bool isWorkspaceInviteResponseText(const QString &text) {
   QJsonParseError parseError;
   const auto document = QJsonDocument::fromJson(text.trimmed().toUtf8(),
                                                 &parseError);
-  return parseError.error == QJsonParseError::NoError && document.isObject() &&
-         document.object().value(QStringLiteral("kind")).toString() ==
-             QStringLiteral("chaft.workspace-invite-response.v1");
+  if (parseError.error != QJsonParseError::NoError || !document.isObject()) {
+    return false;
+  }
+  const auto kind = document.object().value(QStringLiteral("kind")).toString();
+  return kind == QStringLiteral("chaft.workspace-invite-response.v1") ||
+         kind == QStringLiteral("chaft.workspace-invite-denial.v1");
 }
 
 bool accessApprovalMatchesCurrentHandoff(const QString &currentText,
@@ -448,6 +454,19 @@ QStringList workspaceInviteHandoffEndpoints(const QJsonObject &artifact,
     endpoints.append(primary);
   }
   return endpoints;
+}
+
+QString verifiedInviteDenialStatus(const QString &reason) {
+  if (reason == QStringLiteral("revoked") || reason == QStringLiteral("expired") ||
+      reason == QStringLiteral("exhausted")) {
+    return QStringLiteral("invite_denied_") + reason;
+  }
+  return {};
+}
+
+bool isVerifiedInviteDenialStatus(const QString &status) {
+  const auto prefix = QStringLiteral("invite_denied_");
+  return status.startsWith(prefix) && !verifiedInviteDenialStatus(status.mid(prefix.size())).isEmpty();
 }
 
 bool workspaceInviteClaimErrorIsTerminal(const QString &message) {

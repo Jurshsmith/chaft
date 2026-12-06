@@ -54,15 +54,20 @@ ColumnLayout {
                         Layout.preferredWidth: Math.max(66, statusBadgeText.implicitWidth + Tokens.space3 * 2)
                         Layout.preferredHeight: Math.max(26, statusBadgeText.implicitHeight + Tokens.space1 * 2)
                         radius: Tokens.radiusSm
-                        color: Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.18)
+                        color: pendingRequestCard.modelData.isVerifiedInviteDenial
+                            ? Tokens.warningSurface
+                            : Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.18)
                         border.width: 1
-                        border.color: Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.5)
+                        border.color: pendingRequestCard.modelData.isVerifiedInviteDenial
+                            ? Tokens.warning
+                            : Qt.rgba(Tokens.accent.r, Tokens.accent.g, Tokens.accent.b, 0.5)
 
                         Text {
                             id: statusBadgeText
                             anchors.centerIn: parent
                             text: pendingRequestCard.modelData.statusBadgeLabel
-                            color: Tokens.textStrong
+                            color: pendingRequestCard.modelData.isVerifiedInviteDenial
+                                ? Tokens.warningText : Tokens.textStrong
                             font.pixelSize: Tokens.fontSizeXs
                             font.weight: Font.DemiBold
                         }
@@ -243,7 +248,8 @@ ColumnLayout {
                             }
 
                             MenuItem {
-                                text: "Stop tracking request…"
+                                text: pendingRequestCard.modelData.isVerifiedInviteDenial
+                                    ? "Remove request…" : "Stop tracking request…"
                                 visible: pendingRequestCard.modelData.status !== "approved"
                                 enabled: !chaftController.joinRequestSubmitInFlight
                                 onTriggered: root.app.confirmDismissPendingAccessRequest(

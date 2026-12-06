@@ -41,3 +41,5 @@ precedes the invite and access to the configured service. Chaft exchanges the
 recipient-encrypted access response in the app and opens the workspace
 automatically. Invites issued before this setup still use their original
 issuer. The issuer can revoke a coordinated invite through the same service.
+
+An authenticated claim receives a signed denial if the invite is expired, revoked, or exhausted. Expired and revoked invites return HTTP 410. Exhausted invites return HTTP 409. Invalid proofs and temporary failures receive ordinary error responses. An exact retry of a previously issued permit still returns the original permit.

@@ -173,6 +173,7 @@ ScrollView {
     function invitePackageSyncExpectationMessage() { return panelLogic.invitePackageSyncExpectationMessage() }
     function keyTransferIsJoinRequest() { return panelLogic.keyTransferIsJoinRequest() }
     function keyTransferIsInviteResponse() { return panelLogic.keyTransferIsInviteResponse() }
+    function keyTransferIsInviteDenial() { return panelLogic.keyTransferIsInviteDenial() }
     function hasUnreturnedInviteResponse() { return panelLogic.hasUnreturnedInviteResponse() }
     function unreturnedInviteResponseReason() { return panelLogic.unreturnedInviteResponseReason() }
     function discardSecureInviteResponse() { return panelLogic.discardSecureInviteResponse() }

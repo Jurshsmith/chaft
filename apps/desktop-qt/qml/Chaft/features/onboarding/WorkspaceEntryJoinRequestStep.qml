@@ -157,10 +157,14 @@ ColumnLayout {
             Layout.fillWidth: true
             text: root.joinRequestPreparedTitle()
             textFormat: Text.PlainText
-            color: Tokens.textStrong
+            color: root.preparedAccessRequest.isVerifiedInviteDenial
+                ? Tokens.warningText : Tokens.textStrong
             font.pixelSize: Tokens.fontSizeSm
             font.weight: Font.DemiBold
             wrapMode: Text.Wrap
+            Accessible.role: root.preparedAccessRequest.isVerifiedInviteDenial
+                ? Accessible.AlertMessage : Accessible.StaticText
+            Accessible.name: text
         }
 
         Text {

@@ -48,6 +48,8 @@ Dialog {
         ? root.app.parsedCredentialObject(credentialsArea.text)
         : null
     readonly property string credentialKind: String((root.credentialObject && root.credentialObject.kind) || "")
+    readonly property bool inviteDenialCredential: root.credentialKind === "chaft.workspace-invite-denial.v1"
+    property string inviteDenialRequestId: ""
     readonly property bool incomingAccessRequest:
         root.credentialKind === "chaft.workspace-join-request.v1"
         || root.credentialKind === "chaft.workspace-invite-claim.v1"
@@ -104,6 +106,7 @@ Dialog {
             || root.workspaceInvite !== null
             || root.claimableInvite !== null
             || root.workspaceInviteResponse !== null
+            || root.inviteDenialCredential
             || root.incomingAccessRequest
             || root.app.credentialWorkspaceKeyObject(root.credentialObject) !== null)
     readonly property var workspaceCard: root.app
@@ -123,7 +126,7 @@ Dialog {
     readonly property bool receivedApprovalCredential:
         root.credentialApprovalContext.recognized === true
     readonly property bool joinIdentityVisible: !root.createMode
-        && !root.credentialIsRecoveryBundle
+        && !root.inviteDenialCredential && !root.credentialIsRecoveryBundle
         && root.credentialSummaryVisible
         && (!root.receivedApprovalCredential
             || !root.receivedApprovalDisplayNamePreserved)
@@ -141,7 +144,7 @@ Dialog {
     readonly property bool requestOnlyCredential: root.credentialKind === "chaft.workspace-card.v1"
         || root.credentialKind === "chaft.workspace-join-request.v1"
     readonly property bool peerEndpointInputVisible: !root.createMode
-        && root.credentialSummaryVisible
+        && !root.inviteDenialCredential && root.credentialSummaryVisible
         && !root.requestOnlyCredential
         && !root.approvalInviteNeedsRequest
         && (root.restoreCredentialSelected
@@ -529,6 +532,24 @@ Dialog {
 
     Connections {
         target: chaftController
+
+        function onWorkspaceInviteDenialFinished(requestId, success, message) {
+            if (!root.credentialImportPending || root.inviteDenialRequestId !== requestId) {
+                return
+            }
+            root.credentialImportPending = false
+            root.inviteDenialRequestId = ""
+            if (!success) {
+                root.showCredentialImportFailure("invite_denial", message)
+                return
+            }
+            var row = root.app.pendingAccessRequestRowByRequestId(requestId)
+            root.joinRequestPreparedRequestId = requestId
+            root.joinRequestPreparedWorkspaceLabel = String(row.workspaceLabel || "")
+            root.joinRequestPreparedDisplayName = String(row.displayName || "")
+            root.joinRequestPreparedAction = "sent"
+            root.joinRequestPrepared = true
+        }
 
         function onJoinRequestDirectSubmitCompleted(requestId, success, message) {
             if (!root.visible || root.joinRequestPreparedAction !== "sending") {
@@ -1340,18 +1361,16 @@ Dialog {
                     : !root.requestAccessContext || root.workspaceCardAllowsRequests
                 text: root.incomingAccessRequest ? "Review request"
                     : root.credentialImportPending
-                    ? (root.keyKitMode
-                        ? "Importing keys..."
-                        : "Joining...")
+                    ? (root.inviteDenialCredential ? "Verifying…"
+                        : (root.keyKitMode ? "Importing keys..." : "Joining..."))
                     : (root.requestAccessContext
                         ? (chaftController.joinRequestSubmitInFlight
                             ? (root.secureInviteClaim ? "Joining..." : "Sending...")
                             : (root.secureInviteClaim ? "Join workspace" : "Request access"))
                         : (root.joinRequestPrepared
                             ? entryLogic.preparedAccessActionLabel()
-                            : (root.keyKitMode
-                                ? "Import keys"
-                                : "Join workspace")))
+                            : (root.inviteDenialCredential ? "Verify response"
+                                : (root.keyKitMode ? "Import keys" : "Join workspace"))))
                 enabled: root.incomingAccessRequest ? root.canReviewIncomingAccessRequest
                     : root.requestAccessContext
                     ? (root.app.runtimeAccessReady
@@ -1469,6 +1488,7 @@ Dialog {
     onClosed: {
         entryLogic.releaseTrackedJoinRequest()
         root.stagedJoinRequestId = ""
+        root.inviteDenialRequestId = ""
         root.credentialSelectionRevision += 1
         root.resetForm()
     }

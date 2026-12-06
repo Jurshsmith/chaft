@@ -100,6 +100,20 @@ QtObject {
         if (credentials.length === 0) {
             return false
         }
+        if (root.workspaceEntryDialog.inviteDenialCredential) {
+            var entry = root.workspaceEntryDialog
+            entry.clearCredentialImportFailure()
+            if (!root.credentialCanSubmit(credentials, "") || entry.credentialImportPending) {
+                return false
+            }
+            if (!chaftController.verifyWorkspaceInviteDenial(JSON.stringify(parsedCredential))) {
+                entry.showCredentialImportFailure("invite_denial", chaftController.syncStatus)
+                return false
+            }
+            entry.inviteDenialRequestId = String(parsedCredential.requestId || "").trim()
+            entry.credentialImportPending = true
+            return true
+        }
         // Correctness must not depend on the zero-delay paste helper having
         // fired before the user presses Join.
         root.rebindWorkspaceEntryIdentity(credentials)
@@ -621,6 +635,10 @@ QtObject {
         if (root.keyTransferIsInviteResponse()) {
             return "secure access"
         }
+        var transfer = root.keyTransferObject()
+        if (transfer && transfer.kind === "chaft.workspace-invite-denial.v1") {
+            return "invite response"
+        }
         if (root.keyTransferIsJoinRequest()) {
             var request = root.keyTransferObject()
             return String((request && request.kind) || "")
@@ -743,7 +761,8 @@ QtObject {
                 || String(parsed.kind || "") === "chaft.workspace-invite.v2") {
             return root.artifactLink("chaft-invite:", root.inviteArtifactObject(parsed))
         }
-        if (String(parsed.kind || "") === "chaft.workspace-invite-response.v1") {
+        if (String(parsed.kind || "") === "chaft.workspace-invite-response.v1"
+                || String(parsed.kind || "") === "chaft.workspace-invite-denial.v1") {
             return root.artifactLink("chaft-invite:", parsed)
         }
         if (String(parsed.kind || "") === "chaft.workspace-join-request.v1"
@@ -780,6 +799,9 @@ QtObject {
                 || normalized.indexOf("join request") >= 0
                 || normalized.indexOf("access request") >= 0) {
             return ".chaftrequest"
+        }
+        if (normalized === "invite response") {
+            return ".chaftaccess"
         }
         if (normalized.indexOf("invite") >= 0) {
             return ".chaftinvite"
@@ -1098,7 +1120,17 @@ QtObject {
                         unverified_response: "Unverified response"
                     }
                 }
-                if (approvalRequestId.length > 0
+                var denialTitles = {
+                    invite_denied_revoked: "Invite revoked",
+                    invite_denied_expired: "Invite expired",
+                    invite_denied_exhausted: "Invite limit reached"
+                }
+                row.isVerifiedInviteDenial = secureClaim
+                    && Object.prototype.hasOwnProperty.call(denialTitles, row.status)
+                if (row.isVerifiedInviteDenial) {
+                    badgeLabels[row.status] = "Unavailable"
+                    titleLabels[row.status] = denialTitles[row.status]
+                } else if (approvalRequestId.length > 0
                         && approvalWorkspaceId === String(row.workspaceId || "").trim()
                         && approvalRequestId === String(row.requestId || row.key).trim()) {
                     row.status = "approved"
@@ -1116,7 +1148,7 @@ QtObject {
                                badgeLabels, row.status)) {
                     row.status = "ready_to_send"
                 }
-                row.isTerminalStatus = row.status === "approved"
+                row.isTerminalStatus = row.isVerifiedInviteDenial || row.status === "approved"
                     || row.status === "declined"
                     || row.status === "closed"
                 row.statusBadgeLabel = badgeLabels[row.status]
@@ -1128,7 +1160,7 @@ QtObject {
                     && String(row.artifact || "").trim().length > 0
                 row.canShareRequest = !row.isTerminalStatus
                     && String(row.artifact || "").trim().length > 0
-                row.canOpenInvite = row.status !== "declined"
+                row.canOpenInvite = !row.isVerifiedInviteDenial && row.status !== "declined"
                     && row.status !== "closed"
                     && row.status !== "unverified_response"
                 row.canCheckResponse = row.deliveryHasAddress

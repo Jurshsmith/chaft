@@ -555,6 +555,7 @@ void ChaftController::runClaimableWorkspaceInvite(const QString &inviteLabel,
                                    const QString &peerEndpoint,
                                    const QString &expiresAt,
                                    std::uint32_t maxClaims,
+                                   bool redeemThroughTeammates,
                                    quint64 generation) {
     const QPointer<ChaftController> guard(this);
     const auto createFn = m_createWorkspaceInviteWithMaxClaimsJson;
@@ -565,9 +566,10 @@ void ChaftController::runClaimableWorkspaceInvite(const QString &inviteLabel,
     const auto identityFile = m_identityFile;
     const auto workspaceId = m_workspaceId;
     const auto timelineLimit = configuredTimelineLimit();
-    const auto syncExpectation = peerEndpoint.isEmpty()
-                                     ? QStringLiteral("history_after_claim")
-                                     : QStringLiteral("history_from_inviter");
+    const auto syncExpectation =
+        redeemThroughTeammates ? QStringLiteral("coordinated_shareable")
+        : peerEndpoint.isEmpty() ? QStringLiteral("history_after_claim")
+                                 : QStringLiteral("history_from_inviter");
     m_executor.submit(
         [guard, createFn, snapshotFn, snapshotLatestFn, freeString, runtimeDir,
          identityFile, workspaceId, inviteLabel, role, peerEndpoint, expiresAt,
@@ -700,7 +702,10 @@ void ChaftController::runWorkspaceInviteClaim(const QString &claimJson, quint64 
           const auto value =
               error.isEmpty() ? resultValueFromWorkerJson(resultJson, &error)
                               : QJsonObject();
-          const auto response = value.value(QStringLiteral("response")).toObject();
+          const auto denial = value.value(QStringLiteral("denial")).toObject();
+          const bool denied = denial.value(QStringLiteral("kind")).toString() ==
+              QStringLiteral("chaft.workspace-invite-denial.v1");
+          const auto response = denied ? denial : value.value(QStringLiteral("response")).toObject();
           const auto responseBytes =
               response.isEmpty()
                   ? QByteArray()
@@ -712,7 +717,7 @@ void ChaftController::runWorkspaceInviteClaim(const QString &claimJson, quint64 
 
           QJsonObject snapshotValue;
           QString snapshotError;
-          if (error.isEmpty() && !responseBytes.isEmpty()) {
+          if (error.isEmpty() && !responseBytes.isEmpty() && !denied) {
             snapshotValue = latestRuntimeSnapshotValue(
                 snapshotFn, snapshotLatestFn, freeString, runtimeDirBytes,
                 identityFileBytes, workspaceIdBytes, timelineLimit,
@@ -724,7 +729,7 @@ void ChaftController::runWorkspaceInviteClaim(const QString &claimJson, quint64 
           }
           QMetaObject::invokeMethod(
               guard.data(),
-              [guard, workspaceId, generation, error, responseBytes,
+              [guard, workspaceId, generation, error, responseBytes, denied,
                snapshotValue, snapshotError]() {
                 if (guard.isNull()) {
                   return;
@@ -741,7 +746,7 @@ void ChaftController::runWorkspaceInviteClaim(const QString &claimJson, quint64 
                   return;
                 }
 
-                if (guard->m_workspaceId == workspaceId &&
+                if (!denied && guard->m_workspaceId == workspaceId &&
                     generation >= guard->m_lastAppliedRuntimeWriteGeneration) {
                   if (!snapshotValue.isEmpty()) {
                     guard->applyRuntimeSnapshot(snapshotValue, false);
@@ -751,12 +756,11 @@ void ChaftController::runWorkspaceInviteClaim(const QString &claimJson, quint64 
                   }
                 }
                 guard->setKeyTransferJson(QString::fromUtf8(responseBytes));
-                const auto message = snapshotValue.isEmpty() &&
-                                             !snapshotError.isEmpty()
-                                         ? QStringLiteral(
-                                               "secure access ready; workspace refresh will retry")
-                                         : QStringLiteral(
-                                               "secure access ready to return");
+                const auto message = denied
+                    ? QStringLiteral("signed invite denial ready to return")
+                    : (snapshotValue.isEmpty() && !snapshotError.isEmpty()
+                           ? QStringLiteral("secure access ready; workspace refresh will retry")
+                           : QStringLiteral("secure access ready to return"));
                 guard->setSyncStatus(message);
                 emit guard->workspaceInviteClaimFinished(true, message);
               },

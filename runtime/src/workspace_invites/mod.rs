@@ -33,7 +33,10 @@ use bootstrap_routes::{InviteBootstrapRoutes, InviteWorkspaceKeyGrant, invite_bo
 mod coordinated;
 use chaft_identity::verify_coordination_admission;
 use chaft_types::{CoordinationAdmission, CoordinationClaim, CoordinationRegistrationFields};
-pub use coordinated::{CoordinatedWorkspaceClaim, CoordinatedWorkspaceInvite};
+pub use coordinated::{
+    CoordinatedWorkspaceClaim, CoordinatedWorkspaceInvite, VerifiedWorkspaceInviteDenial,
+    WorkspaceInviteDenial,
+};
 use coordinated::{bind_claim_fields, coordinated_marker, expiry_ms};
 mod persistence;
 use persistence::*;
@@ -200,6 +203,13 @@ pub struct ClaimedWorkspaceInvite {
     pub response: WorkspaceInviteResponse,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum WorkspaceInviteClaimOutcome {
+    Granted(Box<ClaimedWorkspaceInvite>),
+    Denied { denial: Box<WorkspaceInviteDenial> },
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportedWorkspaceInviteResponse {
@@ -339,34 +349,43 @@ impl LocalRuntime {
         let invite_id = generated_id("inv", capability.verifying_key_bytes().as_slice());
         validate_metadata_field_size("invite ID", &invite_id, WORKSPACE_INVITE_ID_MAX_BYTES)?;
 
-        let mut coordination = if role == WorkspaceRole::Member {
-            self.configured_invite_coordinator()?
-                .map(|(coordinator_url, coordinator_public_key)| {
-                    let peers = invite_bootstrap_routes(
-                        &context.state,
-                        self.identity.device_id().0.as_str(),
-                        "",
-                        &peer_endpoint,
-                    );
-                    self.register_coordinated_invite(
-                        CoordinationRegistrationFields {
-                            workspace_id: workspace_id.0.clone(),
-                            invite_id: invite_id.clone(),
-                            issuer_device_id: self.identity.device_id().0.clone(),
-                            issuer_public_key: encode_hex(&self.identity.verifying_key_bytes()),
-                            capability_public_key: capability_public_key.clone(),
-                            max_claims,
-                            expires_at_ms: expiry_ms(&expires_at)?,
-                            coordinator_public_key,
-                            coordinator_url,
-                        },
-                        peers,
-                    )
-                })
-                .transpose()?
-        } else {
-            None
-        };
+        let invite_through_teammates = sync_expectation == "coordinated_shareable";
+        if invite_through_teammates && (role != WorkspaceRole::Member || expires_at.is_empty()) {
+            return Err(RuntimeError::InvalidWorkspaceInviteClaim);
+        }
+        let bundled = std::env::var("CHAFT_BUNDLED_INVITE_REDEMPTION").as_deref() == Ok("1");
+        let mut coordination =
+            if role == WorkspaceRole::Member && (invite_through_teammates || !bundled) {
+                self.configured_invite_coordinator()?
+                    .map(|(coordinator_url, coordinator_public_key)| {
+                        let peers = invite_bootstrap_routes(
+                            &context.state,
+                            self.identity.device_id().0.as_str(),
+                            "",
+                            &peer_endpoint,
+                        );
+                        self.register_coordinated_invite(
+                            CoordinationRegistrationFields {
+                                workspace_id: workspace_id.0.clone(),
+                                invite_id: invite_id.clone(),
+                                issuer_device_id: self.identity.device_id().0.clone(),
+                                issuer_public_key: encode_hex(&self.identity.verifying_key_bytes()),
+                                capability_public_key: capability_public_key.clone(),
+                                max_claims,
+                                expires_at_ms: expiry_ms(&expires_at)?,
+                                coordinator_public_key,
+                                coordinator_url,
+                            },
+                            peers,
+                        )
+                    })
+                    .transpose()?
+            } else {
+                None
+            };
+        if invite_through_teammates && coordination.is_none() {
+            return Err(RuntimeError::InviteRedemptionUnavailable);
+        }
         let published_sync_expectation = coordination
             .as_ref()
             .map(|coordinated| {
@@ -556,16 +575,37 @@ impl LocalRuntime {
         &self,
         claim: WorkspaceInviteClaim,
     ) -> Result<ClaimedWorkspaceInvite, RuntimeError> {
+        match self.claim_workspace_invite_outcome(claim)? {
+            WorkspaceInviteClaimOutcome::Granted(grant) => Ok(*grant),
+            WorkspaceInviteClaimOutcome::Denied { denial } => {
+                Err(RuntimeError::InviteRedemptionRejected {
+                    status: denial.http_status(),
+                })
+            }
+        }
+    }
+
+    pub fn claim_workspace_invite_outcome(
+        &self,
+        claim: WorkspaceInviteClaim,
+    ) -> Result<WorkspaceInviteClaimOutcome, RuntimeError> {
         let _claim_guard = INVITE_CLAIM_MUTATION_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(submitted) = &claim.coordination {
-            self.install_coordinated_invite_event(&claim, submitted)?;
+            for _ in 0..INVITE_CLAIM_HISTORY_RETRY_LIMIT {
+                let result = self
+                    .install_coordinated_invite_event(&claim, submitted)
+                    .and_then(|_| self.verify_workspace_invite_claim(&claim))
+                    .and_then(|_| self.redeem_coordinated_invite(&claim, submitted));
+                match result {
+                    Err(RuntimeError::Store(StoreError::WorkspaceHistoryChanged)) => continue,
+                    result => return result,
+                }
+            }
+            return Err(StoreError::WorkspaceHistoryChanged.into());
         }
         self.verify_workspace_invite_claim(&claim)?;
-        if let Some(submitted) = &claim.coordination {
-            return self.redeem_coordinated_invite(&claim, submitted);
-        }
         let workspace_id = WorkspaceId(claim.payload.workspace_id.clone());
 
         for _ in 0..INVITE_CLAIM_HISTORY_RETRY_LIMIT {
@@ -581,7 +621,10 @@ impl LocalRuntime {
                 &expected_event_ids,
             ) {
                 Err(RuntimeError::Store(StoreError::WorkspaceHistoryChanged)) => continue,
-                result => return result,
+                result => {
+                    return result
+                        .map(|grant| WorkspaceInviteClaimOutcome::Granted(Box::new(grant)));
+                }
             }
         }
 

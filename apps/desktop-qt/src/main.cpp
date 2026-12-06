@@ -252,6 +252,15 @@ int main(int argc, char *argv[]) {
   using namespace chaft::desktop;
 
   applyDesktopLaunchEnvironment(argc, argv);
+#if defined(CHAFT_BUNDLED_COORDINATOR_URL)
+  qputenv("CHAFT_INVITE_REDEMPTION_URL", CHAFT_BUNDLED_COORDINATOR_URL);
+  qputenv("CHAFT_INVITE_REDEMPTION_PUBLIC_KEY", CHAFT_BUNDLED_COORDINATOR_KEY);
+  qputenv("CHAFT_BUNDLED_INVITE_REDEMPTION", "1");
+#elif defined(CHAFT_RELEASE_HARDENED)
+  qunsetenv("CHAFT_INVITE_REDEMPTION_URL");
+  qunsetenv("CHAFT_INVITE_REDEMPTION_PUBLIC_KEY");
+  qunsetenv("CHAFT_BUNDLED_INVITE_REDEMPTION");
+#endif
   applyDesktopReachabilityDefaults();
 
   // Keep applicationName="ChaftDesktop" and empty organizationName to preserve

@@ -82,6 +82,11 @@ or device:
 Treat an invite as a bearer credential until it expires, is revoked, or reaches
 its maximum. Anyone who receives it may consume one of the remaining joins.
 
+In builds with a configured invite coordinator, you can select **Allow teammates to complete the join** for a Member invite with an expiry. Enable it
+after all participating workspace devices have updated to a compatible build.
+A reachable teammate with the workspace history and a route in the invite can
+then complete the join while the inviter is offline.
+
 Capacities above 20 require every workspace device to run a build that supports
 100-join invites. Older builds enforce the previous 20-join protocol bound and
 can reject higher-capacity invite events. Keep the maximum at 20 or fewer until
@@ -98,8 +103,10 @@ all participating devices have been updated.
 4. Confirm the display name teammates will see. Chaft asks once and preserves it
    through approval; existing profiles appear as `Joining as <name>`.
 5. Provide a teammate address only when the credential does not include one.
-6. Choose `Join workspace`. Chaft completes delivery automatically when the
-   inviter is reachable and offers manual transfer only as a fallback.
+6. Choose `Join workspace`. Chaft opens the workspace when it receives verified
+   access. If a coordinated invite has been revoked, expired, or used up, Chaft
+   shows the reason and tells you to ask for a new invite. A connection or
+   synchronization delay keeps the request available for retry.
 
 If you open a workspace request card, Chaft prepares an access request instead
 of joining immediately.

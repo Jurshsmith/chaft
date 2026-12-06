@@ -9,8 +9,9 @@ use chaft_identity::{
     verify_coordination_revocation,
 };
 use chaft_types::{
-    CoordinationClaim, CoordinationPermit, CoordinationPermitFields, CoordinationRegistration,
-    CoordinationRevocation,
+    COORDINATION_DENIAL_KIND, CoordinationClaim, CoordinationClaimFields, CoordinationDenial,
+    CoordinationDenialFields, CoordinationDenialReason, CoordinationPermit,
+    CoordinationPermitFields, CoordinationRegistration, CoordinationRevocation,
 };
 use rusqlite::{Connection, OpenFlags, OptionalExtension, TransactionBehavior, params};
 
@@ -48,11 +49,9 @@ pub(crate) enum LedgerError {
     #[error("invitation is unknown")]
     NotFound,
     #[error("invitation has expired")]
-    Expired,
-    #[error("invitation was revoked")]
-    Revoked,
-    #[error("invitation has no uses remaining")]
-    Exhausted,
+    RegistrationExpired,
+    #[error("invite redemption was denied")]
+    Denied(Box<CoordinationDenial>),
     #[error("invitation data conflicts with a previous request")]
     Conflict,
     #[error("database belongs to a different coordinator key")]
@@ -141,7 +140,7 @@ impl Ledger {
             };
         }
         if fields.expires_at_ms <= now_ms()? {
-            return Err(LedgerError::Expired);
+            return Err(LedgerError::RegistrationExpired);
         }
         transaction.execute(
             "INSERT INTO registrations (workspace_id, invite_id, registration_json) VALUES (?1, ?2, ?3)",
@@ -200,12 +199,16 @@ impl Ledger {
                 Err(LedgerError::Conflict)
             };
         }
-        if revoked {
-            return Err(LedgerError::Revoked);
-        }
-        let redeemed_at_ms = clock()?;
-        if redeemed_at_ms >= registration.fields.expires_at_ms {
-            return Err(LedgerError::Expired);
+        let decided_at_ms = clock()?;
+        let denial_reason = if revoked {
+            Some(CoordinationDenialReason::Revoked)
+        } else if decided_at_ms >= registration.fields.expires_at_ms {
+            Some(CoordinationDenialReason::Expired)
+        } else {
+            None
+        };
+        if let Some(reason) = denial_reason {
+            return Err(self.signed_denial(fields, reason, decided_at_ms)?);
         }
         let used: u32 = transaction.query_row(
             "SELECT COUNT(*) FROM redemptions WHERE workspace_id = ?1 AND invite_id = ?2",
@@ -213,13 +216,17 @@ impl Ledger {
             |row| row.get(0),
         )?;
         if used >= registration.fields.max_claims {
-            return Err(LedgerError::Exhausted);
+            return Err(self.signed_denial(
+                fields,
+                CoordinationDenialReason::Exhausted,
+                decided_at_ms,
+            )?);
         }
 
         let permit_fields = CoordinationPermitFields {
             claim: fields.clone(),
             slot: used + 1,
-            redeemed_at_ms,
+            redeemed_at_ms: decided_at_ms,
         };
         let permit = CoordinationPermit {
             coordinator_signature: encode_hex(
@@ -242,6 +249,26 @@ impl Ledger {
         )?;
         transaction.commit()?;
         Ok(permit)
+    }
+
+    fn signed_denial(
+        &self,
+        claim: &CoordinationClaimFields,
+        reason: CoordinationDenialReason,
+        denied_at_ms: u64,
+    ) -> Result<LedgerError, serde_json::Error> {
+        let fields = CoordinationDenialFields {
+            claim: claim.clone(),
+            reason,
+            denied_at_ms,
+        };
+        let coordinator_signature = encode_hex(&self.identity.sign_bytes(&fields.signing_bytes()?));
+        Ok(LedgerError::Denied(Box::new(CoordinationDenial {
+            kind: COORDINATION_DENIAL_KIND.to_owned(),
+            schema_version: 1,
+            fields,
+            coordinator_signature,
+        })))
     }
 
     pub(crate) fn revoke(&self, revocation: &CoordinationRevocation) -> Result<(), LedgerError> {
