@@ -8,7 +8,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use crate::secret_input::Secret;
 
 #[derive(Debug, Parser)]
-#[command(name = "chaft")]
+#[command(name = "chaft", version)]
 #[command(about = "Developer CLI for the Chaft local-first runtime")]
 pub(crate) struct Cli {
     #[arg(long, global = true, default_value = "./data/chaft-cli")]
@@ -571,6 +571,76 @@ pub(crate) enum Command {
     Inventory {
         #[arg(long)]
         peer: String,
+    },
+    /// Query a peer's protocol version and capabilities
+    PeerHello {
+        #[arg(long)]
+        peer: String,
+    },
+    /// Generate keys, delegate, sign, and verify signed v2 update feeds
+    UpdateFeed {
+        #[command(subcommand)]
+        action: UpdateFeedCommand,
+    },
+    /// Print binary and storage format versions as JSON
+    Version,
+}
+
+#[derive(Debug, Subcommand)]
+pub(crate) enum UpdateFeedCommand {
+    /// Generate a new Ed25519 update signing key file and print its public RootTrustAnchor JSON
+    InitKey {
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long)]
+        label: String,
+    },
+    /// Sign a RootDelegationV2 authorizing feed signing key(s)
+    Delegate {
+        #[arg(long = "root-key", required = true)]
+        root_keys: Vec<PathBuf>,
+        #[arg(long)]
+        delegation_version: u64,
+        #[arg(long)]
+        min_feed_sequence: u64,
+        #[arg(long = "signer-pub", required = true)]
+        signer_pubs: Vec<String>,
+        #[arg(long)]
+        channels: String,
+        #[arg(long)]
+        valid_days: u32,
+        #[arg(long = "revoked-key-id")]
+        revoked_key_ids: Vec<String>,
+        #[arg(long)]
+        not_before_unix_secs: Option<i64>,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Sign an UpdateFeedV2 JSON file using a delegated feed signing key
+    Sign {
+        #[arg(long)]
+        signer_key: PathBuf,
+        #[arg(long)]
+        delegation: PathBuf,
+        #[arg(long)]
+        feed: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Verify a signed v2 update feed envelope against a root trust store
+    Verify {
+        #[arg(long)]
+        trust_store: PathBuf,
+        #[arg(long)]
+        channel: String,
+        #[arg(long)]
+        feed: PathBuf,
+        #[arg(long, default_value_t = 0)]
+        min_delegation_version: u64,
+        #[arg(long, default_value_t = 0)]
+        min_sequence: u64,
+        #[arg(long)]
+        now_unix_secs: Option<i64>,
     },
 }
 

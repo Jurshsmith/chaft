@@ -37,7 +37,7 @@ use inboxes::*;
 use mirror::*;
 
 #[derive(Debug, Parser)]
-#[command(name = "chaft-node")]
+#[command(name = "chaft-node", version)]
 #[command(about = "Headless encrypted replica node for Chaft")]
 pub(crate) struct Args {
     #[arg(long, default_value = "./data/chaft-node")]
