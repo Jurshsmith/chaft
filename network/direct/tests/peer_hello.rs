@@ -158,7 +158,10 @@ fn peer_hello_rejects_malformed_capabilities() {
         },
     ] {
         assert!(
-            matches!(validate_peer_capabilities(&invalid), Err(NetError::Protocol(_))),
+            matches!(
+                validate_peer_capabilities(&invalid),
+                Err(NetError::Protocol(_))
+            ),
             "expected protocol error for malformed capabilities {invalid:?}"
         );
         assert!(matches!(

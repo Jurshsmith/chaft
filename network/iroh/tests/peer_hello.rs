@@ -1,8 +1,8 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 use chaft_net::{
-    CURRENT_SYNC_PROTOCOL_VERSION, ChaftTransport, MIN_SUPPORTED_SYNC_PROTOCOL_VERSION, PeerAddress,
-    PeerId,
+    CURRENT_SYNC_PROTOCOL_VERSION, ChaftTransport, MIN_SUPPORTED_SYNC_PROTOCOL_VERSION,
+    PeerAddress, PeerId,
 };
 use chaft_net_direct::SyncPeerStore;
 use chaft_net_iroh::{IrohSyncPeer, IrohTransport, IrohTransportConfig};

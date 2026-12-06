@@ -6,9 +6,9 @@ use chaft_runtime::{
     DelegatedFeedKey, RootDelegationV2, RootTrustStore, RuntimeError, SignedUpdateFeedEnvelopeV2,
     UPDATE_FEED_V2_TYPE, UpdateDeprecationRule, UpdateFeedTargetV2, UpdateFeedV2,
     UpdateLifecyclePolicy, UpdatePolicyEvaluationInput, UpdatePolicySeverity, UpdatePolicyState,
-    UpdateRevocationRule, UpdateRolloutPolicy, evaluate_update_policy,
-    format_update_timestamp_utc, generate_update_signing_key_file, sign_root_delegation,
-    sign_update_feed, verify_signed_update_feed,
+    UpdateRevocationRule, UpdateRolloutPolicy, evaluate_update_policy, format_update_timestamp_utc,
+    generate_update_signing_key_file, sign_root_delegation, sign_update_feed,
+    verify_signed_update_feed,
 };
 
 const NOW: i64 = 1_800_000_000;
@@ -113,7 +113,8 @@ fn signed_update_feed_verifies_1of1_and_2of3_quorums_and_rejects_forgeries() {
     let feed = sample_feed(UpdateLifecyclePolicy::default());
     let f1 = build_fixture(1, 1, &feed);
     let bytes1 = serde_json::to_vec(&f1.envelope).unwrap();
-    let verified1 = verify_signed_update_feed(&bytes1, &f1.trust_store, "stable", NOW, 1, 1).unwrap();
+    let verified1 =
+        verify_signed_update_feed(&bytes1, &f1.trust_store, "stable", NOW, 1, 1).unwrap();
     assert_eq!(verified1.delegation_version, 3);
     assert_eq!(verified1.feed.sequence, 10);
 
@@ -176,7 +177,9 @@ fn signed_update_feed_verifies_1of1_and_2of3_quorums_and_rejects_forgeries() {
 
     // Wrong channel, expired feed, rollback delegation/sequence
     assert!(verify_signed_update_feed(&bytes1, &f1.trust_store, "canary", NOW, 1, 1).is_err());
-    assert!(verify_signed_update_feed(&bytes1, &f1.trust_store, "stable", NOW + 86_401, 1, 1).is_err());
+    assert!(
+        verify_signed_update_feed(&bytes1, &f1.trust_store, "stable", NOW + 86_401, 1, 1).is_err()
+    );
     assert!(verify_signed_update_feed(&bytes1, &f1.trust_store, "stable", NOW, 4, 1).is_err());
     assert!(verify_signed_update_feed(&bytes1, &f1.trust_store, "stable", NOW, 1, 11).is_err());
 
@@ -200,7 +203,12 @@ fn signed_update_feed_verifies_1of1_and_2of3_quorums_and_rejects_forgeries() {
         revoked_key_ids: vec![signer_id],
     };
     let signed_rev = sign_root_delegation(&f1.root_key_paths, &revoked_del).unwrap();
-    let rev_env = sign_update_feed(&f1.signer_key_path, signed_rev, &serde_json::to_vec(&feed).unwrap()).unwrap();
+    let rev_env = sign_update_feed(
+        &f1.signer_key_path,
+        signed_rev,
+        &serde_json::to_vec(&feed).unwrap(),
+    )
+    .unwrap();
     assert!(matches!(
         verify_signed_update_feed(
             &serde_json::to_vec(&rev_env).unwrap(),

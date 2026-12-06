@@ -295,7 +295,9 @@ fn build_domain_message(domain: &[u8], payload: &[u8]) -> Vec<u8> {
     msg
 }
 
-fn verify_trust_store(trust_store: &RootTrustStore) -> Result<BTreeMap<&str, [u8; 32]>, RuntimeError> {
+fn verify_trust_store(
+    trust_store: &RootTrustStore,
+) -> Result<BTreeMap<&str, [u8; 32]>, RuntimeError> {
     if trust_store.ceremony_pending {
         return Err(update_err(
             "root trust store is still marked ceremonyPending",
@@ -451,7 +453,10 @@ pub fn verify_signed_update_feed(
         )));
     }
     if envelope.kind != SIGNED_UPDATE_FEED_KIND {
-        return Err(update_err(format!("unexpected envelope kind: {}", envelope.kind)));
+        return Err(update_err(format!(
+            "unexpected envelope kind: {}",
+            envelope.kind
+        )));
     }
 
     let delegation_payload = decode_base64_strict(&envelope.delegation.payload_base64)?;
@@ -500,7 +505,9 @@ pub fn verify_signed_update_feed(
     let del_not_before = parse_rfc3339_unix_secs(&delegation.not_before, "delegation.notBefore")?;
     let del_expires = parse_rfc3339_unix_secs(&delegation.expires_at, "delegation.expiresAt")?;
     if del_not_before > del_expires {
-        return Err(update_err("delegation.notBefore exceeds delegation.expiresAt"));
+        return Err(update_err(
+            "delegation.notBefore exceeds delegation.expiresAt",
+        ));
     }
     if del_not_before > now_unix_secs.saturating_add(MAX_CLOCK_SKEW_SECS) {
         return Err(update_err("root delegation is not yet valid"));
@@ -837,7 +844,9 @@ pub fn generate_update_signing_key_file(
     })
 }
 
-fn load_update_signing_key_file(path: &Path) -> Result<(UpdateSigningKeyFile, Zeroizing<[u8; 32]>), RuntimeError> {
+fn load_update_signing_key_file(
+    path: &Path,
+) -> Result<(UpdateSigningKeyFile, Zeroizing<[u8; 32]>), RuntimeError> {
     let bytes = Zeroizing::new(
         read_local_metadata_file_with_limit(path, KEY_FILE_MAX_BYTES, "update signing key file")?
             .ok_or_else(|| update_err(format!("signing key file not found: {}", path.display())))?,
@@ -904,8 +913,11 @@ pub fn sign_update_feed(
             feed_bytes.len()
         )));
     }
-    let parsed_feed: UpdateFeedV2 = serde_json::from_slice(feed_bytes)
-        .map_err(|err| update_err(format!("feed payload is not valid UpdateFeedV2 JSON: {err}")))?;
+    let parsed_feed: UpdateFeedV2 = serde_json::from_slice(feed_bytes).map_err(|err| {
+        update_err(format!(
+            "feed payload is not valid UpdateFeedV2 JSON: {err}"
+        ))
+    })?;
     if parsed_feed.schema_version != 2 || parsed_feed.feed_type != UPDATE_FEED_V2_TYPE {
         return Err(update_err(
             "feed payload must have schemaVersion 2 and feedType chaft.update-feed.v2",

@@ -698,8 +698,7 @@ mod tests {
         assert_eq!(primary_owner_device_id, Some(owner_id));
         assert!(outgoing[0].acknowledgement_verified);
 
-        let mut extended_receipt: serde_json::Value =
-            serde_json::from_str(&receipt).unwrap();
+        let mut extended_receipt: serde_json::Value = serde_json::from_str(&receipt).unwrap();
         extended_receipt["futureReceiptExtension"] = serde_json::json!({ "v": 2 });
         assert!(
             owner

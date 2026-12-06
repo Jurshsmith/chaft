@@ -31,7 +31,9 @@ pub fn local_peer_capabilities() -> WirePeerCapabilities {
 }
 
 /// Validates bounded syntax and invariants of a wire `PeerCapabilities` payload.
-pub fn validate_peer_capabilities(raw: &WirePeerCapabilities) -> Result<PeerCapabilities, NetError> {
+pub fn validate_peer_capabilities(
+    raw: &WirePeerCapabilities,
+) -> Result<PeerCapabilities, NetError> {
     if raw.protocol_version < 1 {
         return Err(NetError::Protocol(
             "peer capabilities protocol_version must be >= 1".to_owned(),

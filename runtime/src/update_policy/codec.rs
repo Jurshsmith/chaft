@@ -145,7 +145,9 @@ pub(crate) fn format_rfc3339_unix_secs(secs: i64) -> Result<String, RuntimeError
 pub(crate) fn validate_trusted_https_url(raw: &str, label: &str) -> Result<(), RuntimeError> {
     let trimmed = raw.trim();
     if trimmed != raw || trimmed.bytes().any(|b| b.is_ascii_control() || b == b' ') {
-        return Err(update_err(format!("{label} contains invalid whitespace or control bytes")));
+        return Err(update_err(format!(
+            "{label} contains invalid whitespace or control bytes"
+        )));
     }
     let rest = trimmed
         .strip_prefix("https://")
@@ -155,16 +157,24 @@ pub(crate) fn validate_trusted_https_url(raw: &str, label: &str) -> Result<(), R
         None => (rest, ""),
     };
     if authority.is_empty() || authority.contains('@') {
-        return Err(update_err(format!("{label} has missing or unsafe authority")));
+        return Err(update_err(format!(
+            "{label} has missing or unsafe authority"
+        )));
     }
     let host = match authority.rsplit_once(':') {
-        Some((h, port)) if !h.is_empty() && !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => h,
+        Some((h, port))
+            if !h.is_empty() && !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            h
+        }
         _ => authority,
     }
     .to_ascii_lowercase();
 
     let trusted_host = host == "chaft.ai"
-        || (host.len() > ".chaft.ai".len() && host.ends_with(".chaft.ai") && !host.starts_with('.'))
+        || (host.len() > ".chaft.ai".len()
+            && host.ends_with(".chaft.ai")
+            && !host.starts_with('.'))
         || host == "objects.githubusercontent.com"
         || host == "release-assets.githubusercontent.com";
 
@@ -180,7 +190,9 @@ pub(crate) fn validate_trusted_https_url(raw: &str, label: &str) -> Result<(), R
         }
     }
 
-    Err(update_err(format!("{label} host/path is not trusted: {trimmed}")))
+    Err(update_err(format!(
+        "{label} host/path is not trusted: {trimmed}"
+    )))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -242,8 +254,11 @@ impl PartialOrd for SemVer {
 }
 
 fn parse_decimal_no_leading_zeros(s: &str, label: &str) -> Result<u64, RuntimeError> {
-    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) || (s.len() > 1 && s.starts_with('0')) {
-        return Err(update_err(format!("{label} contains invalid numeric segment '{s}'")));
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_digit()) || (s.len() > 1 && s.starts_with('0'))
+    {
+        return Err(update_err(format!(
+            "{label} contains invalid numeric segment '{s}'"
+        )));
     }
     s.parse::<u64>()
         .map_err(|_| update_err(format!("{label} numeric segment overflow '{s}'")))
@@ -272,7 +287,9 @@ pub(crate) fn parse_semver(raw: &str, label: &str) -> Result<SemVer, RuntimeErro
         .next()
         .ok_or_else(|| update_err(format!("{label} missing patch version")))?;
     if parts.next().is_some() {
-        return Err(update_err(format!("{label} has extra version components: {raw}")));
+        return Err(update_err(format!(
+            "{label} has extra version components: {raw}"
+        )));
     }
     let major = parse_decimal_no_leading_zeros(major, label)?;
     let minor = parse_decimal_no_leading_zeros(minor, label)?;
@@ -389,7 +406,9 @@ fn parse_os_version(raw: &str, label: &str) -> Result<Vec<u64>, RuntimeError> {
     let mut out = Vec::new();
     for part in trimmed.split('.') {
         if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
-            return Err(update_err(format!("{label} has invalid component '{part}'")));
+            return Err(update_err(format!(
+                "{label} has invalid component '{part}'"
+            )));
         }
         out.push(
             part.parse::<u64>()

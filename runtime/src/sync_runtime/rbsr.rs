@@ -164,7 +164,9 @@ mod tests {
     async fn plan_workspace_sync_rbsr_falls_back_to_inventory_when_peer_lacks_rbsr() {
         let dir = tempfile::tempdir().unwrap();
         let runtime = LocalRuntime::open(dir.path(), None).unwrap();
-        let created = runtime.create_workspace("RBSR Fallback", "general").unwrap();
+        let created = runtime
+            .create_workspace("RBSR Fallback", "general")
+            .unwrap();
         let workspace_id = WorkspaceId(created.workspace_id);
         let peer = PeerAddress {
             peer_id: PeerId("peer_legacy".into()),

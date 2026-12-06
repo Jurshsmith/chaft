@@ -6,9 +6,10 @@ use std::{
 
 use anyhow::{Result, bail};
 use chaft_runtime::{
-    DelegatedFeedKey, RootDelegationV2, RootTrustStore, SignedRootDelegation, UPDATE_FEED_MAX_BYTES,
-    ed25519_key_id, format_update_timestamp_utc, generate_update_signing_key_file,
-    sign_root_delegation, sign_update_feed, verify_signed_update_feed,
+    DelegatedFeedKey, RootDelegationV2, RootTrustStore, SignedRootDelegation,
+    UPDATE_FEED_MAX_BYTES, ed25519_key_id, format_update_timestamp_utc,
+    generate_update_signing_key_file, sign_root_delegation, sign_update_feed,
+    verify_signed_update_feed,
 };
 
 use crate::cli_args::UpdateFeedCommand;

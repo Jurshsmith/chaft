@@ -767,7 +767,8 @@ fn ffi_verifies_signed_update_feed_v2_with_cve_block_sync_and_rejects_tamper() {
     let tempdir = tempfile::tempdir().unwrap();
     let root_path = tempdir.path().join("root.json");
     let signer_path = tempdir.path().join("signer.json");
-    let root_anchor = chaft_runtime::generate_update_signing_key_file(&root_path, "Root 1").unwrap();
+    let root_anchor =
+        chaft_runtime::generate_update_signing_key_file(&root_path, "Root 1").unwrap();
     let signer_anchor =
         chaft_runtime::generate_update_signing_key_file(&signer_path, "Feed 1").unwrap();
 
@@ -831,9 +832,12 @@ fn ffi_verifies_signed_update_feed_v2_with_cve_block_sync_and_rejects_tamper() {
         },
         targets,
     };
-    let envelope =
-        chaft_runtime::sign_update_feed(&signer_path, signed_del, &serde_json::to_vec(&feed).unwrap())
-            .unwrap();
+    let envelope = chaft_runtime::sign_update_feed(
+        &signer_path,
+        signed_del,
+        &serde_json::to_vec(&feed).unwrap(),
+    )
+    .unwrap();
     let trust_store = chaft_runtime::RootTrustStore {
         schema_version: 2,
         threshold: 1,
@@ -854,7 +858,8 @@ fn ffi_verifies_signed_update_feed_v2_with_cve_block_sync_and_rejects_tamper() {
         .unwrap(),
     )
     .unwrap();
-    let resp_ok_raw = unsafe { take_ffi_string(chaft_verify_update_feed_v2_result_json(req_ok.as_ptr())) };
+    let resp_ok_raw =
+        unsafe { take_ffi_string(chaft_verify_update_feed_v2_result_json(req_ok.as_ptr())) };
     let resp_ok: Value = serde_json::from_str(&resp_ok_raw).unwrap();
     assert_eq!(resp_ok["ok"], true);
     assert_eq!(resp_ok["value"]["decision"]["state"], "security_required");
@@ -879,8 +884,5 @@ fn ffi_verifies_signed_update_feed_v2_with_cve_block_sync_and_rejects_tamper() {
         unsafe { take_ffi_string(chaft_verify_update_feed_v2_result_json(req_bad.as_ptr())) };
     let resp_bad: Value = serde_json::from_str(&resp_bad_raw).unwrap();
     assert_eq!(resp_bad["ok"], false);
-    assert_eq!(
-        resp_bad["error"]["code"],
-        "update_feed_verification_failed"
-    );
+    assert_eq!(resp_bad["error"]["code"], "update_feed_verification_failed");
 }

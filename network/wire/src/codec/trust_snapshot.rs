@@ -1,10 +1,10 @@
 use chaft_types::{
-    ChannelId, DeviceId, EventId, MAX_SUPPORTED_SIGNABLE_EVENT_SCHEMA_VERSION, MessageId,
-    PersonId, SignedTrustSnapshot, TrustSnapshot, TrustSnapshotChannel,
-    TrustSnapshotEventChannel, TrustSnapshotInvite, TrustSnapshotJoinRequest,
-    TrustSnapshotMessage, TrustSnapshotPersonDeviceLink, TrustSnapshotRole,
-    TrustSnapshotThresholdPolicy, TrustSnapshotThresholdProposal, TrustSnapshotThresholdRecovery,
-    TrustSnapshotThresholdShare, WorkspaceId,
+    ChannelId, DeviceId, EventId, MAX_SUPPORTED_SIGNABLE_EVENT_SCHEMA_VERSION, MessageId, PersonId,
+    SignedTrustSnapshot, TrustSnapshot, TrustSnapshotChannel, TrustSnapshotEventChannel,
+    TrustSnapshotInvite, TrustSnapshotJoinRequest, TrustSnapshotMessage,
+    TrustSnapshotPersonDeviceLink, TrustSnapshotRole, TrustSnapshotThresholdPolicy,
+    TrustSnapshotThresholdProposal, TrustSnapshotThresholdRecovery, TrustSnapshotThresholdShare,
+    WorkspaceId,
 };
 use prost::Message;
 

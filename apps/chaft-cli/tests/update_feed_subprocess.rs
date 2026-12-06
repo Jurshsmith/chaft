@@ -143,7 +143,11 @@ fn update_feed_key_ceremony_sign_verify_and_tamper_detection_succeed_without_dat
             }
         }
     });
-    fs::write(&raw_feed_path, serde_json::to_vec_pretty(&raw_feed).unwrap()).unwrap();
+    fs::write(
+        &raw_feed_path,
+        serde_json::to_vec_pretty(&raw_feed).unwrap(),
+    )
+    .unwrap();
 
     let out_sign = run_cli(
         &missing_data_dir,
