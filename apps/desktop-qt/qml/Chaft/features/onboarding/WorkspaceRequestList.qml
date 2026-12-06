@@ -244,6 +244,7 @@ ColumnLayout {
 
                             MenuItem {
                                 text: "Stop tracking request…"
+                                visible: pendingRequestCard.modelData.status !== "approved"
                                 enabled: !chaftController.joinRequestSubmitInFlight
                                 onTriggered: root.app.confirmDismissPendingAccessRequest(
                                     pendingRequestCard.modelData)

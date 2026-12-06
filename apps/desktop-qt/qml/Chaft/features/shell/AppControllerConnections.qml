@@ -251,6 +251,9 @@ Item {
                 === "invite_claim"
             row.key = root.pendingAccessRequestSendingKey
             root.pendingAccessRequestSendingKey = ""
+            if (row.isTerminalStatus || row.status === "unverified_response") {
+                return
+            }
             var statusSaved = root.updatePendingAccessRequestStatus(
                 row,
                 success ? "sent" : "send_failed",

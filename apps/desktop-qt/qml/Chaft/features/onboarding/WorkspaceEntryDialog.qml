@@ -144,6 +144,13 @@ Dialog {
     property string joinRequestPreparedWorkspaceLabel: ""
     property string joinRequestPreparedDisplayName: ""
     property string joinRequestPreparedRequestId: ""
+    property string stagedJoinRequestId: ""
+    readonly property var preparedAccessRequest: root.app && root.joinRequestPrepared
+        ? root.app.pendingAccessRequestRowByRequestId(root.joinRequestPreparedRequestId)
+        : ({})
+    readonly property bool preparedAccessResponseReceived:
+        root.preparedAccessRequest.isTerminalStatus === true
+        || root.preparedAccessRequest.status === "unverified_response"
     property string joinRequestDirectSubmitError: ""
     property string joinRequestSaveOperationToken: ""
     property string joinRequestSavedPath: ""
@@ -530,8 +537,13 @@ Dialog {
                 root.app.openReceivedApprovalInvite(false, requestId)
                 return
             }
+            if (root.preparedAccessResponseReceived) {
+                root.joinRequestPreparedAction = "sent"
+                return
+            }
             if (success) {
                 if (!root.app.updatePendingAccessRequestStatus(row, "sent", "")) {
+                    root.app.pendingAccessRequestSentUnpersistedKey = row.key || ""
                     root.joinRequestDirectSubmitError =
                         "Request sent. Chaft couldn’t save its latest status and can still check for access."
                 }
@@ -1281,9 +1293,10 @@ Dialog {
 
             Button {
                 visible: !root.joinRequestPrepared
-                    || root.joinRequestPreparedAction === "send-failed"
-                    || root.joinRequestPreparedAction === "save-failed"
-                    || root.joinRequestCanEditDetails()
+                    || (!root.preparedAccessResponseReceived
+                        && (root.joinRequestPreparedAction === "send-failed"
+                            || root.joinRequestPreparedAction === "save-failed"
+                            || root.joinRequestCanEditDetails()))
                 text: !root.joinRequestPrepared
                     ? "Cancel"
                     : ((root.joinRequestPreparedAction === "send-failed"
@@ -1317,21 +1330,7 @@ Dialog {
                             ? (root.secureInviteClaim ? "Joining..." : "Sending...")
                             : (root.secureInviteClaim ? "Join workspace" : "Request access"))
                         : (root.joinRequestPrepared
-                            ? (root.joinRequestPreparedAction === "sending"
-                                ? (root.secureInviteClaim ? "Joining..." : "Sending...")
-                                : (root.joinRequestPreparedAction === "sent"
-                                        || root.joinRequestPreparedAction === "copied"
-                                        || root.joinRequestPreparedAction === "save"
-                                    ? "Close"
-                                    : (root.joinRequestPreparedAction === "save-failed"
-                                        ? "Try saving again"
-                                        : (root.joinRequestPreparedAction === "send-failed"
-                                            ? "Try again"
-                                        : (root.joinRequestCanSendDirect()
-                                            ? (root.secureInviteClaim
-                                                ? "Join workspace"
-                                                : "Send request")
-                                            : "Copy request")))))
+                            ? entryLogic.preparedAccessActionLabel()
                             : (root.keyKitMode
                                 ? "Import keys"
                                 : "Join workspace")))
@@ -1361,7 +1360,8 @@ Dialog {
                     } else if (root.requestAccessContext) {
                         root.startWorkspaceAccess()
                     } else if (root.joinRequestPrepared) {
-                        if (root.joinRequestPreparedAction === "sent"
+                        if (root.preparedAccessResponseReceived
+                                || root.joinRequestPreparedAction === "sent"
                                 || root.joinRequestPreparedAction === "copied"
                                 || root.joinRequestPreparedAction === "save") {
                             root.finishPreparedJoinRequest()
@@ -1449,6 +1449,8 @@ Dialog {
     onCredentialIsRecoveryBundleChanged: root.synchronizeCredentialMode()
 
     onClosed: {
+        entryLogic.releaseTrackedJoinRequest()
+        root.stagedJoinRequestId = ""
         root.credentialSelectionRevision += 1
         root.resetForm()
     }

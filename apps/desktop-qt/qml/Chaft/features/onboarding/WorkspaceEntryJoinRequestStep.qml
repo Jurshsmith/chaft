@@ -175,7 +175,8 @@ ColumnLayout {
 
         Text {
             Layout.fillWidth: true
-            visible: root.joinRequestDirectSubmitError.length > 0
+            visible: !root.preparedAccessResponseReceived
+                && root.joinRequestDirectSubmitError.length > 0
             text: root.joinRequestDirectSubmitError
             textFormat: Text.PlainText
             color: Tokens.warningText
@@ -190,9 +191,19 @@ ColumnLayout {
             spacing: Tokens.space2
 
             Button {
+                text: chaftController.accessEnvelopePullInFlight ? "Checking…"
+                    : (root.preparedAccessResponseReceived ? "Check again" : "Check for access")
+                visible: root.joinRequestPreparedAction === "sent"
+                    && root.preparedAccessRequest.canCheckResponse === true
+                enabled: !chaftController.accessEnvelopePullInFlight
+                onClicked: root.app.checkPendingAccessRequestResponse(root.preparedAccessRequest)
+            }
+
+            Button {
                 text: "Copy request"
-                visible: root.joinRequestPreparedAction === "send-failed"
-                    || root.joinRequestPreparedAction === "save-failed"
+                visible: !root.preparedAccessResponseReceived
+                    && (root.joinRequestPreparedAction === "send-failed"
+                        || root.joinRequestPreparedAction === "save-failed")
                 enabled: root.app.runtimeAccessReady
                     && !chaftController.joinRequestSubmitInFlight
                     && !chaftController.keyTransferInFlight
@@ -201,10 +212,11 @@ ColumnLayout {
 
             Button {
                 text: "Save request file"
-                visible: root.joinRequestPreparedAction === "send-failed"
-                    || root.joinRequestPreparedAction === "copied"
-                    || (root.joinRequestPreparedAction === "prepared"
-                        && !root.joinRequestCanSendDirect())
+                visible: !root.preparedAccessResponseReceived
+                    && (root.joinRequestPreparedAction === "send-failed"
+                        || root.joinRequestPreparedAction === "copied"
+                        || (root.joinRequestPreparedAction === "prepared"
+                            && !root.joinRequestCanSendDirect()))
                 enabled: root.app.runtimeAccessReady
                     && !chaftController.joinRequestSubmitInFlight
                     && !chaftController.keyTransferInFlight

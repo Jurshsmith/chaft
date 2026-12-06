@@ -10,6 +10,12 @@ QtObject {
     property var attemptedFirstHistoryEndpoints: []
     property double firstHistoryRetryAt: 0
 
+    function requestHasRecordedResponse(status) {
+        return status === "unverified_response" || status === "approved"
+            || status === "declined" || status === "closed"
+            || status === "profile_pending" || status === "profile_written"
+    }
+
     function recordPendingAccessRequestFromArtifact(status, artifactText,
                                                     selectedAvatarId, autoJoin) {
         var normalizedArtifactText = String(artifactText || "").trim()
@@ -56,6 +62,10 @@ QtObject {
         }
         var existing = root.copyMap(
             existingKey.length > 0 ? next[existingKey] : ({}))
+        if (requestHasRecordedResponse(existing.status)
+                || root.pendingAccessRequestRowByKey(existingKey).status === "approved") {
+            return true
+        }
         if (existingKey.length > 0 && existingKey !== key) {
             delete next[existingKey]
         }
@@ -185,6 +195,10 @@ QtObject {
             return false
         }
         var updated = root.copyMap(next[key])
+        if (requestHasRecordedResponse(updated.status)
+                || root.pendingAccessRequestRowByKey(key).status === "approved") {
+            return true
+        }
         updated.status = String(status || "ready_to_send").trim()
         if (updated.status === "sent") {
             updated.sentAt = (new Date()).toISOString()
@@ -353,6 +367,10 @@ QtObject {
         if (!Object.prototype.hasOwnProperty.call(next, key)) {
             return false
         }
+        if (root.pendingAccessRequestRowByKey(key).status === "approved") {
+            root.toastHost.show("info", "Open the approval or hide its reminder to keep it for later.")
+            return false
+        }
         delete next[key]
         var stored = chaftController.storePendingJoinRequests(next)
         if (stored && key === root.pendingAccessRequestSentUnpersistedKey) {
@@ -363,7 +381,7 @@ QtObject {
 
     function confirmDismissPendingAccessRequest(row) {
         var key = String((row && row.key) || (row && row.workspaceId) || "").trim()
-        if (key.length === 0) {
+        if (key.length === 0 || root.pendingAccessRequestRowByKey(key).status === "approved") {
             return false
         }
         var workspace = String((row && row.workspaceLabel) || "this workspace").trim()
