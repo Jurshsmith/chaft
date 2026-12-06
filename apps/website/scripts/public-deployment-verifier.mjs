@@ -890,6 +890,103 @@ export async function verifyPublicDeployment({
     record(label, response, pathname);
   }
 
+  const updateFeedV2Endpoints = [
+    ["/releases/updates/v2/index.json", "update-feed-v2-index", null],
+    ["/releases/updates/v2/canary.json", "update-feed-v2-canary", "canary"],
+    ["/releases/updates/v2/stable.json", "update-feed-v2-stable", "stable"],
+  ];
+  for (const [pathname, label, expectedChannel] of updateFeedV2Endpoints) {
+    const response = await fetchImpl(`${origin}${pathname}`, {
+      redirect: "manual",
+      signal: AbortSignal.timeout(10_000),
+    });
+    assert(response.status === 200, `${label} must return 200`);
+    assertCommonHeaders(response, label);
+    assert(
+      headerIncludes(response.headers, "cache-control", "max-age=0") &&
+        headerIncludes(response.headers, "cache-control", "must-revalidate"),
+      `${label} must revalidate`,
+    );
+    assert(
+      headerIncludes(response.headers, "content-type", "application/json"),
+      `${label} must use application/json`,
+    );
+    const feedText = await body(response, label);
+    let feedDoc;
+    try {
+      feedDoc = JSON.parse(feedText);
+    } catch {
+      throw new Error(`${label} must return valid JSON`);
+    }
+    assert(
+      feedDoc && typeof feedDoc === "object" && !Array.isArray(feedDoc),
+      `${label} must be a JSON object`,
+    );
+    if (expectedChannel === null) {
+      assert(
+        feedDoc.schemaVersion === 2,
+        `${label} schemaVersion must equal 2`,
+      );
+      assert(
+        feedDoc.channels &&
+          typeof feedDoc.channels === "object" &&
+          !Array.isArray(feedDoc.channels) &&
+          typeof feedDoc.channels.canary?.feedUrl === "string" &&
+          typeof feedDoc.channels.stable?.feedUrl === "string" &&
+          typeof feedDoc.channels.canary?.signed === "boolean" &&
+          typeof feedDoc.channels.stable?.signed === "boolean",
+        `${label} must advertise signed/unsigned canary and stable channel feeds`,
+      );
+    } else {
+      let resolvedFeed = feedDoc;
+      if (
+        feedDoc.envelopeVersion === 2 &&
+        feedDoc.kind === "chaft.signed-update-feed.v2"
+      ) {
+        assert(
+          typeof feedDoc.payloadBase64 === "string" &&
+            feedDoc.payloadBase64.length > 0 &&
+            typeof feedDoc.signatureBase64 === "string" &&
+            feedDoc.signatureBase64.length > 0 &&
+            feedDoc.delegation &&
+            typeof feedDoc.delegation === "object",
+          `${label} signed envelope must include payloadBase64, signatureBase64, and delegation`,
+        );
+        try {
+          resolvedFeed = JSON.parse(
+            Buffer.from(feedDoc.payloadBase64, "base64").toString("utf8"),
+          );
+        } catch {
+          throw new Error(
+            `${label} signed payloadBase64 must decode to valid JSON`,
+          );
+        }
+      }
+      assert(
+        resolvedFeed &&
+          typeof resolvedFeed === "object" &&
+          !Array.isArray(resolvedFeed) &&
+          resolvedFeed.schemaVersion === 2 &&
+          resolvedFeed.feedType === "chaft.update-feed.v2",
+        `${label} schemaVersion must equal 2 and feedType must equal chaft.update-feed.v2`,
+      );
+      assert(
+        resolvedFeed.channel === expectedChannel,
+        `${label} channel must equal ${expectedChannel}`,
+      );
+      assert(
+        typeof resolvedFeed.sequence === "number" &&
+          resolvedFeed.policy &&
+          typeof resolvedFeed.policy === "object" &&
+          resolvedFeed.targets &&
+          typeof resolvedFeed.targets === "object" &&
+          !Array.isArray(resolvedFeed.targets),
+        `${label} must include numeric sequence, policy, and targets objects`,
+      );
+    }
+    record(label, response, pathname);
+  }
+
   const releaseFiles = collectReleaseFiles(currentRelease, {
     expectedReleaseStatus,
     expectedReleaseTag,

@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 2,
+  "storageFormatVersion": 2,
+  "minReaderStorageFormatVersion": 1,
+  "protocolVersion": 1,
+  "defaultMacosMinimumOsVersion": "12.0",
+  "defaultPublishedAt": "2026-01-01T00:00:00Z",
+  "channels": {
+    "stable": {
+      "sequence": 1,
+      "expiresInDays": 30,
+      "minimumSupportedVersion": "0.1.0",
+      "recommendedVersion": "0.1.0",
+      "deprecatedRanges": [],
+      "revokedVersions": [],
+      "rollout": {
+        "percentage": 100,
+        "seed": "v0.1.0"
+      }
+    },
+    "canary": {
+      "sequence": 1,
+      "expiresInDays": 30,
+      "minimumSupportedVersion": "0.1.0-canary.1",
+      "recommendedVersion": null,
+      "deprecatedRanges": [],
+      "revokedVersions": [],
+      "rollout": {
+        "percentage": 100,
+        "seed": "canary"
+      }
+    }
+  }
+}
