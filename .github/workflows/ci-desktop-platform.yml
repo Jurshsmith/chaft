@@ -237,6 +237,7 @@ jobs:
           python-version: "3.13.3"
 
       - name: Install Linux Qt SDK consumer dependencies
+        if: runner.os == 'Linux'
         run: tools/qt/install-linux-dependencies.sh install sdk-consumer
 
       - name: Match consumer toolchain to provisioned Qt SDK
@@ -249,36 +250,36 @@ jobs:
         run: |
           contract="${RUNNER_TEMP}/chaft-qt-consumer-toolchain.json"
           python3 tools/qt/build_qt.py toolchain-contract \
-            --target linux-x86_64 \
+            --target "${CHAFT_QT_TARGET}" \
             --output "${contract}"
           consumer_compatibility="$(
             python3 tools/ci/qt-toolchain-compatibility.py fingerprint \
-              --target linux-x86_64 \
+              --target "${CHAFT_QT_TARGET}" \
               --toolchain-contract "${contract}"
           )"
           if [[ -z "${PROVISIONED_IDENTITY}" ]]; then
-            echo "::error::Provisioned Linux Qt SDK identity is missing; refusing the cache."
+            echo "::error::Provisioned Qt SDK identity is missing for ${CHAFT_QT_TARGET}; refusing the cache."
             exit 1
           fi
           if [[ ! "${PROVISIONED_TOOLCHAIN}" =~ ^[0-9a-f]{64}$ ]]; then
-            echo "::error::Provisioned Linux Qt SDK toolchain fingerprint is invalid; refusing the cache."
+            echo "::error::Provisioned Qt SDK toolchain fingerprint is invalid for ${CHAFT_QT_TARGET}; refusing the cache."
             exit 1
           fi
           if [[ ! "${PROVISIONED_COMPATIBILITY}" =~ ^[0-9a-f]{64}$ ]]; then
-            echo "::error::Provisioned Linux Qt SDK compatibility fingerprint is invalid; refusing the cache."
+            echo "::error::Provisioned Qt SDK compatibility fingerprint is invalid for ${CHAFT_QT_TARGET}; refusing the cache."
             exit 1
           fi
           expected_identity="$(
             python3 tools/qt/build_qt.py identity \
-              --target linux-x86_64 \
+              --target "${CHAFT_QT_TARGET}" \
               --toolchain-fingerprint "${PROVISIONED_TOOLCHAIN}"
           )"
           if [[ "${PROVISIONED_IDENTITY}" != "${expected_identity}" ]]; then
-            echo "::error::Provisioned Linux Qt SDK identity is not bound to its full toolchain fingerprint; refusing the cache."
+            echo "::error::Provisioned Qt SDK identity is not bound to its full toolchain fingerprint for ${CHAFT_QT_TARGET}; refusing the cache."
             exit 1
           fi
           if [[ "${consumer_compatibility}" != "${PROVISIONED_COMPATIBILITY}" ]]; then
-            echo "::error::Linux consumer compatibility ${consumer_compatibility} does not match provisioned Qt SDK compatibility ${PROVISIONED_COMPATIBILITY}; refusing the cache."
+            echo "::error::${CHAFT_PLATFORM_NAME} consumer compatibility ${consumer_compatibility} does not match provisioned Qt SDK compatibility ${PROVISIONED_COMPATIBILITY}; refusing the cache."
             exit 1
           fi
           echo "identity=${PROVISIONED_IDENTITY}" >> "$GITHUB_OUTPUT"
@@ -309,20 +310,22 @@ jobs:
             --expected-compatibility "${EXPECTED_COMPATIBILITY}" \
             --toolchain-contract "${RUNNER_TEMP}/chaft-qt-consumer-toolchain.json"
 
-      - name: Activate and verify Linux Qt SDK
+      - name: Activate and verify Qt SDK
+        shell: bash
         run: |
           python3 tools/qt/build_qt.py activate \
             --prefix "${RUNNER_TEMP}/chaft-qt-sdk" \
             --github-env "$GITHUB_ENV" \
             --github-path "$GITHUB_PATH"
           python3 tools/qt/build_qt.py verify \
-            --target linux-x86_64 \
+            --target "${CHAFT_QT_TARGET}" \
             --prefix "${RUNNER_TEMP}/chaft-qt-sdk" \
             --toolchain-fingerprint \
               "${{ steps.qt-sdk.outputs.toolchain_fingerprint }}"
 
       - name: Run platform-independent desktop contracts
-        run: tools/desktop/ci-gates.sh --stage contracts Linux
+        shell: bash
+        run: tools/desktop/ci-gates.sh --stage contracts "${CHAFT_PACKAGE_PLATFORM}"
 
   debug:
     name: Debug
@@ -458,6 +461,7 @@ jobs:
 
       - name: Run cross-platform desktop debug smoke
         env:
+          CHAFT_DESKTOP_SKIP_SCREENSHOT: ${{ (inputs.target == 'macos-arm64' || inputs.target == 'linux-x86_64') && '0' || '1' }}
           CHAFT_DESKTOP_SMOKE_TIMEOUT_MS: ${{ inputs.smoke-timeout-ms }}
         shell: bash
         run: >-
@@ -470,6 +474,15 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: chaft-linux-desktop-screenshot
+          path: build/desktop-debug/smoke/*.png
+          if-no-files-found: warn
+          archive: true
+
+      - name: Upload macOS arm64 desktop screenshot
+        if: always() && inputs.target == 'macos-arm64'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chaft-macos-arm64-desktop-screenshot
           path: build/desktop-debug/smoke/*.png
           if-no-files-found: warn
           archive: true

@@ -5,6 +5,8 @@ import re
 import subprocess
 from pathlib import Path
 
+import release_targets
+
 
 SOURCE_VERSION_PATTERN = re.compile(
     r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)"
@@ -201,6 +203,7 @@ def build_context(
         "repository": optional_git_output(root, "config", "--get", "remote.origin.url"),
         "sourceVersion": source_version,
         "distributionVersion": distribution_version,
+        "bundleVersion": release_targets.macos_bundle_version(distribution_version),
         "tag": tag,
         "commit": commit,
         "sourceVersions": versions,
@@ -212,6 +215,7 @@ def write_github_output(path, context):
         for output_name, context_name in (
             ("source_version", "sourceVersion"),
             ("distribution_version", "distributionVersion"),
+            ("bundle_version", "bundleVersion"),
             ("tag", "tag"),
             ("commit", "commit"),
         ):
@@ -278,6 +282,11 @@ def parse_args():
         help="Print only the validated distribution version",
     )
     print_group.add_argument(
+        "--print-bundle-version",
+        action="store_true",
+        help="Print only the monotonic macOS CFBundleVersion integer",
+    )
+    print_group.add_argument(
         "--print-version",
         action="store_true",
         help=argparse.SUPPRESS,
@@ -291,8 +300,9 @@ def main():
 
     print_source_version = args.print_source_version or args.print_version
     print_distribution_version = args.print_distribution_version
+    print_bundle_version = args.print_bundle_version
     if (
-        (print_source_version or print_distribution_version)
+        (print_source_version or print_distribution_version or print_bundle_version)
         and args.tag is None
         and args.expected_commit is None
         and not args.allow_missing_tag
@@ -309,7 +319,10 @@ def main():
         else:
             distribution_version = args.distribution_version or source_version
             validated_distribution_version(distribution_version, source_version)
-            print(distribution_version)
+            if print_bundle_version:
+                print(release_targets.macos_bundle_version(distribution_version))
+            else:
+                print(distribution_version)
         return
 
     context = build_context(
@@ -328,6 +341,8 @@ def main():
         print(context["sourceVersion"])
     elif print_distribution_version:
         print(context["distributionVersion"])
+    elif print_bundle_version:
+        print(context["bundleVersion"])
     else:
         print(rendered, end="")
 

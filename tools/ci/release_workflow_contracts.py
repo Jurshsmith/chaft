@@ -27,49 +27,30 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         cls.canary_promotion = CANARY_PROMOTION_PATH.read_text(encoding="utf-8")
         cls.cache_cleanup = CACHE_CLEANUP_PATH.read_text(encoding="utf-8")
 
-    def test_release_inputs_use_canonical_four_target_matrix(self) -> None:
-        expected = [
-            {
-                "target": target.name,
-                "display-name": target.display_name,
-                "runner": target.runner,
-                "architecture": target.architecture,
-                "package-platform": {
-                    "linux": "Linux",
-                    "macos": "macOS",
-                    "windows": "Windows",
-                }[target.platform],
-                "artifact-prefix": (
-                    "checksummed"
-                    if target.platform == "linux"
-                    else "unsigned"
-                )
-                + f"-{target.name}-release-input",
-            }
-            for target in release_targets.TARGETS
-        ]
+    def test_release_inputs_use_canonical_selective_target_presets(self) -> None:
+        trigger = self.release_inputs.split("\npermissions:\n", 1)[0]
+        self.assertIn("release_targets:", trigger)
+        self.assertIn("default: macos-all", trigger)
+        for option in ("- macos-all", "- macos-arm64", "- all"):
+            self.assertIn(option, trigger)
+
+        validate = job_block(self.release_inputs, "validate")
+        self.assertIn("release_targets.resolve_target_selection", validate)
+        for output in (
+            "selected_targets",
+            "build_matrix",
+            "clean_smoke_matrix",
+            "has_windows_x86_64",
+            "has_macos_x86_64",
+            "has_macos_arm64",
+            "has_linux_x86_64",
+        ):
+            self.assertIn(f"{output}:", validate)
+
         build = job_block(self.release_inputs, "build")
-        build_rows = release_target_matrix(build)
-        self.assertEqual(
-            [
-                {
-                    key: row[key]
-                    for key in (
-                        "target",
-                        "display-name",
-                        "runner",
-                        "architecture",
-                        "package-platform",
-                        "artifact-prefix",
-                    )
-                }
-                for row in build_rows
-            ],
-            expected,
-        )
-        self.assertEqual(
-            len({row["artifact-prefix"] for row in build_rows}),
-            len(release_targets.TARGETS),
+        self.assertIn(
+            "matrix: ${{ fromJson(needs.validate.outputs.build_matrix) }}",
+            build,
         )
         self.assertEqual(
             build.count('--target "${{ matrix.target }}"'),
@@ -82,45 +63,16 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         )
 
         clean = job_block(self.release_inputs, "clean-package-smoke")
-        clean_rows = release_target_matrix(clean)
-        self.assertEqual(
-            [
-                {
-                    key: row[key]
-                    for key in (
-                        "target",
-                        "display-name",
-                        "runner",
-                        "architecture",
-                        "artifact-prefix",
-                    )
-                }
-                for row in clean_rows
-            ],
-            [
-                {
-                    key: row[key]
-                    for key in (
-                        "target",
-                        "display-name",
-                        "runner",
-                        "architecture",
-                        "artifact-prefix",
-                    )
-                }
-                for row in expected
-            ],
+        self.assertIn(
+            "matrix: ${{ fromJson(needs.validate.outputs.clean_smoke_matrix) }}",
+            clean,
         )
         self.assertIn(
             "CHAFT_EXPECTED_ARCHITECTURE: ${{ matrix.architecture }}",
             clean,
         )
-        self.assertEqual(
-            [row["target"] for row in clean_rows if row["target"].startswith("macos-")],
-            ["macos-x86_64", "macos-arm64"],
-        )
 
-    def test_release_inputs_run_contracts_once_inside_linux_package_job(
+    def test_release_inputs_run_contracts_once_inside_macos_arm64_package_job(
         self,
     ) -> None:
         build = job_block(self.release_inputs, "build")
@@ -130,8 +82,8 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         )
         self.assertIn("      - validate", build)
         self.assertIn("      - qt_source_bundle", build)
-        self.assertEqual(build.count("--stage contracts Linux"), 1)
-        self.assertIn("if: runner.os == 'Linux'", build)
+        self.assertEqual(build.count("--stage contracts macOS"), 1)
+        self.assertIn("if: matrix.target == 'macos-arm64'", build)
         self.assertIn("--stage package", build)
         self.assertNotIn("Smoke Linux AppImage", build)
         self.assertNotIn(
@@ -189,16 +141,13 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertNotIn("jurplel/install-qt-action", self.release_inputs)
         self.assertNotIn("aqtinstall", self.release_inputs)
 
+        validate = job_block(self.release_inputs, "validate")
+        self.assertIn('"checksummed" if t.platform == "linux" else "unsigned"', validate)
         clean = job_block(self.release_inputs, "clean-package-smoke")
         self.assertIn("timeout-minutes: 15", clean)
-        self.assertIn("runner: macos-15-intel", clean)
-        self.assertIn("runner: macos-15", clean)
+        self.assertIn("runs-on: ${{ matrix.runner }}", clean)
         self.assertIn(
-            "artifact-prefix: unsigned-macos-x86_64-release-input",
-            clean,
-        )
-        self.assertIn(
-            "artifact-prefix: unsigned-macos-arm64-release-input",
+            "name: ${{ matrix.artifact-prefix }}-${{ needs.validate.outputs.version }}-${{ needs.validate.outputs.commit }}",
             clean,
         )
         self.assertIn(
@@ -247,7 +196,10 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         for workflow in (self.release_inputs, self.canary_publish):
             build = job_block(workflow, "build")
             if workflow is self.release_inputs:
-                self.assertIn("target: windows-x86_64", build)
+                self.assertIn(
+                    "matrix: ${{ fromJson(needs.validate.outputs.build_matrix) }}",
+                    build,
+                )
             else:
                 self.assertIn(
                     "matrix: ${{ fromJson(needs.preflight.outputs.build_matrix) }}",
@@ -423,15 +375,8 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertIn(QT_SOURCE_BUNDLE, audit)
         self.assertIn(QT_SOURCE_CHECKSUM, audit)
         self.assertIn("tools/qt/source_bundle.py verify", audit)
-        target_loop = (
-            "for target in \\\n"
-            + "".join(
-                f"            {target.name} \\\n"
-                for target in release_targets.TARGETS[:-1]
-            )
-            + f"            {release_targets.TARGETS[-1].name}\n"
-        )
-        self.assertIn(target_loop, audit)
+        self.assertIn("release_targets.preset_for_targets(selected)", audit)
+        self.assertIn("for target in ${SELECTED_TARGETS}; do", audit)
         self.assertIn('--target "$target"', audit)
         self.assertNotIn("--platform", audit)
         previous = -1
@@ -449,6 +394,11 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
             position = audit.index(artifact)
             self.assertGreater(position, previous)
             previous = position
+            has_key = "has_" + target.name.replace("-", "_")
+            self.assertIn(
+                f"if: needs.validate.outputs.{has_key} == 'true'",
+                audit,
+            )
             self.assertIn(
                 f"path: build/release-input-audit/{target.name}",
                 audit,
@@ -513,14 +463,9 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertLess(authenticate_position, verify_position)
         self.assertLess(verify_position, isolate_position)
         self.assertLess(isolate_position, stage_position)
-        target_loop = (
-            "for target in \\\n"
-            "            windows-x86_64 \\\n"
-            "            macos-x86_64 \\\n"
-            "            macos-arm64 \\\n"
-            "            linux-x86_64"
-        )
-        self.assertIn(target_loop, prepare)
+        self.assertIn("release_targets.preset_for_targets(present)", prepare)
+        self.assertIn('--targets "${selected_csv}"', prepare)
+        self.assertIn('for target in "${selected_array[@]}"; do', prepare)
         self.assertIn(
             "tools/desktop/verify-release-metadata.py release",
             prepare,
@@ -533,6 +478,11 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         )
         self.assertIn('--target "${target}"', prepare)
         for target in release_targets.TARGETS:
+            has_key = "has_" + target.name.replace("-", "_")
+            self.assertIn(
+                f"if: steps.stage.outputs.{has_key} == 'true'",
+                prepare,
+            )
             self.assertIn(
                 f"name: release-{target.name}-input",
                 prepare,
@@ -606,9 +556,11 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
             "verify_macos_arm64",
         )
         linux = job_block(self.promotion, "verify_linux")
+        self.assertIn("if: needs.prepare.outputs.has_windows_x86_64 == 'true'", windows)
         self.assertIn("CHAFT_WINDOWS_SIGNER_THUMBPRINT", windows)
         self.assertIn("--target windows-x86_64", windows)
         self.assertIn("--trusted-windows-signer-thumbprint", windows)
+        self.assertIn("if: needs.prepare.outputs.has_macos_x86_64 == 'true'", macos_x86_64)
         self.assertIn("runs-on: macos-15-intel", macos_x86_64)
         self.assertIn("--target macos-x86_64", macos_x86_64)
         self.assertIn("CHAFT_APPLE_TEAM_ID", macos_x86_64)
@@ -621,6 +573,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
             "chaft-desktop-macos-x86_64-verification.json",
             macos_x86_64,
         )
+        self.assertIn("if: needs.prepare.outputs.has_macos_arm64 == 'true'", macos_arm64)
         self.assertIn("runs-on: macos-15", macos_arm64)
         self.assertIn("--target macos-arm64", macos_arm64)
         self.assertIn("CHAFT_APPLE_TEAM_ID", macos_arm64)
@@ -633,11 +586,14 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
             "chaft-desktop-macos-arm64-verification.json",
             macos_arm64,
         )
+        self.assertIn("if: needs.prepare.outputs.has_linux_x86_64 == 'true'", linux)
         self.assertIn("--target linux-x86_64", linux)
         self.assertIn("CHAFT_LINUX_SIGNING_FINGERPRINT", linux)
         self.assertIn("--trusted-fingerprint", linux)
 
         export = job_block(self.promotion, "export")
+        self.assertIn("!cancelled()", export)
+        self.assertIn('--targets "${SELECTED_TARGETS}"', export)
         for dependency in (
             "verify_windows",
             "verify_macos_x86_64",
@@ -645,6 +601,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
             "verify_linux",
         ):
             self.assertIn(f"      - {dependency}\n", export)
+            self.assertIn(f"needs.{dependency}.result == 'skipped'", export)
         for target in release_targets.TARGETS:
             option = target.name
             self.assertIn(

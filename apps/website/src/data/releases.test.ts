@@ -301,6 +301,24 @@ describe("release manifest", () => {
     ]);
   });
 
+  it("accepts a published stable macos-all manifest and builds the stable update feed", () => {
+    const fullStable = currentTargetRelease(publishedRelease({ version: "0.1.0" }));
+    const macosOnlyStable = {
+      ...fullStable,
+      assets: fullStable.assets.filter((asset: any) => asset.os === "macos"),
+    };
+    const validated = validateReleaseManifest(macosOnlyStable);
+    expect(validated.channel).toBe("stable");
+    expect(validated.assets.map((asset) => `${asset.os}-${asset.arch}`)).toEqual([
+      "macos-x86_64",
+      "macos-arm64",
+    ]);
+    const feed = buildUpdateFeed("stable", [validated]);
+    expect(Object.keys(feed.targets)).toEqual(["macos-x86_64", "macos-arm64"]);
+    expect(feed.targets["macos-arm64"]?.version).toBe("0.1.0");
+    expect(feed.targets["macos-arm64"]?.signingStatus).toBe("notarized");
+  });
+
   it("rejects a partial current target set that is not the immutable legacy set", () => {
     const invalid = currentTargetRelease(publishedCanaryRelease());
     invalid.assets.pop();

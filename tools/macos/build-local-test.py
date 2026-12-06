@@ -344,7 +344,7 @@ class MacosBuildLocalContracts(unittest.TestCase):
                         "CFBundleIconFile": "Chaft.icns",
                         "CFBundleIdentifier": "app.chaft.desktop",
                         "CFBundleShortVersionString": "0.1.0",
-                        "CFBundleVersion": "0.1.0",
+                        "CFBundleVersion": "100900",
                     },
                     handle,
                 )

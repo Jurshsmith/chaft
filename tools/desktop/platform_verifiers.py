@@ -18,6 +18,8 @@ import time
 from typing import Callable, Mapping, Protocol, Sequence
 import zipfile
 
+import release_targets
+
 PACKAGE_SUFFIXES = {
     "windows": (".zip", ".msi", ".exe"),
     "macos": (".dmg",),
@@ -679,8 +681,12 @@ def parse_hdiutil_mount(stdout: str, expected_mountpoint: Path, package_name: st
 
 def inspect_application_bundle(
     app: Path,
-    expected_version: str,
+    expected_short_version: str,
+    expected_bundle_version: str | None = None,
 ) -> MacApplicationBundle:
+    bundle_version = expected_bundle_version or release_targets.macos_bundle_version(
+        expected_short_version
+    )
     if app.name != MACOS_APPLICATION_BUNDLE_NAME:
         fail(
             "macOS application bundle must be named "
@@ -700,8 +706,8 @@ def inspect_application_bundle(
         "CFBundleExecutable": MACOS_APPLICATION_EXECUTABLE_NAME,
         "CFBundleIconFile": MACOS_APPLICATION_ICON_NAME,
         "CFBundleIdentifier": MACOS_APPLICATION_BUNDLE_IDENTIFIER,
-        "CFBundleShortVersionString": expected_version,
-        "CFBundleVersion": expected_version,
+        "CFBundleShortVersionString": expected_short_version,
+        "CFBundleVersion": bundle_version,
     }
     for key, expected_value in expected_info.items():
         value = info.get(key)
@@ -739,8 +745,8 @@ def inspect_application_bundle(
         executable=executable,
         icon=icon,
         bundle_identifier=MACOS_APPLICATION_BUNDLE_IDENTIFIER,
-        short_version=expected_version,
-        bundle_version=expected_version,
+        short_version=expected_short_version,
+        bundle_version=bundle_version,
     )
 
 
@@ -915,6 +921,7 @@ def verify_macos(
     expected_architecture: str,
     trusted_team_id: str,
     *,
+    expected_short_version: str | None = None,
     expected_bundle_version: str | None = None,
 ) -> tuple[dict[str, str], list[dict[str, object]], dict[str, object]]:
     codesign = require_tool(("codesign",), which)
@@ -934,7 +941,10 @@ def verify_macos(
     if any(not part.strip() for part in version_parts):
         fail("macOS native verifier did not report tool and operating-system versions")
 
-    bundle_version = expected_bundle_version or core_bundle_version(expected_version)
+    short_version = expected_short_version or core_bundle_version(expected_version)
+    bundle_version = expected_bundle_version or release_targets.macos_bundle_version(
+        expected_version
+    )
     package_details: list[dict[str, object]] = []
     all_architectures: list[str] = []
     for index, package in enumerate(packages):
@@ -960,9 +970,9 @@ def verify_macos(
             ],
             f"Gatekeeper assessment for {package.filename}",
         )
-        # Per Apple's direct DMG distribution guidance, validate the stapled
-        # notarization ticket on the DMG container and assess the enclosed app
-        # with codesign + Gatekeeper.
+        # Both the DMG container and the enclosed Chaft.app bundle carry stapled
+        # notarization tickets (so extracted or swapped bundles pass Gatekeeper
+        # offline).
         run_checked(
             runner,
             [xcrun, "stapler", "validate", str(package.staged)],
@@ -1014,7 +1024,12 @@ def verify_macos(
                     [spctl, "--assess", "--type", "execute", "--verbose=4", str(app)],
                     f"Gatekeeper assessment for {app.name}",
                 )
-                bundle = inspect_application_bundle(app, bundle_version)
+                run_checked(
+                    runner,
+                    [xcrun, "stapler", "validate", str(app)],
+                    f"stapled notarization validation for {app.name}",
+                )
+                bundle = inspect_application_bundle(app, short_version, bundle_version)
                 macho_payloads = inspect_macho_payloads(
                     app,
                     bundle.executable,

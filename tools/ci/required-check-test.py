@@ -129,32 +129,26 @@ class RequiredTruthTableTests(unittest.TestCase):
         for scope in ("desktop_contract", "desktop"):
             with self.subTest(scope=scope):
                 needs = needs_fixture({scope})
-                needs["desktop_linux"]["result"] = "skipped"
+                needs["desktop_macos_arm64"]["result"] = "skipped"
                 evaluation = required.evaluate_needs(needs)
                 self.assertFalse(evaluation.passed)
                 self.assertTrue(
-                    any("desktop_linux" in error for error in evaluation.errors)
+                    any("desktop_macos_arm64" in error for error in evaluation.errors)
                 )
 
     def test_qt_sdk_provisioning_matches_platform_consumers(self) -> None:
         contracts = needs_fixture({"desktop_contract"})
-        self.assertEqual(contracts["desktop_linux"]["result"], "success")
+        self.assertEqual(contracts["desktop_macos_arm64"]["result"], "success")
         self.assertEqual(
             contracts["desktop_macos_x86_64"]["result"], "skipped"
         )
-        self.assertEqual(
-            contracts["desktop_macos_arm64"]["result"], "skipped"
-        )
-        self.assertEqual(contracts["desktop_windows"]["result"], "skipped")
 
         for scope in ("desktop", "package"):
             with self.subTest(scope=scope):
                 needs = needs_fixture({scope})
                 for job in (
-                    "desktop_linux",
                     "desktop_macos_x86_64",
                     "desktop_macos_arm64",
-                    "desktop_windows",
                 ):
                     self.assertEqual(needs[job]["result"], "success")
                     needs[job]["result"] = "skipped"
@@ -187,7 +181,7 @@ class RequiredTruthTableTests(unittest.TestCase):
             self.assertTrue(required.evaluate_needs(needs).passed)
         needs = needs_fixture({"local_install"})
         self.assertEqual(needs["macos_local_source"]["result"], "success")
-        for job in ("desktop_linux", "desktop_macos_x86_64", "desktop_macos_arm64", "desktop_windows"):
+        for job in ("desktop_macos_x86_64", "desktop_macos_arm64"):
             self.assertEqual(needs[job]["result"], "skipped")
         self.assertTrue(required.evaluate_needs(needs).passed)
 

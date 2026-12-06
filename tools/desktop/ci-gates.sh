@@ -66,6 +66,7 @@ run_step() {
 cd "$repo_root"
 
 run_contracts() {
+  chaft_desktop_add_tool_paths
   run_step "desktop instance isolation" "$script_dir/instance-smoke.sh"
   if [ "$stage" = "all" ]; then
     run_step "desktop preflight" "$script_dir/preflight.sh"
@@ -76,7 +77,7 @@ run_contracts() {
     "invite and form contracts" \
     python3 "$script_dir/invite-form-contract-check.py"
   run_step "theme contrast check" python3 "$script_dir/theme-contrast-check.py"
-  if [ "$platform" = "Linux" ]; then
+  if [ "$platform" = "Linux" ] || [ "$platform" = "macOS" ]; then
     run_step \
       "desktop reactivity contract" \
       python3 "$repo_root/apps/desktop-qt/tests/check_reactivity_contract.py"
@@ -97,11 +98,11 @@ run_debug() {
     build_dir="$repo_root/$build_dir"
   fi
   if command -v ctest >/dev/null 2>&1 \
-      && ctest --test-dir "$build_dir" -N -R '^ChaftDesktopCoreTests$' 2>/dev/null \
-        | grep -q 'ChaftDesktopCoreTests'; then
+      && ctest --test-dir "$build_dir" -N -R '^(ChaftDesktopCoreTests|ChaftUpdateLifecycleTests)$' 2>/dev/null \
+        | grep -qE 'ChaftDesktopCoreTests|ChaftUpdateLifecycleTests'; then
     run_step \
       "desktop C++ unit tests" \
-      ctest --test-dir "$build_dir" -R '^ChaftDesktopCoreTests$' --output-on-failure
+      ctest --test-dir "$build_dir" -R '^(ChaftDesktopCoreTests|ChaftUpdateLifecycleTests)$' --output-on-failure
   fi
   run_step \
     "desktop debug smoke" \
@@ -112,7 +113,7 @@ run_debug() {
     env CHAFT_DESKTOP_SKIP_BUILD=1 \
     "$script_dir/live-sync-smoke.sh" debug
 
-  if [ "$platform" = "Linux" ] \
+  if { [ "$platform" = "Linux" ] || [ "$platform" = "macOS" ]; } \
       && [ "${CHAFT_DESKTOP_SKIP_SCREENSHOT:-0}" != "1" ]; then
     run_step \
       "desktop screenshot baseline" \

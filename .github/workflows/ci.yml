@@ -524,22 +524,9 @@ jobs:
             exit 1
           fi
 
-  desktop_linux:
-    name: Linux
-    needs: classify
-    if: needs.classify.outputs.desktop_contract == 'true' || needs.classify.outputs.desktop == 'true' || needs.classify.outputs.package == 'true'
-    uses: ./.github/workflows/ci-desktop-platform.yml
-    with:
-      target: linux-x86_64
-      runner: ubuntu-22.04
-      display-name: Linux
-      package-platform: Linux
-      artifact-name: chaft-Linux-x86_64-desktop-release
-      smoke-timeout-ms: ""
-      run-contracts: ${{ needs.classify.outputs.desktop_contract == 'true' || needs.classify.outputs.desktop == 'true' }}
-      run-desktop: ${{ needs.classify.outputs.desktop == 'true' }}
-      run-package: ${{ needs.classify.outputs.package == 'true' }}
-
+  # Windows and Linux desktop CI jobs are intentionally paused during the
+  # macOS-only launch window; ci-desktop-platform.yml retains cross-OS stages
+  # for future re-enablement.
   desktop_macos_x86_64:
     name: macOS Intel
     needs: classify
@@ -559,7 +546,7 @@ jobs:
   desktop_macos_arm64:
     name: macOS Apple Silicon
     needs: classify
-    if: needs.classify.outputs.desktop == 'true' || needs.classify.outputs.package == 'true'
+    if: needs.classify.outputs.desktop_contract == 'true' || needs.classify.outputs.desktop == 'true' || needs.classify.outputs.package == 'true'
     uses: ./.github/workflows/ci-desktop-platform.yml
     with:
       target: macos-arm64
@@ -568,23 +555,7 @@ jobs:
       package-platform: macOS
       artifact-name: chaft-macOS-arm64-desktop-release
       smoke-timeout-ms: ""
-      run-contracts: false
-      run-desktop: ${{ needs.classify.outputs.desktop == 'true' }}
-      run-package: ${{ needs.classify.outputs.package == 'true' }}
-
-  desktop_windows:
-    name: Windows
-    needs: classify
-    if: needs.classify.outputs.desktop == 'true' || needs.classify.outputs.package == 'true'
-    uses: ./.github/workflows/ci-desktop-platform.yml
-    with:
-      target: windows-x86_64
-      runner: windows-2022
-      display-name: Windows
-      package-platform: Windows
-      artifact-name: chaft-Windows-x86_64-desktop-release
-      smoke-timeout-ms: "60000"
-      run-contracts: false
+      run-contracts: ${{ needs.classify.outputs.desktop_contract == 'true' || needs.classify.outputs.desktop == 'true' }}
       run-desktop: ${{ needs.classify.outputs.desktop == 'true' }}
       run-package: ${{ needs.classify.outputs.package == 'true' }}
 
@@ -644,10 +615,8 @@ jobs:
       - benchmark_compile
       - macos_local_source
       - release_contracts
-      - desktop_linux
       - desktop_macos_x86_64
       - desktop_macos_arm64
-      - desktop_windows
     runs-on: ubuntu-latest
     steps:
       - name: Checkout exact source
