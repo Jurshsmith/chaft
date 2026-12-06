@@ -364,6 +364,7 @@ jobs:
             --repository-root _governance \
             --component _governance/cloudflare/website/component.yaml \
             --expected-commit "${EXPECTED_INFRA_COMMIT}" \
+            --installed-wrangler-package apps/website/node_modules/wrangler/package.json \
             > "${RUNNER_TEMP}/governance-verification.json"
 
       - name: Recheck current main and variable snapshots after environment approval
@@ -485,10 +486,14 @@ jobs:
       - name: Extract exact deployed version
         id: version
         env:
+          GOVERNANCE_VERIFICATION_FILE: ${{ runner.temp }}/governance-verification.json
           WRANGLER_OUTPUT_FILE: ${{ runner.temp }}/wrangler-deploy.ndjson
         run: |
           node - <<'NODE'
           const fs = require("node:fs");
+          const { wranglerVersion } = JSON.parse(
+            fs.readFileSync(process.env.GOVERNANCE_VERIFICATION_FILE, "utf8"),
+          );
           const records = fs
             .readFileSync(process.env.WRANGLER_OUTPUT_FILE, "utf8")
             .split(/\r?\n/)
@@ -501,10 +506,11 @@ jobs:
             (record) => record.type === "wrangler-session" && record.version === 1,
           );
           if (
+            !/^\d+\.\d+\.\d+$/.test(wranglerVersion) ||
             sessions.length !== 1 ||
-            sessions[0].wrangler_version !== "4.114.0"
+            sessions[0].wrangler_version !== wranglerVersion
           ) {
-            throw new Error("Wrangler output does not identify the pinned 4.114.0 session");
+            throw new Error("Wrangler output does not identify the governed version");
           }
           if (deployments.length !== 1) {
             throw new Error(`expected one Wrangler deploy record, received ${deployments.length}`);

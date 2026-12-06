@@ -97,6 +97,7 @@ jobs:
             --repository-root _governance \
             --component _governance/cloudflare/website/component.yaml \
             --expected-commit "${EXPECTED_INFRA_COMMIT}" \
+            --installed-wrangler-package apps/website/node_modules/wrangler/package.json \
             > "${RUNNER_TEMP}/governance-verification.json"
 
       - name: Validate request and current governance

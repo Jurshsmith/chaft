@@ -6,6 +6,10 @@ import { pathToFileURL } from "node:url";
 const EXPECTED_REPOSITORY = "Jurshsmith/chaft-infra";
 const EXPECTED_ACCOUNT_ID = "1354b55cd97e5051f32727c8dad4399d";
 const EXPECTED_SITE_URL = "https://chaft.ai";
+const EXACT_VERSION = /^\d+\.\d+\.\d+$/;
+const PACKAGE_WRANGLER_PIN = JSON.parse(
+  readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+).devDependencies.wrangler;
 
 function fail(message) {
   throw new Error(`governance validation failed: ${message}`);
@@ -64,6 +68,9 @@ function requireValue(values, path, expected) {
 }
 
 export function validateGovernanceDocument(source) {
+  if (!EXACT_VERSION.test(PACKAGE_WRANGLER_PIN)) {
+    fail("website package must pin an exact Wrangler version");
+  }
   const values = parseYamlScalars(source);
   const expectations = {
     "apiVersion": "infra.chaft.dev/v1alpha1",
@@ -81,7 +88,7 @@ export function validateGovernanceDocument(source) {
     "spec.deployment.productionBranch": "main",
     "spec.worker.name": "chaft-website",
     "spec.worker.configPath": "apps/website/wrangler.jsonc",
-    "spec.worker.wranglerVersion": "4.114.0",
+    "spec.worker.wranglerVersion": PACKAGE_WRANGLER_PIN,
     "spec.worker.compatibilityDate": "2026-07-26",
     "spec.worker.workersDev": false,
     "spec.worker.previewUrls": false,
@@ -115,7 +122,15 @@ export function validateGovernanceDocument(source) {
     canonicalOrigin: EXPECTED_SITE_URL,
     repository: EXPECTED_REPOSITORY,
     worker: "chaft-website",
+    wranglerVersion: PACKAGE_WRANGLER_PIN,
   };
+}
+
+export function validateInstalledWrangler(source, expectedVersion) {
+  const { name, version } = JSON.parse(source);
+  if (!EXACT_VERSION.test(expectedVersion) || name !== "wrangler" || version !== expectedVersion) {
+    fail("installed Wrangler package does not match the governed version");
+  }
 }
 
 function git(repositoryRoot, ...args) {
@@ -128,6 +143,7 @@ function git(repositoryRoot, ...args) {
 export function validateGovernanceCheckout({
   componentPath,
   expectedCommit,
+  installedWranglerPackage,
   repositoryRoot,
 }) {
   if (!/^[a-f0-9]{40}$/.test(expectedCommit)) {
@@ -149,8 +165,13 @@ export function validateGovernanceCheckout({
   }
 
   const document = readFileSync(resolve(componentPath), "utf8");
+  const governance = validateGovernanceDocument(document);
+  validateInstalledWrangler(
+    readFileSync(resolve(installedWranglerPackage), "utf8"),
+    governance.wranglerVersion,
+  );
   return {
-    ...validateGovernanceDocument(document),
+    ...governance,
     governanceCommit: head,
   };
 }
@@ -165,6 +186,7 @@ function main() {
   const result = validateGovernanceCheckout({
     componentPath: argument("--component"),
     expectedCommit: argument("--expected-commit"),
+    installedWranglerPackage: argument("--installed-wrangler-package"),
     repositoryRoot: argument("--repository-root"),
   });
   process.stdout.write(`${JSON.stringify(result)}\n`);

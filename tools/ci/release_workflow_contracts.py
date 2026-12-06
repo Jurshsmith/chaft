@@ -836,6 +836,22 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
             "matrix: ${{ fromJson(needs.preflight.outputs.macos_matrix) }}",
             signing,
         )
+        install_step = "      - name: Install pinned macOS installer builder\n"
+        self.assertIn(install_step, signing)
+        installer_setup = signing.split(install_step, 1)[1].split("\n      - name:", 1)[0]
+        installer_venv = '"${RUNNER_TEMP}/chaft-macos-installer"'
+        installer_python = '"${RUNNER_TEMP}/chaft-macos-installer/bin/python"'
+        self.assertIn(f"python3 -m venv {installer_venv}", installer_setup)
+        self.assertIn(f"{installer_python} -m pip --isolated install", installer_setup)
+        self.assertIn("--require-hashes", installer_setup)
+        self.assertIn("--only-binary=:all:", installer_setup)
+        self.assertIn("--no-cache-dir", installer_setup)
+        self.assertIn("-r packaging/macos/requirements-installer.txt", installer_setup)
+        self.assertNotIn("secrets.", installer_setup)
+        self.assertNotIn("continue-on-error:", installer_setup)
+        signer_command = f"{installer_python} tools/desktop/sign-macos-release.py"
+        self.assertIn(signer_command, signing)
+        self.assertLess(signing.index(install_step), signing.index("Verify original build metadata"))
         for secret in (
             "CHAFT_MACOS_SIGNING_P12_BASE64",
             "CHAFT_MACOS_SIGNING_P12_PASSWORD",
@@ -847,7 +863,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
             self.assertNotIn(secret, self.canary_promotion)
         self.assertLess(
             signing.index("Verify original build metadata"),
-            signing.index("sign-macos-release.py"),
+            signing.index(signer_command),
         )
         self.assertEqual(signing.count("verify-release-metadata.py release"), 2)
         self.assertIn("--entitlements apps/desktop-qt/resources/macos/Chaft.entitlements", signing)
@@ -876,6 +892,25 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertIn(team_id_expr, promotion_prepare)
         self.assertIn("--trusted-apple-team-id", promotion_prepare)
         self.assertIn("--${target}-trusted-verification-receipt", promotion_prepare)
+
+    def test_signed_macos_canary_requires_branded_layout_at_both_download_boundaries(self) -> None:
+        for job, step, directory in (
+            ("actions_smoke", "Smoke downloaded macOS DMG", "build/canary-input"),
+            ("release_smoke", "Smoke macOS release download", "build/release-download"),
+        ):
+            with self.subTest(job=job):
+                smoke_job = job_block(self.canary_publish, job)
+                step_header = f"      - name: {step}\n"
+                self.assertIn(step_header, smoke_job)
+                smoke_step = smoke_job.split(step_header, 1)[1].split("\n      - name:", 1)[0]
+                self.assertIn("if: runner.os == 'macOS'", smoke_step)
+                self.assertIn(
+                    "env:\n          CHAFT_REQUIRE_BRANDED_INSTALLER: "
+                    "${{ needs.preflight.outputs.sign_macos_effective }}",
+                    smoke_step,
+                )
+                self.assertIn(f"run: tools/desktop/macos-dmg-smoke.sh {directory}", smoke_step)
+                self.assertNotIn("continue-on-error:", smoke_job)
 
     def test_linux_canary_private_key_is_isolated_and_verification_is_independent(self) -> None:
         signing = job_block(self.canary_publish, "sign_linux")

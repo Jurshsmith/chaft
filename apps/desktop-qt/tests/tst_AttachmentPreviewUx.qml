@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Window
 import QtTest
 import Chaft
 
@@ -106,12 +107,22 @@ TestCase {
     function test_zoom_resets_when_opening_another_preview() {
         openImage()
         const viewport = findChild(dialog.contentItem, "attachmentPreviewViewport")
+        const fit = findChild(dialog.contentItem, "attachmentPreviewFit")
         const zoomIn = findChild(dialog.contentItem, "attachmentPreviewZoomIn")
+        const previewWindow = viewport.Window.window
+
+        verify(waitForPolish(previewWindow))
         mouseClick(zoomIn)
         compare(viewport.zoomStep, 1)
-        mouseClick(findChild(dialog.contentItem, "attachmentPreviewFit"))
+
+        tryCompare(fit, "enabled", true)
+        verify(waitForPolish(previewWindow))
+        mouseClick(fit)
         compare(viewport.zoomStep, 0)
+
+        verify(waitForPolish(previewWindow))
         mouseClick(zoomIn)
+        compare(viewport.zoomStep, 1)
         const previousRequest = chaftController.previewRequest
         selectedChannelId = "chn_two"
         tryCompare(dialog, "visible", false)

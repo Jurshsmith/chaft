@@ -1,9 +1,15 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import {
   parseYamlScalars,
   validateGovernanceDocument,
+  validateInstalledWrangler,
 } from "./governance-validation.mjs";
+
+const wranglerPin = JSON.parse(
+  readFileSync(new URL("../package.json", import.meta.url), "utf8"),
+).devDependencies.wrangler;
 
 function component(overrides = "") {
   return `apiVersion: infra.chaft.dev/v1alpha1
@@ -27,7 +33,7 @@ spec:
   worker:
     name: chaft-website
     configPath: apps/website/wrangler.jsonc
-    wranglerVersion: "4.114.0"
+    wranglerVersion: "${wranglerPin}"
     compatibilityDate: "2026-07-26"
     workersDev: false
     previewUrls: false
@@ -64,7 +70,19 @@ describe("website deployment governance", () => {
       canonicalOrigin: "https://chaft.ai",
       repository: "Jurshsmith/chaft-infra",
       worker: "chaft-website",
+      wranglerVersion: wranglerPin,
     });
+  });
+
+  it("rejects a stale governance pin or a different installed Wrangler version", () => {
+    expect(() =>
+      validateGovernanceDocument(component().replace(`"${wranglerPin}"`, '"0.0.0"')),
+    ).toThrow(/wranglerVersion/);
+    const installedPackage = (version) => JSON.stringify({ name: "wrangler", version });
+    expect(() => validateInstalledWrangler(installedPackage("0.0.0"), wranglerPin)).toThrow(
+      /installed Wrangler package/,
+    );
+    expect(() => validateInstalledWrangler(installedPackage(wranglerPin), wranglerPin)).not.toThrow();
   });
 
   it("rejects disabled production even if the rest of the document is valid", () => {

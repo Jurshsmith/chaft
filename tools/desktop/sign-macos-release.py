@@ -16,6 +16,7 @@ import secrets
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 from typing import Callable, Protocol, Sequence
@@ -58,8 +59,11 @@ NESTED_BUNDLE_SUFFIXES = (
     ".plugin",
 )
 NOTARY_KEYCHAIN_PROFILE = "chaft-notary"
-HDIUTIL_CREATE_MAX_ATTEMPTS = 5
-HDIUTIL_CREATE_RETRY_DELAY_SECONDS = 3.0
+DMG_BUILD_MAX_ATTEMPTS = 5
+DMG_BUILD_RETRY_DELAY_SECONDS = 3.0
+INSTALLER_BUILDER = (
+    Path(__file__).resolve().parents[2] / "packaging/macos/build-installer.py"
+)
 IDENTITY_LINE_PATTERN = re.compile(
     r'^\s*\d+\)\s+([0-9A-Fa-f]{40})\s+"(Developer ID Application:[^"]+)"\s*$',
     re.MULTILINE,
@@ -407,32 +411,27 @@ def parse_existing_keychains(output: str) -> list[str]:
     return result
 
 
-def create_udzo_dmg(
+def build_installer_dmg(
     runner: Runner,
     *,
-    stage_dir: Path,
+    app_path: Path,
     volname: str,
     output_dmg: Path,
-    package_name: str,
-    max_attempts: int = HDIUTIL_CREATE_MAX_ATTEMPTS,
-    retry_delay_seconds: float = HDIUTIL_CREATE_RETRY_DELAY_SECONDS,
+    max_attempts: int = DMG_BUILD_MAX_ATTEMPTS,
+    retry_delay_seconds: float = DMG_BUILD_RETRY_DELAY_SECONDS,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> None:
-    """Create a compressed UDZO DMG, retrying transient macOS Resource busy races."""
+    """Create the branded DMG, retrying transient macOS Resource busy races."""
 
     args = [
-        "hdiutil",
-        "create",
-        "-volname",
+        sys.executable,
+        "-I",
+        str(INSTALLER_BUILDER),
+        str(app_path),
         volname,
-        "-srcfolder",
-        str(stage_dir),
-        "-ov",
-        "-format",
-        "UDZO",
         str(output_dmg),
     ]
-    description = f"create signed UDZO DMG {package_name}"
+    description = f"build branded installer {output_dmg.name}"
     for attempt in range(1, max_attempts + 1):
         result = runner.run(args, env=command_environment())
         if result.returncode == 0:
@@ -633,7 +632,6 @@ def sign_and_notarize(
                 ["xattr", "-cr", str(staged_app)],
                 description="strip extended attributes from staged Chaft.app",
             )
-            os.symlink("/Applications", stage_dir / "Applications")
             run_step(
                 exec_runner,
                 ["hdiutil", "detach", str(mount_dir)],
@@ -673,14 +671,12 @@ def sign_and_notarize(
             )
             verify_signed_app_metadata(exec_runner, staged_app, team_id)
 
-            # Build compressed UDZO DMG and sign the container.
-            volname = package.stem
-            create_udzo_dmg(
+            # Build the Finder layout around the signed app, then sign the container.
+            build_installer_dmg(
                 exec_runner,
-                stage_dir=stage_dir,
-                volname=volname,
+                app_path=staged_app,
+                volname=package.stem,
                 output_dmg=signed_dmg,
-                package_name=package.name,
             )
             run_step(
                 exec_runner,

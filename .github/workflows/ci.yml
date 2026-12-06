@@ -386,10 +386,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y protobuf-compiler openjdk-21-jre-headless
           mkdir -p "$HOME/.local/share/tla" "$HOME/.local/bin"
+          # Upstream republishes the v1.8.0 prerelease. Pin the reviewed asset by ID.
           curl --fail --silent --show-error -L \
-            "https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar" \
+            --header 'Accept: application/octet-stream' \
+            --header 'X-GitHub-Api-Version: 2026-03-10' \
+            "https://api.github.com/repos/tlaplus/tlaplus/releases/assets/839645666" \
             -o "$HOME/.local/share/tla/tla2tools.jar"
-          echo "05d7411488abe0abaa2a9f6c8cbb2a1cfa5003e25775b3b8e4c80999bb32f63e  $HOME/.local/share/tla/tla2tools.jar" | sha256sum -c -
+          echo "28db9aefb82351b746c3d87cfab58a9c82ae704ebcc9ee7544b79e68462d6f1b  $HOME/.local/share/tla/tla2tools.jar" | sha256sum -c -
           elan_archive="${RUNNER_TEMP}/elan-x86_64-unknown-linux-gnu.tar.gz"
           elan_unpack="${RUNNER_TEMP}/elan-unpack"
           curl --fail --silent --show-error -L \

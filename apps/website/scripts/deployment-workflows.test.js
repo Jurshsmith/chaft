@@ -70,6 +70,11 @@ describe("website deployment workflow safety gates", () => {
       expect(source).toContain("ssh-key: ${{ secrets.CHAFT_INFRA_DEPLOY_KEY }}");
       expect(source).toContain("node apps/website/scripts/governance-validation.mjs");
       expect(source).toContain("--expected-commit");
+      expect(source).toContain(
+        "--installed-wrangler-package apps/website/node_modules/wrangler/package.json",
+      );
+      const mutation = name === "deploy-website.yml" ? "--tag \"${SOURCE_COMMIT}\"" : "pnpm exec wrangler rollback";
+      expect(source.indexOf("--installed-wrangler-package")).toBeLessThan(source.indexOf(mutation));
     }
   });
 
@@ -79,6 +84,7 @@ describe("website deployment workflow safety gates", () => {
     expect(deploy).toContain("/workers/domains?service=chaft-website");
     expect(deploy).toContain("domains-after.json");
     expect(deploy).toContain("node scripts/verify-public-deployment.mjs");
+    expect(deploy).toContain("sessions[0].wrangler_version !== wranglerVersion");
     expect(deploy).toContain('"chaft-website-deployment-record"');
     expect(deploy).toContain("retention-days: 90");
 
