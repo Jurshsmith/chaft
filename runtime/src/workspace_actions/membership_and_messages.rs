@@ -276,6 +276,7 @@ impl LocalRuntime {
         }
         validate_metadata_field_size("invite ID", &invite_id, WORKSPACE_INVITE_ID_MAX_BYTES)?;
 
+        let expected_ids = self.store.list_event_ids_for_workspace(&workspace_id.0)?;
         let context = self.workspace_write_context(&workspace_id)?;
         let mut invite = SignableEvent::new(
             workspace_id.clone(),
@@ -287,7 +288,25 @@ impl LocalRuntime {
             },
         );
         invite.parents = context.head_event_ids.clone();
-        let invite = self.sign_authorize_and_append_with_history(invite, &context.events)?;
+        let invite = self.identity.sign_event(invite);
+        chaft_core::authorize_event_with_history(&context.events, &invite)?;
+        if self.store.list_event_ids_for_workspace(&workspace_id.0)? != expected_ids {
+            return Err(chaft_store::StoreError::WorkspaceHistoryChanged.into());
+        }
+        if let Some(record) = context.state.invites.get(&invite_id) {
+            self.revoke_coordinated_invite(
+                &workspace_id,
+                &invite_id,
+                &record.created_by_device_id,
+                &record.sync_expectation,
+            )?;
+        }
+        self.store
+            .append_events_atomically_if_workspace_history_matches(
+                &workspace_id.0,
+                &expected_ids,
+                std::slice::from_ref(&invite),
+            )?;
 
         Ok(ResolvedWorkspaceInvite {
             workspace_id: workspace_id.0,

@@ -1049,6 +1049,13 @@ QtObject {
                 row.reminderHidden = row.reminderHidden === true
                 var secureClaim = String(row.sourceType || "").trim()
                     === "invite_claim"
+                var payload = secureClaim ? root.pendingAccessRequestPayload(row) : null
+                row.coordinatedHandoff = Boolean(payload && payload.coordination)
+                if (row.coordinatedHandoff) {
+                    row.deliveryLabel = "a workspace teammate"
+                    row.deliveryHasAddress = chaftController.accessHandoffPeerEndpoints(
+                        payload, row.deliveryPeerEndpoint || "").length > 0
+                }
                 var badgeLabels = {
                     approved: "Approved",
                     closed: "Closed",

@@ -189,6 +189,12 @@ fn all_event_body_variants() -> Vec<EventBody> {
             invitee_device_id: DeviceId("dev_claimant".to_owned()),
             request_id: "req_wire_claim".to_owned(),
         },
+        EventBody::WorkspaceInviteRedeemed {
+            invite_id: "inv_wire_capability".to_owned(),
+            request_id: "req_wire_claim".to_owned(),
+            invitee_device_id: DeviceId("dev_claimant".to_owned()),
+            proof_json: "{\"registration\":{},\"claim\":{},\"permit\":{}}".to_owned(),
+        },
         EventBody::WorkspaceInviteResolved {
             invite_id: "inv_wire".to_owned(),
             resolution: WorkspaceInviteResolution::Revoked,

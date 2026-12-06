@@ -260,6 +260,16 @@ impl LocalRuntime {
             .events
             .iter()
             .find(|signed| signed.event_id.0 == active_member_event_id)?;
+        if let EventBody::WorkspaceInviteRedeemed {
+            invite_id,
+            request_id,
+            invitee_device_id,
+            ..
+        } = &member_event.event.body
+        {
+            return (invitee_device_id == local_device_id)
+                .then(|| (invite_id.clone(), request_id.clone()));
+        }
         let EventBody::MemberInvited {
             invitee_device_id, ..
         } = &member_event.event.body
@@ -302,6 +312,51 @@ impl LocalRuntime {
         context: &WorkspaceWriteContext,
     ) -> Result<Option<CanonicalWorkspaceInviteClaim>, RuntimeError> {
         let local_device_id = self.identity.device_id();
+        if let Some(local) = &receipt.coordination {
+            let Some(member_event_id) =
+                self.active_invite_membership_event_id(context, local_device_id)
+            else {
+                return Ok(None);
+            };
+            let display_name = receipt.display_name.trim();
+            if display_name.is_empty() || !receipt.response_imported {
+                return Ok(None);
+            }
+            validate_metadata_field_size(
+                "display name",
+                display_name,
+                DEVICE_DISPLAY_NAME_MAX_BYTES,
+            )?;
+            let matches_local_claim = context.events.iter().any(|event| {
+                if event.event_id.0 != member_event_id {
+                    return false;
+                }
+                if let EventBody::WorkspaceInviteRedeemed {
+                    invite_id,
+                    request_id,
+                    invitee_device_id,
+                    proof_json,
+                } = &event.event.body
+                {
+                    invite_id == &receipt.invite_id
+                        && request_id == &receipt.request_id
+                        && invitee_device_id == local_device_id
+                        && serde_json::from_str::<CoordinationAdmission>(proof_json).is_ok_and(
+                            |proof| {
+                                proof.registration == local.registration
+                                    && proof.claim == local.claim
+                                    && verify_coordination_admission(&proof)
+                            },
+                        )
+                } else {
+                    false
+                }
+            });
+            return Ok(matches_local_claim.then(|| CanonicalWorkspaceInviteClaim {
+                display_name: display_name.to_owned(),
+                member_event_id,
+            }));
+        }
         let request_events = context
             .events
             .iter()
@@ -926,6 +981,23 @@ pub(crate) fn validate_invite_artifact(
         &inviter_signature,
     )
     .map_err(|_| RuntimeError::InvalidWorkspaceInviteClaim)?;
+    if let Some(coordination) = &artifact.coordination {
+        let registration = &coordination.registration;
+        let fields = &registration.fields;
+        if artifact.role != chaft_types::WorkspaceRole::Member
+            || fields.workspace_id != artifact.workspace_id
+            || fields.invite_id != artifact.invite_id
+            || fields.issuer_device_id != artifact.inviter_device_id
+            || fields.issuer_public_key != artifact.inviter_public_key
+            || fields.capability_public_key != artifact.capability_public_key
+            || fields.expires_at_ms != expiry_ms(&artifact.expires_at)?
+            || fields.max_claims != max_claims
+            || coordination.peers.len() > 4
+            || !chaft_identity::verify_coordination_registration(registration)
+        {
+            return Err(RuntimeError::InvalidWorkspaceInviteClaim);
+        }
+    }
     Ok(())
 }
 

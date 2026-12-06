@@ -493,7 +493,26 @@ impl WorkspaceState {
                 invite_id,
                 invitee_device_id,
                 request_id,
+            }
+            | EventBody::WorkspaceInviteRedeemed {
+                invite_id,
+                invitee_device_id,
+                request_id,
+                ..
             } => {
+                if matches!(
+                    &signed.event.body,
+                    EventBody::WorkspaceInviteRedeemed { .. }
+                ) {
+                    self.members.insert(
+                        invitee_device_id.clone(),
+                        WorkspaceMemberView {
+                            device_id: invitee_device_id.clone(),
+                            role: WorkspaceRole::Member,
+                            membership_event_id: signed.event_id.clone(),
+                        },
+                    );
+                }
                 if let Some(invite) = self.invites.get_mut(invite_id) {
                     invite.invitee_device_id = invitee_device_id.clone();
                     invite.request_id = Some(request_id.clone());
@@ -1075,6 +1094,7 @@ impl WorkspaceState {
             EventBody::WorkspaceInviteRecorded { .. }
                 | EventBody::WorkspaceInviteCapabilityCreated { .. }
                 | EventBody::WorkspaceInviteClaimed { .. }
+                | EventBody::WorkspaceInviteRedeemed { .. }
                 | EventBody::WorkspaceInviteResolved { .. }
         ) {
             return;

@@ -367,6 +367,7 @@ pub(crate) fn applied_event_has_timeline_item(
         | EventBody::WorkspaceInviteRecorded { .. }
         | EventBody::WorkspaceInviteCapabilityCreated { .. }
         | EventBody::WorkspaceInviteClaimed { .. }
+        | EventBody::WorkspaceInviteRedeemed { .. }
         | EventBody::WorkspaceInviteResolved { .. }
         | EventBody::WorkspaceJoinRequestRecorded { .. }
         | EventBody::WorkspaceJoinRequestResolved { .. }

@@ -16,6 +16,17 @@ TestCase {
         property var pendingJoinRequests: ({})
         property string keyTransferJson: ""
         property int writes: 0
+        property bool accessEnvelopePullInFlight: false
+        property var offeredEndpoints: []
+        property var pulls: []
+
+        function accessHandoffPeerEndpoints(_payload, _legacy) { return offeredEndpoints }
+
+        function pullAccessResponsesFromPeer(endpoint, workspaceId, id, userInitiated) {
+            pulls = pulls.concat([{endpoint: endpoint, workspaceId: workspaceId,
+                                  id: id, userInitiated: userInitiated}])
+            return true
+        }
 
         function storePendingJoinRequests(requests) {
             writes += 1
@@ -42,10 +53,12 @@ TestCase {
     property WorkspaceEntryLogic entryLogic: WorkspaceEntryLogic { root: entry }
     property var toastHost: ({ show: function() {} })
     property bool approvalStaged: false
+    property var pendingAccessRequests: []
     property string pendingAccessRequestSentUnpersistedKey: ""
 
     function copyMap(value) { return Object.assign({}, value) }
     function parsedCredentialObject(text) { return JSON.parse(text) }
+    function pendingAccessRequestPayload(row) { return parsedCredentialObject(row.artifact) }
     function keyTransferFileText() { return chaftController.keyTransferJson }
     function keyTransferObject() { return JSON.parse(keyTransferFileText()) }
     function keyTransferIsJoinRequest() {
@@ -74,6 +87,10 @@ TestCase {
         chaftController.pendingJoinRequests = ({})
         chaftController.keyTransferJson = requestArtifact
         chaftController.writes = 0
+        chaftController.offeredEndpoints = []
+        chaftController.pulls = []
+        pendingAccessRequests = []
+        lifecycleLogic.lastAccessResponseEndpointByRequest = ({})
         entry.closed = false
     }
 
@@ -120,6 +137,31 @@ TestCase {
         compare(row.status, "unverified_response")
         compare(row.error, "Unverified closure notice")
         compare(row.resolvedAt, "2026-03-01T12:00:00Z")
+    }
+
+    function test_coordinatedResponseChecksRotateAndKeepTheExactScope() {
+        var row = {
+            canCheckResponse: true,
+            coordinatedHandoff: true,
+            requestId: requestId,
+            workspaceId: "workspace-one",
+            deliveryPeerEndpoint: "old-route",
+            artifact: requestArtifact
+        }
+        pendingAccessRequests = [row]
+        chaftController.offeredEndpoints = ["peer-one", "peer-two"]
+        verify(lifecycleLogic.pullPendingAccessRequestResponse(row, false))
+        verify(lifecycleLogic.pullPendingAccessRequestResponse(row, true))
+        chaftController.offeredEndpoints = ["peer-one"]
+        verify(lifecycleLogic.pullPendingAccessRequestResponse(row, false))
+        compare(chaftController.pulls.length, 3)
+        compare(chaftController.pulls[0].endpoint, "peer-one")
+        compare(chaftController.pulls[1].endpoint, "peer-two")
+        compare(chaftController.pulls[2].endpoint, "peer-one")
+        compare(chaftController.pulls[1].workspaceId, row.workspaceId)
+        compare(chaftController.pulls[1].id, requestId)
+        compare(chaftController.pulls[0].userInitiated, false)
+        compare(chaftController.pulls[1].userInitiated, true)
     }
 
     function test_approvalArrivingWhileDismissIsOpenKeepsTheRequestTracked() {

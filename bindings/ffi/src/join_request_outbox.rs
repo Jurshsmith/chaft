@@ -245,38 +245,62 @@ pub(crate) fn runtime_submit_join_request_outbox_entry_direct_result(
                 "queued join request has no peer endpoint",
             )
         })?;
-        let peer = direct_peer_address(peer_endpoint)?;
+        let now = current_unix_ms();
+        let mut candidates = Vec::new();
+        if let Ok(claim) = serde_json::from_str::<WorkspaceInviteClaim>(&entry.request_text)
+            && let Some(coordinated) = claim.coordination
+        {
+            for route in coordinated.peers.into_iter().take(4) {
+                let expires = u64::try_from(route.expires_at_ms).unwrap_or_default();
+                if expires > now && !candidates.contains(&route.endpoint) {
+                    candidates.push(route.endpoint);
+                }
+            }
+            let issuer_endpoint = claim.payload.delivery_peer_endpoint;
+            if !issuer_endpoint.is_empty() && !candidates.contains(&issuer_endpoint) {
+                candidates.push(issuer_endpoint);
+            }
+        } else {
+            candidates.push(peer_endpoint);
+        }
+        let peers = candidates
+            .into_iter()
+            .filter_map(|endpoint| direct_peer_address(endpoint).ok())
+            .collect::<Vec<_>>();
         let workspace_id = entry.workspace_id.clone().map(WorkspaceId);
-        let request_bytes = entry.request_text.clone().into_bytes();
+        let request_bytes = entry.request_text.into_bytes();
 
         run_on_worker_thread(move || {
             let transport = IrohTransport::shared_from_environment();
-            let submit_result = run_network_future(transport.submit_join_request(
-                &peer,
-                workspace_id.as_ref(),
-                request_bytes,
-            ))?;
-            let entry = match submit_result {
-                Ok(()) => mark_join_request_outbox_entry(
-                    &data_dir,
-                    &entry_id,
-                    Some(payload_gen),
-                    OutboxStatus::Delivered,
-                    None,
-                )?,
-                Err(error) => {
-                    let message = error.to_string();
-                    let _ = mark_join_request_outbox_entry(
-                        &data_dir,
-                        &entry_id,
-                        Some(payload_gen),
-                        OutboxStatus::Failed,
-                        Some(message.clone()),
-                    );
-                    return Err(ffi_error("runtime_submit_join_request_failed", message));
+            let mut message = "No reachable invite route is configured.".to_owned();
+            for peer in peers {
+                let result = run_network_future(transport.submit_join_request(
+                    &peer,
+                    workspace_id.as_ref(),
+                    request_bytes.clone(),
+                ))?;
+                match result {
+                    Ok(()) => {
+                        let entry = mark_join_request_outbox_entry(
+                            &data_dir,
+                            &entry_id,
+                            Some(payload_gen),
+                            OutboxStatus::Delivered,
+                            None,
+                        )?;
+                        return Ok(SubmittedJoinRequestOutboxEntry { entry });
+                    }
+                    Err(error) => message = error.to_string(),
                 }
-            };
-            Ok(SubmittedJoinRequestOutboxEntry { entry })
+            }
+            let _ = mark_join_request_outbox_entry(
+                &data_dir,
+                &entry_id,
+                Some(payload_gen),
+                OutboxStatus::Failed,
+                Some(message.clone()),
+            );
+            Err(ffi_error("runtime_submit_join_request_failed", message))
         })
     })
 }

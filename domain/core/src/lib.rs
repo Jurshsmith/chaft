@@ -109,6 +109,10 @@ pub enum AuthorizationError {
     InviteAlreadyAccepted { invite_id: String },
     #[error("invite {invite_id:?} has no claims remaining")]
     InviteExhausted { invite_id: String },
+    #[error(
+        "workspace invite redemption is not authorized by the signed coordination proof and invite history"
+    )]
+    InvalidInviteRedemption,
     #[error("invite {invite_id:?} is targeted at {expected_device_id:?}, not {actual_device_id:?}")]
     InviteTargetMismatch {
         invite_id: String,

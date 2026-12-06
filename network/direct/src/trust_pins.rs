@@ -379,6 +379,9 @@ pub(crate) fn reinvited_device_id(event: &SignedEvent) -> Option<&DeviceId> {
         }
         | EventBody::WorkspaceInviteClaimed {
             invitee_device_id, ..
+        }
+        | EventBody::WorkspaceInviteRedeemed {
+            invitee_device_id, ..
         } => Some(invitee_device_id),
         _ => None,
     }
@@ -466,6 +469,9 @@ pub(crate) fn reject_if_event_uses_revoked_device(
             invitee_device_id, ..
         }
         | EventBody::WorkspaceInviteClaimed {
+            invitee_device_id, ..
+        }
+        | EventBody::WorkspaceInviteRedeemed {
             invitee_device_id, ..
         } => Some(invitee_device_id),
         EventBody::MemberRoleUpdated {

@@ -4,6 +4,7 @@
 #include <QIcon>
 #include <QJsonObject>
 #include <QString>
+#include <QStringList>
 #include <QVariantMap>
 
 namespace chaft::desktop {
@@ -20,6 +21,13 @@ QByteArray workspaceAccessCardJson(const QString &workspaceId, const QString &wo
 QString keyTransferStatusLabel(const QByteArray &bytes);
 bool isWorkspaceInviteResponseText(const QString &text);
 bool accessApprovalMatchesCurrentHandoff(const QString &currentText, const QString &approvalText);
+bool workspaceInviteClaimRunsOnMember(const QJsonObject &request);
+bool workspaceMemberCanManageAccess(const QVariantMap &snapshot,
+                                    const QString &workspaceId,
+                                    const QString &localDeviceId);
+QStringList workspaceInviteHandoffEndpoints(const QJsonObject &artifact,
+                                            const QString &legacyEndpoint,
+                                            qint64 nowMs);
 bool workspaceInviteClaimErrorIsTerminal(const QString &message);
 QIcon desktopNotificationIcon();
 QVariantMap initialWorkspaceSnapshot();

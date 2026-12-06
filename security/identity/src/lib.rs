@@ -1,4 +1,6 @@
+mod invite_redemption;
 mod kdf_cache;
+pub use invite_redemption::*;
 mod persistence;
 mod verification;
 

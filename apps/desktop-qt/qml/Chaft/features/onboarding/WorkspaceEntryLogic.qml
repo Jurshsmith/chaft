@@ -82,9 +82,16 @@ QtObject {
         if (root.approvalInviteNeedsRequest) {
             return String(root.workspaceInvite.peerEndpoint || "").trim()
         }
-        return root.secureInviteClaim
-            ? String(root.claimableInvite.peerEndpoint || "").trim()
-            : ""
+        if (!root.secureInviteClaim) {
+            return ""
+        }
+        var legacyEndpoint = String(root.claimableInvite.peerEndpoint || "").trim()
+        if (!root.claimableInvite.coordination) {
+            return legacyEndpoint
+        }
+        var endpoints = chaftController.accessHandoffPeerEndpoints(
+            root.claimableInvite, legacyEndpoint)
+        return endpoints.length > 0 ? endpoints[0] : ""
     }
 
     function joinRequestSourceType() {
@@ -132,6 +139,9 @@ QtObject {
     }
 
     function joinRequestDeliveryLabel() {
+        if (root.secureInviteClaim && root.claimableInvite.coordination) {
+            return "a workspace teammate"
+        }
         var displayName = root.workspaceCardDeliveryDisplayName()
         if (displayName.length > 0) {
             return displayName
@@ -167,7 +177,7 @@ QtObject {
             var time = sentAt.length > 0 ? "Sent " + sentAt + ". " : ""
             return time + (root.secureInviteClaim
                 ? "Chaft is checking for access from " + target
-                    + ". If it does not arrive, ask them for a fresh invite."
+                    + ". If access does not arrive, ask an admin for a fresh invite."
                 : "Chaft will let you know when access arrives.")
         }
         if (root.joinRequestPreparedAction === "send-failed") {

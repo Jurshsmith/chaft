@@ -81,6 +81,7 @@ pub(crate) fn event_timeline_message_id(event: &SignedEvent) -> Option<&chaft_ty
         | EventBody::WorkspaceInviteRecorded { .. }
         | EventBody::WorkspaceInviteCapabilityCreated { .. }
         | EventBody::WorkspaceInviteClaimed { .. }
+        | EventBody::WorkspaceInviteRedeemed { .. }
         | EventBody::WorkspaceInviteResolved { .. }
         | EventBody::WorkspaceJoinRequestRecorded { .. }
         | EventBody::WorkspaceJoinRequestResolved { .. }
@@ -163,6 +164,7 @@ pub(crate) fn channel_activity_body_override_event_id(
         | EventBody::WorkspaceInviteRecorded { .. }
         | EventBody::WorkspaceInviteCapabilityCreated { .. }
         | EventBody::WorkspaceInviteClaimed { .. }
+        | EventBody::WorkspaceInviteRedeemed { .. }
         | EventBody::WorkspaceInviteResolved { .. }
         | EventBody::WorkspaceJoinRequestRecorded { .. }
         | EventBody::WorkspaceJoinRequestResolved { .. }
@@ -228,6 +230,7 @@ pub(crate) fn collect_applied_timeline_body_override_event_ids(
         | EventBody::WorkspaceInviteRecorded { .. }
         | EventBody::WorkspaceInviteCapabilityCreated { .. }
         | EventBody::WorkspaceInviteClaimed { .. }
+        | EventBody::WorkspaceInviteRedeemed { .. }
         | EventBody::WorkspaceInviteResolved { .. }
         | EventBody::WorkspaceJoinRequestRecorded { .. }
         | EventBody::WorkspaceJoinRequestResolved { .. }

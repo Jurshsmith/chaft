@@ -232,37 +232,47 @@ fn protoc_event_envelope_byte_parity() {
 }
 
 #[test]
-fn protoc_workspace_details_event_byte_parity() {
+fn protoc_workspace_details_and_invite_redemption_event_byte_parity() {
     let Some(protoc) = require_or_skip_protoc() else {
         return;
     };
-    let signed = SignedEvent::from_author_signature(
-        SignableEvent {
-            schema_version: 2,
-            workspace_id: WorkspaceId("wrk_parity".to_owned()),
-            channel_id: None,
-            author_device_id: DeviceId("dev_parity".to_owned()),
-            timestamp: HybridTimestamp {
-                physical_ms: 1_700_000_123_456,
-                logical: 7,
-            },
-            parents: vec![EventId("evt_parent_a".to_owned())],
-            author_seq: Some(2),
-            author_prev_event_id: Some(EventId("evt_parent_a".to_owned())),
-            body: EventBody::WorkspaceDetailsUpdated {
-                name: "Studio · 更新".to_owned(),
-            },
+    for body in [
+        EventBody::WorkspaceDetailsUpdated {
+            name: "Studio · 更新".to_owned(),
         },
-        vec![0x55; 32],
-        vec![0x66; 64],
-    );
-    let wire_bytes = encode_event(&signed);
-    let protoc_reencoded = protoc_roundtrip(&protoc, "chaft.v1.EventEnvelope", &wire_bytes);
-    assert_eq!(protoc_reencoded, wire_bytes);
-    assert_eq!(
-        decode_event(&protoc_reencoded).expect("decode workspace details"),
-        signed
-    );
+        EventBody::WorkspaceInviteRedeemed {
+            invite_id: "inv_shared".to_owned(),
+            request_id: "req_shared".to_owned(),
+            invitee_device_id: DeviceId("dev_shared".to_owned()),
+            proof_json: r#"{"registration":{},"claim":{},"permit":{}}"#.to_owned(),
+        },
+    ] {
+        let signed = SignedEvent::from_author_signature(
+            SignableEvent {
+                schema_version: 2,
+                workspace_id: WorkspaceId("wrk_parity".to_owned()),
+                channel_id: None,
+                author_device_id: DeviceId("dev_parity".to_owned()),
+                timestamp: HybridTimestamp {
+                    physical_ms: 1_700_000_123_456,
+                    logical: 7,
+                },
+                parents: vec![EventId("evt_parent_a".to_owned())],
+                author_seq: Some(2),
+                author_prev_event_id: Some(EventId("evt_parent_a".to_owned())),
+                body,
+            },
+            vec![0x55; 32],
+            vec![0x66; 64],
+        );
+        let wire_bytes = encode_event(&signed);
+        let protoc_reencoded = protoc_roundtrip(&protoc, "chaft.v1.EventEnvelope", &wire_bytes);
+        assert_eq!(protoc_reencoded, wire_bytes);
+        assert_eq!(
+            decode_event(&protoc_reencoded).expect("decode typed workspace event"),
+            signed
+        );
+    }
 }
 
 #[test]

@@ -47,11 +47,13 @@ void ChaftController::runJoinRequestInboxRefresh(const QString &workspaceId,
     const auto runtimeDir = m_runtimeDir;
     const auto identityFile = m_identityFile;
     const auto timelineLimit = configuredTimelineLimit();
+    const auto canManageAccess =
+        workspaceMemberCanManageAccess(m_workspaceSnapshot, workspaceId, m_deviceId);
     m_executor.submit(
         [guard, listFn, ackFn, recordFn, recordWithResponseRouteFn,
          claimInviteFn, stageResponseFn, queueResponseOutboxFn, snapshotFn,
          snapshotLatestFn, freeString, runtimeDir, identityFile, workspaceId,
-         generation, userInitiated, timelineLimit]() {
+         generation, userInitiated, timelineLimit, canManageAccess]() {
           const auto runtimeDirBytes = runtimeDir.toUtf8();
           const auto identityFileBytes = identityFile.toUtf8();
           const auto workspaceIdBytes = workspaceId.toUtf8();
@@ -116,6 +118,11 @@ void ChaftController::runJoinRequestInboxRefresh(const QString &workspaceId,
                 continue;
               }
 
+              const bool coordinatedClaim = workspaceInviteClaimRunsOnMember(request);
+              if (!canManageAccess && !coordinatedClaim) {
+                continue;
+              }
+
               if (requestKind ==
                   QStringLiteral("chaft.workspace-invite-claim.v1")) {
                 const auto requestTextBytes = requestText.toUtf8();
@@ -138,7 +145,7 @@ void ChaftController::runJoinRequestInboxRefresh(const QString &workspaceId,
                   if (firstRecordError.isEmpty()) {
                     firstRecordError = claimError;
                   }
-                  if (workspaceInviteClaimErrorIsTerminal(claimError)) {
+                  if (!coordinatedClaim && workspaceInviteClaimErrorIsTerminal(claimError)) {
                     const auto entryIdBytes = entryId.toUtf8();
                     QString ackError;
                     const auto ackJson = takeFfiString(
@@ -163,7 +170,7 @@ void ChaftController::runJoinRequestInboxRefresh(const QString &workspaceId,
                     request.value(QStringLiteral("responsePeerEndpoint"))
                         .toString()
                         .trimmed();
-                // Persist the owner-hosted pull fallback before attempting the
+                // Persist the host's pull fallback before attempting the
                 // invitee's advertised route. A queued direct delivery only
                 // proves that a retry record exists; the endpoint may be stale.
                 // The inbox copy keeps the response recoverable by its exact
@@ -360,6 +367,9 @@ void ChaftController::runJoinRequestInboxRefresh(const QString &workspaceId,
                   return;
                 }
                 guard->setJoinRequestInboxInFlight(false);
+                if (queuedClaimResponseCount > 0) {
+                  guard->queueJoinResponseOutboxDrain();
+                }
                 if (generation != guard->m_joinRequestInboxGeneration ||
                     guard->m_workspaceId != workspaceId) {
                   return;
@@ -372,9 +382,6 @@ void ChaftController::runJoinRequestInboxRefresh(const QString &workspaceId,
                   return;
                 }
                 if (recordedCount > 0) {
-                  if (queuedClaimResponseCount > 0) {
-                    guard->queueJoinResponseOutboxDrain();
-                  }
                   if (snapshotValue.isEmpty()) {
                     guard->setSyncStatus(snapshotError);
                     return;
@@ -411,7 +418,7 @@ void ChaftController::runJoinRequestInboxRefresh(const QString &workspaceId,
         });
   }
 
-void ChaftController::runWorkspaceJoinRequestDirectSubmit(const QString &peerEndpoint,
+void ChaftController::runWorkspaceJoinRequestDirectSubmit(const QStringList &peerEndpoints,
                                            const QString &workspaceId,
                                            const QString &requestJson,
                                            const QString &requestId) {
@@ -425,64 +432,86 @@ void ChaftController::runWorkspaceJoinRequestDirectSubmit(const QString &peerEnd
     const auto runtimeDir = m_runtimeDir;
     m_executor.submit(
         [guard, submitFn, queueOutboxFn, submitOutboxFn, ackOutboxFn,
-         freeString, runtimeDir, peerEndpoint, workspaceId, requestJson,
+         freeString, runtimeDir, peerEndpoints, workspaceId, requestJson,
          requestId]() {
           const auto runtimeDirBytes = runtimeDir.toUtf8();
-          const auto peerEndpointBytes = peerEndpoint.toUtf8();
           const auto workspaceIdBytes = workspaceId.toUtf8();
           const auto requestJsonBytes = requestJson.toUtf8();
           QString error;
           QJsonObject value;
+          const auto artifact = QJsonDocument::fromJson(requestJsonBytes).object();
+          const auto isEligible = [&artifact](const QString &endpoint) {
+            return workspaceInviteHandoffEndpoints(
+                       artifact, endpoint, QDateTime::currentMSecsSinceEpoch())
+                .contains(endpoint);
+          };
           if (queueOutboxFn != nullptr && submitOutboxFn != nullptr &&
               !runtimeDirBytes.isEmpty()) {
-            const auto queuedJson = takeWorkerFfiString(
-                queueOutboxFn(runtimeDirBytes.constData(),
-                              peerEndpointBytes.constData(),
-                              workspaceIdBytes.isEmpty()
-                                  ? nullptr
-                                  : workspaceIdBytes.constData(),
-                              requestJsonBytes.constData()),
-                freeString, &error);
-            const auto queuedValue =
-                error.isEmpty() ? resultValueFromWorkerJson(queuedJson, &error)
-                                : QJsonObject();
-            const auto entry = queuedValue.value(QStringLiteral("entry")).toObject();
-            const auto entryId =
-                entry.value(QStringLiteral("entryId")).toString().trimmed();
-            if (error.isEmpty() && entryId.isEmpty()) {
-              error = QStringLiteral("queued access request is missing an ID");
-            }
-            if (error.isEmpty()) {
-              const auto entryIdBytes = entryId.toUtf8();
-              const auto submittedJson = takeWorkerFfiString(
-                  submitOutboxFn(runtimeDirBytes.constData(),
-                                 entryIdBytes.constData()),
+            const auto first = std::find_if(peerEndpoints.cbegin(), peerEndpoints.cend(), isEligible);
+            if (first == peerEndpoints.cend()) {
+              error = QStringLiteral("teammate addresses expired");
+            } else {
+              const auto peerEndpointBytes = first->toUtf8();
+              const auto queuedJson = takeWorkerFfiString(
+                  queueOutboxFn(runtimeDirBytes.constData(),
+                                peerEndpointBytes.constData(),
+                                workspaceIdBytes.isEmpty()
+                                    ? nullptr
+                                    : workspaceIdBytes.constData(),
+                                requestJsonBytes.constData()),
                   freeString, &error);
-              value = error.isEmpty()
-                          ? resultValueFromWorkerJson(submittedJson, &error)
-                          : QJsonObject();
-              if (!value.isEmpty() && ackOutboxFn != nullptr) {
-                QString ackError;
-                const auto ackJson = takeWorkerFfiString(
-                    ackOutboxFn(runtimeDirBytes.constData(),
-                                entryIdBytes.constData()),
-                    freeString, &ackError);
-                if (ackError.isEmpty()) {
-                  (void)resultValueFromWorkerJson(ackJson, &ackError);
+              const auto queuedValue =
+                  error.isEmpty() ? resultValueFromWorkerJson(queuedJson, &error)
+                                  : QJsonObject();
+              const auto entry = queuedValue.value(QStringLiteral("entry")).toObject();
+              const auto entryId =
+                  entry.value(QStringLiteral("entryId")).toString().trimmed();
+              if (error.isEmpty() && entryId.isEmpty()) {
+                error = QStringLiteral("queued access request is missing an ID");
+              }
+              if (error.isEmpty()) {
+                const auto entryIdBytes = entryId.toUtf8();
+                const auto submittedJson = takeWorkerFfiString(
+                    submitOutboxFn(runtimeDirBytes.constData(),
+                                   entryIdBytes.constData()),
+                    freeString, &error);
+                value = error.isEmpty()
+                            ? resultValueFromWorkerJson(submittedJson, &error)
+                            : QJsonObject();
+                if (!value.isEmpty() && ackOutboxFn != nullptr) {
+                  QString ackError;
+                  const auto ackJson = takeWorkerFfiString(
+                      ackOutboxFn(runtimeDirBytes.constData(),
+                                  entryIdBytes.constData()),
+                      freeString, &ackError);
+                  if (ackError.isEmpty()) {
+                    (void)resultValueFromWorkerJson(ackJson, &ackError);
+                  }
                 }
               }
             }
           } else {
-            const auto json = takeWorkerFfiString(
-                submitFn(peerEndpointBytes.constData(),
-                         workspaceIdBytes.isEmpty()
-                             ? nullptr
-                             : workspaceIdBytes.constData(),
-                         requestJsonBytes.constData()),
-                freeString, &error);
-            value =
-                error.isEmpty() ? resultValueFromWorkerJson(json, &error)
-                                : QJsonObject();
+            error = QStringLiteral("teammate addresses expired");
+            for (const auto &peerEndpoint : peerEndpoints) {
+              if (!isEligible(peerEndpoint)) {
+                continue;
+              }
+              const auto peerEndpointBytes = peerEndpoint.toUtf8();
+              error.clear();
+              const auto json = takeWorkerFfiString(
+                  submitFn(peerEndpointBytes.constData(),
+                           workspaceIdBytes.isEmpty()
+                               ? nullptr
+                               : workspaceIdBytes.constData(),
+                           requestJsonBytes.constData()),
+                  freeString, &error);
+              value =
+                  error.isEmpty() ? resultValueFromWorkerJson(json, &error)
+                                  : QJsonObject();
+              if (!value.isEmpty()) {
+                break;
+              }
+            }
           }
 
           if (guard.isNull()) {

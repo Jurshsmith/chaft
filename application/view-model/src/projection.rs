@@ -947,6 +947,7 @@ pub(crate) fn channel_access_history_row_parts(
         | EventBody::WorkspaceInviteRecorded { .. }
         | EventBody::WorkspaceInviteCapabilityCreated { .. }
         | EventBody::WorkspaceInviteClaimed { .. }
+        | EventBody::WorkspaceInviteRedeemed { .. }
         | EventBody::WorkspaceInviteResolved { .. }
         | EventBody::WorkspaceJoinRequestRecorded { .. }
         | EventBody::WorkspaceJoinRequestResolved { .. }

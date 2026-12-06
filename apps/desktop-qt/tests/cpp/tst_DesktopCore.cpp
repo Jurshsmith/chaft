@@ -1,3 +1,4 @@
+#include "access/AccessPayloadHelpers.h"
 #include "async/RuntimeExecutor.h"
 #include "config/DesktopConfigStore.h"
 #include "ffi/FfiJsonHelpers.h"
@@ -49,6 +50,62 @@ class DesktopCoreTests : public QObject {
   Q_OBJECT
 
 private slots:
+  void coordinatedInviteHandoffFiltersRoutesAtUseTime() {
+    const auto expired = QStringLiteral("direct+tcp://192.0.2.10:4000");
+    const auto first = QStringLiteral("direct+tcp://192.0.2.20:4000");
+    const auto second = QStringLiteral("direct+tcp://192.0.2.30:4000");
+    const auto makePeer = [](const QString &deviceId, const QString &endpoint, qint64 expires) {
+      return QJsonObject{{QStringLiteral("deviceId"), deviceId},
+                         {QStringLiteral("endpoint"), endpoint},
+                         {QStringLiteral("expiresAtMs"), expires}};
+    };
+    const QJsonArray peers{
+        makePeer(QStringLiteral("expired"), expired, 150),
+        makePeer(QStringLiteral("invalid"), QStringLiteral("bad-address"), 300),
+        makePeer(QStringLiteral("member-one"), first, 250),
+        makePeer(QStringLiteral("duplicate"), first, 250),
+        makePeer(QStringLiteral("member-two"), second, 400),
+    };
+    const QJsonObject coordination{{QStringLiteral("registration"), QJsonObject{}},
+                                   {QStringLiteral("claim"), QJsonObject{}},
+                                   {QStringLiteral("peers"), peers}};
+    QJsonObject request{{QStringLiteral("kind"),
+                         QStringLiteral("chaft.workspace-invite-claim.v1")},
+                        {QStringLiteral("coordination"), coordination}};
+    QVERIFY(workspaceInviteClaimRunsOnMember(request));
+    QCOMPARE(workspaceInviteHandoffEndpoints(request, expired, 200),
+             (QStringList{first, second}));
+    QCOMPARE(workspaceInviteHandoffEndpoints(request, expired, 350), QStringList{second});
+    request.insert(QStringLiteral("deliveryPeerEndpoint"), expired);
+    QVERIFY(workspaceInviteHandoffEndpoints(request, expired, 401).isEmpty());
+    const auto issuer = QStringLiteral("direct+tcp://192.0.2.40:4000");
+    request.insert(QStringLiteral("deliveryPeerEndpoint"), issuer);
+    QCOMPARE(workspaceInviteHandoffEndpoints(request, expired, 401), QStringList{issuer});
+    request.remove(QStringLiteral("coordination"));
+    QVERIFY(!workspaceInviteClaimRunsOnMember(request));
+    QCOMPARE(workspaceInviteHandoffEndpoints(request, expired, 401), QStringList{expired});
+    request.insert(QStringLiteral("kind"), QStringLiteral("chaft.workspace-join-request.v1"));
+    request.insert(QStringLiteral("coordination"), coordination);
+    QVERIFY(!workspaceInviteClaimRunsOnMember(request));
+  }
+
+  void accessRoleIsScopedToTheSelectedWorkspace() {
+    const auto workspaceId = QStringLiteral("workspace-one");
+    const auto deviceId = QStringLiteral("device-one");
+    const QVariantList members{
+        QVariantMap{{QStringLiteral("deviceId"), deviceId},
+                    {QStringLiteral("role"), QStringLiteral("member")}},
+        QVariantMap{{QStringLiteral("deviceId"), QStringLiteral("device-two")},
+                    {QStringLiteral("role"), QStringLiteral("admin")}},
+    };
+    const QVariantMap snapshot{{QStringLiteral("workspaceId"), workspaceId},
+                               {QStringLiteral("members"), members}};
+    QVERIFY(!workspaceMemberCanManageAccess(snapshot, workspaceId, deviceId));
+    QVERIFY(workspaceMemberCanManageAccess(snapshot, workspaceId, QStringLiteral("device-two")));
+    QVERIFY(!workspaceMemberCanManageAccess(snapshot, QStringLiteral("workspace-other"),
+                                            QStringLiteral("device-two")));
+  }
+
   void macRuntimeMonitorCoalescesWakeAndDistinguishesLocalAddresses() {
 #if defined(Q_OS_MACOS)
     MacRuntimeMonitor monitor;

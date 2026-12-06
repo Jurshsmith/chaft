@@ -35,7 +35,9 @@ pub(super) struct InviteBootstrapRoutes {
 
 pub(super) fn invite_bootstrap_routes(
     state: &WorkspaceState,
-    claim: &WorkspaceInviteClaim,
+    issuing_device: &str,
+    recipient_device: &str,
+    primary_endpoint: &str,
 ) -> Vec<WorkspaceInviteBootstrapRoute> {
     let now = current_time_ms();
     let mut candidates = state
@@ -43,9 +45,9 @@ pub(super) fn invite_bootstrap_routes(
         .values()
         .filter(|peer| {
             !peer.is_backup_peer
-                && peer.device_id.0 != claim.payload.delivery_device_id
-                && peer.device_id.0 != claim.payload.device_id
-                && peer.endpoint != claim.payload.delivery_peer_endpoint
+                && peer.device_id.0 != issuing_device
+                && peer.device_id.0 != recipient_device
+                && peer.endpoint != primary_endpoint
                 && peer.expires_at_ms.is_some_and(|expires| expires > now)
                 && state.members.contains_key(&peer.device_id)
                 && usable_bootstrap_endpoint(&peer.endpoint)

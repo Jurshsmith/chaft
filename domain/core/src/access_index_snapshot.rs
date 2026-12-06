@@ -10,7 +10,7 @@ use chaft_types::{
 };
 
 use super::{
-    ChannelAccess, MessageAccess, WorkspaceAccessIndex, WorkspaceInviteAccess,
+    ChannelAccess, InviteRedemption, MessageAccess, WorkspaceAccessIndex, WorkspaceInviteAccess,
     WorkspaceJoinRequestAccess,
 };
 use crate::{
@@ -361,6 +361,11 @@ impl WorkspaceAccessIndex {
                     claimed_device_ids,
                     claimed_request_ids,
                     approved_device_request_pairs,
+                    redemption: if invite.invitee_device_id.is_some() {
+                        InviteRedemption::Legacy
+                    } else {
+                        InviteRedemption::SnapshotWithoutCreation
+                    },
                 },
             );
         }

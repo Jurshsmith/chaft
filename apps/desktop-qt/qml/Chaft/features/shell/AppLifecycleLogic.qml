@@ -5,6 +5,7 @@ import Chaft
 QtObject {
     required property var root
     property var attachmentFetchJob: ({})
+    property var lastAccessResponseEndpointByRequest: ({})
     property string firstHistoryAttemptWorkspaceId: ""
     property string firstHistoryRequestedWorkspaceId: ""
     property var attemptedFirstHistoryEndpoints: []
@@ -277,12 +278,25 @@ QtObject {
         if (chaftController.accessEnvelopePullInFlight) {
             return false
         }
-        var endpoint = String((row && row.deliveryPeerEndpoint) || "").trim()
-        var workspaceId = String((row && row.workspaceId) || "").trim()
+        var endpoint = String(row.deliveryPeerEndpoint || "").trim()
+        var workspaceId = String(row.workspaceId || "").trim()
+        var requestId = String(row.requestId || "").trim()
+        if (row.coordinatedHandoff) {
+            var payload = root.pendingAccessRequestPayload(row)
+            var endpoints = payload ? chaftController.accessHandoffPeerEndpoints(payload, endpoint) : []
+            if (endpoints.length === 0) {
+                if (userInitiated) {
+                    root.toastHost.show("info", "These teammate addresses expired. Ask for a fresh invite.")
+                }
+                return false
+            }
+            var previous = lastAccessResponseEndpointByRequest[requestId] || ""
+            var index = endpoints.indexOf(previous)
+            endpoint = endpoints[(index + 1) % endpoints.length]
+        }
         if (endpoint.length === 0 || workspaceId.length === 0) {
             return false
         }
-        var requestId = String((row && row.requestId) || "").trim()
         if (String((row && row.status) || "") === "sent_unpersisted") {
             // Retry the durable status write, but do not block a response
             // check: the request artifact and correlation ID were saved before
@@ -291,13 +305,25 @@ QtObject {
         }
         if (requestId.length === 0
                 || !chaftController.pullAccessResponsesFromPeer(
-                    endpoint, workspaceId, requestId)) {
+                    endpoint, workspaceId, requestId, userInitiated === true)) {
             return false
+        }
+        if (row.coordinatedHandoff) {
+            var activeEndpoints = ({})
+            for (var activeRow of root.pendingAccessRequests) {
+                var activeRequestId = String(activeRow.requestId || "").trim()
+                if (Object.prototype.hasOwnProperty.call(lastAccessResponseEndpointByRequest, activeRequestId)) {
+                    activeEndpoints[activeRequestId] = lastAccessResponseEndpointByRequest[activeRequestId]
+                }
+            }
+            activeEndpoints[requestId] = endpoint
+            lastAccessResponseEndpointByRequest = activeEndpoints
         }
         if (userInitiated) {
             root.toastHost.show(
                 "info",
-                "Checking for approval from " + String(row.deliveryLabel || "the workspace admin") + ".",
+                row.coordinatedHandoff ? "Checking a teammate for workspace access."
+                    : "Checking for approval from " + String(row.deliveryLabel || "the workspace admin") + ".",
                 "",
                 "",
                 3000)

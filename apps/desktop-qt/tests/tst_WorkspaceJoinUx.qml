@@ -9,9 +9,11 @@ TestCase {
     readonly property string requestId: "matching-join"
     readonly property string responseText: JSON.stringify({
         kind: "chaft.workspace-invite-response.v1",
-        requestId: requestId
+        requestId: requestId,
+        workspaceId: "join-target"
     })
     property string selectedWorkspace: ""
+    property string pendingWorkspace: "join-target"
     property string loadedCredential: ""
     property int importCount: 0
     property bool autoJoinRequested: true
@@ -57,6 +59,7 @@ TestCase {
     function pendingAccessRequestRowByRequestId(id) {
         return id === requestId
             ? { requestId: id, status: "approved", displayName: "Teammate",
+                workspaceId: pendingWorkspace, sourceType: "invite_claim",
                 autoJoin: autoJoinRequested }
             : ({})
     }
@@ -67,6 +70,7 @@ TestCase {
 
     function init() {
         selectedWorkspace = ""
+        pendingWorkspace = "join-target"
         loadedCredential = ""
         importCount = 0
         autoJoinRequested = true
@@ -97,6 +101,13 @@ TestCase {
         verify(!credentialLogic.openReceivedApprovalInvite(false))
         verify(!credentialLogic.openReceivedApprovalInvite(true, requestId))
         compare(workspaceEntryDialog.joinRequestPreparedRequestId, "unrelated")
+        compare(loadedCredential, "")
+        compare(importCount, 0)
+    }
+
+    function test_response_for_another_workspace_cannot_auto_join() {
+        pendingWorkspace = "another-workspace"
+        verify(!credentialLogic.openReceivedApprovalInvite(false, requestId))
         compare(loadedCredential, "")
         compare(importCount, 0)
     }

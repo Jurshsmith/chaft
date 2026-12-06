@@ -12,6 +12,10 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum RuntimeError {
+    #[error("workspace invite redemption service is unavailable")]
+    InviteRedemptionUnavailable,
+    #[error("workspace invite could not be redeemed ({status})")]
+    InviteRedemptionRejected { status: u16 },
     #[error("I/O error: {0}")]
     Io(#[from] std::io::Error),
     #[error("identity error: {0}")]

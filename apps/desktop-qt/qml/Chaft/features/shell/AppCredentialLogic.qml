@@ -331,7 +331,9 @@ QtObject {
             return false
         }
         var pendingRequest = root.pendingAccessRequestRowByRequestId(responseRequestId)
-        if (pendingRequest.status !== "approved") {
+        if (pendingRequest.status !== "approved"
+                || String(pendingRequest.workspaceId || "").trim()
+                    !== String(response.workspaceId || "").trim()) {
             return false
         }
         var entry = root.workspaceEntryDialog
@@ -339,6 +341,7 @@ QtObject {
             && entry.joinRequestPreparedRequestId === responseRequestId
         var entryAvailable = !entry.visible || matchesEntry
         var autoJoin = forceOpen !== true && pendingRequest.autoJoin === true
+            && pendingRequest.sourceType === "invite_claim"
             && root.keyTransferIsInviteResponse()
             && (matchesEntry || (!entry.visible && root.currentWorkspaceId().length === 0))
             && root.runtimeAccessReady && !chaftController.joinRequestSubmitInFlight
@@ -803,7 +806,9 @@ QtObject {
                 title: claimInviteExpired ? "Invite expired" : "Secure invite ready",
                 message: claimInviteExpired
                     ? "Ask a workspace admin for a new invite."
-                    : "Join from this device. Workspace access stays encrypted until the owner responds.",
+                    : (parsed.coordination
+                        ? "Join from this device when a workspace teammate is reachable."
+                        : "Join from this device. Workspace access stays encrypted until the owner responds."),
                 rows: rows,
                 canImport: false,
                 warning: claimInviteExpired

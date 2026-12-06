@@ -210,9 +210,9 @@ pub use workspace_actions::{
     UpdatedDeviceProfile, UpdatedMemberRole, UpdatedPersonProfile, UpdatedWorkspaceAccessPolicy,
 };
 pub use workspace_invites::{
-    ClaimedWorkspaceInvite, CreatedWorkspaceInvite, ImportedWorkspaceInviteResponse,
-    WorkspaceInviteArtifact, WorkspaceInviteBootstrapRoute, WorkspaceInviteClaim,
-    WorkspaceInviteResponse,
+    ClaimedWorkspaceInvite, CoordinatedWorkspaceClaim, CoordinatedWorkspaceInvite,
+    CreatedWorkspaceInvite, ImportedWorkspaceInviteResponse, WorkspaceInviteArtifact,
+    WorkspaceInviteBootstrapRoute, WorkspaceInviteClaim, WorkspaceInviteResponse,
 };
 #[cfg(test)]
 pub(crate) use workspace_listing::MAX_WORKSPACE_SUMMARY_PAGE_ROWS;

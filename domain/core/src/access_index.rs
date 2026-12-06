@@ -1,10 +1,12 @@
 use std::collections::{HashMap, HashSet};
 
+use chaft_identity::verify_coordination_admission;
 use chaft_types::{
-    ChannelId, ContentKeyScope, DeviceId, EventBody, EventId, MessageId, PersonId, SignedEvent,
-    WorkspaceId, WorkspaceJoinRequestResolution, WorkspaceRole,
+    ChannelId, ContentKeyScope, CoordinationAdmission, DeviceId, EventBody, EventId, MessageId,
+    PersonId, SignedEvent, WorkspaceId, WorkspaceJoinRequestResolution, WorkspaceRole,
     effective_workspace_invite_max_claims,
 };
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 use crate::{
     AuthorizationError,
@@ -59,6 +61,21 @@ pub(crate) struct WorkspaceInviteAccess {
     claimed_device_ids: HashSet<DeviceId>,
     claimed_request_ids: HashSet<String>,
     approved_device_request_pairs: HashSet<(DeviceId, String)>,
+    redemption: InviteRedemption,
+}
+
+#[derive(Debug, Clone)]
+enum InviteRedemption {
+    Legacy,
+    SnapshotWithoutCreation,
+    Coordinated {
+        creator: DeviceId,
+        role: WorkspaceRole,
+        capability_public_key: String,
+        coordinator_public_key: String,
+        expires_at_ms: Option<u64>,
+        used_slots: HashSet<u32>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -273,6 +290,12 @@ impl WorkspaceAccessIndex {
                         invite_id: invite_id.clone(),
                     }
                 })?;
+                // Compact snapshots do not record whether a bearer invite was
+                // created for coordinated redemption. Never bypass the ledger
+                // based on one of those summaries.
+                if !matches!(invite.redemption, InviteRedemption::Legacy) {
+                    return Err(AuthorizationError::InvalidInviteRedemption);
+                }
                 if invite.revoked {
                     return Err(AuthorizationError::InviteRevoked {
                         invite_id: invite_id.clone(),
@@ -294,6 +317,88 @@ impl WorkspaceAccessIndex {
                 }
                 if invite.claimed_device_ids.contains(invitee_device_id)
                     || invite.claimed_request_ids.contains(request_id)
+                {
+                    return Err(AuthorizationError::InviteAlreadyClaimed {
+                        invite_id: invite_id.clone(),
+                        invitee_device_id: invitee_device_id.clone(),
+                        request_id: request_id.clone(),
+                    });
+                }
+                if let Some(req) = self.join_requests.get(request_id)
+                    && &req.requester_device_id != invitee_device_id
+                {
+                    return Err(AuthorizationError::InviteTargetMismatch {
+                        invite_id: invite_id.clone(),
+                        expected_device_id: req.requester_device_id.clone(),
+                        actual_device_id: invitee_device_id.clone(),
+                    });
+                }
+                Ok(())
+            }
+            EventBody::WorkspaceInviteRedeemed {
+                invite_id,
+                request_id,
+                invitee_device_id,
+                proof_json,
+            } => {
+                let author_role = self.require_rooted_member(&event.event.author_device_id)?;
+                require_role(author_role, Action::RedeemWorkspaceInvite)?;
+                if event.event.channel_id.is_some()
+                    || self.removed_device_ids.contains(invitee_device_id)
+                {
+                    return Err(AuthorizationError::InvalidInviteRedemption);
+                }
+                if self.roles.contains_key(invitee_device_id) {
+                    return Err(AuthorizationError::MemberAlreadyExists {
+                        device_id: invitee_device_id.clone(),
+                    });
+                }
+                let invite = self.invites.get(invite_id).ok_or_else(|| {
+                    AuthorizationError::InviteNotFound {
+                        invite_id: invite_id.clone(),
+                    }
+                })?;
+                if invite.revoked {
+                    return Err(AuthorizationError::InviteRevoked {
+                        invite_id: invite_id.clone(),
+                    });
+                }
+                if invite.claim_count >= invite.max_claims {
+                    return Err(AuthorizationError::InviteExhausted {
+                        invite_id: invite_id.clone(),
+                    });
+                }
+                let InviteRedemption::Coordinated {
+                    creator,
+                    role: WorkspaceRole::Member,
+                    capability_public_key,
+                    coordinator_public_key,
+                    expires_at_ms: Some(expires_at_ms),
+                    used_slots,
+                } = &invite.redemption
+                else {
+                    return Err(AuthorizationError::InvalidInviteRedemption);
+                };
+                let proof = serde_json::from_str::<CoordinationAdmission>(proof_json)
+                    .map_err(|_| AuthorizationError::InvalidInviteRedemption)?;
+                let registration = &proof.registration.fields;
+                let claim = &proof.claim.fields;
+                if registration.workspace_id != self.workspace_id.0
+                    || registration.invite_id != *invite_id
+                    || registration.issuer_device_id != creator.0
+                    || registration.capability_public_key != *capability_public_key
+                    || registration.coordinator_public_key != *coordinator_public_key
+                    || registration.expires_at_ms != *expires_at_ms
+                    || registration.max_claims != invite.max_claims
+                    || claim.claimant_device_id != invitee_device_id.0
+                    || claim.request_id != *request_id
+                    || !verify_coordination_admission(&proof)
+                {
+                    return Err(AuthorizationError::InvalidInviteRedemption);
+                }
+                if invite.claimed_device_ids.contains(invitee_device_id)
+                    || invite.claimed_request_ids.contains(request_id)
+                    || used_slots.contains(&proof.permit.fields.slot)
                 {
                     return Err(AuthorizationError::InviteAlreadyClaimed {
                         invite_id: invite_id.clone(),
@@ -744,6 +849,7 @@ impl WorkspaceAccessIndex {
                         claimed_device_ids: HashSet::new(),
                         claimed_request_ids: HashSet::new(),
                         approved_device_request_pairs,
+                        redemption: InviteRedemption::Legacy,
                     },
                 );
                 if let Some(req_id) = request_id
@@ -757,8 +863,34 @@ impl WorkspaceAccessIndex {
             EventBody::WorkspaceInviteCapabilityCreated {
                 invite_id,
                 max_claims,
+                role,
+                expires_at,
+                capability_public_key,
+                sync_expectation,
                 ..
             } => {
+                let redemption = if sync_expectation.len() == 64
+                    && sync_expectation
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+                {
+                    let expires_at_ms =
+                        OffsetDateTime::parse(expires_at, &Rfc3339)
+                            .ok()
+                            .and_then(|time| {
+                                u64::try_from(time.unix_timestamp_nanos() / 1_000_000).ok()
+                            });
+                    InviteRedemption::Coordinated {
+                        creator: event.event.author_device_id.clone(),
+                        role: *role,
+                        capability_public_key: capability_public_key.clone(),
+                        coordinator_public_key: sync_expectation.clone(),
+                        expires_at_ms,
+                        used_slots: HashSet::new(),
+                    }
+                } else {
+                    InviteRedemption::Legacy
+                };
                 self.invites.insert(
                     invite_id.clone(),
                     WorkspaceInviteAccess {
@@ -769,6 +901,7 @@ impl WorkspaceAccessIndex {
                         claimed_device_ids: HashSet::new(),
                         claimed_request_ids: HashSet::new(),
                         approved_device_request_pairs: HashSet::new(),
+                        redemption,
                     },
                 );
             }
@@ -776,8 +909,23 @@ impl WorkspaceAccessIndex {
                 invite_id,
                 invitee_device_id,
                 request_id,
+            }
+            | EventBody::WorkspaceInviteRedeemed {
+                invite_id,
+                invitee_device_id,
+                request_id,
+                ..
             } => {
                 if let Some(invite) = self.invites.get_mut(invite_id) {
+                    if let EventBody::WorkspaceInviteRedeemed { proof_json, .. } = &event.event.body
+                        && let InviteRedemption::Coordinated { used_slots, .. } =
+                            &mut invite.redemption
+                        && let Ok(proof) = serde_json::from_str::<CoordinationAdmission>(proof_json)
+                    {
+                        used_slots.insert(proof.permit.fields.slot);
+                        self.roles
+                            .insert(invitee_device_id.clone(), WorkspaceRole::Member);
+                    }
                     invite.claim_count = invite.claim_count.saturating_add(1);
                     invite.claimed_device_ids.insert(invitee_device_id.clone());
                     invite.claimed_request_ids.insert(request_id.clone());
@@ -986,6 +1134,7 @@ impl WorkspaceAccessIndex {
             EventBody::WorkspaceInviteRecorded { .. }
                 | EventBody::WorkspaceInviteCapabilityCreated { .. }
                 | EventBody::WorkspaceInviteClaimed { .. }
+                | EventBody::WorkspaceInviteRedeemed { .. }
                 | EventBody::WorkspaceInviteResolved { .. }
         ) {
             for invite in self.invites.values_mut() {

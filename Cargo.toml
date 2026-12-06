@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "application/view-model",
     "apps/chaft-cli",
+    "apps/chaft-invite-redemption",
     "apps/chaft-node",
     "benchmarks",
     "bindings/ffi",

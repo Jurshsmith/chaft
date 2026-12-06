@@ -30,6 +30,11 @@ use crate::{
 mod bootstrap_routes;
 pub use bootstrap_routes::WorkspaceInviteBootstrapRoute;
 use bootstrap_routes::{InviteBootstrapRoutes, InviteWorkspaceKeyGrant, invite_bootstrap_routes};
+mod coordinated;
+use chaft_identity::verify_coordination_admission;
+use chaft_types::{CoordinationAdmission, CoordinationClaim, CoordinationRegistrationFields};
+pub use coordinated::{CoordinatedWorkspaceClaim, CoordinatedWorkspaceInvite};
+use coordinated::{bind_claim_fields, coordinated_marker, expiry_ms};
 mod persistence;
 use persistence::*;
 
@@ -82,6 +87,8 @@ pub struct WorkspaceInviteArtifact {
     pub peer_endpoint: String,
     pub sync_expectation: String,
     pub created_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordination: Option<CoordinatedWorkspaceInvite>,
 }
 
 impl WorkspaceInviteArtifact {
@@ -132,6 +139,8 @@ pub struct WorkspaceInviteClaim {
     pub payload: WorkspaceInviteClaimPayload,
     pub device_signature: String,
     pub capability_signature: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub coordination: Option<CoordinatedWorkspaceClaim>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -152,6 +161,8 @@ pub(crate) struct WorkspaceInviteResponsePayload {
     sealed_workspace_key: SealedPayload,
     peer_endpoint: String,
     created_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    coordination: Option<CoordinationAdmission>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -220,6 +231,8 @@ pub(crate) struct WorkspaceInviteClaimReceipt {
     response_imported: bool,
     #[serde(default)]
     imported_response_digest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    coordination: Option<CoordinatedWorkspaceClaim>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -326,6 +339,44 @@ impl LocalRuntime {
         let invite_id = generated_id("inv", capability.verifying_key_bytes().as_slice());
         validate_metadata_field_size("invite ID", &invite_id, WORKSPACE_INVITE_ID_MAX_BYTES)?;
 
+        let mut coordination = if role == WorkspaceRole::Member {
+            self.configured_invite_coordinator()?
+                .map(|(coordinator_url, coordinator_public_key)| {
+                    let peers = invite_bootstrap_routes(
+                        &context.state,
+                        self.identity.device_id().0.as_str(),
+                        "",
+                        &peer_endpoint,
+                    );
+                    self.register_coordinated_invite(
+                        CoordinationRegistrationFields {
+                            workspace_id: workspace_id.0.clone(),
+                            invite_id: invite_id.clone(),
+                            issuer_device_id: self.identity.device_id().0.clone(),
+                            issuer_public_key: encode_hex(&self.identity.verifying_key_bytes()),
+                            capability_public_key: capability_public_key.clone(),
+                            max_claims,
+                            expires_at_ms: expiry_ms(&expires_at)?,
+                            coordinator_public_key,
+                            coordinator_url,
+                        },
+                        peers,
+                    )
+                })
+                .transpose()?
+        } else {
+            None
+        };
+        let published_sync_expectation = coordination
+            .as_ref()
+            .map(|coordinated| {
+                coordinated
+                    .registration
+                    .fields
+                    .coordinator_public_key
+                    .clone()
+            })
+            .unwrap_or_else(|| sync_expectation.clone());
         let mut event = SignableEvent::new(
             workspace_id.clone(),
             None,
@@ -336,12 +387,15 @@ impl LocalRuntime {
                 role,
                 expires_at: expires_at.clone(),
                 capability_public_key: capability_public_key.clone(),
-                sync_expectation: sync_expectation.clone(),
+                sync_expectation: published_sync_expectation,
                 max_claims: Some(max_claims),
             },
         );
         event.parents = context.head_event_ids;
         let event = self.sign_authorize_and_append_with_history(event, &context.events)?;
+        if let Some(coordinated) = &mut coordination {
+            coordinated.creation_event = Some(event.clone());
+        }
         let inviter_display_name = context
             .state
             .profiles
@@ -367,6 +421,7 @@ impl LocalRuntime {
             peer_endpoint,
             sync_expectation,
             created_at: current_timestamp(),
+            coordination,
         };
         artifact.inviter_signature = encode_hex(
             &self
@@ -442,10 +497,28 @@ impl LocalRuntime {
             created_at: current_timestamp(),
         };
         let signing_bytes = serde_json::to_vec(&payload)?;
+        let coordination = artifact
+            .coordination
+            .map(|configuration| -> Result<_, RuntimeError> {
+                let fields = bind_claim_fields(&payload)?;
+                let message = fields.signing_bytes()?;
+                Ok(CoordinatedWorkspaceClaim {
+                    registration: configuration.registration,
+                    claim: CoordinationClaim {
+                        fields,
+                        device_signature: encode_hex(&self.identity.sign_bytes(&message)),
+                        capability_signature: encode_hex(&capability.sign(&message)),
+                    },
+                    peers: configuration.peers,
+                    creation_event: configuration.creation_event,
+                })
+            })
+            .transpose()?;
         let claim = WorkspaceInviteClaim {
             device_signature: encode_hex(&self.identity.sign_bytes(&signing_bytes)),
             capability_signature: encode_hex(&capability.sign(&signing_bytes)),
             payload,
+            coordination: coordination.clone(),
         };
         let receipt = WorkspaceInviteClaimReceipt {
             workspace_id: claim.payload.workspace_id.clone(),
@@ -459,6 +532,7 @@ impl LocalRuntime {
             profile_event_ids: Vec::new(),
             response_imported: false,
             imported_response_digest: String::new(),
+            coordination,
         };
         let receipt_path =
             self.workspace_invite_claim_receipt_path(&receipt.invite_id, &receipt.request_id);
@@ -485,7 +559,13 @@ impl LocalRuntime {
         let _claim_guard = INVITE_CLAIM_MUTATION_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(submitted) = &claim.coordination {
+            self.install_coordinated_invite_event(&claim, submitted)?;
+        }
         self.verify_workspace_invite_claim(&claim)?;
+        if let Some(submitted) = &claim.coordination {
+            return self.redeem_coordinated_invite(&claim, submitted);
+        }
         let workspace_id = WorkspaceId(claim.payload.workspace_id.clone());
 
         for _ in 0..INVITE_CLAIM_HISTORY_RETRY_LIMIT {
@@ -693,6 +773,7 @@ impl LocalRuntime {
             invite.role,
             &invite.expires_at,
             workspace_key,
+            None,
         )?;
 
         let mut history = context.events;
@@ -812,10 +893,24 @@ impl LocalRuntime {
         if receipt.workspace_id != response.payload.workspace_id
             || receipt.invite_id != response.payload.invite_id
             || receipt.request_id != response.payload.request_id
-            || receipt.expected_responder_device_id != response.payload.responder_device_id
             || receipt.response_imported
         {
             return Err(RuntimeError::InvalidWorkspaceInviteResponse);
+        }
+        match (&receipt.coordination, &response.payload.coordination) {
+            (None, None)
+                if receipt.expected_responder_device_id == response.payload.responder_device_id => {
+            }
+            (Some(local), Some(admission))
+                if local.registration == admission.registration
+                    && local.claim == admission.claim
+                    && verify_coordination_admission(admission)
+                    && (receipt.expected_responder_device_id
+                        == response.payload.responder_device_id
+                        || local.peers.iter().any(|peer| {
+                            peer.device_id == response.payload.responder_device_id
+                        })) => {}
+            _ => return Err(RuntimeError::InvalidWorkspaceInviteResponse),
         }
         let responder_public_key = decode_hex_32(&response.payload.responder_public_key)
             .map_err(|_| RuntimeError::InvalidWorkspaceInviteResponse)?;
@@ -954,8 +1049,19 @@ impl LocalRuntime {
             .ok_or_else(|| RuntimeError::WorkspaceInviteNotFound {
                 invite_id: claim.payload.invite_id.clone(),
             })?;
-        if invite.created_by_device_id != *self.identity.device_id()
-            || claim.payload.delivery_device_id != self.identity.device_id().0
+        let issuer_addressed = claim.payload.delivery_device_id == invite.created_by_device_id.0;
+        let valid_redeemer = if claim.coordination.is_some() {
+            coordinated_marker(&invite.sync_expectation)
+                && context
+                    .state
+                    .members
+                    .contains_key(self.identity.device_id())
+        } else {
+            !coordinated_marker(&invite.sync_expectation)
+                && invite.created_by_device_id == *self.identity.device_id()
+        };
+        if !issuer_addressed
+            || !valid_redeemer
             || claim.payload.source_type != "invite_claim"
             || claim.payload.source_invite_id != claim.payload.invite_id
             || claim.payload.source_approval_policy != "preapproved"
@@ -983,6 +1089,7 @@ impl LocalRuntime {
         role: WorkspaceRole,
         expires_at: &str,
         workspace_key: WorkspaceKeyExport,
+        coordination: Option<CoordinationAdmission>,
     ) -> Result<WorkspaceInviteResponse, RuntimeError> {
         let recipient_public_key = X25519PublicKey::from(
             decode_hex_32(&claim.payload.response_encryption_public_key)
@@ -1006,7 +1113,12 @@ impl LocalRuntime {
             self.workspace_write_context(&WorkspaceId(claim.payload.workspace_id.clone()))?;
         let grant_json = zeroize::Zeroizing::new(serde_json::to_vec(&InviteWorkspaceKeyGrant {
             workspace_key: &workspace_key,
-            bootstrap_routes: invite_bootstrap_routes(&context.state, claim),
+            bootstrap_routes: invite_bootstrap_routes(
+                &context.state,
+                self.identity.device_id().0.as_str(),
+                &claim.payload.device_id,
+                &claim.payload.delivery_peer_endpoint,
+            ),
         })?);
         let sealed_workspace_key = seal_aes_256_gcm_siv(
             format!("invite-response:{}", claim.payload.invite_id),
@@ -1028,8 +1140,27 @@ impl LocalRuntime {
             responder_public_key: encode_hex(&self.identity.verifying_key_bytes()),
             sender_ephemeral_public_key: encode_hex(sender_public_key.as_bytes()),
             sealed_workspace_key,
-            peer_endpoint: claim.payload.delivery_peer_endpoint.clone(),
+            peer_endpoint: if coordination.is_none()
+                || self.identity.device_id().0 == claim.payload.delivery_device_id
+            {
+                claim.payload.delivery_peer_endpoint.clone()
+            } else {
+                let now = i64::try_from(crate::now_unix_ms()).unwrap_or(i64::MAX);
+                context
+                    .state
+                    .peer_endpoints
+                    .values()
+                    .filter(|peer| {
+                        peer.device_id == *self.identity.device_id()
+                            && !peer.is_backup_peer
+                            && peer.expires_at_ms.is_some_and(|expiry| expiry > now)
+                    })
+                    .max_by_key(|peer| peer.physical_ms)
+                    .map(|peer| peer.endpoint.clone())
+                    .unwrap_or_default()
+            },
             created_at: current_timestamp(),
+            coordination,
         };
         let signature = self.identity.sign_bytes(&serde_json::to_vec(&payload)?);
         Ok(WorkspaceInviteResponse {
@@ -1075,7 +1206,7 @@ impl LocalRuntime {
             None => {
                 let workspace_key =
                     self.export_workspace_key(WorkspaceId(claim.payload.workspace_id.clone()))?;
-                self.seal_workspace_invite_response(claim, role, expires_at, workspace_key)?
+                self.seal_workspace_invite_response(claim, role, expires_at, workspace_key, None)?
             }
         };
         let receipt = WorkspaceInviteResponseReceipt {

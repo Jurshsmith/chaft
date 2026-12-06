@@ -101,6 +101,7 @@ fn failed_key_import_keeps_pending_intent_but_history_alone_cannot_finalize_prof
                 aes_256_gcm_siv_key: vec![0; 32],
                 previous_keys: Vec::new(),
             },
+            None,
         )
         .unwrap();
     assert!(matches!(

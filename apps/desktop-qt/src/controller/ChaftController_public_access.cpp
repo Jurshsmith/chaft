@@ -93,14 +93,15 @@ bool ChaftController::queueWorkspaceJoinRequestOutbox(
 
 bool ChaftController::pullAccessResponsesFromPeer(const QString &peerEndpoint,
                                                const QString &workspaceId,
-                                               const QString &requestId) {
+                                               const QString &requestId,
+                                               bool userInitiated) {
     const auto normalizedRequestId = requestId.trimmed();
     if (normalizedRequestId.isEmpty()) {
       setSyncStatus(QStringLiteral("access request ID required"));
       return false;
     }
     return queueAccessEnvelopePullFromPeer(peerEndpoint, workspaceId, false, true,
-                                           true, {normalizedRequestId});
+                                           userInitiated, {normalizedRequestId});
   }
 
 bool ChaftController::stageWorkspaceAccessCard() {

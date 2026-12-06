@@ -157,6 +157,13 @@ message WorkspaceInviteClaimed {
   string request_id = 3;
 }
 
+message WorkspaceInviteRedeemed {
+  string invite_id = 1;
+  string invitee_device_id = 2;
+  string request_id = 3;
+  string proof_json = 4;
+}
+
 message WorkspaceJoinRequestResolved {
   string request_id = 1;
   WorkspaceJoinRequestResolution resolution = 2;
@@ -443,6 +450,7 @@ message EventBody {
     ThresholdGovernanceShareSubmitted threshold_governance_share_submitted = 41;
     ThresholdGovernanceFinalized threshold_governance_finalized = 42;
     WorkspaceDetailsUpdated workspace_details_updated = 43;
+    WorkspaceInviteRedeemed workspace_invite_redeemed = 44;
   }
 }
 

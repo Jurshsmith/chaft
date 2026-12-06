@@ -175,6 +175,9 @@ pub(crate) fn validate_event_body_ids(body: &EventBody) -> Result<(), Authorizat
         EventBody::WorkspaceInviteCapabilityCreated { .. } => Ok(()),
         EventBody::WorkspaceInviteClaimed {
             invitee_device_id, ..
+        }
+        | EventBody::WorkspaceInviteRedeemed {
+            invitee_device_id, ..
         } => validate_device_id_size("invitee device ID", invitee_device_id),
         EventBody::WorkspaceInviteResolved { .. } => Ok(()),
         EventBody::WorkspaceJoinRequestRecorded {
@@ -669,6 +672,23 @@ pub(crate) fn validate_event_body_payload_sizes(
         EventBody::WorkspaceInviteResolved { invite_id, .. } => {
             validate_event_text_required("invite ID", invite_id)?;
             validate_event_text_size("invite ID", invite_id, WORKSPACE_INVITE_ID_MAX_BYTES)
+        }
+        EventBody::WorkspaceInviteRedeemed {
+            invite_id,
+            request_id,
+            proof_json,
+            ..
+        } => {
+            validate_event_text_required("invite ID", invite_id)?;
+            validate_event_text_size("invite ID", invite_id, WORKSPACE_INVITE_ID_MAX_BYTES)?;
+            validate_event_text_required("join request ID", request_id)?;
+            validate_event_text_size(
+                "join request ID",
+                request_id,
+                WORKSPACE_JOIN_REQUEST_ID_MAX_BYTES,
+            )?;
+            validate_event_text_required("invite redemption proof", proof_json)?;
+            validate_event_text_size("invite redemption proof", proof_json, 8192)
         }
         EventBody::WorkspaceJoinRequestRecorded {
             request_id,
@@ -1204,6 +1224,7 @@ pub(crate) fn validate_event_u64_size(
 pub(crate) enum Action {
     ManagePrivilegedRoles,
     InviteMember,
+    RedeemWorkspaceInvite,
     ManageWorkspaceSettings,
     ManageJoinRequests,
     UpdateMemberRole,
@@ -1218,6 +1239,7 @@ impl Action {
         match self {
             Self::ManagePrivilegedRoles => "manage_privileged_roles",
             Self::InviteMember => "invite_member",
+            Self::RedeemWorkspaceInvite => "redeem_workspace_invite",
             Self::ManageWorkspaceSettings => "manage_workspace_settings",
             Self::ManageJoinRequests => "manage_join_requests",
             Self::UpdateMemberRole => "update_member_role",
@@ -1233,6 +1255,10 @@ pub(crate) fn require_role(role: WorkspaceRole, action: Action) -> Result<(), Au
     let allowed = match action {
         Action::ManagePrivilegedRoles => role == WorkspaceRole::Owner,
         Action::InviteMember => matches!(role, WorkspaceRole::Owner | WorkspaceRole::Admin),
+        Action::RedeemWorkspaceInvite => matches!(
+            role,
+            WorkspaceRole::Owner | WorkspaceRole::Admin | WorkspaceRole::Member
+        ),
         Action::ManageWorkspaceSettings => {
             matches!(role, WorkspaceRole::Owner | WorkspaceRole::Admin)
         }

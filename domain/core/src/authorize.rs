@@ -430,6 +430,12 @@ fn collect_trust_snapshot_dependencies(event: &SignedEvent, deps: &mut SnapshotD
             invite_id,
             invitee_device_id,
             request_id,
+        }
+        | EventBody::WorkspaceInviteRedeemed {
+            invite_id,
+            invitee_device_id,
+            request_id,
+            ..
         } => {
             deps.needed_invites.insert(invite_id.clone());
             deps.needed_devices.insert(invitee_device_id.clone());

@@ -120,7 +120,11 @@ Item {
             if (chaftController.keyTransferFromJoinResponseInbox
                     && (root.keyTransferIsInvitePackage()
                         || root.keyTransferIsInviteResponse())) {
-                Qt.callLater(root.openReceivedApprovalInvite, false)
+                var approval = root.keyTransferObject()
+                var requestId = String((approval && approval.requestId) || "").trim()
+                if (requestId.length > 0) {
+                    Qt.callLater(root.openReceivedApprovalInvite, false, requestId)
+                }
             }
         }
         function onAutoBackupEnabledChanged() {

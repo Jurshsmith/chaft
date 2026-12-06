@@ -256,6 +256,18 @@ pub struct WireWorkspaceInviteClaimed {
 }
 
 #[derive(Clone, PartialEq, Message)]
+pub struct WireWorkspaceInviteRedeemed {
+    #[prost(string, tag = "1")]
+    pub invite_id: String,
+    #[prost(string, tag = "2")]
+    pub invitee_device_id: String,
+    #[prost(string, tag = "3")]
+    pub request_id: String,
+    #[prost(string, tag = "4")]
+    pub proof_json: String,
+}
+
+#[derive(Clone, PartialEq, Message)]
 pub struct WireWorkspaceJoinRequestResolved {
     #[prost(string, tag = "1")]
     pub request_id: String,
@@ -677,7 +689,7 @@ pub struct WireThresholdGovernanceFinalized {
 pub struct WireEventBody {
     #[prost(
         oneof = "wire_event_body::Kind",
-        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43"
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44"
     )]
     pub kind: Option<wire_event_body::Kind>,
 }
@@ -774,6 +786,8 @@ pub mod wire_event_body {
         ThresholdGovernanceFinalized(WireThresholdGovernanceFinalized),
         #[prost(message, tag = "43")]
         WorkspaceDetailsUpdated(WireWorkspaceDetailsUpdated),
+        #[prost(message, tag = "44")]
+        WorkspaceInviteRedeemed(WireWorkspaceInviteRedeemed),
     }
 }
 

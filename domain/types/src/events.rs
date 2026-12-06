@@ -131,6 +131,12 @@ pub enum EventBody {
         invitee_device_id: DeviceId,
         request_id: String,
     },
+    WorkspaceInviteRedeemed {
+        invite_id: String,
+        request_id: String,
+        invitee_device_id: DeviceId,
+        proof_json: String,
+    },
     WorkspaceInviteResolved {
         invite_id: String,
         resolution: WorkspaceInviteResolution,
@@ -845,6 +851,12 @@ fn validate_strict_event_body_ids(body: &EventBody) -> Result<(), StrictIdValida
             invite_id,
             invitee_device_id,
             request_id,
+        }
+        | EventBody::WorkspaceInviteRedeemed {
+            invite_id,
+            invitee_device_id,
+            request_id,
+            ..
         } => {
             validate_strict_id_str("invite ID", invite_id, WORKSPACE_INVITE_ID_MAX_BYTES)?;
             validate_strict_id_str(

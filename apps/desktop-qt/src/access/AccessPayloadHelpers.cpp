@@ -382,6 +382,74 @@ bool accessApprovalMatchesCurrentHandoff(const QString &currentText,
   return true;
 }
 
+bool workspaceInviteClaimRunsOnMember(const QJsonObject &request) {
+  const auto coordination = request.value(QStringLiteral("coordination")).toObject();
+  return request.value(QStringLiteral("kind")).toString() ==
+             QStringLiteral("chaft.workspace-invite-claim.v1") &&
+         coordination.value(QStringLiteral("registration")).isObject() &&
+         coordination.value(QStringLiteral("claim")).isObject();
+}
+
+bool workspaceMemberCanManageAccess(const QVariantMap &snapshot,
+                                    const QString &workspaceId,
+                                    const QString &localDeviceId) {
+  if (snapshot.value(QStringLiteral("workspaceId")).toString() != workspaceId ||
+      localDeviceId.isEmpty()) {
+    return false;
+  }
+  const auto members = snapshot.value(QStringLiteral("members")).toList();
+  for (const auto &member : members) {
+    const auto fields = member.toMap();
+    if (fields.value(QStringLiteral("deviceId")).toString() == localDeviceId) {
+      const auto role = fields.value(QStringLiteral("role")).toString().trimmed().toLower();
+      return role == QStringLiteral("owner") || role == QStringLiteral("admin");
+    }
+  }
+  return false;
+}
+
+QStringList workspaceInviteHandoffEndpoints(const QJsonObject &artifact,
+                                            const QString &legacyEndpoint,
+                                            qint64 nowMs) {
+  const auto coordination = artifact.value(QStringLiteral("coordination"));
+  const auto kind = artifact.value(QStringLiteral("kind")).toString();
+  const bool isSecureInvite = kind == QStringLiteral("chaft.workspace-invite.v2") ||
+                              kind == QStringLiteral("chaft.workspace-invite-claim.v1");
+  if (!isSecureInvite || !coordination.isObject()) {
+    const auto endpoint = legacyEndpoint.trimmed();
+    return endpoint.isEmpty() ? QStringList{} : QStringList{endpoint};
+  }
+
+  const auto primary = artifact.value(
+      kind == QStringLiteral("chaft.workspace-invite.v2")
+          ? QStringLiteral("peerEndpoint") : QStringLiteral("deliveryPeerEndpoint"))
+      .toString().trimmed();
+  QStringList endpoints;
+  QStringList deviceIds;
+  bool primaryIsAdvertised = false;
+  const auto peers = coordination.toObject().value(QStringLiteral("peers")).toArray();
+  QString validationError;
+  for (const auto &value : peers) {
+    const auto peer = value.toObject();
+    const auto endpoint = peer.value(QStringLiteral("endpoint")).toString().trimmed();
+    const auto deviceId = peer.value(QStringLiteral("deviceId")).toString().trimmed();
+    primaryIsAdvertised = primaryIsAdvertised || endpoint == primary;
+    if (endpoints.size() < 4 && peer.value(QStringLiteral("expiresAtMs")).toInteger() > nowMs &&
+        !deviceId.isEmpty() && !deviceIds.contains(deviceId) &&
+        !endpoints.contains(endpoint) && validatePeerEndpointForUse(endpoint, &validationError)) {
+      endpoints.append(endpoint);
+      deviceIds.append(deviceId);
+    }
+  }
+  // An unlisted primary is the issuer route. A primary also listed as a
+  // teammate keeps that advertisement's expiry.
+  if (!primaryIsAdvertised && !primary.isEmpty() &&
+      validatePeerEndpointForUse(primary, &validationError)) {
+    endpoints.append(primary);
+  }
+  return endpoints;
+}
+
 bool workspaceInviteClaimErrorIsTerminal(const QString &message) {
   const auto normalized = message.trimmed().toLower();
   return normalized.contains(QStringLiteral("workspace invite claim is invalid")) ||

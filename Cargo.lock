@@ -523,10 +523,12 @@ name = "chaft-core"
 version = "0.1.0"
 dependencies = [
  "chaft-crypto",
+ "chaft-identity",
  "chaft-types",
  "proptest",
  "serde_json",
  "thiserror 2.0.21",
+ "time",
 ]
 
 [[package]]
@@ -595,6 +597,27 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "zeroize",
+]
+
+[[package]]
+name = "chaft-invite-redemption"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chaft-identity",
+ "chaft-types",
+ "clap",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "x25519-dalek 3.0.0",
  "zeroize",
 ]
 
@@ -723,8 +746,10 @@ dependencies = [
  "getrandom 0.4.3",
  "jsonschema",
  "rand_core 0.10.1",
+ "reqwest",
  "rusqlite",
  "rustix",
+ "rustls",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -4310,6 +4335,7 @@ checksum = "16a1cfa75cc186dd73d5818e510e042e40927bccc9c236b061cea97e1eb08029"
 dependencies = [
  "base64 0.23.1",
  "bytes",
+ "futures-channel",
  "futures-core",
  "futures-util",
  "h2",
@@ -4326,6 +4352,8 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "rustls-platform-verifier",
+ "serde",
+ "serde_json",
  "sync_wrapper",
  "tokio",
  "tokio-rustls",
