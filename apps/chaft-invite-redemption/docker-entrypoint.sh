@@ -20,7 +20,7 @@ case "${CHAFT_INVITE_REDEMPTION_MODE:-serve}" in
         ;;
     serve)
         exec chaft-invite-redemption --key-from-env --database /data/redemptions.sqlite \
-            --require-ledger-id --bind "0.0.0.0:${PORT:-8787}"
+            --require-ledger-id --bind 0.0.0.0:8787
         ;;
     *)
         echo "Set CHAFT_INVITE_REDEMPTION_MODE to serve or initialize." >&2

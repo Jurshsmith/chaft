@@ -44,19 +44,38 @@ issuer. The issuer can revoke a coordinated invite through the same service.
 
 An authenticated claim receives a signed denial if the invite is expired, revoked, or exhausted. Expired and revoked invites return HTTP 410. Exhausted invites return HTTP 409. Invalid proofs and temporary failures receive ordinary error responses. An exact retry of a previously issued permit still returns the original permit.
 
-## Railway deployment
+## Container deployment
 
-1. Use the repository root as the build context and set `RAILWAY_DOCKERFILE_PATH=/apps/chaft-invite-redemption/Dockerfile`. Attach one persistent volume at `/data`. Keep a single replica.
-2. Set `RAILWAY_RUN_UID=0` so the container entrypoint can assign ownership of the volume mount to its dedicated `chaft` account. The entrypoint then drops privileges before starting the service.
-3. Generate 32 random bytes as 64 lowercase hexadecimal characters and set them once as the service's secret `CHAFT_INVITE_REDEMPTION_SIGNING_SEED_HEX`. Keep the secret available for ordinary redeployments. The image only needs this value at runtime.
-4. On the first deployment only, set `CHAFT_INVITE_REDEMPTION_MODE=initialize`. The initialization starts with the mounted volume, creates `redemptions.sqlite`, prints the coordinator public key and deployment ledger ID to the deployment log, and exits without serving requests. An existing database file makes initialization fail.
-5. Set `CHAFT_INVITE_REDEMPTION_LEDGER_ID` to the printed ledger ID, remove the initialization mode, and enable the `/healthz` deployment healthcheck. Normal startup uses Railway's `PORT` and requires the existing ledger to match both the ID and the signing key. An uninitialized volume, changed seed, or different ledger ID prevents startup.
-6. Once the deployment passes its healthcheck, use the public HTTPS origin and the printed coordinator public key to configure Chaft clients.
-
-Use Railway's start command for initialization because the volume is available at container startup. Deployments sharing the SQLite ledger require the same volume, signing seed, and ledger ID. An old snapshot of the original ledger keeps its ID, so restoring it with the same signing seed can allow previously redeemed invites to be used again. If the ledger is lost, create a new deployment with a new signing seed and reissue links. [Railway Dockerfiles](https://docs.railway.com/builds/dockerfiles) · [Railway volumes](https://docs.railway.com/volumes) · [Railway healthchecks](https://docs.railway.com/deployments/healthchecks)
-
-To build the image locally from the repository root:
+Build the image from the repository root and create one durable volume.
 
 ```sh
 docker build -f apps/chaft-invite-redemption/Dockerfile -t chaft-invite-redemption .
+docker volume create chaft-invite-redemption-data
 ```
+
+Inject `CHAFT_INVITE_REDEMPTION_SIGNING_SEED_HEX` into the runtime environment from your secret store. Use 32 random bytes encoded as 64 lowercase hexadecimal characters. Retain the same seed for restarts and upgrades.
+
+Run initialization once with the volume mounted at `/data`. It creates `redemptions.sqlite`, prints the coordinator public key and ledger ID, and exits before opening a listener. Initialization fails if the database file already exists.
+
+```sh
+docker run --rm \
+  --mount type=volume,source=chaft-invite-redemption-data,target=/data \
+  --env CHAFT_INVITE_REDEMPTION_SIGNING_SEED_HEX \
+  --env CHAFT_INVITE_REDEMPTION_MODE=initialize \
+  chaft-invite-redemption
+```
+
+Set `CHAFT_INVITE_REDEMPTION_LEDGER_ID` to the printed ledger ID in your runtime configuration. Start a single coordinator with the same volume and signing seed.
+
+```sh
+docker run --detach --name chaft-invite-redemption --restart unless-stopped \
+  --mount type=volume,source=chaft-invite-redemption-data,target=/data \
+  --env CHAFT_INVITE_REDEMPTION_SIGNING_SEED_HEX \
+  --env CHAFT_INVITE_REDEMPTION_LEDGER_ID \
+  --publish 127.0.0.1:8787:8787 \
+  chaft-invite-redemption
+```
+
+The entrypoint drops to UID and GID 10001 after setting ownership on the mounted volume. Environments that start the container as UID and GID 10001 must provision write access to `/data` before startup. The container listens on port 8787. Use `GET /healthz` to detect readiness. For remote clients, terminate TLS at a reverse proxy and connect it to the coordinator on a private network or through the published loopback port. Configure participating Chaft devices with the HTTPS origin and the printed public key.
+
+Normal startup requires the original ledger ID and signing key. A missing, blank, or different database prevents startup. An older snapshot of the original ledger retains its ID and may omit completed redemptions. If the current ledger is lost, initialize a new deployment with a new signing seed and reissue links.
