@@ -34,9 +34,11 @@ This document freezes the cross-crate architectural, protocol, and formal verifi
        - `2`: `MemberRoleUpdated`, `WorkspaceAccessPolicyUpdated`, `WorkspaceInviteResolved`, `WorkspaceJoinRequestResolved`, `ChannelMemberRemoved`, `ThresholdGovernancePolicyConfigured`, `ThresholdGovernanceProposalCreated`, `ThresholdGovernanceShareSubmitted`, `ThresholdGovernanceFinalized`
        - `3`: `MemberInvited`, `WorkspaceInviteRecorded`, `WorkspaceInviteCapabilityCreated`, `WorkspaceInviteClaimed`, `WorkspaceJoinRequestRecorded`, `ChannelCreated`, `DirectMessageChannelCreated`, `ChannelMemberAdded`, `PersonDeviceLinked`, `OpenMls*`, `ContentKeyEpochPublished`
        - `4`: `MessageCreated*`, `MessageReplyCreated*`, `MessageEdited*`, `MessageDeleted`, `Reaction*`, `ReadMarkerUpdated`, `DeviceProfileUpdated`, `PersonProfileUpdated`, `DeviceKeyPackagePublished`, `PeerEndpointPublished`, `ChannelDetailsUpdated`
+       - `5`: `WorkspaceDeleted`
      - `actor_privilege_rank`: `Owner=0`, `Admin=1`, `Member=2`, `Guest=3`, `Unknown=4` (evaluated in the current materialized state; on tie, `physical_ms`, then `logical`, then `event_id`).
    - Authorization-deferred events re-enter the canonical heap whenever any event makes progress.
    - Semantic immutability & privilege invariants:
+     - `WorkspaceDeleted` requires the effective primary owner and a complete signed causal history. Subsequent writes are rejected. A trust snapshot alone cannot authorize deletion.
      - `MemberInvited` MUST NOT overwrite an existing member's role (prevents Admin demoting Root/Owner/Admin).
      - `MessageCreated*` and `MessageReplyCreated*` MUST reject duplicate `message_id` (`MessageAlreadyCreated`) and self-reply (`message_id == reply_to_message_id`).
      - `WorkspaceInviteRecorded` and `WorkspaceInviteCapabilityCreated` MUST reject duplicate `invite_id` (`InviteAlreadyCreated`), and `WorkspaceInviteResolved` enforces one-way transitions (never reverting `Accepted` to `Revoked` or re-resolving).

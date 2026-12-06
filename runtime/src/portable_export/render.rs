@@ -667,6 +667,7 @@ pub(crate) fn portable_event_body_scope(
         | EventBody::MemberRoleUpdated { .. }
         | EventBody::WorkspaceAccessPolicyUpdated { .. }
         | EventBody::WorkspaceDetailsUpdated { .. }
+        | EventBody::WorkspaceDeleted { .. }
         | EventBody::WorkspaceInviteRecorded { .. }
         | EventBody::WorkspaceInviteCapabilityCreated { .. }
         | EventBody::WorkspaceInviteClaimed { .. }

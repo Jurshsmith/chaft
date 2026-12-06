@@ -357,6 +357,37 @@ fn threshold_governance_transfer_root_ownership_enforces_quorum_and_epoch_monoto
         Some(&new_owner)
     );
 
+    let mut former_owner_delete = SignableEvent::new(
+        workspace_id.clone(),
+        None,
+        owner.clone(),
+        EventBody::WorkspaceDeleted {},
+    );
+    former_owner_delete.parents = vec![history[0].event_id.clone()];
+    let former_owner_delete = signed(former_owner_delete);
+    assert_eq!(
+        authorize_event_with_history(&history, &former_owner_delete),
+        Err(AuthorizationError::WorkspaceDeletionPrimaryOwnerRequired)
+    );
+    let mut concurrent_history = history.clone();
+    concurrent_history.push(former_owner_delete);
+    assert!(
+        !WorkspaceState::new(workspace_id.clone())
+            .apply_batch(&concurrent_history)
+            .unwrap()
+            .applied_events
+            .iter()
+            .any(|id| id == &concurrent_history.last().unwrap().event_id)
+    );
+    let mut current_owner_delete = SignableEvent::new(
+        workspace_id.clone(),
+        None,
+        new_owner,
+        EventBody::WorkspaceDeleted {},
+    );
+    current_owner_delete.parents = vec![history.last().unwrap().event_id.clone()];
+    authorize_event_with_history(&history, &signed(current_owner_delete)).unwrap();
+
     // Stale share at epoch 1 after finalization (now epoch 2) is rejected!
     let stale_share_1 = event_at(
         &workspace_id,

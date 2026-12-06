@@ -2,9 +2,10 @@ use std::{collections::BTreeMap, path::Path};
 
 mod migrations;
 mod rbsr;
+mod workspace_read_scope;
 
 use chaft_identity::verify_self_contained_event;
-use chaft_types::{EventId, SignedEvent};
+use chaft_types::{EventBody, EventId, SignedEvent};
 use rusqlite::types::Value;
 use rusqlite::{
     Connection, OptionalExtension, Transaction, TransactionBehavior, params, params_from_iter,
@@ -15,6 +16,7 @@ pub use migrations::{EVENT_STORE_APPLICATION_ID, EVENT_STORE_SCHEMA_VERSION};
 pub use rbsr::{
     RbsrBound, RbsrRangeFingerprint, fingerprint_sorted_event_ids, fingerprint_sorted_rbsr_bounds,
 };
+pub use workspace_read_scope::ServableInventoryWindow;
 
 #[derive(Debug, Error)]
 pub enum StoreError {
@@ -209,7 +211,14 @@ impl EventStore {
 
     pub fn append_event(&self, event: &SignedEvent) -> Result<(), StoreError> {
         let serialized = SerializedEvent::from_event(event)?;
-        insert_serialized_event(&self.connection, &serialized)?;
+        if serialized.workspace_deletion_candidate {
+            let transaction =
+                Transaction::new_unchecked(&self.connection, TransactionBehavior::Immediate)?;
+            insert_serialized_event(&transaction, &serialized)?;
+            transaction.commit()?;
+        } else {
+            insert_serialized_event(&self.connection, &serialized)?;
+        }
         Ok(())
     }
 
@@ -1232,6 +1241,7 @@ struct SerializedEvent {
     physical_ms: i64,
     logical: u32,
     self_contained_signature_valid: i64,
+    workspace_deletion_candidate: bool,
     event_json: Vec<u8>,
     raw_signable_bytes: Vec<u8>,
 }
@@ -1241,6 +1251,7 @@ impl SerializedEvent {
         let event_json = serde_json::to_vec(event)?;
         validate_event_json_size(event_json.len())?;
         let raw_signable_bytes = event.event.signing_bytes();
+        let servable = is_servable_event(event);
         Ok(Self {
             event_id: event.event_id.0.clone(),
             workspace_id: event.event.workspace_id.0.clone(),
@@ -1248,7 +1259,9 @@ impl SerializedEvent {
             author_device_id: event.event.author_device_id.0.clone(),
             physical_ms: event.event.timestamp.physical_ms,
             logical: event.event.timestamp.logical,
-            self_contained_signature_valid: bool_to_sqlite_integer(is_servable_event(event)),
+            self_contained_signature_valid: bool_to_sqlite_integer(servable),
+            workspace_deletion_candidate: servable
+                && matches!(event.event.body, EventBody::WorkspaceDeleted {}),
             event_json,
             raw_signable_bytes,
         })
@@ -1296,6 +1309,13 @@ fn insert_serialized_event(
             event.raw_signable_bytes,
         ],
     )?;
+    if event.workspace_deletion_candidate {
+        workspace_read_scope::record_deletion_candidate(
+            connection,
+            &event.workspace_id,
+            event.physical_ms,
+        )?;
+    }
     Ok(())
 }
 

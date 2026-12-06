@@ -218,3 +218,4 @@ fn device_key_package_event(
 mod suite_01;
 mod suite_02;
 mod suite_03;
+mod workspace_deletion;

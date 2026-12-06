@@ -48,6 +48,14 @@ pub fn load_sorted_rbsr_items_from_store(
     store: &EventStore,
     workspace_id: Option<&str>,
 ) -> Result<Vec<RbsrItem>, NetError> {
+    load_sorted_rbsr_items_filtered(store, workspace_id, |_, _| true)
+}
+
+pub(crate) fn load_sorted_rbsr_items_filtered(
+    store: &EventStore,
+    workspace_id: Option<&str>,
+    can_serve: impl Fn(&str, &EventId) -> bool,
+) -> Result<Vec<RbsrItem>, NetError> {
     let workspace_ids = match workspace_id {
         Some(workspace_id) => vec![workspace_id.to_owned()],
         None => store
@@ -72,11 +80,13 @@ pub fn load_sorted_rbsr_items_from_store(
             let mut added_any = false;
             for bound in bounds {
                 if seen.insert(bound.event_id.clone()) {
-                    items.push(RbsrItem {
-                        physical_ms: bound.physical_ms,
-                        event_id: bound.event_id,
-                    });
                     added_any = true;
+                    if can_serve(ws, &bound.event_id) {
+                        items.push(RbsrItem {
+                            physical_ms: bound.physical_ms,
+                            event_id: bound.event_id,
+                        });
+                    }
                 }
             }
             if !added_any || page_len < MAX_EVENT_STORE_PAGE_ROWS {

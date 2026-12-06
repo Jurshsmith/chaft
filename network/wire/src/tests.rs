@@ -139,6 +139,7 @@ fn all_event_body_variants() -> Vec<EventBody> {
         EventBody::WorkspaceDetailsUpdated {
             name: "Wire Workspace · 更新".to_owned(),
         },
+        EventBody::WorkspaceDeleted {},
         EventBody::MemberInvited {
             invitee_device_id: DeviceId("dev_invitee".to_owned()),
             role: WorkspaceRole::Admin,

@@ -114,7 +114,10 @@ impl LocalRuntime {
         }
         let context = match self.workspace_write_context(workspace_id) {
             Ok(context) => context,
-            Err(RuntimeError::WorkspaceHasNoEvents { .. }) => return Ok(Vec::new()),
+            Err(RuntimeError::WorkspaceHasNoEvents { .. })
+            | Err(RuntimeError::Authorization(chaft_core::AuthorizationError::WorkspaceDeleted)) => {
+                return Ok(Vec::new());
+            }
             Err(error) => return Err(error),
         };
         let local_device_id = self.identity.device_id();

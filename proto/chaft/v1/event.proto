@@ -99,6 +99,8 @@ message WorkspaceDetailsUpdated {
   string name = 1;
 }
 
+message WorkspaceDeleted {}
+
 message MemberInvited {
   string invitee_device_id = 1;
   WorkspaceRole role = 2;
@@ -461,6 +463,7 @@ message EventBody {
     WorkspaceDetailsUpdated workspace_details_updated = 43;
     WorkspacePeerInviteCreated workspace_peer_invite_created = 45;
     WorkspacePeerInviteRedeemed workspace_peer_invite_redeemed = 46;
+    WorkspaceDeleted workspace_deleted = 47;
   }
 }
 

@@ -26,6 +26,8 @@ pub struct WorkspaceSnapshot {
     pub workspace_id: String,
     pub name: String,
     pub access_policy: WorkspaceAccessPolicy,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deleted: bool,
     pub channels: Vec<ChannelSnapshot>,
     pub profiles: Vec<DeviceProfileSnapshot>,
     pub person_profiles: Vec<PersonProfileSnapshot>,

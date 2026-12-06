@@ -987,6 +987,14 @@ impl LocalRuntime {
             &response_signature,
         )
         .map_err(|_| RuntimeError::InvalidWorkspaceInviteResponse)?;
+        // A delayed response must not reopen locally verified deleted history.
+        match self.workspace_context(&WorkspaceId(response.payload.workspace_id.clone())) {
+            Ok(context) if context.state.deleted => {
+                return Err(chaft_core::AuthorizationError::WorkspaceDeleted.into());
+            }
+            Ok(_) | Err(RuntimeError::WorkspaceHasNoEvents { .. }) => {}
+            Err(error) => return Err(error),
+        }
         let sender_public_key = X25519PublicKey::from(
             decode_hex_32(&response.payload.sender_ephemeral_public_key)
                 .map_err(|_| RuntimeError::InvalidWorkspaceInviteResponse)?,

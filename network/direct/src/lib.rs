@@ -11,6 +11,7 @@ mod server;
 mod traits;
 mod trust_pins;
 mod validation;
+mod workspace_serving;
 
 pub use client::*;
 pub use rbsr::{

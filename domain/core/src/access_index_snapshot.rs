@@ -21,6 +21,9 @@ use crate::{
 
 impl WorkspaceAccessIndex {
     pub fn to_trust_snapshot(&self) -> Result<TrustSnapshot, AuthorizationError> {
+        if self.is_workspace_deleted() {
+            return Err(AuthorizationError::WorkspaceDeleted);
+        }
         let root_author_device_id = self
             .root_device_id
             .clone()
@@ -237,7 +240,7 @@ impl WorkspaceAccessIndex {
         validate_trust_snapshot_ids(snapshot)?;
 
         let mut index = Self::new(snapshot.workspace_id.clone());
-        index.has_full_invite_history = false;
+        index.has_full_history = false;
         index.root_seen = true;
         index.root_device_id = Some(snapshot.root_author_device_id.clone());
         index.root_event_id = Some(snapshot.root_event_id.clone());
