@@ -101,7 +101,7 @@ QtObject {
         if (!root.keyTransferIsJoinRequest()) {
             return false
         }
-        return root.recordPendingAccessRequestFromArtifact(
+        return recordPendingAccessRequestFromArtifact(
             status, root.keyTransferFileText(),
             root.workspaceEntryDialog.avatarIdText, autoJoin)
     }
