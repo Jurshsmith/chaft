@@ -170,9 +170,9 @@ Item {
             root.finishAttachmentFetch(workspaceId, outcome)
         }
         function onWorkspaceCredentialImportFinished(source, workspaceId,
-                                                     success, message) {
+                                                     success, message, bootstrapRoutes) {
             root.handleWorkspaceCredentialImportFinished(
-                source, workspaceId, success, message)
+                source, workspaceId, success, message, bootstrapRoutes)
         }
         function onDeviceProfileUpdateFinished(workspaceId, displayName,
                                                success, message) {

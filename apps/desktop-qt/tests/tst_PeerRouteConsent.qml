@@ -41,6 +41,10 @@ TestCase {
             return syncWorkspace(endpoint)
         }
 
+        function pullWorkspace(endpoint) {
+            return syncWorkspace(endpoint)
+        }
+
         function publishEventWithTrustSnapshot(eventId, endpoint) {
             sharedEventId = eventId
             sharedEventEndpoint = endpoint
@@ -70,6 +74,10 @@ TestCase {
     property bool workspaceOperationInFlight: false
     property bool pendingEntryDisplayNameUpdateInFlight: false
     property bool autoSyncEnabled: true
+    property var pendingFirstHistory: ({})
+    property var pendingJoinPeerEndpoints: ({})
+    property string pendingJoinPullWorkspaceId: ""
+    property bool idleWorkScheduled: false
     property var peerEndpointHints: []
     property var backupPeerEndpointHints: []
     property var workspaceSnapshot: ({workspaceId: "workspace-one"})
@@ -131,7 +139,11 @@ TestCase {
 
     function shortDeviceId(deviceId) { return peerLogic.shortDeviceId(deviceId) }
     function physicalMsTimeLabel(value) { return value > 0 ? "Today" : "" }
-    function pendingJoinPeerEndpointTargetsCurrentWorkspace() { return false }
+    function pendingJoinPeerEndpointTargetsCurrentWorkspace() {
+        return lifecycleLogic.pendingJoinPeerEndpointTargetsCurrentWorkspace()
+    }
+    function pullPendingJoinPeerIfReady() { return lifecycleLogic.pullPendingJoinPeerIfReady() }
+    function scheduleControllerIdleWork() { idleWorkScheduled = true }
     function currentWorkspaceId() { return selectedWorkspace }
     function messageShareTarget(eventId) { return lifecycleLogic.messageShareTarget(eventId) }
     function peerEndpointDetailLabel(peer) { return peer.displayName }
@@ -156,6 +168,58 @@ TestCase {
         workspaceSnapshot = {workspaceId: selectedWorkspace}
         members = []
         lastInfo = ""
+        autoSyncEnabled = true
+        pendingFirstHistory = ({})
+        pendingJoinPeerEndpoints = ({})
+        pendingJoinPullWorkspaceId = ""
+        idleWorkScheduled = false
+        lifecycleLogic.firstHistoryAttemptWorkspaceId = ""
+        lifecycleLogic.firstHistoryRequestedWorkspaceId = ""
+        lifecycleLogic.attemptedFirstHistoryEndpoints = []
+        lifecycleLogic.firstHistoryRetryAt = 0
+    }
+
+    function test_preissued_access_retries_history_via_another_member() {
+        chaftController.defaultPeerEndpoint = ""
+        pendingFirstHistory = {
+            source: "access",
+            primaryEndpoint: savedAddress,
+            bootstrapRoutes: [
+                {endpoint: backupAddress, expiresAtMs: 1},
+                {endpoint: knownAddress, expiresAtMs: Date.now() + 60000}
+            ]
+        }
+        verify(lifecycleLogic.pullPendingJoinPeerIfReady())
+        compare(chaftController.lastSyncEndpoint, savedAddress)
+        lifecycleLogic.handleFirstHistoryCheckFinished(selectedWorkspace, "failed")
+        verify(idleWorkScheduled)
+
+        verify(lifecycleLogic.pullPendingJoinPeerIfReady())
+        compare(chaftController.lastSyncEndpoint, knownAddress)
+        pendingFirstHistory = ({})
+        lifecycleLogic.handleFirstHistoryCheckFinished(selectedWorkspace, "checked")
+        compare(chaftController.defaultPeerEndpoint, "")
+        verify(!lifecycleLogic.pendingJoinPeerEndpointTargetsCurrentWorkspace())
+    }
+
+    function test_manual_fetch_prefers_the_saved_address_and_tries_another_member() {
+        autoSyncEnabled = false
+        pendingFirstHistory = {
+            source: "access",
+            primaryEndpoint: draftAddress,
+            bootstrapRoutes: [{endpoint: knownAddress, expiresAtMs: Date.now() + 60000}]
+        }
+        verify(!lifecycleLogic.pullPendingJoinPeerIfReady())
+        verify(lifecycleLogic.handleFirstSyncWaitingAction())
+        compare(chaftController.lastSyncEndpoint, savedAddress)
+        lifecycleLogic.handleFirstHistoryCheckFinished(selectedWorkspace, "failed")
+        verify(lifecycleLogic.pullPendingJoinPeerIfReady())
+        compare(chaftController.lastSyncEndpoint, draftAddress)
+        lifecycleLogic.handleFirstHistoryCheckFinished(selectedWorkspace, "failed")
+        verify(lifecycleLogic.pullPendingJoinPeerIfReady())
+        compare(chaftController.lastSyncEndpoint, knownAddress)
+        lifecycleLogic.handleFirstHistoryCheckFinished(selectedWorkspace, "failed")
+        verify(!lifecycleLogic.pullPendingJoinPeerIfReady())
     }
 
     function test_sync_and_backup_use_saved_addresses_while_editing() {

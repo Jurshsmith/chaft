@@ -402,7 +402,9 @@ public:
   storePendingJoinRequests(const QVariantMap &pendingJoinRequests);
   Q_INVOKABLE bool rememberFirstHistory(const QString &workspaceId,
                                         const QString &source,
-                                        int privateRoomCount);
+                                        int privateRoomCount,
+                                        const QVariantList &bootstrapRoutes = {},
+                                        const QString &primaryEndpoint = {});
   Q_INVOKABLE bool dismissFirstHistory(const QString &workspaceId);
   Q_INVOKABLE bool setAutomaticSyncEnabled(bool enabled);
   Q_INVOKABLE bool setIncomingPeerConnectionsAllowed(bool allowed);
@@ -659,7 +661,8 @@ signals:
   void workspaceCredentialImportFinished(const QString &source,
                                          const QString &workspaceId,
                                          bool success,
-                                         const QString &message);
+                                         const QString &message,
+                                         const QVariantList &bootstrapRoutes = {});
   void workspaceCreateFinished(const QString &workspaceId, bool success,
                                bool selected, const QString &message);
   void threadReplyPageFinished(const QString &workspaceId, const QString &channelId,

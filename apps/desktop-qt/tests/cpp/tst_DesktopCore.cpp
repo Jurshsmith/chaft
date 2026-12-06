@@ -229,6 +229,29 @@ private slots:
              pendingHistory);
   }
 
+  void firstHistoryRetainsOnlyUsableBootstrapAddresses() {
+    const auto workspace = QStringLiteral("wrk_history");
+    const auto primary = QStringLiteral("direct+tcp://192.0.2.10:4100");
+    const auto member = QStringLiteral("direct+tcp://192.0.2.20:4100");
+    const auto expiry = QDateTime::currentMSecsSinceEpoch() + 60000;
+    const auto route = [](const QString &endpoint, qint64 expires) {
+      return QVariantMap{{QStringLiteral("endpoint"), endpoint},
+                         {QStringLiteral("expiresAtMs"), expires}};
+    };
+    const QVariantList input{route(member, expiry),
+                             route(member, expiry),
+                             route(QStringLiteral("https://invalid.example/"), expiry),
+                             route(QStringLiteral("direct+tcp://192.0.2.30:4100"), 1)};
+    const QVariantMap unfiltered{{QStringLiteral("source"), QStringLiteral("access")},
+                                 {QStringLiteral("primaryEndpoint"), primary},
+                                 {QStringLiteral("bootstrapRoutes"), input}};
+    const auto filtered = sanitizedPendingFirstHistory({{workspace, unfiltered}})
+                              .value(workspace).toMap();
+    QCOMPARE(filtered.value(QStringLiteral("primaryEndpoint")).toString(), primary);
+    QCOMPARE(filtered.value(QStringLiteral("bootstrapRoutes")).toList(),
+             QVariantList{route(member, expiry)});
+  }
+
   void firstHistoryRequiresAnInboundWorkspaceInventoryAndNoMissingEvents() {
     const auto workspace = QStringLiteral("wrk_history");
     const QJsonObject snapshot{{QStringLiteral("workspaceId"), workspace}};

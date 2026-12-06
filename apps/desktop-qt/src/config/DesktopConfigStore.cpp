@@ -694,6 +694,34 @@ QVariantMap sanitizedPendingFirstHistory(const QVariantMap &reminders) {
       if (valid && count >= 0) {
         entry.insert(QStringLiteral("privateRoomCount"), count);
       }
+    } else {
+      const auto now = QDateTime::currentMSecsSinceEpoch();
+      const auto rawRoutes = row.value(QStringLiteral("bootstrapRoutes")).toList();
+      QVariantList routes;
+      QStringList seen;
+      QString validationError;
+      for (const auto &rawRoute : rawRoutes) {
+        if (routes.size() == 4) {
+          break;
+        }
+        const auto route = rawRoute.toMap();
+        const auto endpoint = route.value(QStringLiteral("endpoint")).toString().trimmed();
+        const auto expires = route.value(QStringLiteral("expiresAtMs")).toLongLong();
+        if (expires <= now || seen.contains(endpoint) ||
+            !validatePeerEndpointForUse(endpoint, &validationError)) {
+          continue;
+        }
+        routes.append(QVariantMap{{QStringLiteral("endpoint"), endpoint},
+                                  {QStringLiteral("expiresAtMs"), expires}});
+        seen.append(endpoint);
+      }
+      if (!routes.isEmpty()) {
+        entry.insert(QStringLiteral("bootstrapRoutes"), routes);
+      }
+      const auto primary = row.value(QStringLiteral("primaryEndpoint")).toString().trimmed();
+      if (validatePeerEndpointForUse(primary, &validationError)) {
+        entry.insert(QStringLiteral("primaryEndpoint"), primary);
+      }
     }
     sanitized.insert(workspaceId, entry);
   }

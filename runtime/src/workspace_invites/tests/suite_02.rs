@@ -53,6 +53,188 @@ fn two_distinct_invites_add_two_devices_to_one_workspace() {
     }
 }
 
+#[tokio::test]
+async fn sealed_invite_bootstraps_history_from_a_regular_member_with_the_issuer_offline() {
+    use chaft_net::{PeerAddress, PeerId};
+    use chaft_net_direct::SyncPeerStore;
+    use chaft_net_iroh::{IrohSyncPeer, IrohTransport, IrohTransportConfig};
+    use chaft_store::EventStore;
+    use chaft_types::ChannelId;
+
+    let issuer_dir = tempdir().unwrap();
+    let member_dir = tempdir().unwrap();
+    let recipient_dir = tempdir().unwrap();
+    let issuer = LocalRuntime::open(issuer_dir.path(), None).unwrap();
+    let member = LocalRuntime::open(member_dir.path(), None).unwrap();
+    let recipient = LocalRuntime::open(recipient_dir.path(), None).unwrap();
+    let created = issuer
+        .create_workspace("Shared history", "general")
+        .unwrap();
+    let workspace_id = WorkspaceId(created.workspace_id);
+    issuer
+        .invite_member(
+            workspace_id.clone(),
+            member.device_id().clone(),
+            WorkspaceRole::Member,
+        )
+        .unwrap();
+    member
+        .import_workspace_key(issuer.export_workspace_key(workspace_id.clone()).unwrap())
+        .unwrap();
+    issuer
+        .send_message(
+            workspace_id.clone(),
+            ChannelId(created.channel_id),
+            "History from a regular member",
+        )
+        .unwrap();
+
+    let config = IrohTransportConfig {
+        allow_public_relays: false,
+        allow_public_discovery: false,
+        allow_direct_tcp_bridge: false,
+    };
+    let member_store = EventStore::open(&member.paths().event_store).unwrap();
+    let server = IrohSyncPeer::bind(SyncPeerStore::new(member_store), config.clone())
+        .await
+        .unwrap();
+    let endpoint = server.endpoint_url();
+    let peer = PeerAddress {
+        peer_id: PeerId(endpoint.clone()),
+        endpoint: endpoint.clone(),
+    };
+    let transport = IrohTransport::new(config);
+    issuer
+        .publish_workspace_to_peer(&transport, &peer, workspace_id.clone())
+        .await
+        .unwrap();
+
+    let expiry = i64::try_from(crate::now_unix_ms()).unwrap() + 120_000;
+    member
+        .publish_peer_endpoint(
+            workspace_id.clone(),
+            "member-iroh".to_owned(),
+            endpoint.clone(),
+            "iroh-direct".to_owned(),
+            false,
+            Some(expiry),
+        )
+        .unwrap();
+    member
+        .publish_peer_endpoint(
+            workspace_id.clone(),
+            "unreachable-loopback".to_owned(),
+            "direct+tcp://127.0.0.1:44944".to_owned(),
+            "direct-tcp".to_owned(),
+            false,
+            Some(expiry),
+        )
+        .unwrap();
+    issuer
+        .pull_workspace_from_peer(&transport, &peer, workspace_id.clone())
+        .await
+        .unwrap();
+
+    let unavailable_issuer = "direct+tcp://192.0.2.12:44944";
+    let invite = issuer
+        .create_workspace_invite(
+            workspace_id.clone(),
+            "Recipient".to_owned(),
+            WorkspaceRole::Member,
+            String::new(),
+            unavailable_issuer.to_owned(),
+            "history_after_claim".to_owned(),
+        )
+        .unwrap();
+    let claim = recipient
+        .prepare_workspace_invite_claim(
+            invite.artifact,
+            "Recipient".to_owned(),
+            String::new(),
+            String::new(),
+        )
+        .unwrap();
+    let response = issuer.claim_workspace_invite(claim).unwrap().response;
+    assert_eq!(response.payload.peer_endpoint, unavailable_issuer);
+    let wire = serde_json::to_string(&response).unwrap();
+    assert!(!wire.contains("bootstrapRoutes"));
+    assert!(!wire.contains(&endpoint));
+
+    let sender_key = X25519PublicKey::from(
+        decode_hex_32(&response.payload.sender_ephemeral_public_key).unwrap(),
+    );
+    let shared = recipient
+        .invite_response_secret()
+        .diffie_hellman(&sender_key);
+    let decrypted = zeroize::Zeroizing::new(
+        open_aes_256_gcm_siv_with_aad(
+            &response_content_key(shared.as_bytes()),
+            &response.payload.sealed_workspace_key,
+            &response_aad(
+                &response.payload.workspace_id,
+                &response.payload.invite_id,
+                &response.payload.invitee_device_id,
+                &response.payload.request_id,
+            ),
+        )
+        .unwrap(),
+    );
+    let legacy_read: WorkspaceKeyExport = serde_json::from_slice(&decrypted).unwrap();
+    assert_eq!(
+        legacy_read,
+        issuer.export_workspace_key(workspace_id.clone()).unwrap()
+    );
+    let legacy_bytes = zeroize::Zeroizing::new(serde_json::to_vec(&legacy_read).unwrap());
+    assert!(
+        serde_json::from_slice::<InviteBootstrapRoutes>(&legacy_bytes)
+            .unwrap()
+            .bootstrap_routes
+            .is_empty()
+    );
+
+    issuer
+        .publish_workspace_to_peer(&transport, &peer, workspace_id.clone())
+        .await
+        .unwrap();
+    drop(issuer);
+
+    let imported = recipient
+        .import_workspace_invite_response(response)
+        .unwrap();
+    assert_eq!(
+        imported.bootstrap_routes,
+        vec![WorkspaceInviteBootstrapRoute {
+            device_id: member.device_id().0.clone(),
+            endpoint: endpoint.clone(),
+            expires_at_ms: expiry,
+        }]
+    );
+    let selected_peer = PeerAddress {
+        peer_id: PeerId(imported.bootstrap_routes[0].endpoint.clone()),
+        endpoint: imported.bootstrap_routes[0].endpoint.clone(),
+    };
+    recipient
+        .pull_workspace_from_peer(&transport, &selected_peer, workspace_id.clone())
+        .await
+        .unwrap();
+    let history = recipient
+        .decrypted_workspace_snapshot(workspace_id)
+        .unwrap();
+    assert!(
+        history
+            .timeline
+            .iter()
+            .any(|message| message.body == "History from a regular member")
+    );
+    assert!(
+        history
+            .members
+            .iter()
+            .any(|row| row.device_id == recipient.device_id().0)
+    );
+    server.close().await.unwrap();
+}
+
 #[test]
 fn claimable_invite_rejects_tampered_admin_routing_metadata() {
     let admin_dir = tempdir().unwrap();

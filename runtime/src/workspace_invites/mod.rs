@@ -27,6 +27,9 @@ use crate::{
     },
 };
 
+mod bootstrap_routes;
+pub use bootstrap_routes::WorkspaceInviteBootstrapRoute;
+use bootstrap_routes::{InviteBootstrapRoutes, InviteWorkspaceKeyGrant, invite_bootstrap_routes};
 mod persistence;
 use persistence::*;
 
@@ -194,6 +197,7 @@ pub struct ImportedWorkspaceInviteResponse {
     pub request_id: String,
     pub importer_device_id: String,
     pub key_id: String,
+    pub bootstrap_routes: Vec<WorkspaceInviteBootstrapRoute>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -855,6 +859,10 @@ impl LocalRuntime {
         if workspace_key.workspace_id != response.payload.workspace_id {
             return Err(RuntimeError::InvalidWorkspaceInviteResponse);
         }
+        let bootstrap_routes =
+            serde_json::from_slice::<InviteBootstrapRoutes>(&workspace_key_bytes)
+                .map(|routes| routes.usable_for_response(&response))
+                .unwrap_or_default();
         let response_digest = blake3::hash(&serde_json::to_vec(&response)?)
             .to_hex()
             .to_string();
@@ -888,6 +896,7 @@ impl LocalRuntime {
             request_id: response.payload.request_id,
             importer_device_id: imported.importer_device_id,
             key_id: imported.key_id,
+            bootstrap_routes,
         })
     }
 
@@ -993,15 +1002,18 @@ impl LocalRuntime {
             &claim.payload.device_id,
             &claim.payload.request_id,
         );
-        let workspace_key_json = zeroize::Zeroizing::new(serde_json::to_vec(&workspace_key)?);
+        let context =
+            self.workspace_write_context(&WorkspaceId(claim.payload.workspace_id.clone()))?;
+        let grant_json = zeroize::Zeroizing::new(serde_json::to_vec(&InviteWorkspaceKeyGrant {
+            workspace_key: &workspace_key,
+            bootstrap_routes: invite_bootstrap_routes(&context.state, claim),
+        })?);
         let sealed_workspace_key = seal_aes_256_gcm_siv(
             format!("invite-response:{}", claim.payload.invite_id),
             &key,
-            &workspace_key_json,
+            &grant_json,
             &aad,
         )?;
-        let context =
-            self.workspace_write_context(&WorkspaceId(claim.payload.workspace_id.clone()))?;
         let payload = WorkspaceInviteResponsePayload {
             kind: WORKSPACE_INVITE_RESPONSE_KIND.to_owned(),
             schema_version: WORKSPACE_INVITE_RESPONSE_SCHEMA_VERSION,

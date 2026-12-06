@@ -1149,7 +1149,7 @@ ApplicationWindow {
     function credentialCanSubmit(credentials, passphrase) { return credentialLogic.credentialCanSubmit(credentials, passphrase) }
     function credentialImportFailureSummary(source, status) { return credentialLogic.credentialImportFailureSummary(source, status) }
     function clearPendingWorkspaceImport() { return credentialLogic.clearPendingWorkspaceImport() }
-    function handleWorkspaceCredentialImportFinished(source, workspaceId, success, message) { return credentialLogic.handleWorkspaceCredentialImportFinished(source, workspaceId, success, message) }
+    function handleWorkspaceCredentialImportFinished(source, workspaceId, success, message, bootstrapRoutes) { return credentialLogic.handleWorkspaceCredentialImportFinished(source, workspaceId, success, message, bootstrapRoutes) }
     function workspaceCredentialApprovalContext(credentials) { return credentialLogic.workspaceCredentialApprovalContext(credentials) }
     function rebindWorkspaceEntryIdentity(credentials) { return credentialLogic.rebindWorkspaceEntryIdentity(credentials) }
     function loadWorkspaceCredentialText(text) { return credentialLogic.loadWorkspaceCredentialText(text) }
@@ -1260,7 +1260,7 @@ ApplicationWindow {
     function scheduleImmediatePeerSync() { return lifecycleLogic.scheduleImmediatePeerSync() }
     function flushImmediatePeerSync() { return lifecycleLogic.flushImmediatePeerSync() }
     function reconcileHostedRuntimeIfReady() { return lifecycleLogic.reconcileHostedRuntimeIfReady() }
-    function rememberJoinWaitingForPeer(workspaceId, notify, source, privateRoomCount) { return lifecycleLogic.rememberJoinWaitingForPeer(workspaceId, notify, source, privateRoomCount) }
+    function rememberJoinWaitingForPeer(workspaceId, notify, source, privateRoomCount, bootstrapRoutes, primaryEndpoint) { return lifecycleLogic.rememberJoinWaitingForPeer(workspaceId, notify, source, privateRoomCount, bootstrapRoutes, primaryEndpoint) }
     function clearJoinWaitingForPeer(workspaceId) { return lifecycleLogic.clearJoinWaitingForPeer(workspaceId) }
     function historySyncStatusSucceeded(status) { return lifecycleLogic.historySyncStatusSucceeded(status) }
     function firstSyncWaitingTitleText() { return lifecycleLogic.firstSyncWaitingTitleText() }

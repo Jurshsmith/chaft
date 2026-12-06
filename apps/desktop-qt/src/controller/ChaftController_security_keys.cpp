@@ -467,6 +467,8 @@ void ChaftController::runWorkspaceKeyImport(RuntimeImportWorkspaceKeyResultJsonF
             guard->setKeyTransferInFlight(false);
             const auto importSucceeded =
                 !value.isEmpty() && !importedWorkspaceId.isEmpty();
+            const auto bootstrapRoutes =
+                value.value(QStringLiteral("bootstrapRoutes")).toArray().toVariantList();
             const auto importMessage = importSucceeded
                                            ? successStatus
                                            : (!error.isEmpty()
@@ -481,7 +483,7 @@ void ChaftController::runWorkspaceKeyImport(RuntimeImportWorkspaceKeyResultJsonF
               }
               emit guard->workspaceCredentialImportFinished(
                   QStringLiteral("access"), importedWorkspaceId,
-                  importSucceeded, importMessage);
+                  importSucceeded, importMessage, bootstrapRoutes);
               return;
             }
             if (value.isEmpty()) {
@@ -507,7 +509,7 @@ void ChaftController::runWorkspaceKeyImport(RuntimeImportWorkspaceKeyResultJsonF
               guard->m_lastAppliedRuntimeWriteGeneration = generation;
               emit guard->workspaceCredentialImportFinished(
                   QStringLiteral("access"), importedWorkspaceId, true,
-                  importMessage);
+                  importMessage, bootstrapRoutes);
               return;
             }
 
@@ -532,7 +534,7 @@ void ChaftController::runWorkspaceKeyImport(RuntimeImportWorkspaceKeyResultJsonF
             guard->setSyncStatus(successStatus);
             emit guard->workspaceCredentialImportFinished(
                 QStringLiteral("access"), importedWorkspaceId, true,
-                importMessage);
+                importMessage, bootstrapRoutes);
           },
           Qt::QueuedConnection);
     });

@@ -945,7 +945,7 @@ QtObject {
     }
 
     function handleWorkspaceCredentialImportFinished(source, workspaceId,
-                                                     success, message) {
+                                                     success, message, bootstrapRoutes) {
         if (!root.pendingWorkspaceImportActive) {
             return
         }
@@ -997,7 +997,12 @@ QtObject {
             }
             root.clearPendingWorkspaceImport()
             root.workspaceEntryDialog.clearCredentialImportFailure()
-            if (peerEndpoint.length > 0) {
+            if (bootstrapRoutes && bootstrapRoutes.length > 0) {
+                root.rememberJoinWaitingForPeer(
+                    completedWorkspaceId, false, normalizedSource, privateRoomCount,
+                    bootstrapRoutes, peerEndpoint)
+                root.scheduleControllerIdleWork()
+            } else if (peerEndpoint.length > 0) {
                 if (completedWorkspaceId === chaftController.selectedWorkspaceId
                         && !chaftController.defaultPeerEndpoint) {
                     chaftController.saveDefaultPeerEndpoint(peerEndpoint)
