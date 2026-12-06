@@ -23,6 +23,8 @@ use crate::{
     write_derived_cache_file,
 };
 
+mod deletion;
+use deletion::retain_workspace_deletion_history;
 mod rbsr;
 mod reconcile;
 use reconcile::*;
@@ -136,7 +138,9 @@ impl LocalRuntime {
         &self,
         workspace_id: WorkspaceId,
     ) -> Result<WorkspacePublishQueue, RuntimeError> {
-        let (events, skipped_gaps) = self.materialized_workspace_events_with_gaps(&workspace_id)?;
+        let (mut events, skipped_gaps) =
+            self.materialized_workspace_events_with_gaps(&workspace_id)?;
+        retain_workspace_deletion_history(&mut events);
         let mut publishable_event_ids = events
             .iter()
             .map(|event| event.event_id.0.clone())
@@ -196,7 +200,9 @@ impl LocalRuntime {
         T: ChaftTransport,
     {
         validate_peer_address(peer)?;
-        let (events, skipped_gaps) = self.materialized_workspace_events_with_gaps(&workspace_id)?;
+        let (mut events, skipped_gaps) =
+            self.materialized_workspace_events_with_gaps(&workspace_id)?;
+        retain_workspace_deletion_history(&mut events);
         let mut published_event_ids = Vec::with_capacity(events.len());
         for event in events {
             let event_id = event.event_id.0.clone();
@@ -234,7 +240,9 @@ impl LocalRuntime {
             return Ok(Self::empty_published_workspace(workspace_id));
         }
 
-        let (events, skipped_gaps) = self.materialized_workspace_events_with_gaps(&workspace_id)?;
+        let (mut events, skipped_gaps) =
+            self.materialized_workspace_events_with_gaps(&workspace_id)?;
+        retain_workspace_deletion_history(&mut events);
         let events_to_publish = events
             .into_iter()
             .filter(|event| publish_event_ids.contains(&event.event_id))
@@ -288,7 +296,9 @@ impl LocalRuntime {
         T: AuthorizedPublishTransport + BlobSyncTransport,
     {
         debug_assert_eq!(plan.workspace_id(), &workspace_id);
-        let (events, skipped_gaps) = self.materialized_workspace_events_with_gaps(&workspace_id)?;
+        let (mut events, skipped_gaps) =
+            self.materialized_workspace_events_with_gaps(&workspace_id)?;
+        let deleted = retain_workspace_deletion_history(&mut events);
         let publish_event_ids = plan
             .publish_event_ids()
             .iter()
@@ -317,8 +327,10 @@ impl LocalRuntime {
             skipped_gaps,
             Vec::new(),
         );
-        self.publish_materialized_event_blobs_direct(transport, peer, &events, &mut published)
-            .await?;
+        if !deleted {
+            self.publish_materialized_event_blobs_direct(transport, peer, &events, &mut published)
+                .await?;
+        }
         published.refresh_counts();
 
         Ok(published)
@@ -649,6 +661,9 @@ impl LocalRuntime {
         .await?;
         let fetched_event_delta = report.has_fetched_events();
         let mut pulled = self.finish_workspace_pull(workspace_id.clone(), report)?;
+        if pulled.deleted {
+            return Ok(pulled);
+        }
         if fetched_event_delta || repair_existing_blobs {
             self.reconcile_missing_workspace_blobs(transport, peer, &workspace_id, &mut pulled)
                 .await?;
@@ -676,6 +691,17 @@ impl LocalRuntime {
                 .materialized_member_device_ids
                 .contains(self.identity.device_id())
         });
+        let mut pulled = Self::pulled_workspace_from_report(workspace_id.clone(), report);
+        if !fetched_event_delta {
+            let health = self.current_workspace_materialization_health(&workspace_id)?;
+            pulled.gaps = health.gaps;
+            pulled.deleted = health.deleted;
+        }
+        if pulled.deleted {
+            pulled.refresh_counts();
+            return Ok(pulled);
+        }
+
         let invite_profile_event_ids =
             self.finalize_pending_workspace_invite_profile(&workspace_id)?;
         let openmls_catchup = self.reconcile_openmls_access_with_membership_hint(
@@ -691,12 +717,13 @@ impl LocalRuntime {
         if fetched_event_delta || local_state_changed {
             let _ = self.reindex_workspace_search_if_key_available(&workspace_id);
         }
-        let mut pulled = Self::pulled_workspace_from_report(workspace_id.clone(), report);
         pulled.invite_profile_event_ids = invite_profile_event_ids;
         pulled.openmls_catchup = openmls_catchup;
         pulled.compromise_response = compromise_response;
-        if !fetched_event_delta {
-            pulled.gaps = self.current_workspace_materialization_gaps(&workspace_id)?;
+        if !fetched_event_delta && local_state_changed {
+            let health = self.current_workspace_materialization_health(&workspace_id)?;
+            pulled.gaps = health.gaps;
+            pulled.deleted = health.deleted;
         }
         pulled.refresh_counts();
         Ok(pulled)
@@ -954,8 +981,8 @@ impl LocalRuntime {
             .fetch_workspace_inventory(peer, &workspace_id)
             .await?;
         let initial_plan = plan_workspace_sync(&self.store, &workspace_id, remote_event_ids)?;
-        let mut published = if initial_plan.publish_event_ids().is_empty() {
-            Self::empty_published_workspace(workspace_id.clone())
+        let publication = if initial_plan.publish_event_ids().is_empty() {
+            Ok(Self::empty_published_workspace(workspace_id.clone()))
         } else {
             self.publish_workspace_to_peer_with_plan(
                 transport,
@@ -963,17 +990,28 @@ impl LocalRuntime {
                 workspace_id.clone(),
                 &initial_plan,
             )
-            .await?
+            .await
         };
-        let report = pull_workspace_from_peer_with_plan(
+        let publication = match publication {
+            Err(error) if initial_plan.request_event_ids().is_empty() => return Err(error),
+            result => result,
+        };
+        let pull = pull_workspace_from_peer_with_plan(
             transport,
             peer,
             &self.store,
             workspace_id.clone(),
             &initial_plan,
         )
-        .await?;
-        let pulled = self.finish_workspace_pull(workspace_id.clone(), report)?;
+        .await
+        .map_err(RuntimeError::from)
+        .and_then(|report| self.finish_workspace_pull(workspace_id.clone(), report));
+        let (mut published, pulled) = match publication {
+            Ok(published) => (published, pull?),
+            Err(error) => {
+                return Self::closed_sync_after_publish_failure(workspace_id, error, pull);
+            }
+        };
         if pulled.has_local_generated_events() {
             let followup_plan = self.followup_sync_plan(&workspace_id, &initial_plan)?;
             let followup = self
@@ -1029,14 +1067,33 @@ impl LocalRuntime {
         let mut published = if !ran_outbound_blob_scan {
             Self::empty_published_workspace(workspace_id.clone())
         } else {
-            let published = self
+            let published = match self
                 .publish_workspace_direct_with_plan(
                     transport,
                     peer,
                     workspace_id.clone(),
                     &initial_plan,
                 )
-                .await?;
+                .await
+            {
+                Ok(published) => published,
+                Err(error) if !initial_plan.request_event_ids().is_empty() => {
+                    // A returning device can still have an outbound write
+                    // after the owner has deleted the workspace. Let it fetch
+                    // the signed deletion even if that pending write is refused.
+                    let pull = self
+                        .pull_workspace_direct_with_plan(
+                            transport,
+                            peer,
+                            workspace_id.clone(),
+                            &initial_plan,
+                            false,
+                        )
+                        .await;
+                    return Self::closed_sync_after_publish_failure(workspace_id, error, pull);
+                }
+                Err(error) => return Err(error),
+            };
             self.record_outbound_blob_full_repair(
                 &workspace_id,
                 peer,
@@ -1070,7 +1127,7 @@ impl LocalRuntime {
             )?;
             merge_published_workspace(&mut published, followup);
         }
-        if self.has_pending_outbound_blob_transfers(&workspace_id)? {
+        if !pulled.deleted && self.has_pending_outbound_blob_transfers(&workspace_id)? {
             let retry = self
                 .retry_pending_blob_transfers_direct(
                     transport,
@@ -1266,6 +1323,7 @@ impl LocalRuntime {
     ) -> PulledWorkspace {
         let mut pulled = PulledWorkspace {
             workspace_id: workspace_id.0,
+            deleted: report.materialized_workspace_deleted,
             peer_has_workspace_history: report.peer_has_workspace_history,
             requested_event_count: 0,
             requested_event_ids: report

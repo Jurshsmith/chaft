@@ -21,10 +21,29 @@ use crate::{
     validation::validate_signed_event_ids,
 };
 
+/// Returns the tombstone and its causal history from a materialized, topological stream.
+pub fn workspace_deletion_history<'a>(
+    events: impl DoubleEndedIterator<Item = &'a SignedEvent>,
+) -> Option<HashSet<EventId>> {
+    let mut events = events.rev();
+    let tombstone =
+        events.find(|event| matches!(event.event.body, EventBody::WorkspaceDeleted {}))?;
+    let mut required = HashSet::from([tombstone.event_id.clone()]);
+    required.extend(tombstone.event.parents.iter().cloned());
+    for event in events {
+        if required.contains(&event.event_id) {
+            required.extend(event.event.parents.iter().cloned());
+        }
+    }
+    Some(required)
+}
+
 #[derive(Debug, Clone)]
 pub struct WorkspaceState {
     pub workspace_id: WorkspaceId,
     pub name: Option<String>,
+    pub deleted: bool,
+    pub deleted_event_id: Option<EventId>,
     pub access_policy: WorkspaceAccessPolicy,
     pub channels: HashMap<ChannelId, ChannelView>,
     pub messages: HashMap<MessageId, MessageView>,
@@ -57,6 +76,8 @@ impl WorkspaceState {
         Self {
             workspace_id: workspace_id.clone(),
             name: None,
+            deleted: false,
+            deleted_event_id: None,
             access_policy: WorkspaceAccessPolicy::InviteOnly,
             channels: HashMap::new(),
             messages: HashMap::new(),
@@ -367,6 +388,10 @@ impl WorkspaceState {
             }
             EventBody::WorkspaceDetailsUpdated { name } => {
                 self.name = Some(name.clone());
+            }
+            EventBody::WorkspaceDeleted { .. } => {
+                self.deleted = true;
+                self.deleted_event_id = Some(signed.event_id.clone());
             }
             EventBody::MemberInvited {
                 invitee_device_id,
@@ -1143,6 +1168,7 @@ impl WorkspaceState {
                 | EventBody::WorkspacePeerInviteCreated { .. }
                 | EventBody::WorkspacePeerInviteRedeemed { .. }
                 | EventBody::WorkspaceInviteResolved { .. }
+                | EventBody::WorkspaceDeleted { .. }
         ) {
             return;
         }

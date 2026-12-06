@@ -18,6 +18,8 @@ pub(super) fn normalize_avatar_id(avatar_id: &str) -> Result<String, RuntimeErro
     Ok(avatar_id)
 }
 
+mod deletion;
+pub use deletion::DeletedWorkspace;
 mod membership_and_messages;
 mod workspace_ops;
 

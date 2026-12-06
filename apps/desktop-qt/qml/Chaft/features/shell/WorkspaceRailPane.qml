@@ -202,10 +202,15 @@ Rectangle {
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         property bool showHiddenWorkspaces: false
+        property bool showDeletedWorkspaces: false
+        readonly property var deletedWorkspaces: (chaftController.workspaceSummaries || []).filter(function(workspace) {
+            return root.workspaceStatus.workspaceIsDeleted(workspace.workspaceId)
+        })
         readonly property var hiddenWorkspaces: {
             var hidden = Array.from(chaftController.hiddenWorkspaceIds || [])
             return (chaftController.workspaceSummaries || []).filter(function(workspace) {
-                return hidden.indexOf(String(workspace.workspaceId || "")) >= 0
+                return !root.workspaceStatus.workspaceIsDeleted(workspace.workspaceId)
+                    && hidden.indexOf(String(workspace.workspaceId || "")) >= 0
             })
         }
 
@@ -234,7 +239,7 @@ Rectangle {
             }
             entry.forceActiveFocus()
         }
-        readonly property var recentConversations: (root.channels || []).filter(function(room) {
+        readonly property var recentConversations: (root.workspaceDeleted ? [] : root.channels || []).filter(function(room) {
             return Boolean(room.latestActivity) && !root.channelArchived(room)
         }).sort(function(left, right) {
             return Number(right.latestActivity.physicalMs || 0)
@@ -318,6 +323,32 @@ Rectangle {
                     text: "Show " + workspaceName
                     Accessible.name: text + " in switcher"
                     onClicked: addWorkspacePopup.restoreWorkspaceInSwitcher(workspaceId)
+                }
+            }
+
+            Button {
+                objectName: "deletedWorkspacesToggle"
+                Layout.fillWidth: true
+                visible: addWorkspacePopup.deletedWorkspaces.length > 0
+                flat: true
+                text: "Deleted workspaces (" + addWorkspacePopup.deletedWorkspaces.length + ")"
+                Accessible.description: addWorkspacePopup.showDeletedWorkspaces
+                    ? "Collapse deleted workspaces" : "Show deleted workspaces"
+                onClicked: addWorkspacePopup.showDeletedWorkspaces = !addWorkspacePopup.showDeletedWorkspaces
+            }
+
+            Repeater {
+                model: addWorkspacePopup.showDeletedWorkspaces ? addWorkspacePopup.deletedWorkspaces : []
+                delegate: Text {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    Layout.leftMargin: Tokens.space2
+                    text: root.workspaceDisplayName(modelData)
+                    textFormat: Text.PlainText
+                    color: Tokens.textMuted
+                    font.pixelSize: Tokens.fontSizeSm
+                    elide: Text.ElideRight
+                    Accessible.name: text + ", deleted"
                 }
             }
 

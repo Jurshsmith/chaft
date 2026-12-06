@@ -15,7 +15,7 @@ pub use authorize::{
     authorize_event_with_trust_snapshot_and_history, trust_snapshot_for_event_from_events,
     trust_snapshot_for_events_from_events, trust_snapshot_from_events,
 };
-pub use state::WorkspaceState;
+pub use state::{WorkspaceState, workspace_deletion_history};
 pub use state_views::{
     ChannelView, DeviceKeyPackageView, DeviceProfileView, EquivocationEvidence,
     MaterializationReport, MessageView, MissingHistoryGap, PeerEndpointView, PersonDeviceLinkView,
@@ -52,6 +52,14 @@ pub enum AuthorizationError {
     WorkspaceAlreadyCreated,
     #[error("workspace details update must not specify a channel")]
     WorkspaceDetailsChannelContext,
+    #[error("workspace has been deleted")]
+    WorkspaceDeleted,
+    #[error("workspace deletion must not specify a channel")]
+    WorkspaceDeletionChannelContext,
+    #[error("workspace deletion requires the effective primary owner")]
+    WorkspaceDeletionPrimaryOwnerRequired,
+    #[error("workspace deletion requires complete rooted event history")]
+    WorkspaceDeletionHistoryRequired,
     #[error("device {device_id:?} is already a workspace member")]
     MemberAlreadyExists { device_id: DeviceId },
     #[error("event is missing a channel context")]

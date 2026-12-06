@@ -78,6 +78,16 @@ pub(crate) fn validate_signed_event_ids(event: &SignedEvent) -> Result<(), Autho
             });
         }
     }
+    if matches!(event.event.body, EventBody::WorkspaceDeleted { .. }) {
+        if event.event.channel_id.is_some() {
+            return Err(AuthorizationError::WorkspaceDeletionChannelContext);
+        }
+        if event.event.parents.is_empty() {
+            return Err(AuthorizationError::EventPayloadRequired {
+                label: "workspace deletion parent event ID",
+            });
+        }
+    }
     if event.event.parents.len() > EVENT_PARENTS_MAX_COUNT {
         return Err(AuthorizationError::EventItemCountTooLarge {
             label: "event parents",
@@ -155,6 +165,7 @@ pub(crate) fn validate_event_body_ids(body: &EventBody) -> Result<(), Authorizat
     match body {
         EventBody::WorkspaceCreated { .. }
         | EventBody::WorkspaceDetailsUpdated { .. }
+        | EventBody::WorkspaceDeleted { .. }
         | EventBody::WorkspaceAccessPolicyUpdated { .. }
         | EventBody::DeviceProfileUpdated { .. }
         | EventBody::PeerEndpointPublished { .. } => Ok(()),
@@ -522,7 +533,9 @@ pub(crate) fn validate_event_body_payload_sizes(
             validate_event_text_required("workspace name", name)?;
             validate_event_text_size("workspace name", name, WORKSPACE_NAME_MAX_BYTES)
         }
-        EventBody::WorkspaceAccessPolicyUpdated { .. } => Ok(()),
+        EventBody::WorkspaceAccessPolicyUpdated { .. } | EventBody::WorkspaceDeleted { .. } => {
+            Ok(())
+        }
         EventBody::ChannelCreated { name, .. } => {
             validate_event_text_size("channel name", name, CHANNEL_NAME_MAX_BYTES)
         }

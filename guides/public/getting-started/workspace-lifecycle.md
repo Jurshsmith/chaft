@@ -201,6 +201,19 @@ When someone should no longer read future messages:
 Removal stops future authorization. Rotation protects future content keys.
 Already-synced historical content remains a separate product/security concern.
 
+## Delete a workspace
+
+Update every workspace device and replica before using shared deletion.
+Only the primary owner can delete the workspace.
+
+1. Open **Settings → General** in the workspace.
+2. Choose **Delete workspace** and confirm the workspace name.
+
+Deletion permanently closes the workspace as each device receives the
+signed change. Chaft moves it from active workspaces to **Deleted
+workspaces**. Offline devices receive the change the next time they sync
+with a peer that has it. Copies already stored on devices may remain.
+
 ## Troubleshooting
 
 - Wrong kit passphrase: retry with the exact passphrase used when the

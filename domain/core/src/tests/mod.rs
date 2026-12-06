@@ -352,4 +352,5 @@ mod suite_04;
 mod suite_05;
 mod suite_06_bec;
 mod suite_07_threshold_governance;
+mod workspace_deletion;
 mod workspace_details;

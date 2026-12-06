@@ -236,6 +236,148 @@ void ChaftController::runWorkspaceInviteResolve(const QString &inviteId,
         });
   }
 
+bool ChaftController::workspaceIsDeleted(const QString &workspaceId) const {
+    const auto matchesDeleted = [&workspaceId](const QVariantMap &summary) {
+      return summary.value(QStringLiteral("workspaceId")).toString() == workspaceId &&
+             summary.value(QStringLiteral("deleted")).toBool();
+    };
+    return matchesDeleted(m_workspaceSnapshot) ||
+           std::any_of(m_workspaceSummaries.cbegin(), m_workspaceSummaries.cend(),
+                       [&matchesDeleted](const QVariant &summary) {
+                         return matchesDeleted(summary.toMap());
+                       });
+  }
+
+bool ChaftController::workspaceDeletionAvailable() const {
+    return m_ffiReady && m_deleteWorkspaceJson != nullptr;
+  }
+
+bool ChaftController::deleteWorkspace(const QString &workspaceId,
+                                      const QStringList &closureRoutes) {
+    if (!ensureRuntimeWorkspace() || workspaceId != m_workspaceId ||
+        workspaceOperationInFlight() || workspaceIsDeleted(workspaceId)) {
+      return false;
+    }
+    if (!workspaceDeletionAvailable()) {
+      setSyncStatus(QStringLiteral("workspace deletion is unavailable in this version"));
+      return false;
+    }
+
+    const auto generation = ++m_runtimeWriteGeneration;
+    const auto runtimeDir = m_runtimeDir;
+    const auto identityFile = m_identityFile;
+    const auto deleteFn = m_deleteWorkspaceJson;
+    const auto freeString = m_freeString;
+    const QPointer<ChaftController> guard(this);
+    beginLocalMutation();
+    setSyncStatus(QStringLiteral("deleting workspace…"));
+    const auto accepted = m_executor.submit([guard, runtimeDir, identityFile, deleteFn,
+                                             freeString, workspaceId, closureRoutes, generation] {
+      const auto runtimeDirBytes = runtimeDir.toUtf8();
+      const auto identityFileBytes = identityFile.toUtf8();
+      const auto workspaceIdBytes = workspaceId.toUtf8();
+      QString error;
+      const auto json = takeWorkerFfiString(
+          deleteFn(runtimeDirBytes.constData(),
+                   identityFileBytes.isEmpty() ? nullptr : identityFileBytes.constData(),
+                   workspaceIdBytes.constData()),
+          freeString, &error);
+      const auto value = error.isEmpty() ? resultValueFromWorkerJson(json, &error) : QJsonObject();
+      const bool success = value.value(QStringLiteral("deleted")).toBool() &&
+          value.value(QStringLiteral("workspaceId")).toString() == workspaceId &&
+          isCanonicalEventId(value.value(QStringLiteral("eventId")).toString());
+      if (!success && error.isEmpty()) {
+        error = QStringLiteral("workspace deletion could not be confirmed");
+      }
+
+      if (guard.isNull()) {
+        return;
+      }
+      QMetaObject::invokeMethod(guard.data(), [guard, runtimeDir, identityFile, workspaceId,
+                                               closureRoutes, generation, success, error] {
+        if (guard.isNull()) {
+          return;
+        }
+        const auto finishMutation = qScopeGuard([&guard] { guard->finishLocalMutation(); });
+        if (guard->m_runtimeDir != runtimeDir || guard->m_identityFile != identityFile) {
+          return;
+        }
+        if (!success) {
+          guard->setSyncStatus(error);
+          emit guard->workspaceDeletionFinished(workspaceId, false, friendlyRuntimeStatusText(error));
+          return;
+        }
+
+        guard->m_lastAppliedRuntimeWriteGeneration =
+            std::max(guard->m_lastAppliedRuntimeWriteGeneration, generation);
+        ++guard->m_workspaceSummariesGeneration;
+        if (guard->m_workspaceId == workspaceId) {
+          auto snapshot = guard->m_workspaceSnapshot;
+          snapshot.insert(QStringLiteral("deleted"), true);
+          guard->m_workspaceSnapshot = snapshot;
+          emit guard->workspaceSnapshotChanged();
+        }
+        for (auto &entry : guard->m_workspaceSummaries) {
+          auto summary = entry.toMap();
+          if (summary.value(QStringLiteral("workspaceId")).toString() == workspaceId) {
+            summary.insert(QStringLiteral("deleted"), true);
+            entry = summary;
+            emit guard->workspaceSummariesChanged();
+            break;
+          }
+        }
+        guard->queueWorkspaceSummariesRefresh();
+        guard->queueRuntimeSnapshotRefreshIfCurrent(true, workspaceId);
+        guard->setSyncStatus(QStringLiteral("workspace deleted"));
+        guard->queueWorkspaceClosureDelivery(workspaceId, closureRoutes);
+        emit guard->workspaceDeletionFinished(workspaceId, true, QString());
+      }, Qt::QueuedConnection);
+    });
+    if (!accepted) {
+      finishLocalMutation();
+    }
+    return accepted;
+  }
+
+void ChaftController::queueWorkspaceClosureDelivery(const QString &workspaceId,
+                                                   const QStringList &closureRoutes) {
+    if (m_publishWorkspaceJson == nullptr || m_freeString == nullptr) {
+      return;
+    }
+    const auto runtimeDir = m_runtimeDir.toUtf8();
+    const auto identityFile = m_identityFile.toUtf8();
+    const auto workspaceIdBytes = workspaceId.toUtf8();
+    const auto publishFn = m_publishWorkspaceJson;
+    const auto freeString = m_freeString;
+    const auto alive = m_executor.aliveToken();
+
+    QStringList queuedRoutes;
+    for (const auto &route : closureRoutes) {
+      if (queuedRoutes.size() >= kMaxDirectPeerEndpointListSize) {
+        break;
+      }
+      const auto endpoint = route.trimmed();
+      if (queuedRoutes.contains(endpoint) || !peerAddressAvailableForSync(endpoint, false)) {
+        continue;
+      }
+      queuedRoutes.append(endpoint);
+      const auto endpointBytes = endpoint.toUtf8();
+      // Each route gets an independent attempt. The captured workspace and profile
+      // stay the same if the owner switches workspaces before these tasks run.
+      m_executor.submit([alive, runtimeDir, identityFile, workspaceIdBytes, endpointBytes,
+                         publishFn, freeString] {
+        if (!alive->load(std::memory_order_acquire)) {
+          return;
+        }
+        const auto response = wrapFfiString(
+            publishFn(runtimeDir.constData(),
+                      identityFile.isEmpty() ? nullptr : identityFile.constData(),
+                      workspaceIdBytes.constData(), endpointBytes.constData()),
+            freeString);
+      });
+    }
+  }
+
 bool ChaftController::runWorkspaceOwnership(const QString &workspaceId,
                                             const QString &requestId,
                                             const QVariantMap &command) {

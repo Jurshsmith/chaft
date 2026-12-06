@@ -5,7 +5,7 @@ use std::{
 
 use chaft_media::BlobStore;
 use chaft_net::NetError;
-use chaft_store::{EventStore, StoreError};
+use chaft_store::{EventStore, ServableInventoryWindow, StoreError};
 use chaft_types::EventId;
 use chaft_wire::{
     WireBlobEnvelope, WireSyncRequest, WireSyncRequestKind, WireSyncResponse, decode_sync_request,
@@ -19,9 +19,11 @@ use tokio::{
     task::JoinSet,
 };
 
+use crate::workspace_serving::{WorkspaceServingScope, deletion_candidates_for_events};
 use crate::{client_wire::*, framing::*, rbsr::*, traits::*, trust_pins::*, validation::*, *};
 
 const MAX_PUBLISH_CONFLICT_RETRIES: usize = 4;
+const MAX_INVENTORY_READ_RETRIES: usize = 3;
 
 pub struct DirectPeerServer {
     listener: TcpListener,
@@ -461,7 +463,23 @@ fn fetch_servable_inventory_page(
     store: &EventStore,
     workspace_id: Option<&str>,
     page: InventoryPageRequest,
+    denied: &[EventId],
 ) -> Result<(Vec<EventId>, u64, Option<u64>), NetError> {
+    if !denied.is_empty() {
+        let (window, limit) = match page {
+            InventoryPageRequest::Offset { start_index, limit } => {
+                (ServableInventoryWindow::Offset(start_index), limit)
+            }
+            InventoryPageRequest::KeysetCursor { after_rowid, limit } => {
+                let _ = inventory_page_value("inventory_after_rowid", after_rowid)?;
+                (ServableInventoryWindow::AfterRowId(after_rowid), limit)
+            }
+        };
+        let (page, total) = store
+            .filtered_servable_inventory(workspace_id, window, limit, denied)
+            .map_err(|error| NetError::Protocol(error.to_string()))?;
+        return Ok((page.event_ids, total, page.next_cursor));
+    }
     let total_count = match workspace_id {
         Some(workspace_id) => store
             .count_servable_events_for_workspace(workspace_id)
@@ -504,6 +522,55 @@ fn fetch_servable_inventory_page(
             ))
         }
     }
+}
+
+fn workspace_serving_scope(
+    store: &EventStore,
+    trust_pins: &Arc<Mutex<WorkspaceTrustPinStore>>,
+    candidates: Vec<String>,
+) -> Result<WorkspaceServingScope, NetError> {
+    if candidates.is_empty() {
+        return Ok(WorkspaceServingScope::default());
+    }
+    lock_trust_pins(trust_pins)?
+        .workspace_serving
+        .scope(store, candidates)
+}
+
+fn workspace_scoped_inventory(
+    store: &EventStore,
+    trust_pins: &Arc<Mutex<WorkspaceTrustPinStore>>,
+    workspace_id: Option<&str>,
+    page: InventoryPageRequest,
+) -> Result<(Vec<EventId>, u64, Option<u64>), NetError> {
+    for _ in 0..MAX_INVENTORY_READ_RETRIES {
+        let version = store
+            .event_read_version()
+            .map_err(|error| NetError::Protocol(error.to_string()))?;
+        let mut checked_archive = false;
+        let response = store
+            .with_event_read_snapshot(|| {
+                let candidates = store
+                    .workspace_deletion_candidate_ids(workspace_id)
+                    .map_err(|error| NetError::Protocol(error.to_string()))?;
+                checked_archive = !candidates.is_empty();
+                let scope = workspace_serving_scope(store, trust_pins, candidates)?;
+                fetch_servable_inventory_page(store, workspace_id, page, &scope.inventory_denials())
+            })
+            .map_err(|error| NetError::Protocol(error.to_string()))?;
+        if !checked_archive
+            || version
+                == store
+                    .event_read_version()
+                    .map_err(|error| NetError::Protocol(error.to_string()))?
+        {
+            return response;
+        }
+        lock_trust_pins(trust_pins)?.workspace_serving.clear();
+    }
+    Err(NetError::Protocol(
+        "workspace inventory changed during read".to_owned(),
+    ))
 }
 
 fn lock_trust_pins(
@@ -569,8 +636,9 @@ pub(crate) fn handle_request_with_trust_pins(
             let inventory_page = inventory_page_request(&request)?;
             let (event_ids, total_count, inventory_next_cursor) = {
                 let store = lock_event_store(&store)?;
-                fetch_servable_inventory_page(
+                workspace_scoped_inventory(
                     &store,
+                    &trust_pins,
                     request.workspace_id.as_deref(),
                     inventory_page,
                 )?
@@ -622,6 +690,9 @@ pub(crate) fn handle_request_with_trust_pins(
                         events.push(event);
                     }
                 }
+                let candidates = deletion_candidates_for_events(&store, &events)?;
+                let scope = workspace_serving_scope(&store, &trust_pins, candidates)?;
+                events.retain(|event| scope.allows(&event.event.workspace_id.0, &event.event_id));
                 events
             };
             let mut response = WireSyncResponse {
@@ -1239,7 +1310,14 @@ pub(crate) fn handle_request_with_trust_pins(
             };
             let sorted_items = {
                 let store = lock_event_store(&store)?;
-                load_sorted_rbsr_items_from_store(&store, request.workspace_id.as_deref())?
+                let workspace_id = request.workspace_id.as_deref();
+                let candidates = store
+                    .workspace_deletion_candidate_ids(workspace_id)
+                    .map_err(|error| NetError::Protocol(error.to_string()))?;
+                let scope = workspace_serving_scope(&store, &trust_pins, candidates)?;
+                load_sorted_rbsr_items_filtered(&store, workspace_id, |ws, id| {
+                    scope.allows(ws, id)
+                })?
             };
             let rbsr_results =
                 evaluate_rbsr_ranges(&sorted_items, &request.rbsr_ranges, leaf_threshold)?;

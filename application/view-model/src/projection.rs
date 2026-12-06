@@ -412,6 +412,7 @@ impl WorkspaceSnapshot {
             workspace_id: workspace_id.0,
             name: state.name.clone().unwrap_or_else(|| "Chaft".to_owned()),
             access_policy: state.access_policy,
+            deleted: state.deleted,
             channels,
             profiles,
             person_profiles,
@@ -944,6 +945,7 @@ pub(crate) fn channel_access_history_row_parts(
         | EventBody::MemberRoleUpdated { .. }
         | EventBody::WorkspaceAccessPolicyUpdated { .. }
         | EventBody::WorkspaceDetailsUpdated { .. }
+        | EventBody::WorkspaceDeleted { .. }
         | EventBody::WorkspaceInviteRecorded { .. }
         | EventBody::WorkspaceInviteCapabilityCreated { .. }
         | EventBody::WorkspaceInviteClaimed { .. }

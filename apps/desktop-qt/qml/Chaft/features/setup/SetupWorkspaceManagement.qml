@@ -52,6 +52,10 @@ SetupSection {
     property string departureError: ""
     property bool reviewingDeparture: false
     property var reviewedDeparture: null
+    property bool deletionSubmitting: false
+    readonly property bool canDeleteWorkspace: isPrimaryOwner && ready
+        && chaftController.workspaceDeletionAvailable()
+        && workspaceName.length > 0
     readonly property bool busy: pendingRequest.length > 0
     readonly property bool departureBusy: pendingAction === "prepareDeparture"
         || pendingAction === "reviewDeparture"
@@ -276,6 +280,10 @@ SetupSection {
         if (workspaceVisibilityConfirm) {
             workspaceVisibilityConfirm.close()
         }
+        if (deleteWorkspaceConfirmation) {
+            management.deletionSubmitting = false
+            deleteWorkspaceConfirmation.close()
+        }
         if (primaryTransferConfirm) {
             primaryTransferConfirm.close()
         }
@@ -287,7 +295,17 @@ SetupSection {
         }
         refresh()
     }
-    onReadyChanged: refresh()
+    onReadyChanged: {
+        if (!ready && !deletionSubmitting && deleteWorkspaceConfirmation) {
+            deleteWorkspaceConfirmation.close()
+        }
+        refresh()
+    }
+    onIsPrimaryOwnerChanged: {
+        if (!isPrimaryOwner && !deletionSubmitting && deleteWorkspaceConfirmation) {
+            deleteWorkspaceConfirmation.close()
+        }
+    }
     onMembershipRevisionChanged: refresh()
 
     Timer {
@@ -309,6 +327,20 @@ SetupSection {
                 management.refresh()
             }
         }
+        function onWorkspaceDeletionFinished(workspaceId, success, error) {
+            if (!management.deletionSubmitting
+                    || workspaceId !== deleteWorkspaceConfirmation.targetWorkspaceId) {
+                return
+            }
+            management.deletionSubmitting = false
+            if (success) {
+                deleteWorkspaceConfirmation.close()
+            } else {
+                deleteWorkspaceConfirmation.failureMessage =
+                    error || "Couldn’t delete this workspace. Try again."
+            }
+        }
+
         function onWorkspaceOwnershipFinished(workspaceId, requestId, result, error) {
             if (workspaceId !== management.workspaceId || requestId !== management.pendingRequest) {
                 return
@@ -776,6 +808,142 @@ SetupSection {
             color: management.visibilityFailed ? Tokens.dangerText : Tokens.textStrong
             font.pixelSize: Tokens.fontSizeSm
             wrapMode: Text.WordWrap
+        }
+    }
+
+    SetupSection {
+        objectName: "workspaceDeletionSection"
+        Layout.fillWidth: true
+        visible: management.canDeleteWorkspace
+        title: "Delete workspace"
+
+        Button {
+            objectName: "deleteWorkspaceButton"
+            text: "Delete workspace…"
+            enabled: !management.busy && !management.app.workspaceOperationInFlight
+            onClicked: {
+                deleteWorkspaceConfirmation.targetWorkspaceId = management.workspaceId
+                deleteWorkspaceConfirmation.targetWorkspaceName = management.workspaceName
+                deleteWorkspaceConfirmation.failureMessage = ""
+                deleteWorkspaceNameInput.text = ""
+                deleteWorkspaceUpgradeConfirmed.checked = false
+                deleteWorkspaceConfirmation.open()
+            }
+        }
+    }
+
+    Dialog {
+        id: deleteWorkspaceConfirmation
+        objectName: "deleteWorkspaceConfirmation"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(500, parent ? parent.width - Tokens.space4 * 2 : 500)
+        padding: Tokens.space4
+        title: "Delete workspace?"
+        modal: true
+        closePolicy: management.deletionSubmitting ? Popup.NoAutoClose : Popup.CloseOnEscape
+
+        property string targetWorkspaceId: ""
+        property string targetWorkspaceName: ""
+        property string failureMessage: ""
+        readonly property bool canConfirm: management.canDeleteWorkspace
+            && !management.deletionSubmitting && !management.app.workspaceOperationInFlight
+            && targetWorkspaceId === management.workspaceId
+            && targetWorkspaceName === management.workspaceName
+            && deleteWorkspaceNameInput.text === targetWorkspaceName
+            && deleteWorkspaceUpgradeConfirmed.checked
+
+        onOpened: Qt.callLater(function () { cancelWorkspaceDeletion.forceActiveFocus() })
+
+        contentItem: ColumnLayout {
+            spacing: Tokens.space3
+
+            Text {
+                Layout.fillWidth: true
+                text: "This permanently closes “" + deleteWorkspaceConfirmation.targetWorkspaceName
+                    + "” for everyone. Offline teammates learn it was deleted when they sync with a peer that has the change. Copies already on their devices can remain."
+                textFormat: Text.PlainText
+                color: Tokens.textStrong
+                font.pixelSize: Tokens.fontSizeSm
+                wrapMode: Text.WordWrap
+            }
+
+            LabeledField {
+                id: deleteWorkspaceNameInput
+                objectName: "deleteWorkspaceNameInput"
+                Layout.fillWidth: true
+                label: "Type the workspace name"
+                enabled: !management.deletionSubmitting
+            }
+
+            CheckBox {
+                id: deleteWorkspaceUpgradeConfirmed
+                objectName: "deleteWorkspaceUpgradeConfirmed"
+                Layout.fillWidth: true
+                enabled: !management.deletionSubmitting
+                text: "All workspace devices and replicas have upgraded to a version that supports workspace deletion."
+                wrapText: true
+            }
+
+            Text {
+                Layout.fillWidth: true
+                visible: text.length > 0
+                text: deleteWorkspaceConfirmation.failureMessage
+                textFormat: Text.PlainText
+                color: Tokens.dangerText
+                font.pixelSize: Tokens.fontSizeSm
+                wrapMode: Text.WordWrap
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+
+                Item { Layout.fillWidth: true }
+
+                Button {
+                    id: cancelWorkspaceDeletion
+                    objectName: "cancelWorkspaceDeletion"
+                    text: "Cancel"
+                    enabled: !management.deletionSubmitting
+                    onClicked: deleteWorkspaceConfirmation.close()
+                }
+
+                Button {
+                    id: confirmWorkspaceDeletion
+                    objectName: "confirmWorkspaceDeletion"
+                    text: management.deletionSubmitting ? "Deleting…" : "Delete workspace"
+                    enabled: deleteWorkspaceConfirmation.canConfirm
+                    onClicked: {
+                        deleteWorkspaceConfirmation.failureMessage = ""
+                        management.deletionSubmitting = true
+                        var workspaceId = deleteWorkspaceConfirmation.targetWorkspaceId
+                        var endpoints = management.app.workspaceClosurePeerEndpoints(workspaceId)
+                        if (!chaftController.deleteWorkspace(workspaceId, endpoints)) {
+                            management.deletionSubmitting = false
+                            deleteWorkspaceConfirmation.failureMessage =
+                                "Couldn’t start deletion. Try again when the workspace is ready."
+                        }
+                    }
+
+                    background: Rectangle {
+                        radius: Tokens.radiusSm
+                        color: Tokens.dangerSurface
+                        border.width: confirmWorkspaceDeletion.visualFocus ? 2 : 1
+                        border.color: confirmWorkspaceDeletion.visualFocus ? Tokens.accent : Tokens.danger
+                        opacity: confirmWorkspaceDeletion.enabled ? 1 : 0.45
+                    }
+
+                    contentItem: Text {
+                        text: confirmWorkspaceDeletion.text
+                        color: Tokens.dangerText
+                        font.pixelSize: Tokens.fontSizeSm
+                        font.weight: Font.DemiBold
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        opacity: confirmWorkspaceDeletion.enabled ? 1 : 0.55
+                    }
+                }
+            }
         }
     }
 

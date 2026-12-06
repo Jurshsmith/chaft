@@ -7,7 +7,7 @@ use std::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chaft_runtime::{
     AddedChannelMember, AddedReaction, ClaimedWorkspaceInvite, CreatedChannel, CreatedMessage,
-    CreatedWorkspace, CreatedWorkspaceInvite, DeletedMessage, EditedMessage,
+    CreatedWorkspace, CreatedWorkspaceInvite, DeletedMessage, DeletedWorkspace, EditedMessage,
     ImportedWorkspaceInviteResponse, InvitedMember, MarkedChannelRead, PrunedBlobCache,
     PublishPeerEndpointRequest, PublishedDeviceKeyPackage, PublishedPeerEndpoint,
     RecordedWorkspaceInvite, RecordedWorkspaceJoinRequest, RemovedChannelMember,
@@ -56,6 +56,20 @@ pub(crate) fn runtime_create_workspace_result(
         runtime
             .create_workspace(name, default_channel_name)
             .map_err(|error| ffi_error("runtime_create_workspace_failed", error.to_string()))
+    })
+}
+
+pub(crate) fn runtime_delete_workspace_result(
+    data_dir: *const c_char,
+    identity_file: *const c_char,
+    workspace_id: *const c_char,
+) -> FfiResult<DeletedWorkspace> {
+    result_envelope(|| {
+        let workspace_id = ffi_workspace_id_arg(read_c_string(workspace_id, "workspace_id")?)?;
+        let runtime = open_runtime_from_ffi(data_dir, identity_file)?;
+        runtime
+            .delete_workspace(WorkspaceId(workspace_id))
+            .map_err(|error| ffi_error("runtime_delete_workspace_failed", error.to_string()))
     })
 }
 

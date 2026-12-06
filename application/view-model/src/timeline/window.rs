@@ -364,6 +364,7 @@ pub(crate) fn applied_event_has_timeline_item(
         | EventBody::MemberRoleUpdated { .. }
         | EventBody::WorkspaceAccessPolicyUpdated { .. }
         | EventBody::WorkspaceDetailsUpdated { .. }
+        | EventBody::WorkspaceDeleted { .. }
         | EventBody::WorkspaceInviteRecorded { .. }
         | EventBody::WorkspaceInviteCapabilityCreated { .. }
         | EventBody::WorkspaceInviteClaimed { .. }

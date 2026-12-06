@@ -22,6 +22,24 @@ pub unsafe extern "C" fn chaft_runtime_create_workspace_result_json(
     into_c_string(&result)
 }
 
+/// Records the primary owner's signed deletion for a workspace.
+///
+/// # Safety
+/// All non-null arguments must be valid pointers to NUL-terminated UTF-8
+/// strings for the duration of this call. `identity_file` may be null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn chaft_runtime_delete_workspace_result_json(
+    data_dir: *const c_char,
+    identity_file: *const c_char,
+    workspace_id: *const c_char,
+) -> *mut c_char {
+    into_c_string(&runtime_delete_workspace_result(
+        data_dir,
+        identity_file,
+        workspace_id,
+    ))
+}
+
 /// Creates a workspace and default channel with an explicit access policy.
 ///
 /// `access_policy` accepts `invite_only`, `request_access`, or `discoverable`.

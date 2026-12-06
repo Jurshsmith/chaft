@@ -21,6 +21,7 @@ pub(crate) struct WorkspaceTrustPin {
 #[derive(Debug, Default)]
 pub(crate) struct WorkspaceTrustPinStore {
     workspaces: HashMap<WorkspaceId, WorkspaceTrustPin>,
+    pub(crate) workspace_serving: crate::workspace_serving::WorkspaceServingCache,
 }
 
 impl WorkspaceTrustPinStore {

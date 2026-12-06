@@ -12,6 +12,7 @@ mod server;
 mod traits;
 mod trust_pins;
 mod validation;
+mod workspace_serving;
 
 pub use chaft_wire::{WireRbsrRange, WireRbsrRangeResult};
 pub use client::*;

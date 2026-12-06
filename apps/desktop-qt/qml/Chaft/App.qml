@@ -62,6 +62,7 @@ ApplicationWindow {
     property alias timelineView: conversationPane.timelineView
     property alias inspectorColumn: inspectorPane.inspectorColumn
     property alias inspectorPeopleSectionHeader: inspectorPane.inspectorPeopleSectionHeader
+    readonly property alias workspaceStatus: statusLogic
     readonly property alias paletteActions: statusLogic.paletteActions
     readonly property alias shortcutRows: statusLogic.shortcutRows
 
@@ -117,16 +118,13 @@ ApplicationWindow {
     readonly property var backupPeerEndpointHints: root.filteredPeerEndpointHints(true)
     readonly property bool hasAutoBackupTargets: (chaftController.backupPeerEndpoints || []).length > 0
         || backupPeerEndpointHints.length > 0
-    readonly property bool runtimeAccessReady: !chaftController.runtimeLocked
-        && !chaftController.runtimeUnlockRequired
-        && !chaftController.rawEventStoreMode
-    readonly property bool runtimeWorkReady: chaftController.hasRuntimeWorkspace
-        && root.runtimeAccessReady
+    readonly property alias runtimeAccessReady: statusLogic.runtimeAccessReady
+    readonly property alias workspaceDeleted: statusLogic.workspaceDeleted
+    readonly property alias workspaceTransportReady: statusLogic.workspaceTransportReady
+    readonly property alias runtimeWorkReady: statusLogic.runtimeWorkReady
     readonly property bool workspaceOperationInFlight:
         chaftController.workspaceOperationInFlight
-    readonly property bool hasWorkspaceContent: chaftController.hasRuntimeWorkspace
-        || chaftController.rawEventStoreMode
-        || root.demoTourActive
+    readonly property alias hasWorkspaceContent: statusLogic.hasWorkspaceContent
     readonly property var timeline: workspaceSnapshot.timeline || []
     readonly property var timelineWindow: workspaceSnapshot.timelineWindow || ({ startIndex: 0, itemCount: timeline.length, totalCount: timeline.length, hasMoreBefore: false, hasMoreAfter: false })
     readonly property string timelineChannelId: root.demoTourActive ? root.selectedChannelId : String(workspaceSnapshot.timelineChannelId || "")
@@ -766,6 +764,7 @@ ApplicationWindow {
     function nativeIrohRelayUrlIsValid(relayUrl) { return peerLogic.nativeIrohRelayUrlIsValid(relayUrl) }
     function supportedPeerEndpointRouteKind(endpoint) { return peerLogic.supportedPeerEndpointRouteKind(endpoint) }
     function preferredSyncPeerEndpoint() { return peerLogic.preferredSyncPeerEndpoint() }
+    function workspaceClosurePeerEndpoints(workspaceId) { return peerLogic.workspaceClosurePeerEndpoints(workspaceId) }
     function syncTeammateOptions() { return peerLogic.syncTeammateOptions() }
     function lastPeerContactLabel() { return peerLogic.lastPeerContactLabel() }
     function preferredInvitePeerEndpoint() { return peerLogic.preferredInvitePeerEndpoint() }
@@ -1427,7 +1426,7 @@ ApplicationWindow {
         WorkspaceRailPane {
             id: workspaceRailPane
             root: root
-            visible: root.hasWorkspaceContent || root.workspaceRailItems.length > 0
+            visible: root.hasWorkspaceContent || root.workspaceDeleted || root.workspaceRailItems.length > 0
         }
 
         ChannelSidebarPane {

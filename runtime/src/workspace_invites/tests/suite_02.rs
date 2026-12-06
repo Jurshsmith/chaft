@@ -503,7 +503,7 @@ fn peer_shareable_invite_carries_authority_and_keeps_routes_until_link_expiry() 
             workspace.clone(),
             "Project members".to_owned(),
             WorkspaceRole::Member,
-            expires_at,
+            expires_at.clone(),
             String::new(),
             peer_sharing::MODE.to_owned(),
         )
@@ -614,4 +614,71 @@ fn peer_shareable_invite_carries_authority_and_keeps_routes_until_link_expiry() 
             .members
             .contains_key(other.device_id())
     );
+
+    let outstanding = owner
+        .create_workspace_invite(
+            workspace.clone(),
+            "Outstanding invite".to_owned(),
+            WorkspaceRole::Member,
+            expires_at.clone(),
+            String::new(),
+            peer_sharing::MODE.to_owned(),
+        )
+        .unwrap();
+    let outstanding_claim = other
+        .prepare_workspace_invite_claim(
+            outstanding.artifact,
+            "Another joiner".to_owned(),
+            String::new(),
+            String::new(),
+        )
+        .unwrap();
+    let delayed_dir = tempdir().unwrap();
+    let delayed_joiner = LocalRuntime::open(delayed_dir.path(), None).unwrap();
+    let delayed_invite = owner
+        .create_workspace_invite(
+            workspace.clone(),
+            "Delayed access response".to_owned(),
+            WorkspaceRole::Member,
+            expires_at,
+            String::new(),
+            peer_sharing::MODE.to_owned(),
+        )
+        .unwrap();
+    let delayed_claim = delayed_joiner
+        .prepare_workspace_invite_claim(
+            delayed_invite.artifact,
+            "Delayed joiner".to_owned(),
+            String::new(),
+            String::new(),
+        )
+        .unwrap();
+    let delayed_response = owner
+        .claim_workspace_invite(delayed_claim)
+        .unwrap()
+        .response;
+    owner.delete_workspace(workspace.clone()).unwrap();
+    for event in owner.workspace_context(&workspace).unwrap().events {
+        member.store.append_event(&event).unwrap();
+        delayed_joiner.store.append_event(&event).unwrap();
+    }
+    assert!(matches!(
+        member.claim_workspace_invite(outstanding_claim.clone()),
+        Err(RuntimeError::Authorization(
+            chaft_core::AuthorizationError::WorkspaceDeleted
+        ))
+    ));
+    assert!(matches!(
+        owner.claim_workspace_invite(outstanding_claim),
+        Err(RuntimeError::Authorization(
+            chaft_core::AuthorizationError::WorkspaceDeleted
+        ))
+    ));
+    assert!(matches!(
+        delayed_joiner.import_workspace_invite_response(delayed_response),
+        Err(RuntimeError::Authorization(
+            chaft_core::AuthorizationError::WorkspaceDeleted
+        ))
+    ));
+    assert!(!delayed_joiner.workspace_key_path(&workspace).exists());
 }

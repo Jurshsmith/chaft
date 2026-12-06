@@ -94,6 +94,7 @@ pub enum EventBody {
     WorkspaceDetailsUpdated {
         name: String,
     },
+    WorkspaceDeleted {},
     MemberInvited {
         invitee_device_id: DeviceId,
         role: WorkspaceRole,
@@ -811,6 +812,7 @@ fn validate_strict_event_body_ids(body: &EventBody) -> Result<(), StrictIdValida
     match body {
         EventBody::WorkspaceCreated { .. }
         | EventBody::WorkspaceDetailsUpdated { .. }
+        | EventBody::WorkspaceDeleted { .. }
         | EventBody::WorkspaceAccessPolicyUpdated { .. }
         | EventBody::DeviceProfileUpdated { .. }
         | EventBody::PeerEndpointPublished { .. }

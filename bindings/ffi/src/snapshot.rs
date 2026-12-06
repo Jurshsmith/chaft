@@ -167,6 +167,7 @@ pub(crate) fn demo_workspace_snapshot() -> WorkspaceSnapshot {
         workspace_id: "wrk_demo".to_owned(),
         name: "Chaft Labs".to_owned(),
         access_policy: WorkspaceAccessPolicy::InviteOnly,
+        deleted: false,
         channels: vec![
             ChannelSnapshot {
                 channel_id: "chn_general".to_owned(),

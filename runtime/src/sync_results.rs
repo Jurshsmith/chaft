@@ -9,6 +9,8 @@ use crate::{BlobTransferAttempt, ChannelAccessProvisioningOutcome, WorkspaceComp
 pub struct PulledWorkspace {
     pub workspace_id: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deleted: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub peer_has_workspace_history: bool,
     #[serde(default)]
     pub requested_event_count: usize,

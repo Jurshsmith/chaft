@@ -66,6 +66,7 @@ pub(crate) fn action_priority_class(body: &EventBody) -> u8 {
         | EventBody::PeerEndpointPublished { .. }
         | EventBody::WorkspaceDetailsUpdated { .. }
         | EventBody::ChannelDetailsUpdated { .. } => 4,
+        EventBody::WorkspaceDeleted { .. } => 5,
     }
 }
 

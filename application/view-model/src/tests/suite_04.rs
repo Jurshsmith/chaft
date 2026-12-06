@@ -6,6 +6,7 @@ fn snapshot_json_uses_qml_friendly_camel_case_fields() {
         workspace_id: "wrk_test".to_owned(),
         name: "Chaft".to_owned(),
         access_policy: WorkspaceAccessPolicy::InviteOnly,
+        deleted: false,
         channels: vec![ChannelSnapshot {
             channel_id: "chn_general".to_owned(),
             name: "general".to_owned(),

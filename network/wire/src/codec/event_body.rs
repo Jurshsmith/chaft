@@ -168,6 +168,7 @@ pub(crate) fn encode_event_body(body: &EventBody) -> WireEventBody {
         EventBody::WorkspaceDetailsUpdated { name } => {
             Kind::WorkspaceDetailsUpdated(WireWorkspaceDetailsUpdated { name: name.clone() })
         }
+        EventBody::WorkspaceDeleted { .. } => Kind::WorkspaceDeleted(WireWorkspaceDeleted {}),
         EventBody::MemberInvited {
             invitee_device_id,
             role,
@@ -661,6 +662,7 @@ pub(crate) fn decode_event_body(body: WireEventBody) -> Result<EventBody, WireEr
         Kind::WorkspaceDetailsUpdated(body) => {
             Ok(EventBody::WorkspaceDetailsUpdated { name: body.name })
         }
+        Kind::WorkspaceDeleted(_) => Ok(EventBody::WorkspaceDeleted {}),
         Kind::MemberInvited(body) => Ok(EventBody::MemberInvited {
             invitee_device_id: DeviceId(body.invitee_device_id),
             role: role_from_wire(body.role)?,

@@ -15,6 +15,12 @@ Item {
         target: root
         function onTotalUnreadCountChanged() { controllerConnections.refreshUnreadBadge() }
         function onRuntimeWorkReadyChanged() { controllerConnections.refreshUnreadBadge() }
+        function onWorkspaceDeletedChanged() {
+            if (root.workspaceDeleted) {
+                root.searchQuery = ""
+                root.closeMainDestination(false)
+            }
+        }
     }
 
     Connections {

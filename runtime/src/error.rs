@@ -84,6 +84,8 @@ pub enum RuntimeError {
     WorkspacePrimaryTransferProposalUnavailable,
     #[error("Transfer primary ownership before requesting removal of this device.")]
     WorkspacePrimaryOwnerCannotDepart,
+    #[error("Only the primary owner can delete this workspace.")]
+    WorkspaceDeletionPrimaryOwnerRequired,
     #[error("Only the current primary owner can review a device departure.")]
     WorkspaceDepartureOwnerRequired,
     #[error("This request does not contain a valid signature for this workspace.")]

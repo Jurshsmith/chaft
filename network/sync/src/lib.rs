@@ -72,6 +72,7 @@ pub struct PullSyncReport {
     /// Exact current workspace members from the materialization already
     /// performed for this fetched delta. Empty when no materialization ran.
     pub materialized_member_device_ids: Vec<DeviceId>,
+    pub materialized_workspace_deleted: bool,
 }
 
 impl PullSyncReport {
@@ -227,6 +228,7 @@ where
             ignored_event_ids: Vec::new(),
             materialization: MaterializationReport::default(),
             materialized_member_device_ids: Vec::new(),
+            materialized_workspace_deleted: false,
         });
     }
     let fetched_events = transport
@@ -271,15 +273,16 @@ where
         }
     };
 
-    let (materialization, materialized_member_device_ids) = if materialization_events.is_empty() {
-        (MaterializationReport::default(), Vec::new())
-    } else {
-        let mut state = WorkspaceState::new(workspace_id.clone());
-        let materialization = state.apply_batch(&materialization_events)?;
-        let mut member_device_ids = state.members.keys().cloned().collect::<Vec<_>>();
-        member_device_ids.sort_by(|left, right| left.0.cmp(&right.0));
-        (materialization, member_device_ids)
-    };
+    let (materialization, materialized_member_device_ids, materialized_workspace_deleted) =
+        if materialization_events.is_empty() {
+            (MaterializationReport::default(), Vec::new(), false)
+        } else {
+            let mut state = WorkspaceState::new(workspace_id.clone());
+            let materialization = state.apply_batch(&materialization_events)?;
+            let mut member_device_ids = state.members.keys().cloned().collect::<Vec<_>>();
+            member_device_ids.sort_by(|left, right| left.0.cmp(&right.0));
+            (materialization, member_device_ids, state.deleted)
+        };
 
     Ok(PullSyncReport {
         peer_has_workspace_history,
@@ -288,6 +291,7 @@ where
         ignored_event_ids,
         materialization,
         materialized_member_device_ids,
+        materialized_workspace_deleted,
     })
 }
 

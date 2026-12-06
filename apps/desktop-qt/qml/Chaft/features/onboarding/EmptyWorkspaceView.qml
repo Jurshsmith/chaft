@@ -9,7 +9,7 @@ import Chaft
 // actions reuse the existing workspace entry flow on the App root.
 Item {
     id: root
-    objectName: "workspaceWelcome"
+    objectName: root.app && root.app.workspaceDeleted ? "deletedWorkspaceView" : "workspaceWelcome"
     property var app
     property bool appearanceOptionsOpen: false
 
@@ -56,9 +56,8 @@ Item {
 
             Text {
                 Layout.fillWidth: true
-                text: root.rawStoreMode
-                    ? "Viewing read-only history"
-                    : "Start with a workspace"
+                text: root.app && root.app.workspaceDeleted ? "Workspace deleted"
+                    : (root.rawStoreMode ? "Viewing read-only history" : "Start with a workspace")
                 color: Tokens.textStrong
                 font.pixelSize: Tokens.fontSizeDisplay
                 font.weight: Font.Bold
@@ -69,9 +68,12 @@ Item {
             Text {
                 Layout.fillWidth: true
                 Layout.maximumWidth: 560
-                text: root.rawStoreMode
-                    ? "Choose a workspace folder to unlock the full app."
-                    : "Messages sync directly between devices when teammates are reachable."
+                text: root.app && root.app.workspaceDeleted
+                    ? "“" + root.app.workspaceDisplayName(root.app.workspaceSnapshot)
+                        + "” is closed. Copies already on this Mac can remain. Teammates learn it was deleted when they sync with a peer that has the change."
+                    : (root.rawStoreMode ? "Choose a workspace folder to unlock the full app."
+                        : "Messages sync directly between devices when teammates are reachable.")
+                textFormat: Text.PlainText
                 color: Tokens.textMuted
                 font.pixelSize: Tokens.fontSizeMd
                 lineHeight: 1.25

@@ -9,6 +9,7 @@ TestCase {
     property bool unreadNotificationsReady: true
     property bool active: false
     property bool runtimeWorkReady: true
+    readonly property bool workspaceDeleted: logic.workspaceDeleted
     property double notificationSessionStartedAt: 100
     property var workspaceSnapshot: ({ workspaceId: "workspace-a" })
     property var channels: []
@@ -82,6 +83,16 @@ TestCase {
         logic.handleUnreadNotificationCountChanged()
         compare(chaftController.alerts, [{ message: "New message from Sam in Nearby room",
             workspaceId: "workspace-b", channelId: "offscreen-room", messageId: "message-remote", eventId: "event-remote" }])
+    }
+
+    function test_deleted_workspace_retains_history_without_sending_alerts() {
+        chaftController.workspaceSummaries = [{ workspaceId: "workspace-b", deleted: true,
+            unreadChannels: [room("offscreen-room", "Nearby room", [event("retained", "Sam", 110)])] }]
+        workspaceSnapshot = { workspaceId: "workspace-a", deleted: true }
+        channels = [room("previous-room", "Previous room", [event("previous", "Mira", 112)])]
+        logic.handleUnreadNotificationCountChanged()
+        compare(chaftController.alerts.length, 0)
+        compare(Object.keys(logic.unreadNotificationSnapshot().sources).length, 0)
     }
 
     function test_private_alert_hides_identity_and_retains_destination() {

@@ -203,3 +203,154 @@ async fn uninvited_member_reply_is_rejected_by_local_runtime() {
     shutdown_tx.send(()).unwrap();
     server_task.await.unwrap().unwrap();
 }
+
+#[tokio::test]
+async fn workspace_deletion_reaches_a_returning_peer_with_an_unsynced_write() {
+    assert_workspace_deletion_reaches_a_returning_peer(true).await;
+}
+
+#[tokio::test]
+async fn workspace_deletion_reaches_a_returning_peer_using_generic_sync() {
+    assert_workspace_deletion_reaches_a_returning_peer(false).await;
+}
+
+async fn assert_workspace_deletion_reaches_a_returning_peer(direct_sync: bool) {
+    let owner_dir = tempfile::tempdir().unwrap();
+    let peer_dir = tempfile::tempdir().unwrap();
+    let owner = LocalRuntime::open(owner_dir.path(), None).unwrap();
+    let peer = LocalRuntime::open(peer_dir.path(), None).unwrap();
+    let created = owner
+        .create_workspace("Disposable workspace", "general")
+        .unwrap();
+    let workspace_id = WorkspaceId(created.workspace_id);
+    let channel_id = ChannelId(created.channel_id);
+    let other_workspace_id = owner
+        .create_workspace("Other workspace", "general")
+        .unwrap()
+        .workspace_id;
+    owner
+        .invite_member(
+            workspace_id.clone(),
+            peer.device_id().clone(),
+            WorkspaceRole::Admin,
+        )
+        .unwrap();
+    owner
+        .send_message(workspace_id.clone(), channel_id.clone(), "Earlier history")
+        .unwrap();
+    for event in owner.workspace_context(&workspace_id).unwrap().events {
+        peer.store.append_event(&event).unwrap();
+    }
+    peer.import_workspace_key(owner.export_workspace_key(workspace_id.clone()).unwrap())
+        .unwrap();
+    assert!(matches!(
+        peer.delete_workspace(workspace_id.clone()),
+        Err(RuntimeError::WorkspaceDeletionPrimaryOwnerRequired)
+    ));
+
+    let deletion = owner.delete_workspace(workspace_id.clone()).unwrap();
+    assert_eq!(
+        owner.delete_workspace(workspace_id.clone()).unwrap(),
+        deletion
+    );
+    assert!(
+        owner
+            .workspace_snapshot(workspace_id.clone())
+            .unwrap()
+            .deleted
+    );
+    assert!(matches!(
+        owner.send_message(
+            workspace_id.clone(),
+            channel_id.clone(),
+            "Owner cannot post"
+        ),
+        Err(RuntimeError::Authorization(
+            AuthorizationError::WorkspaceDeleted
+        ))
+    ));
+    assert!(matches!(
+        owner.create_workspace_invite(
+            workspace_id.clone(),
+            String::new(),
+            WorkspaceRole::Member,
+            String::new(),
+            String::new(),
+            String::new()
+        ),
+        Err(RuntimeError::Authorization(
+            AuthorizationError::WorkspaceDeleted
+        ))
+    ));
+    assert!(
+        !owner
+            .workspace_snapshot(WorkspaceId(other_workspace_id))
+            .unwrap()
+            .deleted
+    );
+
+    // The peer produced a local write before hearing about the deletion.
+    peer.send_message(
+        workspace_id.clone(),
+        channel_id.clone(),
+        "Queued while offline",
+    )
+    .unwrap();
+    let server = DirectPeerServer::bind(
+        "127.0.0.1:0",
+        EventStore::open(&owner.paths().event_store).unwrap(),
+    )
+    .await
+    .unwrap();
+    let route = PeerAddress {
+        peer_id: PeerId("owner".to_owned()),
+        endpoint: server.local_addr().unwrap().to_string(),
+    };
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    let server_task = tokio::spawn(async move { server.serve_until_shutdown(shutdown_rx).await });
+    let transport = DirectTransport;
+    let sync = || async {
+        if direct_sync {
+            peer.sync_workspace_direct(&transport, &route, workspace_id.clone())
+                .await
+        } else {
+            peer.sync_workspace_with_peer(&transport, &route, workspace_id.clone())
+                .await
+        }
+        .unwrap()
+    };
+    let result = sync().await;
+    assert!(result.pulled.deleted);
+    assert!(result.pulled.fetched_event_ids.contains(&deletion.event_id));
+    assert!(result.pulled.invite_profile_event_ids.is_empty());
+    assert_eq!(result.pulled.openmls_catchup.event_count, 0);
+    assert!(sync().await.pulled.deleted);
+
+    let _ = shutdown_tx.send(());
+    server_task.await.unwrap().unwrap();
+    drop(peer);
+    let reopened = LocalRuntime::open(peer_dir.path(), None).unwrap();
+    let summary = reopened
+        .list_workspaces()
+        .unwrap()
+        .into_iter()
+        .find(|item| item.workspace_id == workspace_id.0)
+        .unwrap();
+    assert!(summary.deleted);
+    assert_eq!(summary.unread_count, 0);
+    assert!(summary.has_workspace_key);
+    assert!(matches!(
+        reopened.send_message(workspace_id.clone(), channel_id, "Cannot post after reopen"),
+        Err(RuntimeError::Authorization(
+            AuthorizationError::WorkspaceDeleted
+        ))
+    ));
+    assert_eq!(
+        reopened
+            .workspace_context(&workspace_id)
+            .unwrap()
+            .state
+            .deleted_event_id,
+        Some(EventId(deletion.event_id))
+    );
+}

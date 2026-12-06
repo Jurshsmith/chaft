@@ -31,7 +31,9 @@ pub struct WorkspaceAccessIndex {
     invites: HashMap<String, WorkspaceInviteAccess>,
     peer_invite_request_ids: HashSet<String>,
     peer_invite_event_parents: HashMap<EventId, Vec<EventId>>,
-    has_full_invite_history: bool,
+    has_full_history: bool,
+    applied_event_ids: HashSet<EventId>,
+    deleted: bool,
     join_requests: HashMap<String, WorkspaceJoinRequestAccess>,
     person_links: HashMap<DeviceId, PersonId>,
     removed_device_ids: HashSet<DeviceId>,
@@ -101,7 +103,9 @@ impl WorkspaceAccessIndex {
             invites: HashMap::new(),
             peer_invite_request_ids: HashSet::new(),
             peer_invite_event_parents: HashMap::new(),
-            has_full_invite_history: true,
+            has_full_history: true,
+            applied_event_ids: HashSet::new(),
+            deleted: false,
             join_requests: HashMap::new(),
             person_links: HashMap::new(),
             removed_device_ids: HashSet::new(),
@@ -119,6 +123,10 @@ impl WorkspaceAccessIndex {
 
     pub fn role_for(&self, device_id: &DeviceId) -> Option<WorkspaceRole> {
         self.roles.get(device_id).copied()
+    }
+
+    pub fn is_workspace_deleted(&self) -> bool {
+        self.deleted
     }
 
     pub fn root_event_id(&self) -> Option<&EventId> {
@@ -169,6 +177,9 @@ impl WorkspaceAccessIndex {
         author_device_id: &DeviceId,
         removed_device_id: &DeviceId,
     ) -> Result<(), AuthorizationError> {
+        if self.deleted {
+            return Err(AuthorizationError::WorkspaceDeleted);
+        }
         let author_role = self.require_rooted_member(author_device_id)?;
         let removed_role = self.require_rooted_member(removed_device_id)?;
         if self.effective_root_owner_device_id() == Some(removed_device_id) {
@@ -194,12 +205,34 @@ impl WorkspaceAccessIndex {
         if event.event.workspace_id != self.workspace_id {
             return Err(AuthorizationError::WrongWorkspace);
         }
+        if self.deleted {
+            return Err(AuthorizationError::WorkspaceDeleted);
+        }
         validate_event_body_payload_sizes(&event.event.body)?;
 
         match &event.event.body {
             EventBody::WorkspaceCreated { .. } => {
                 if self.root_seen {
                     return Err(AuthorizationError::WorkspaceAlreadyCreated);
+                }
+                Ok(())
+            }
+            EventBody::WorkspaceDeleted { .. } => {
+                if !self.has_full_history
+                    || !self.root_seen
+                    || event
+                        .event
+                        .parents
+                        .iter()
+                        .any(|parent| !self.applied_event_ids.contains(parent))
+                {
+                    return Err(AuthorizationError::WorkspaceDeletionHistoryRequired);
+                }
+                let author = &event.event.author_device_id;
+                if self.effective_root_owner_device_id() != Some(author)
+                    || self.role_for(author) != Some(WorkspaceRole::Owner)
+                {
+                    return Err(AuthorizationError::WorkspaceDeletionPrimaryOwnerRequired);
                 }
                 Ok(())
             }
@@ -300,7 +333,7 @@ impl WorkspaceAccessIndex {
                         invite_id: invite_id.clone(),
                     });
                 }
-                if !self.has_full_invite_history {
+                if !self.has_full_history {
                     return Err(AuthorizationError::PeerInviteHistoryRequired {
                         invite_id: invite_id.clone(),
                     });
@@ -789,7 +822,7 @@ impl WorkspaceAccessIndex {
         let author = &event.event.author_device_id;
         let author_role = self.require_rooted_member(author)?;
         require_role(author_role, Action::RedeemWorkspacePeerInvite)?;
-        if !self.has_full_invite_history {
+        if !self.has_full_history {
             return Err(AuthorizationError::PeerInviteHistoryRequired {
                 invite_id: invite_id.to_owned(),
             });
@@ -891,6 +924,7 @@ impl WorkspaceAccessIndex {
 
     fn apply_authorized(&mut self, event: &SignedEvent) {
         self.snapshot_sequence = self.snapshot_sequence.saturating_add(1);
+        self.applied_event_ids.insert(event.event_id.clone());
         if !self.peer_invite_event_parents.is_empty()
             || matches!(
                 event.event.body,
@@ -910,6 +944,7 @@ impl WorkspaceAccessIndex {
                 self.roles
                     .insert(event.event.author_device_id.clone(), WorkspaceRole::Owner);
             }
+            EventBody::WorkspaceDeleted { .. } => self.deleted = true,
             EventBody::MemberInvited {
                 invitee_device_id,
                 role,
@@ -1257,6 +1292,7 @@ impl WorkspaceAccessIndex {
                 | EventBody::WorkspacePeerInviteCreated { .. }
                 | EventBody::WorkspacePeerInviteRedeemed { .. }
                 | EventBody::WorkspaceInviteResolved { .. }
+                | EventBody::WorkspaceDeleted { .. }
         ) {
             for invite in self.invites.values_mut() {
                 if invite.invitee_device_id.as_ref() == Some(&event.event.author_device_id) {

@@ -691,6 +691,35 @@ QtObject {
         return fallback
     }
 
+    function workspaceClosurePeerEndpoints(workspaceId) {
+        if (!workspaceId || workspaceId !== root.currentWorkspaceId()
+                || workspaceId !== String(root.workspaceSnapshot.workspaceId || "")) {
+            return []
+        }
+
+        var ownEndpoint = String(chaftController.shareableHostedPeerEndpoint || "").trim()
+        var saved = String(chaftController.defaultPeerEndpoint || "").trim()
+        var lastDeviceId = String((chaftController.lastPeerContact || {}).deviceId || "")
+        var routes = new Set()
+        if (saved && saved !== ownEndpoint && chaftController.peerAddressAvailableForSync(saved, false)) {
+            routes.add(saved)
+        }
+
+        var hints = root.peerEndpointHints.filter(function (hint) {
+            return hint.deviceId && hint.deviceId !== chaftController.deviceId
+                && hint.endpoint !== ownEndpoint && !root.isPeerEndpointExpired(hint)
+                && chaftController.peerAddressAvailableForSync(hint.endpoint, true)
+        }).sort(function (left, right) {
+            return Number(left.isBackupPeer === true) - Number(right.isBackupPeer === true)
+                || Number(right.deviceId === lastDeviceId) - Number(left.deviceId === lastDeviceId)
+                || Number(right.physicalMs || 0) - Number(left.physicalMs || 0)
+        })
+        for (var hint of hints) {
+            routes.add(hint.endpoint)
+        }
+        return Array.from(routes)
+    }
+
     function syncTeammateOptions() {
         if (String(root.workspaceSnapshot.workspaceId || "") !== root.currentWorkspaceId()) {
             return []

@@ -148,6 +148,8 @@ using RuntimeResolveWorkspaceJoinRequestResultJsonFn =
     decltype(&::chaft_runtime_resolve_workspace_join_request_result_json);
 using RuntimeUpdateMemberRoleResultJsonFn =
     decltype(&::chaft_runtime_update_member_role_result_json);
+using RuntimeDeleteWorkspaceResultJsonFn =
+    decltype(&::chaft_runtime_delete_workspace_result_json);
 using RuntimeWorkspaceOwnershipResultJsonFn =
     decltype(&::chaft_runtime_workspace_ownership_result_json);
 using RuntimeUpdateWorkspaceAccessPolicyResultJsonFn =

@@ -8,7 +8,7 @@ use crate::{
     write_derived_cache_file,
 };
 
-const MATERIALIZATION_HEALTH_CACHE_SCHEMA_VERSION: u32 = 1;
+const MATERIALIZATION_HEALTH_CACHE_SCHEMA_VERSION: u32 = 2;
 const MATERIALIZATION_HEALTH_CACHE_MAX_BYTES: usize = 256 * 1024;
 const MATERIALIZATION_HEALTH_CACHE_MAX_WORKSPACES: usize = 256;
 const MATERIALIZATION_HEALTH_CACHE_MAX_GAPS_PER_WORKSPACE: usize = 1_024;
@@ -39,39 +39,59 @@ struct CachedWorkspaceMaterializationHealth {
     workspace_id: String,
     event_count: usize,
     event_inventory_fingerprint: String,
-    gaps: Vec<PulledWorkspaceGap>,
+    #[serde(flatten)]
+    health: WorkspaceMaterializationHealth,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct WorkspaceMaterializationHealth {
+    pub(crate) gaps: Vec<PulledWorkspaceGap>,
+    pub(crate) deleted: bool,
 }
 
 impl LocalRuntime {
-    /// Returns the complete materialization-gap health for the exact current
+    /// Returns materialization health for the exact current
     /// local sync inventory without turning a no-change pull into a repeated
     /// full-history scan.
     ///
-    /// Only gaps come from this health scan. `PulledWorkspace.applied_event_ids`
+    /// `PulledWorkspace.applied_event_ids`
     /// remains the pull report's value and is never repopulated from cached or
     /// locally re-materialized history on a no-change pull.
-    pub(crate) fn current_workspace_materialization_gaps(
+    pub(crate) fn current_workspace_materialization_health(
         &self,
         workspace_id: &WorkspaceId,
-    ) -> Result<Vec<PulledWorkspaceGap>, RuntimeError> {
+    ) -> Result<WorkspaceMaterializationHealth, RuntimeError> {
         let mut inventory = self.workspace_materialization_inventory(workspace_id)?;
 
-        if let Some(gaps) = self.cached_workspace_materialization_gaps(workspace_id, &inventory) {
+        if let Some(health) = self.cached_workspace_materialization_health(workspace_id, &inventory)
+        {
             let inventory_after_lookup = self.workspace_materialization_inventory(workspace_id)?;
             if inventory_after_lookup == inventory {
-                return Ok(gaps);
+                return Ok(health);
             }
             inventory = inventory_after_lookup;
         }
 
-        let mut latest_gaps = Vec::new();
+        let mut latest_health = WorkspaceMaterializationHealth::default();
         for _ in 0..MATERIALIZATION_HEALTH_SCAN_MAX_ATTEMPTS {
-            let (_, gaps) = self.materialized_workspace_events_with_gaps(workspace_id)?;
+            let (events, gaps) = self.materialized_workspace_events_with_gaps(workspace_id)?;
+            latest_health = WorkspaceMaterializationHealth {
+                deleted: events.iter().any(|event| {
+                    matches!(
+                        event.event.body,
+                        chaft_types::EventBody::WorkspaceDeleted {}
+                    )
+                }),
+                gaps,
+            };
             let inventory_after_scan = self.workspace_materialization_inventory(workspace_id)?;
-            latest_gaps = gaps;
             if inventory_after_scan == inventory {
-                self.record_workspace_materialization_gaps(workspace_id, &inventory, &latest_gaps);
-                return Ok(latest_gaps);
+                self.record_workspace_materialization_health(
+                    workspace_id,
+                    &inventory,
+                    &latest_health,
+                );
+                return Ok(latest_health);
             }
             inventory = inventory_after_scan;
         }
@@ -80,7 +100,7 @@ impl LocalRuntime {
         // not let derived health caching fail event sync: return the last
         // complete point-in-time scan, but leave the cache stale so the next
         // sync checks again.
-        Ok(latest_gaps)
+        Ok(latest_health)
     }
 
     fn workspace_materialization_inventory(
@@ -92,11 +112,11 @@ impl LocalRuntime {
         Ok(event_ids)
     }
 
-    fn cached_workspace_materialization_gaps(
+    fn cached_workspace_materialization_health(
         &self,
         workspace_id: &WorkspaceId,
         event_ids: &[EventId],
-    ) -> Option<Vec<PulledWorkspaceGap>> {
+    ) -> Option<WorkspaceMaterializationHealth> {
         let _guard = MATERIALIZATION_HEALTH_CACHE_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -110,16 +130,16 @@ impl LocalRuntime {
                     && entry.event_count == event_ids.len()
                     && entry.event_inventory_fingerprint == fingerprint
             })
-            .map(|entry| entry.gaps.clone())
+            .map(|entry| entry.health.clone())
     }
 
-    fn record_workspace_materialization_gaps(
+    fn record_workspace_materialization_health(
         &self,
         workspace_id: &WorkspaceId,
         event_ids: &[EventId],
-        gaps: &[PulledWorkspaceGap],
+        health: &WorkspaceMaterializationHealth,
     ) {
-        if gaps.len() > MATERIALIZATION_HEALTH_CACHE_MAX_GAPS_PER_WORKSPACE {
+        if health.gaps.len() > MATERIALIZATION_HEALTH_CACHE_MAX_GAPS_PER_WORKSPACE {
             return;
         }
 
@@ -127,7 +147,7 @@ impl LocalRuntime {
             workspace_id: workspace_id.0.clone(),
             event_count: event_ids.len(),
             event_inventory_fingerprint: event_inventory_fingerprint(event_ids),
-            gaps: gaps.to_vec(),
+            health: health.clone(),
         };
         let Ok(entry_bytes) = serde_json::to_vec(&entry) else {
             return;
@@ -190,7 +210,7 @@ impl LocalRuntime {
         if cache.schema_version != MATERIALIZATION_HEALTH_CACHE_SCHEMA_VERSION
             || cache.workspaces.len() > MATERIALIZATION_HEALTH_CACHE_MAX_WORKSPACES
             || cache.workspaces.iter().any(|entry| {
-                entry.gaps.len() > MATERIALIZATION_HEALTH_CACHE_MAX_GAPS_PER_WORKSPACE
+                entry.health.gaps.len() > MATERIALIZATION_HEALTH_CACHE_MAX_GAPS_PER_WORKSPACE
                     || entry.event_inventory_fingerprint.len() != blake3::OUT_LEN * 2
                     || !entry
                         .event_inventory_fingerprint

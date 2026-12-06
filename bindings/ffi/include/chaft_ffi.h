@@ -167,6 +167,11 @@ char *chaft_runtime_create_workspace_result_json(
     const char *name,
     const char *default_channel_name
 );
+char *chaft_runtime_delete_workspace_result_json(
+    const char *data_dir,
+    const char *identity_file,
+    const char *workspace_id
+);
 char *chaft_runtime_create_workspace_with_access_policy_result_json(
     const char *data_dir,
     const char *identity_file,

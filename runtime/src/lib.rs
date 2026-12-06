@@ -213,8 +213,8 @@ pub use update_policy::{
 };
 pub use workspace_actions::{
     AddedChannelMember, AddedReaction, CreatedChannel, CreatedMessage, CreatedWorkspace,
-    DeletedMessage, EditedMessage, InvitedMember, MarkedChannelRead, PrunedBlobCache,
-    PublishPeerEndpointRequest, PublishedDeviceKeyPackage, PublishedPeerEndpoint,
+    DeletedMessage, DeletedWorkspace, EditedMessage, InvitedMember, MarkedChannelRead,
+    PrunedBlobCache, PublishPeerEndpointRequest, PublishedDeviceKeyPackage, PublishedPeerEndpoint,
     RecordedWorkspaceInvite, RecordedWorkspaceJoinRequest, RemovedChannelMember,
     RemovedChannelMemberWithKeyRotation, RemovedChannelMemberWithOpenMls, RemovedMember,
     RemovedMemberWithKeyRotation, RemovedMemberWithOpenMls, RemovedReaction,
@@ -884,6 +884,17 @@ impl LocalRuntime {
         &self,
         workspace_id: &WorkspaceId,
     ) -> Result<WorkspaceWriteContext, RuntimeError> {
+        let context = self.workspace_context(workspace_id)?;
+        if context.state.deleted {
+            return Err(AuthorizationError::WorkspaceDeleted.into());
+        }
+        Ok(context)
+    }
+
+    fn workspace_context(
+        &self,
+        workspace_id: &WorkspaceId,
+    ) -> Result<WorkspaceWriteContext, RuntimeError> {
         validate_workspace_id_reference(workspace_id)?;
         let raw_events = self
             .store
@@ -907,7 +918,12 @@ impl LocalRuntime {
             .store
             .list_parseable_events_for_workspace(&workspace_id.0)?;
         let verified_events = verified_local_events_for_runtime(&raw_events);
-        Self::workspace_write_context_from_materialized_events(workspace_id, verified_events)
+        let context =
+            Self::workspace_write_context_from_materialized_events(workspace_id, verified_events)?;
+        if context.state.deleted {
+            return Err(AuthorizationError::WorkspaceDeleted.into());
+        }
+        Ok(context)
     }
 
     fn workspace_write_context_from_materialized_events(

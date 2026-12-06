@@ -18,6 +18,8 @@ pub struct LocalWorkspaceSummary {
     pub member_count: usize,
     pub event_count: usize,
     pub has_workspace_key: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub deleted: bool,
     pub unread_count: u32,
     pub unread_channels: Vec<LocalWorkspaceUnreadChannelSummary>,
 }
@@ -116,6 +118,19 @@ impl LocalRuntime {
         let verified_events = verified_local_events_for_runtime(events);
         let mut state = WorkspaceState::new(workspace_id.clone());
         let report = state.apply_batch(&verified_events)?;
+        if state.deleted {
+            return Ok(LocalWorkspaceSummary {
+                workspace_id: workspace_id.0.clone(),
+                name: state.name.unwrap_or_else(|| "Chaft".to_owned()),
+                channel_count: 0,
+                member_count: state.members.len(),
+                event_count,
+                has_workspace_key: self.workspace_key_path(workspace_id).exists(),
+                deleted: true,
+                unread_count: 0,
+                unread_channels: Vec::new(),
+            });
+        }
         let channel_count = state
             .channels
             .values()
@@ -159,6 +174,7 @@ impl LocalRuntime {
             member_count: state.members.len(),
             event_count,
             has_workspace_key: self.workspace_key_path(workspace_id).exists(),
+            deleted: false,
             unread_count,
             unread_channels,
         })
