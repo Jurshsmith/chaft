@@ -106,11 +106,27 @@ envelopes distinct from normal workspace events. The runtime has durable local
 inboxes and outboxes, duplicate-safe IDs, retry timing, and direct submission
 or pull against known endpoints.
 
-While Chaft is open, desktop workers can retry known direct routes. If a route
-is unavailable, users retain copy/save handoff as the transparent fallback.
-Current behavior does not guarantee that an offline admin or requester will
-eventually receive an envelope, and received approvals still require the normal
-user-confirmed join flow.
+While Chaft is open, desktop workers can retry known direct routes. Copying or
+saving a handoff remains available when those routes are unavailable. When a
+matching preapproved response arrives for a join already in progress, Chaft
+opens the workspace automatically. Requests that require an approval retain
+their review step.
+
+An issuer can include recently announced teammate addresses in a signed,
+device-bound access response. After importing that response, the recipient
+can fetch signed workspace history from a reachable member with a synchronized
+copy, including while the issuer is offline. This requires the issuer to have
+already redeemed the shareable invite and issued the encrypted response to
+that device. The other member supplies history using its existing sync
+permissions.
+
+For a shareable Member link, an updated teammate can verify the issuer's
+signed invitation and send access directly to the joining device. The
+original link contains signed address hints selected from recent workspace
+announcements. Chaft can retry those specific addresses until the invite
+expires. Address changes or network restrictions can still make a device
+unreachable. The link supports repeated joins, and signed revocations take
+effect as peers receive them.
 
 The detailed current boundary and remaining work are tracked in
 [Request-access transport hardening](https://github.com/Jurshsmith/chaft/blob/main/guides/request-access-transport-hardening.md).

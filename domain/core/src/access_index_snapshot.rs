@@ -99,6 +99,8 @@ impl WorkspaceAccessIndex {
         let mut invites = self
             .invites
             .iter()
+            // A compact role snapshot carries no original invitation authority.
+            .filter(|(_, access)| access.peer_terms.is_none())
             .map(|(invite_id, access)| {
                 let mut claimed_device_ids = access
                     .claimed_device_ids
@@ -235,6 +237,7 @@ impl WorkspaceAccessIndex {
         validate_trust_snapshot_ids(snapshot)?;
 
         let mut index = Self::new(snapshot.workspace_id.clone());
+        index.has_full_invite_history = false;
         index.root_seen = true;
         index.root_device_id = Some(snapshot.root_author_device_id.clone());
         index.root_event_id = Some(snapshot.root_event_id.clone());
@@ -361,6 +364,7 @@ impl WorkspaceAccessIndex {
                     claimed_device_ids,
                     claimed_request_ids,
                     approved_device_request_pairs,
+                    peer_terms: None,
                 },
             );
         }

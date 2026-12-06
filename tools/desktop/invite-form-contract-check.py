@@ -212,8 +212,20 @@ class InviteFormContracts(unittest.TestCase):
         self.assertIn("id: inviteTypeButtonGroup", self.invite)
         self.assertEqual(
             self.invite.count("ButtonGroup.group: inviteTypeButtonGroup"),
-            2,
+            3,
         )
+        peer_shareable = object_block(
+            self.invite, "Button", "peerShareableInviteButton"
+        )
+        self.assertIn("onClicked: root.selectPeerShareableInvite()", peer_shareable)
+        self.assertIn(
+            "&& (!root.peerShareableInvite || peerShareableCompatibilityConfirmation.checked)",
+            self.invite,
+        )
+        self.assertIn('[1, 2, 7] : [1, 7, 30, 0]', self.invite)
+        self.assertIn("expiryBox.currentIndex = 1", function_body(
+            self.invite, "selectPeerShareableInvite"
+        ))
         self.assertIn("Keys.onRightPressed", self.invite)
         self.assertIn("Keys.onLeftPressed", self.invite)
         self.assertRegex(

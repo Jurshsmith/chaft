@@ -1,3 +1,4 @@
+#include "access/AccessPayloadHelpers.h"
 #include "async/RuntimeExecutor.h"
 #include "config/DesktopConfigStore.h"
 #include "ffi/FfiJsonHelpers.h"
@@ -16,6 +17,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileOpenEvent>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QScopeGuard>
@@ -50,6 +52,42 @@ class DesktopCoreTests : public QObject {
   Q_OBJECT
 
 private slots:
+  void peerShareableInviteUsesOnlyLiveAdvertisedRoutes() {
+    const auto expired = QStringLiteral("direct+tcp://192.0.2.10:4000");
+    const auto first = QStringLiteral("direct+tcp://192.0.2.20:4000");
+    const auto second = QStringLiteral("direct+tcp://192.0.2.30:4000");
+    const auto unlisted = QStringLiteral("direct+tcp://192.0.2.40:4000");
+    const auto route = [](const QString &deviceId, const QString &endpoint, qint64 expires) {
+      return QJsonObject{{QStringLiteral("deviceId"), deviceId},
+                         {QStringLiteral("endpoint"), endpoint},
+                         {QStringLiteral("expiresAtMs"), expires}};
+    };
+    const QJsonArray routes{
+        route(QStringLiteral("expired"), expired, 150),
+        route(QStringLiteral("invalid"), QStringLiteral("bad-address"), 300),
+        route(QStringLiteral("member-one"), first, 250),
+        route(QStringLiteral("duplicate"), first, 250),
+        route(QStringLiteral("member-two"), second, 400),
+    };
+    const QJsonObject peerSharing{{QStringLiteral("routes"), routes}};
+    QJsonObject request{{QStringLiteral("kind"),
+                         QStringLiteral("chaft.workspace-invite-claim.v1")},
+                        {QStringLiteral("deliveryPeerEndpoint"), second},
+                        {QStringLiteral("peerSharing"), peerSharing}};
+    QVERIFY(workspaceInviteClaimRunsOnMember(request));
+    QCOMPARE(workspaceInviteHandoffEndpoints(request, unlisted, 200), (QStringList{second, first}));
+    QCOMPARE(workspaceInviteHandoffEndpoints(request, unlisted, 350), QStringList{second});
+    QVERIFY(workspaceInviteHandoffEndpoints(request, unlisted, 400).isEmpty());
+    request.insert(QStringLiteral("deliveryPeerEndpoint"), unlisted);
+    QCOMPARE(workspaceInviteHandoffEndpoints(request, unlisted, 200), (QStringList{first, second}));
+    request.remove(QStringLiteral("peerSharing"));
+    QVERIFY(!workspaceInviteClaimRunsOnMember(request));
+    QCOMPARE(workspaceInviteHandoffEndpoints(request, unlisted, 401), QStringList{unlisted});
+    request.insert(QStringLiteral("kind"), QStringLiteral("chaft.workspace-join-request.v1"));
+    request.insert(QStringLiteral("peerSharing"), peerSharing);
+    QVERIFY(!workspaceInviteClaimRunsOnMember(request));
+  }
+
   void macRuntimeMonitorCoalescesWakeAndDistinguishesLocalAddresses() {
 #if defined(Q_OS_MACOS)
     MacRuntimeMonitor monitor;
@@ -228,6 +266,29 @@ private slots:
              QStringLiteral("beta"));
     QCOMPARE(loadDesktopConfigSnapshot(tempDir.path()).pendingFirstHistory,
              pendingHistory);
+  }
+
+  void firstHistoryRetainsOnlyUsableBootstrapAddresses() {
+    const auto workspace = QStringLiteral("wrk_history");
+    const auto primary = QStringLiteral("direct+tcp://192.0.2.10:4100");
+    const auto member = QStringLiteral("direct+tcp://192.0.2.20:4100");
+    const auto expiry = QDateTime::currentMSecsSinceEpoch() + 60000;
+    const auto route = [](const QString &endpoint, qint64 expires) {
+      return QVariantMap{{QStringLiteral("endpoint"), endpoint},
+                         {QStringLiteral("expiresAtMs"), expires}};
+    };
+    const QVariantList input{route(member, expiry),
+                             route(member, expiry),
+                             route(QStringLiteral("https://invalid.example/"), expiry),
+                             route(QStringLiteral("direct+tcp://192.0.2.30:4100"), 1)};
+    const QVariantMap unfiltered{{QStringLiteral("source"), QStringLiteral("access")},
+                                 {QStringLiteral("primaryEndpoint"), primary},
+                                 {QStringLiteral("bootstrapRoutes"), input}};
+    const auto filtered = sanitizedPendingFirstHistory({{workspace, unfiltered}})
+                              .value(workspace).toMap();
+    QCOMPARE(filtered.value(QStringLiteral("primaryEndpoint")).toString(), primary);
+    QCOMPARE(filtered.value(QStringLiteral("bootstrapRoutes")).toList(),
+             QVariantList{route(member, expiry)});
   }
 
   void firstHistoryRequiresAnInboundWorkspaceInventoryAndNoMissingEvents() {

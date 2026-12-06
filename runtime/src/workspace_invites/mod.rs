@@ -27,6 +27,11 @@ use crate::{
     },
 };
 
+mod bootstrap_routes;
+pub use bootstrap_routes::WorkspaceInviteBootstrapRoute;
+use bootstrap_routes::{InviteBootstrapRoutes, InviteWorkspaceKeyGrant, invite_bootstrap_routes};
+mod peer_sharing;
+use peer_sharing::{PeerSharing, PeerSharingClaim, PeerSharingReceipt};
 mod persistence;
 use persistence::*;
 
@@ -79,6 +84,8 @@ pub struct WorkspaceInviteArtifact {
     pub peer_endpoint: String,
     pub sync_expectation: String,
     pub created_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer_sharing: Option<PeerSharing>,
 }
 
 impl WorkspaceInviteArtifact {
@@ -129,6 +136,16 @@ pub struct WorkspaceInviteClaim {
     pub payload: WorkspaceInviteClaimPayload,
     pub device_signature: String,
     pub capability_signature: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer_sharing: Option<PeerSharingClaim>,
+}
+
+impl WorkspaceInviteClaim {
+    pub fn peer_sharing_routes(&self) -> Option<&[WorkspaceInviteBootstrapRoute]> {
+        self.peer_sharing
+            .as_ref()
+            .map(|sharing| sharing.routes.as_slice())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -149,6 +166,8 @@ pub(crate) struct WorkspaceInviteResponsePayload {
     sealed_workspace_key: SealedPayload,
     peer_endpoint: String,
     created_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    peer_shareable: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -170,6 +189,17 @@ impl WorkspaceInviteResponse {
 
     pub fn invitee_device_id(&self) -> &str {
         &self.payload.invitee_device_id
+    }
+
+    pub fn peer_shareable_transport_digest(&self) -> Result<Option<String>, serde_json::Error> {
+        if self.payload.peer_shareable != Some(true) {
+            return Ok(None);
+        }
+        Ok(Some(
+            blake3::hash(&serde_json::to_vec(self)?)
+                .to_hex()
+                .to_string(),
+        ))
     }
 }
 
@@ -194,6 +224,9 @@ pub struct ImportedWorkspaceInviteResponse {
     pub request_id: String,
     pub importer_device_id: String,
     pub key_id: String,
+    pub bootstrap_routes: Vec<WorkspaceInviteBootstrapRoute>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_managed_by_runtime: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -216,6 +249,22 @@ pub(crate) struct WorkspaceInviteClaimReceipt {
     response_imported: bool,
     #[serde(default)]
     imported_response_digest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    peer_sharing: Option<PeerSharingReceipt>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    avatar_id: String,
+}
+
+impl WorkspaceInviteClaimReceipt {
+    fn accepts_responder(&self, responder: &str) -> bool {
+        self.expected_responder_device_id == responder
+            || self.peer_sharing.as_ref().is_some_and(|sharing| {
+                sharing
+                    .responders
+                    .iter()
+                    .any(|device_id| device_id == responder)
+            })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -322,10 +371,28 @@ impl LocalRuntime {
         let invite_id = generated_id("inv", capability.verifying_key_bytes().as_slice());
         validate_metadata_field_size("invite ID", &invite_id, WORKSPACE_INVITE_ID_MAX_BYTES)?;
 
-        let mut event = SignableEvent::new(
-            workspace_id.clone(),
-            None,
-            self.identity.device_id().clone(),
+        let peer_shareable = sync_expectation == peer_sharing::MODE;
+        let shareable_expiry = if peer_shareable {
+            if role != WorkspaceRole::Member
+                || peer_sharing::uses_openmls(&context)
+                || self
+                    .local_openmls_workspace_group_id(&workspace_id)?
+                    .is_some()
+            {
+                return Err(RuntimeError::WorkspacePeerInviteUnsupported);
+            }
+            Some(peer_sharing::future_expiry(&expires_at)?)
+        } else {
+            None
+        };
+        let body = if peer_shareable {
+            EventBody::WorkspacePeerInviteCreated {
+                invite_id: invite_id.clone(),
+                display_name: invite_label.clone(),
+                expires_at: expires_at.clone(),
+                capability_public_key: capability_public_key.clone(),
+            }
+        } else {
             EventBody::WorkspaceInviteCapabilityCreated {
                 invite_id: invite_id.clone(),
                 display_name: invite_label.clone(),
@@ -334,16 +401,32 @@ impl LocalRuntime {
                 capability_public_key: capability_public_key.clone(),
                 sync_expectation: sync_expectation.clone(),
                 max_claims: Some(max_claims),
-            },
+            }
+        };
+        let mut event = SignableEvent::new(
+            workspace_id.clone(),
+            None,
+            self.identity.device_id().clone(),
+            body,
         );
         event.parents = context.head_event_ids;
-        let event = self.sign_authorize_and_append_with_history(event, &context.events)?;
+        let event = self.identity.sign_event(event);
+        authorize_event_with_history(&context.events, &event)?;
         let inviter_display_name = context
             .state
             .profiles
             .get(self.identity.device_id())
             .map(|profile| profile.display_name.clone())
             .unwrap_or_default();
+        let peer_sharing = shareable_expiry.map(|expiry| PeerSharing {
+            routes: bootstrap_routes::peer_shareable_invite_routes(
+                &context.state,
+                self.identity.device_id(),
+                &peer_endpoint,
+                expiry,
+            ),
+            creation_event: event.clone(),
+        });
         let mut artifact = WorkspaceInviteArtifact {
             kind: WORKSPACE_INVITE_ARTIFACT_KIND.to_owned(),
             schema_version: WORKSPACE_INVITE_SCHEMA_VERSION,
@@ -355,20 +438,29 @@ impl LocalRuntime {
             expires_at,
             capability_secret: encode_hex(&capability.secret_bytes()),
             capability_public_key,
-            max_claims: Some(max_claims),
+            max_claims: (!peer_shareable).then_some(max_claims),
             inviter_device_id: self.identity.device_id().0.clone(),
             inviter_display_name,
             inviter_public_key: encode_hex(&self.identity.verifying_key_bytes()),
             inviter_signature: String::new(),
-            peer_endpoint,
+            peer_endpoint: peer_endpoint.clone(),
             sync_expectation,
             created_at: current_timestamp(),
+            peer_sharing,
         };
         artifact.inviter_signature = encode_hex(
             &self
                 .identity
                 .sign_bytes(&workspace_invite_artifact_signing_bytes(&artifact)?),
         );
+        if peer_shareable {
+            validate_metadata_field_size(
+                "shareable invite",
+                &serde_json::to_string(&artifact)?,
+                peer_sharing::MAX_ARTIFACT_BYTES,
+            )?;
+        }
+        self.store.append_event(&event)?;
         Ok(CreatedWorkspaceInvite {
             workspace_id: workspace_id.0,
             invite_id,
@@ -384,7 +476,25 @@ impl LocalRuntime {
         note: String,
         response_peer_endpoint: String,
     ) -> Result<WorkspaceInviteClaim, RuntimeError> {
+        self.prepare_workspace_invite_claim_with_avatar(
+            artifact,
+            display_name,
+            note,
+            response_peer_endpoint,
+            "",
+        )
+    }
+
+    pub fn prepare_workspace_invite_claim_with_avatar(
+        &self,
+        artifact: WorkspaceInviteArtifact,
+        display_name: String,
+        note: String,
+        response_peer_endpoint: String,
+        avatar_id: &str,
+    ) -> Result<WorkspaceInviteClaim, RuntimeError> {
         validate_invite_artifact(&artifact)?;
+        let avatar_id = crate::workspace_actions::normalize_avatar_id(avatar_id)?;
         let display_name = display_name.trim().to_owned();
         if display_name.is_empty() {
             return Err(RuntimeError::DisplayNameRequired);
@@ -414,6 +524,7 @@ impl LocalRuntime {
         let response_secret = self.invite_response_secret();
         let response_public_key = X25519PublicKey::from(&response_secret);
         let expected_responder_device_id = artifact.inviter_device_id.clone();
+        let expires_at = artifact.expires_at;
         let capability_public_key = artifact.capability_public_key.clone();
         let payload = WorkspaceInviteClaimPayload {
             kind: WORKSPACE_INVITE_CLAIM_KIND.to_owned(),
@@ -438,11 +549,35 @@ impl LocalRuntime {
             created_at: current_timestamp(),
         };
         let signing_bytes = serde_json::to_vec(&payload)?;
+        let peer_sharing = artifact
+            .peer_sharing
+            .map(|sharing| -> Result<_, RuntimeError> {
+                let fields = peer_sharing::claim_fields(&payload, &signing_bytes);
+                let bytes = fields.signing_bytes()?;
+                Ok(PeerSharingClaim {
+                    routes: sharing.routes,
+                    creation_event: sharing.creation_event,
+                    proof: chaft_types::PeerInviteClaim {
+                        fields,
+                        device_signature: encode_hex(&self.identity.sign_bytes(&bytes)),
+                        capability_signature: encode_hex(&capability.sign(&bytes)),
+                    },
+                })
+            })
+            .transpose()?;
         let claim = WorkspaceInviteClaim {
             device_signature: encode_hex(&self.identity.sign_bytes(&signing_bytes)),
             capability_signature: encode_hex(&capability.sign(&signing_bytes)),
             payload,
+            peer_sharing,
         };
+        if claim.peer_sharing.is_some() {
+            validate_metadata_field_size(
+                "pending invite request",
+                &serde_json::to_string(&claim)?,
+                peer_sharing::MAX_ARTIFACT_BYTES,
+            )?;
+        }
         let receipt = WorkspaceInviteClaimReceipt {
             workspace_id: claim.payload.workspace_id.clone(),
             invite_id: claim.payload.invite_id.clone(),
@@ -455,6 +590,19 @@ impl LocalRuntime {
             profile_event_ids: Vec::new(),
             response_imported: false,
             imported_response_digest: String::new(),
+            avatar_id,
+            peer_sharing: claim
+                .peer_sharing
+                .as_ref()
+                .map(|sharing| PeerSharingReceipt {
+                    responders: sharing
+                        .routes
+                        .iter()
+                        .map(|route| route.device_id.clone())
+                        .collect(),
+                    proof: sharing.proof.clone(),
+                    expires_at,
+                }),
         };
         let receipt_path =
             self.workspace_invite_claim_receipt_path(&receipt.invite_id, &receipt.request_id);
@@ -481,6 +629,15 @@ impl LocalRuntime {
         let _claim_guard = INVITE_CLAIM_MUTATION_LOCK
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(sharing) = &claim.peer_sharing {
+            for _ in 0..INVITE_CLAIM_HISTORY_RETRY_LIMIT {
+                match self.redeem_peer_invite(&claim, sharing) {
+                    Err(RuntimeError::Store(StoreError::WorkspaceHistoryChanged)) => continue,
+                    result => return result,
+                }
+            }
+            return Err(StoreError::WorkspaceHistoryChanged.into());
+        }
         self.verify_workspace_invite_claim(&claim)?;
         let workspace_id = WorkspaceId(claim.payload.workspace_id.clone());
 
@@ -808,7 +965,12 @@ impl LocalRuntime {
         if receipt.workspace_id != response.payload.workspace_id
             || receipt.invite_id != response.payload.invite_id
             || receipt.request_id != response.payload.request_id
-            || receipt.expected_responder_device_id != response.payload.responder_device_id
+            || !receipt.accepts_responder(&response.payload.responder_device_id)
+            || (response.payload.peer_shareable == Some(true)) != receipt.peer_sharing.is_some()
+            || receipt.peer_sharing.as_ref().is_some_and(|sharing| {
+                response.payload.role != WorkspaceRole::Member
+                    || response.payload.expires_at != sharing.expires_at
+            })
             || receipt.response_imported
         {
             return Err(RuntimeError::InvalidWorkspaceInviteResponse);
@@ -855,6 +1017,10 @@ impl LocalRuntime {
         if workspace_key.workspace_id != response.payload.workspace_id {
             return Err(RuntimeError::InvalidWorkspaceInviteResponse);
         }
+        let bootstrap_routes =
+            serde_json::from_slice::<InviteBootstrapRoutes>(&workspace_key_bytes)
+                .map(|routes| routes.usable_for_response(&response))
+                .unwrap_or_default();
         let response_digest = blake3::hash(&serde_json::to_vec(&response)?)
             .to_hex()
             .to_string();
@@ -888,6 +1054,8 @@ impl LocalRuntime {
             request_id: response.payload.request_id,
             importer_device_id: imported.importer_device_id,
             key_id: imported.key_id,
+            bootstrap_routes,
+            profile_managed_by_runtime: receipt.peer_sharing.is_some().then_some(true),
         })
     }
 
@@ -945,7 +1113,8 @@ impl LocalRuntime {
             .ok_or_else(|| RuntimeError::WorkspaceInviteNotFound {
                 invite_id: claim.payload.invite_id.clone(),
             })?;
-        if invite.created_by_device_id != *self.identity.device_id()
+        if invite.peer_delegated
+            || invite.created_by_device_id != *self.identity.device_id()
             || claim.payload.delivery_device_id != self.identity.device_id().0
             || claim.payload.source_type != "invite_claim"
             || claim.payload.source_invite_id != claim.payload.invite_id
@@ -993,15 +1162,18 @@ impl LocalRuntime {
             &claim.payload.device_id,
             &claim.payload.request_id,
         );
-        let workspace_key_json = zeroize::Zeroizing::new(serde_json::to_vec(&workspace_key)?);
+        let context =
+            self.workspace_write_context(&WorkspaceId(claim.payload.workspace_id.clone()))?;
+        let grant_json = zeroize::Zeroizing::new(serde_json::to_vec(&InviteWorkspaceKeyGrant {
+            workspace_key: &workspace_key,
+            bootstrap_routes: invite_bootstrap_routes(&context.state, claim),
+        })?);
         let sealed_workspace_key = seal_aes_256_gcm_siv(
             format!("invite-response:{}", claim.payload.invite_id),
             &key,
-            &workspace_key_json,
+            &grant_json,
             &aad,
         )?;
-        let context =
-            self.workspace_write_context(&WorkspaceId(claim.payload.workspace_id.clone()))?;
         let payload = WorkspaceInviteResponsePayload {
             kind: WORKSPACE_INVITE_RESPONSE_KIND.to_owned(),
             schema_version: WORKSPACE_INVITE_RESPONSE_SCHEMA_VERSION,
@@ -1016,8 +1188,18 @@ impl LocalRuntime {
             responder_public_key: encode_hex(&self.identity.verifying_key_bytes()),
             sender_ephemeral_public_key: encode_hex(sender_public_key.as_bytes()),
             sealed_workspace_key,
-            peer_endpoint: claim.payload.delivery_peer_endpoint.clone(),
+            peer_endpoint: if let Some(sharing) = &claim.peer_sharing {
+                sharing
+                    .routes
+                    .iter()
+                    .find(|route| route.device_id == self.identity.device_id().0)
+                    .map(|route| route.endpoint.clone())
+                    .unwrap_or_default()
+            } else {
+                claim.payload.delivery_peer_endpoint.clone()
+            },
             created_at: current_timestamp(),
+            peer_shareable: claim.peer_sharing.is_some().then_some(true),
         };
         let signature = self.identity.sign_bytes(&serde_json::to_vec(&payload)?);
         Ok(WorkspaceInviteResponse {

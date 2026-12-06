@@ -189,6 +189,19 @@ fn all_event_body_variants() -> Vec<EventBody> {
             invitee_device_id: DeviceId("dev_claimant".to_owned()),
             request_id: "req_wire_claim".to_owned(),
         },
+        EventBody::WorkspacePeerInviteCreated {
+            invite_id: "inv_wire_peer".to_owned(),
+            display_name: "Peer invitation".to_owned(),
+            expires_at: "2026-07-14T12:00:00Z".to_owned(),
+            capability_public_key: "peer-capability-key".to_owned(),
+        },
+        EventBody::WorkspacePeerInviteRedeemed {
+            invite_id: "inv_wire_peer".to_owned(),
+            request_id: "req_wire_peer".to_owned(),
+            invitee_device_id: DeviceId("dev_peer_claimant".to_owned()),
+            redeemed_at_ms: 1_782_802_801_005,
+            proof_json: "{}".to_owned(),
+        },
         EventBody::WorkspaceInviteResolved {
             invite_id: "inv_wire".to_owned(),
             resolution: WorkspaceInviteResolution::Revoked,

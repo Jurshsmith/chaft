@@ -248,6 +248,9 @@ QtObject {
         var secureClaim = String((row && row.sourceType) || "").trim()
             === "invite_claim"
         if (status === "approved") {
+            if (row.peerShareableHandoff) {
+                return "Open the reply to verify it and finish joining."
+            }
             return secureClaim
                 ? "Encrypted workspace access is ready. Open it here to finish joining."
                 : "An admin approved this request. Open the received invite here to finish joining."
@@ -268,6 +271,11 @@ QtObject {
             return "An admin closed this request. Send a new request if you still need access."
         }
         if (status === "sent") {
+            if (row.peerShareableHandoff) {
+                return row.deliveryHasAddress
+                    ? "Chaft checks with listed teammates while it’s open and resumes after you reopen it."
+                    : "The listed addresses are no longer usable. Ask for a fresh invite or send the request to a teammate."
+            }
             if (secureClaim) {
                 return "Join request delivered to " + label
                     + ". Keep Chaft open while it checks for encrypted workspace access."
@@ -283,6 +291,9 @@ QtObject {
                 : "Sending to " + label + "."
         }
         if (status === "send_failed") {
+            if (row.peerShareableHandoff && row.autoJoin && row.deliveryHasAddress) {
+                return "No listed teammate answered. Chaft retries while it’s open. You can also send the request directly to a teammate."
+            }
             if (secureClaim) {
                 return "Could not reach " + label
                     + ". Copy or save the join request, or try again when their Chaft device is reachable."
@@ -305,6 +316,9 @@ QtObject {
                     + ". Check after they approve, then open the invite here."
         }
         if (secureClaim) {
+            if (row.peerShareableHandoff && !row.deliveryHasAddress) {
+                return "This link has no usable teammate address. Send the join request to your inviter or ask for a fresh invite."
+            }
             return row.canSendDirect
                 ? "Send the join request now, or copy or save it for " + label
                     + ". Open the encrypted access response here when it arrives."

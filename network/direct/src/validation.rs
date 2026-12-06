@@ -1071,6 +1071,8 @@ fn bec_priority_class(body: &EventBody) -> u8 {
         | EventBody::WorkspaceInviteRecorded { .. }
         | EventBody::WorkspaceInviteCapabilityCreated { .. }
         | EventBody::WorkspaceInviteClaimed { .. }
+        | EventBody::WorkspacePeerInviteCreated { .. }
+        | EventBody::WorkspacePeerInviteRedeemed { .. }
         | EventBody::WorkspaceJoinRequestRecorded { .. }
         | EventBody::ChannelCreated { .. }
         | EventBody::DirectMessageChannelCreated { .. }
@@ -1434,6 +1436,8 @@ pub(crate) fn validate_replica_event_privacy_policy(event: &SignedEvent) -> Resu
         | EventBody::WorkspaceInviteRecorded { .. }
         | EventBody::WorkspaceInviteCapabilityCreated { .. }
         | EventBody::WorkspaceInviteClaimed { .. }
+        | EventBody::WorkspacePeerInviteCreated { .. }
+        | EventBody::WorkspacePeerInviteRedeemed { .. }
         | EventBody::WorkspaceInviteResolved { .. }
         | EventBody::WorkspaceJoinRequestRecorded { .. }
         | EventBody::WorkspaceJoinRequestResolved { .. }

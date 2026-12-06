@@ -51,10 +51,15 @@ Dialog {
     readonly property bool incomingAccessRequest:
         root.credentialKind === "chaft.workspace-join-request.v1"
         || root.credentialKind === "chaft.workspace-invite-claim.v1"
+    readonly property string incomingAccessRequestWorkspaceId: root.incomingAccessRequest
+        ? String(root.credentialObject.workspaceId || "").trim() : ""
+    readonly property bool incomingAccessRequestForAnotherWorkspace: root.app
+        && root.incomingAccessRequestWorkspaceId.length > 0
+        && root.incomingAccessRequestWorkspaceId !== root.app.currentWorkspaceId()
     readonly property bool canReviewIncomingAccessRequest:
         root.incomingAccessRequest && root.app.runtimeWorkReady
         && root.app.canManageWorkspaceAccess()
-        && String(root.credentialObject.workspaceId || "") === root.app.currentWorkspaceId()
+        && root.incomingAccessRequestWorkspaceId === root.app.currentWorkspaceId()
         && String(root.app.workspaceSnapshot.workspaceId || "") === root.app.currentWorkspaceId()
     readonly property var recoveryBundle: root.app
         ? root.app.credentialRecoveryBundleObject(root.credentialObject)
@@ -104,7 +109,9 @@ Dialog {
     readonly property var workspaceCard: root.app
         ? root.app.workspaceCardObjectFromCredentials(credentialsArea.text)
         : null
-    readonly property bool workspaceCardAllowsRequests: !root.secureInviteExpired
+    readonly property bool requestInviteExpired: root.secureInviteExpired
+        || (root.approvalInviteNeedsRequest && root.app.inviteExpired(root.workspaceInvite.expiresAt))
+    readonly property bool workspaceCardAllowsRequests: !root.requestInviteExpired
         && (root.workspaceCard === null
             || (root.app && root.app.workspaceAccessPolicyAllowsRequests(root.workspaceCard.accessPolicy)))
     readonly property bool joinRequestHasContext: root.workspaceCard !== null
@@ -144,6 +151,14 @@ Dialog {
     property string joinRequestPreparedWorkspaceLabel: ""
     property string joinRequestPreparedDisplayName: ""
     property string joinRequestPreparedRequestId: ""
+    property string retryingPeerShareableRequestId: ""
+    property string stagedJoinRequestId: ""
+    readonly property var preparedAccessRequest: root.app && root.joinRequestPrepared
+        ? root.app.pendingAccessRequestRowByRequestId(root.joinRequestPreparedRequestId)
+        : ({})
+    readonly property bool preparedAccessResponseReceived:
+        root.preparedAccessRequest.isTerminalStatus === true
+        || root.preparedAccessRequest.status === "unverified_response"
     property string joinRequestDirectSubmitError: ""
     property string joinRequestSaveOperationToken: ""
     property string joinRequestSavedPath: ""
@@ -154,12 +169,16 @@ Dialog {
     property bool credentialImportPending: false
     property bool createOperationPending: false
     property string createOperationError: ""
+    property bool credentialFileOpenFailed: false
+    property int credentialSelectionRevision: 0
     property string credentialImportFailureTitle: ""
     property string credentialImportFailureMessage: ""
     property string credentialImportFailureDetail: ""
     readonly property bool handoffOperationPending: root.credentialImportPending
         || root.createOperationPending
         || root.joinRequestPreparedAction === "sending"
+    readonly property bool acceptsCredentialReplacement: root.visible
+        && !root.createMode && !root.handoffOperationPending
 
     modal: true
     width: Math.min(root.app.width - 48, 560)
@@ -336,6 +355,7 @@ Dialog {
     }
 
     function resetForm() {
+        root.retryingPeerShareableRequestId = ""
         createNameField.text = ""
         createChannelField.text = "general"
         createAccessPolicyBox.currentIndex = 0
@@ -366,6 +386,7 @@ Dialog {
     }
 
     function beginReceivedApproval(displayName, requestId) {
+        root.retryingPeerShareableRequestId = ""
         // Transition the matching request into its approval step without
         // dropping the identity captured when the request was signed.
         credentialsArea.text = ""
@@ -416,13 +437,51 @@ Dialog {
         }
     }
 
+    function resetCredentialSelection() {
+        root.retryingPeerShareableRequestId = ""
+        root.credentialSelectionRevision += 1
+        peerEndpointField.text = ""
+        recoveryPassphraseField.text = ""
+        root.recoveryPassphraseVisible = false
+        joinRequestNoteArea.text = ""
+        root.joinRequestNoteExpanded = false
+        root.connectionOptionsExpanded = false
+        root.joinRequestPrepared = false
+        root.joinRequestPreparedAction = "prepared"
+        root.joinRequestPreparedWorkspaceLabel = ""
+        root.joinRequestPreparedDisplayName = ""
+        root.joinRequestPreparedRequestId = ""
+        root.joinRequestDirectSubmitError = ""
+        root.joinRequestSaveOperationToken = ""
+        root.joinRequestSavedPath = ""
+        root.clearCredentialImportFailure()
+    }
+
     function clearCredentialImportFailure() {
+        root.credentialFileOpenFailed = false
         root.credentialImportFailureTitle = ""
         root.credentialImportFailureMessage = ""
         root.credentialImportFailureDetail = ""
     }
 
+    function showCredentialFileOpenFailure(message, detail) {
+        root.credentialFileOpenFailed = true
+        root.credentialImportFailureTitle = "Couldn’t open that file"
+        root.credentialImportFailureMessage = message
+        root.credentialImportFailureDetail = detail
+    }
+
+    function showPeerShareableResponseRetry(requestId) {
+        credentialsArea.text = ""
+        root.retryingPeerShareableRequestId = requestId
+        root.clearCredentialImportFailure()
+        root.credentialImportFailureTitle = "Checking for workspace access"
+        root.credentialImportFailureMessage =
+            "Chaft couldn’t verify one reply. Your request is still saved and Chaft will check the listed teammates again."
+    }
+
     function showCredentialImportFailure(source, status) {
+        root.credentialFileOpenFailed = false
         var summary = root.app
             ? root.app.credentialImportFailureSummary(source, status)
             : ({
@@ -455,11 +514,6 @@ Dialog {
             return
         }
         credentialsArea.forceActiveFocus()
-    }
-
-    function openReplacementCredentialFile() {
-        root.clearCredentialImportFailure()
-        root.app.openWorkspaceCredentialFile()
     }
 
     function joinRequestWorkspaceId() { return entryLogic.joinRequestWorkspaceId() }
@@ -497,16 +551,27 @@ Dialog {
                     !== root.joinRequestPreparedRequestId) {
                 return
             }
+            var row = root.app.pendingAccessRequestRowByRequestId(requestId)
+            if (row.status === "approved") {
+                root.joinRequestPreparedAction = "sent"
+                root.app.openReceivedApprovalInvite(false, requestId)
+                return
+            }
+            if (root.preparedAccessResponseReceived) {
+                root.joinRequestPreparedAction = "sent"
+                return
+            }
             if (success) {
-                if (!root.app.recordPendingAccessRequestFromCurrentJoinRequest("sent")) {
+                if (!root.app.updatePendingAccessRequestStatus(row, "sent", "")) {
+                    root.app.pendingAccessRequestSentUnpersistedKey = row.key || ""
                     root.joinRequestDirectSubmitError =
-                        "Request sent, but Chaft could not save its pending response details. Keep this dialog open and restore disk access."
+                        "Request sent. Chaft couldn’t save its latest status and can still check for access."
                 }
                 root.joinRequestPreparedAction = "sent"
                 return
             }
             root.joinRequestDirectSubmitError = String(message || "")
-            root.app.recordPendingAccessRequestFromCurrentJoinRequest("send_failed")
+            root.app.updatePendingAccessRequestStatus(row, "send_failed", message)
             root.joinRequestPreparedAction = "send-failed"
         }
     }
@@ -711,7 +776,7 @@ Dialog {
                         visible: !root.credentialTextSummaryVisible
                         text: "Paste"
                         flat: true
-                        enabled: root.app.runtimeAccessReady && !root.credentialImportPending
+                        enabled: root.app.runtimeAccessReady && root.acceptsCredentialReplacement
                         Accessible.name: "Paste invite or key kit"
                         onClicked: {
                             credentialsArea.text = ""
@@ -724,7 +789,7 @@ Dialog {
                         text: root.restoreMode || root.restoreCredentialSelected
                             ? "Open backup"
                             : "Open file"
-                        enabled: root.app.runtimeAccessReady
+                        enabled: root.app.runtimeAccessReady && root.acceptsCredentialReplacement
                         Accessible.name: text
                         Accessible.description: root.restoreMode
                                 || root.restoreCredentialSelected
@@ -744,6 +809,7 @@ Dialog {
                         id: credentialsArea
                         anchors.fill: parent
                         visible: !root.credentialTextSummaryVisible
+                        readOnly: !root.acceptsCredentialReplacement
                         placeholderText: root.restoreMode
                                 || root.restoreCredentialSelected
                             ? "Paste a recovery key backup"
@@ -758,7 +824,7 @@ Dialog {
                         font.pixelSize: Tokens.fontSizeSm
                         wrapMode: TextEdit.WrapAnywhere
                         onTextChanged: {
-                            peerEndpointField.text = ""
+                            root.resetCredentialSelection()
                             if (root.visible) {
                                 credentialIdentityRebindTimer.restart()
                             }
@@ -775,6 +841,7 @@ Dialog {
                     DropArea {
                         id: credentialDropArea
                         anchors.fill: parent
+                        enabled: root.acceptsCredentialReplacement
                         keys: ["text/uri-list", "text/plain"]
                         onDropped: function (drop) {
                             if (drop.hasUrls && drop.urls.length > 0) {
@@ -852,12 +919,10 @@ Dialog {
                             Button {
                                 text: "Clear"
                                 flat: true
-                                enabled: !root.handoffOperationPending
+                                enabled: root.acceptsCredentialReplacement
                                 Accessible.name: "Clear selected credential"
                                 onClicked: {
                                     credentialsArea.text = ""
-                                    recoveryPassphraseField.text = ""
-                                    root.clearCredentialImportFailure()
                                     credentialsArea.forceActiveFocus()
                                 }
                             }
@@ -869,6 +934,17 @@ Dialog {
                             color: root.credentialSummary.warning ? Tokens.warningText : Tokens.textMuted
                             font.pixelSize: Tokens.fontSizeXs
                             wrapMode: Text.WordWrap
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            visible: root.incomingAccessRequestForAnotherWorkspace
+                            text: "This request belongs to another workspace. Switch to that workspace and reopen the request to review it."
+                            color: Tokens.warningText
+                            font.pixelSize: Tokens.fontSizeXs
+                            wrapMode: Text.WordWrap
+                            Accessible.role: Accessible.AlertMessage
+                            Accessible.name: text
                         }
 
                         Repeater {
@@ -1007,8 +1083,9 @@ Dialog {
                         label: "Kit passphrase"
                         placeholderText: "Passphrase used when this kit was saved"
                         echoMode: root.recoveryPassphraseVisible ? TextInput.Normal : TextInput.Password
+                        enabled: !root.handoffOperationPending
                         errorText: root.credentialImportFailureTitle.length > 0
-                            && root.restoreCredentialSelected
+                            && !root.credentialFileOpenFailed
                             ? root.credentialImportFailureMessage
                             : ""
                         onAccepted: root.app.submitWorkspaceJoin()
@@ -1106,15 +1183,15 @@ Dialog {
                             spacing: Tokens.space2
 
                             Button {
-                                visible: root.restoreMode
+                                visible: root.restoreMode && !root.credentialFileOpenFailed
                                 text: "Re-enter passphrase"
                                 onClicked: root.retryCredentialImportInput()
                             }
 
                             Button {
                                 text: root.restoreMode ? "Open another kit" : "Open another file"
-                                enabled: root.app.runtimeAccessReady
-                                onClicked: root.openReplacementCredentialFile()
+                                enabled: root.app.runtimeAccessReady && root.acceptsCredentialReplacement
+                                onClicked: root.app.openWorkspaceCredentialFile()
                             }
 
                             Item {
@@ -1247,9 +1324,10 @@ Dialog {
 
             Button {
                 visible: !root.joinRequestPrepared
-                    || root.joinRequestPreparedAction === "send-failed"
-                    || root.joinRequestPreparedAction === "save-failed"
-                    || root.joinRequestCanEditDetails()
+                    || (!root.preparedAccessResponseReceived
+                        && (root.joinRequestPreparedAction === "send-failed"
+                            || root.joinRequestPreparedAction === "save-failed"
+                            || root.joinRequestCanEditDetails()))
                 text: !root.joinRequestPrepared
                     ? "Cancel"
                     : ((root.joinRequestPreparedAction === "send-failed"
@@ -1283,21 +1361,7 @@ Dialog {
                             ? (root.secureInviteClaim ? "Joining..." : "Sending...")
                             : (root.secureInviteClaim ? "Join workspace" : "Request access"))
                         : (root.joinRequestPrepared
-                            ? (root.joinRequestPreparedAction === "sending"
-                                ? (root.secureInviteClaim ? "Joining..." : "Sending...")
-                                : (root.joinRequestPreparedAction === "sent"
-                                        || root.joinRequestPreparedAction === "copied"
-                                        || root.joinRequestPreparedAction === "save"
-                                    ? "Close"
-                                    : (root.joinRequestPreparedAction === "save-failed"
-                                        ? "Try saving again"
-                                        : (root.joinRequestPreparedAction === "send-failed"
-                                            ? "Try again"
-                                        : (root.joinRequestCanSendDirect()
-                                            ? (root.secureInviteClaim
-                                                ? "Join workspace"
-                                                : "Send request")
-                                            : "Copy request")))))
+                            ? entryLogic.preparedAccessActionLabel()
                             : (root.keyKitMode
                                 ? "Import keys"
                                 : "Join workspace")))
@@ -1327,7 +1391,8 @@ Dialog {
                     } else if (root.requestAccessContext) {
                         root.startWorkspaceAccess()
                     } else if (root.joinRequestPrepared) {
-                        if (root.joinRequestPreparedAction === "sent"
+                        if (root.preparedAccessResponseReceived
+                                || root.joinRequestPreparedAction === "sent"
                                 || root.joinRequestPreparedAction === "copied"
                                 || root.joinRequestPreparedAction === "save") {
                             root.finishPreparedJoinRequest()
@@ -1414,5 +1479,10 @@ Dialog {
     }
     onCredentialIsRecoveryBundleChanged: root.synchronizeCredentialMode()
 
-    onClosed: root.resetForm()
+    onClosed: {
+        entryLogic.releaseTrackedJoinRequest()
+        root.stagedJoinRequestId = ""
+        root.credentialSelectionRevision += 1
+        root.resetForm()
+    }
 }

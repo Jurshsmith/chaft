@@ -356,6 +356,7 @@ ApplicationWindow {
     property bool pendingWorkspaceImportActive: false
     property string pendingWorkspaceImportWorkspaceId: ""
     property string pendingWorkspaceImportRequestId: ""
+    property bool pendingWorkspaceImportUsesRuntimeProfile: false
     property string pendingWorkspaceImportPeerEndpoint: ""
     property string pendingWorkspaceImportSource: ""
     property string pendingWorkspaceImportInboxArtifact: ""
@@ -578,8 +579,8 @@ ApplicationWindow {
             var id = String(actionId || "")
             if (id.indexOf("undo-delete:") === 0) {
                 root.undoMessageDelete(id.slice("undo-delete:".length))
-            } else if (id === "open-received-approval") {
-                root.openReceivedApprovalInvite(true)
+            } else if (id.indexOf("open-received-approval:") === 0) {
+                root.openReceivedApprovalInvite(true, id.slice("open-received-approval:".length))
             } else if (id === "open-access-requests") {
                 root.openAccessRequestsPanel()
             } else if (id === "invite-after-create") {
@@ -1105,6 +1106,7 @@ ApplicationWindow {
     function inviteExpiresAtIso(days) { return credentialLogic.inviteExpiresAtIso(days) }
     function inviteExpiryLabel(expiresAt) { return credentialLogic.inviteExpiryLabel(expiresAt) }
     function inviteExpired(expiresAt) { return credentialLogic.inviteExpired(expiresAt) }
+    function inviteIsPeerShareable(invite) { return credentialLogic.inviteIsPeerShareable(invite) }
     function inviteMaxClaims(invite) { return credentialLogic.inviteMaxClaims(invite) }
     function inviteClaimCount(invite) { return credentialLogic.inviteClaimCount(invite) }
     function inviteRemainingClaims(invite) { return credentialLogic.inviteRemainingClaims(invite) }
@@ -1121,7 +1123,7 @@ ApplicationWindow {
     function workspaceDisplayName(workspace) { return credentialLogic.workspaceDisplayName(workspace) }
     function workspaceRailItemsForSummaries(summaries) { return credentialLogic.workspaceRailItemsForSummaries(summaries) }
     function openWorkspaceEntry(mode, intent) { return credentialLogic.openWorkspaceEntry(mode, intent) }
-    function openReceivedApprovalInvite(forceOpen) { return credentialLogic.openReceivedApprovalInvite(forceOpen) }
+    function openReceivedApprovalInvite(forceOpen, requestId) { return credentialLogic.openReceivedApprovalInvite(forceOpen, requestId) }
     function openWorkspaceRequests() {
         root.addWorkspacePopup.close()
         root.workspaceRequestsDialog.open()
@@ -1149,7 +1151,7 @@ ApplicationWindow {
     function credentialCanSubmit(credentials, passphrase) { return credentialLogic.credentialCanSubmit(credentials, passphrase) }
     function credentialImportFailureSummary(source, status) { return credentialLogic.credentialImportFailureSummary(source, status) }
     function clearPendingWorkspaceImport() { return credentialLogic.clearPendingWorkspaceImport() }
-    function handleWorkspaceCredentialImportFinished(source, workspaceId, success, message) { return credentialLogic.handleWorkspaceCredentialImportFinished(source, workspaceId, success, message) }
+    function handleWorkspaceCredentialImportFinished(source, workspaceId, success, message, bootstrapRoutes, errorCode, profileReceipt) { return credentialLogic.handleWorkspaceCredentialImportFinished(source, workspaceId, success, message, bootstrapRoutes, errorCode, profileReceipt) }
     function workspaceCredentialApprovalContext(credentials) { return credentialLogic.workspaceCredentialApprovalContext(credentials) }
     function rebindWorkspaceEntryIdentity(credentials) { return credentialLogic.rebindWorkspaceEntryIdentity(credentials) }
     function loadWorkspaceCredentialText(text) { return credentialLogic.loadWorkspaceCredentialText(text) }
@@ -1223,7 +1225,7 @@ ApplicationWindow {
     function pendingAccessRequestRowByKey(key) { return actionsLogic.pendingAccessRequestRowByKey(key) }
     function pendingAccessRequestRowByRequestId(requestId) { return actionsLogic.pendingAccessRequestRowByRequestId(requestId) }
     function recordPendingAccessRequestFromArtifact(status, artifactText, selectedAvatarId) { return lifecycleLogic.recordPendingAccessRequestFromArtifact(status, artifactText, selectedAvatarId) }
-    function recordPendingAccessRequestFromCurrentJoinRequest(status) { return lifecycleLogic.recordPendingAccessRequestFromCurrentJoinRequest(status) }
+    function recordPendingAccessRequestFromCurrentJoinRequest(status, autoJoin) { return lifecycleLogic.recordPendingAccessRequestFromCurrentJoinRequest(status, autoJoin) }
     function pendingAccessRequestCopyText(row) { return lifecycleLogic.pendingAccessRequestCopyText(row) }
     function copyPendingAccessRequest(row) { return lifecycleLogic.copyPendingAccessRequest(row) }
     function openSavePendingAccessRequestDialog(row) { return lifecycleLogic.openSavePendingAccessRequestDialog(row) }
@@ -1260,7 +1262,7 @@ ApplicationWindow {
     function scheduleImmediatePeerSync() { return lifecycleLogic.scheduleImmediatePeerSync() }
     function flushImmediatePeerSync() { return lifecycleLogic.flushImmediatePeerSync() }
     function reconcileHostedRuntimeIfReady() { return lifecycleLogic.reconcileHostedRuntimeIfReady() }
-    function rememberJoinWaitingForPeer(workspaceId, notify, source, privateRoomCount) { return lifecycleLogic.rememberJoinWaitingForPeer(workspaceId, notify, source, privateRoomCount) }
+    function rememberJoinWaitingForPeer(workspaceId, notify, source, privateRoomCount, bootstrapRoutes, primaryEndpoint) { return lifecycleLogic.rememberJoinWaitingForPeer(workspaceId, notify, source, privateRoomCount, bootstrapRoutes, primaryEndpoint) }
     function clearJoinWaitingForPeer(workspaceId) { return lifecycleLogic.clearJoinWaitingForPeer(workspaceId) }
     function historySyncStatusSucceeded(status) { return lifecycleLogic.historySyncStatusSucceeded(status) }
     function firstSyncWaitingTitleText() { return lifecycleLogic.firstSyncWaitingTitleText() }

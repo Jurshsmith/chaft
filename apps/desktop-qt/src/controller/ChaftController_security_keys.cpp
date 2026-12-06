@@ -434,6 +434,10 @@ void ChaftController::runWorkspaceKeyImport(RuntimeImportWorkspaceKeyResultJsonF
                    keyBytes.constData()),
           freeString, &error);
       const auto value = resultValueFromWorkerJson(json, &error);
+      const auto errorCode = value.isEmpty()
+          ? QJsonDocument::fromJson(json).object().value(QStringLiteral("error"))
+                .toObject().value(QStringLiteral("code")).toString()
+          : QString();
       const auto importedWorkspaceId =
           value.value(QStringLiteral("workspaceId")).toString();
       QVariantList summaries;
@@ -460,13 +464,21 @@ void ChaftController::runWorkspaceKeyImport(RuntimeImportWorkspaceKeyResultJsonF
           guard.data(),
           [guard, value, error, importedWorkspaceId, summaries, summariesError,
            snapshotValue, snapshotError, previousWorkspaceId,
-           hadRuntimeWorkspace, generation, successStatus]() {
+           hadRuntimeWorkspace, generation, successStatus, errorCode]() {
             if (guard.isNull()) {
               return;
             }
             guard->setKeyTransferInFlight(false);
             const auto importSucceeded =
                 !value.isEmpty() && !importedWorkspaceId.isEmpty();
+            const auto bootstrapRoutes =
+                value.value(QStringLiteral("bootstrapRoutes")).toArray().toVariantList();
+            QVariantMap profileReceipt;
+            if (value.value(QStringLiteral("profileManagedByRuntime")).toBool()) {
+              profileReceipt.insert(QStringLiteral("profileManagedByRuntime"), true);
+              profileReceipt.insert(QStringLiteral("requestId"),
+                                    value.value(QStringLiteral("requestId")).toString());
+            }
             const auto importMessage = importSucceeded
                                            ? successStatus
                                            : (!error.isEmpty()
@@ -481,14 +493,14 @@ void ChaftController::runWorkspaceKeyImport(RuntimeImportWorkspaceKeyResultJsonF
               }
               emit guard->workspaceCredentialImportFinished(
                   QStringLiteral("access"), importedWorkspaceId,
-                  importSucceeded, importMessage);
+                  importSucceeded, importMessage, bootstrapRoutes, errorCode, profileReceipt);
               return;
             }
             if (value.isEmpty()) {
               guard->setSyncStatus(error);
               emit guard->workspaceCredentialImportFinished(
                   QStringLiteral("access"), importedWorkspaceId, false,
-                  importMessage);
+                  importMessage, {}, errorCode);
               return;
             }
             if (importedWorkspaceId.isEmpty()) {
@@ -507,7 +519,7 @@ void ChaftController::runWorkspaceKeyImport(RuntimeImportWorkspaceKeyResultJsonF
               guard->m_lastAppliedRuntimeWriteGeneration = generation;
               emit guard->workspaceCredentialImportFinished(
                   QStringLiteral("access"), importedWorkspaceId, true,
-                  importMessage);
+                  importMessage, bootstrapRoutes, {}, profileReceipt);
               return;
             }
 
@@ -532,7 +544,7 @@ void ChaftController::runWorkspaceKeyImport(RuntimeImportWorkspaceKeyResultJsonF
             guard->setSyncStatus(successStatus);
             emit guard->workspaceCredentialImportFinished(
                 QStringLiteral("access"), importedWorkspaceId, true,
-                importMessage);
+                importMessage, bootstrapRoutes, {}, profileReceipt);
           },
           Qt::QueuedConnection);
     });

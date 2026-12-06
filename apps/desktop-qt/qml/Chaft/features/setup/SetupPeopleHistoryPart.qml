@@ -221,13 +221,21 @@ ColumnLayout {
                             Layout.fillWidth: true
                             visible: inviteHistoryRow.inviteStatus === "invited"
                                 && !setupScroll.canShareCurrentWorkspaceInvite(modelData)
-                            text: "Replace invite"
-                            enabled: setupScroll.canReplaceLostWorkspaceInvite(modelData)
-                            Accessible.name: "Replace invite for "
-                                + setupScroll.workspaceInviteLabel(modelData)
-                            ToolTip.visible: hovered && !enabled
-                            ToolTip.text: setupScroll.replaceLostWorkspaceInviteUnavailableReason(modelData)
-                            onClicked: setupScroll.confirmReplaceLostWorkspaceInvite(modelData)
+                            readonly property bool peerShareable: app && app.inviteIsPeerShareable(modelData)
+                            text: peerShareable ? "Revoke invite" : "Replace invite"
+                            enabled: peerShareable ? setupScroll.canRevokeWorkspaceInvite(modelData)
+                                : setupScroll.canReplaceLostWorkspaceInvite(modelData)
+                            Accessible.name: text + " for " + setupScroll.workspaceInviteLabel(modelData)
+                            ToolTip.visible: hovered && !enabled && !peerShareable
+                            ToolTip.text: peerShareable ? ""
+                                : setupScroll.replaceLostWorkspaceInviteUnavailableReason(modelData)
+                            onClicked: {
+                                if (peerShareable) {
+                                    setupScroll.confirmRevokeWorkspaceInvite(modelData)
+                                } else {
+                                    setupScroll.confirmReplaceLostWorkspaceInvite(modelData)
+                                }
+                            }
                         }
                     }
                 }

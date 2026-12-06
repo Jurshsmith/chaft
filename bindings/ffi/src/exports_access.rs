@@ -112,6 +112,34 @@ pub unsafe extern "C" fn chaft_runtime_prepare_workspace_invite_claim_result_jso
         display_name,
         note,
         response_peer_endpoint,
+        std::ptr::null(),
+    );
+    into_c_string(&result)
+}
+
+/// Prepares a claim and remembers the recipient's chosen local avatar.
+///
+/// # Safety
+/// All non-null arguments must be valid pointers to NUL-terminated UTF-8
+/// strings for the duration of this call. `identity_file` may be null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn chaft_runtime_prepare_workspace_invite_claim_with_avatar_result_json(
+    data_dir: *const c_char,
+    identity_file: *const c_char,
+    artifact_json: *const c_char,
+    display_name: *const c_char,
+    note: *const c_char,
+    response_peer_endpoint: *const c_char,
+    avatar_id: *const c_char,
+) -> *mut c_char {
+    let result = runtime_prepare_workspace_invite_claim_result(
+        data_dir,
+        identity_file,
+        artifact_json,
+        display_name,
+        note,
+        response_peer_endpoint,
+        avatar_id,
     );
     into_c_string(&result)
 }

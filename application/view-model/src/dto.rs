@@ -247,6 +247,8 @@ pub struct WorkspaceInviteSnapshot {
     pub approval_policy: String,
     pub sync_expectation: String,
     pub capability_public_key: String,
+    #[serde(default)]
+    pub peer_delegated: bool,
     pub max_claims: u32,
     pub claim_count: u32,
     pub remaining_claims: u32,

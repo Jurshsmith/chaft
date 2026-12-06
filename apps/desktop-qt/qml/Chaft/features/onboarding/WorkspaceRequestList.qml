@@ -152,7 +152,8 @@ ColumnLayout {
                         onClicked: {
                             if (pendingRequestCard.modelData.status === "approved"
                                     && pendingRequestCard.modelData.canOpenInvite) {
-                                if (root.app.openReceivedApprovalInvite(true)) {
+                                if (root.app.openReceivedApprovalInvite(
+                                        true, pendingRequestCard.modelData.requestId)) {
                                     root.inviteOpened()
                                 }
                             } else if ((pendingRequestCard.modelData.status === "sent"
@@ -243,6 +244,7 @@ ColumnLayout {
 
                             MenuItem {
                                 text: "Stop tracking request…"
+                                visible: pendingRequestCard.modelData.status !== "approved"
                                 enabled: !chaftController.joinRequestSubmitInFlight
                                 onTriggered: root.app.confirmDismissPendingAccessRequest(
                                     pendingRequestCard.modelData)

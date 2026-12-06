@@ -947,6 +947,8 @@ pub(crate) fn channel_access_history_row_parts(
         | EventBody::WorkspaceInviteRecorded { .. }
         | EventBody::WorkspaceInviteCapabilityCreated { .. }
         | EventBody::WorkspaceInviteClaimed { .. }
+        | EventBody::WorkspacePeerInviteCreated { .. }
+        | EventBody::WorkspacePeerInviteRedeemed { .. }
         | EventBody::WorkspaceInviteResolved { .. }
         | EventBody::WorkspaceJoinRequestRecorded { .. }
         | EventBody::WorkspaceJoinRequestResolved { .. }
@@ -1117,7 +1119,8 @@ pub(crate) fn invite_snapshots_from_state(state: &WorkspaceState) -> Vec<Workspa
         .invites
         .values()
         .map(|invite| {
-            let is_multi_claim = !invite.capability_public_key.is_empty() && invite.max_claims > 1;
+            let is_multi_claim = invite.peer_delegated
+                || (!invite.capability_public_key.is_empty() && invite.max_claims > 1);
             let invitee_device_id = if is_multi_claim {
                 String::new()
             } else {
@@ -1150,12 +1153,13 @@ pub(crate) fn invite_snapshots_from_state(state: &WorkspaceState) -> Vec<Workspa
                 approval_policy: invite.approval_policy.clone(),
                 sync_expectation: invite.sync_expectation.clone(),
                 capability_public_key: invite.capability_public_key.clone(),
+                peer_delegated: invite.peer_delegated,
                 max_claims: invite.max_claims,
                 claim_count: invite.claim_count,
                 remaining_claims: invite.max_claims.saturating_sub(invite.claim_count),
                 claimable: !invite.capability_public_key.is_empty()
                     && invite.status == WorkspaceInviteStatus::Invited
-                    && invite.claim_count < invite.max_claims,
+                    && (invite.peer_delegated || invite.claim_count < invite.max_claims),
                 status: invite_status_label(invite.status).to_owned(),
                 created_event_id: invite.created_event_id.0.clone(),
                 created_by_device_id: invite.created_by_device_id.0.clone(),

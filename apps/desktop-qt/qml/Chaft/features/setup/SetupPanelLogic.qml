@@ -455,6 +455,10 @@ QtObject {
         if (!setupScroll.app) {
             return "1 join remaining"
         }
+        if (setupScroll.app.inviteIsPeerShareable(invite)) {
+            var joined = setupScroll.app.inviteClaimCount(invite)
+            return joined > 0 ? "Peer-shareable · " + joined + " joined" : "Peer-shareable"
+        }
         var maximum = setupScroll.workspaceInviteMaxClaims(invite)
         if (setupScroll.workspaceInviteStatus(invite) === "invited") {
             var remaining = setupScroll.app.inviteRemainingClaims(invite)
@@ -476,6 +480,9 @@ QtObject {
 
     function invitePackageClaimLimitLabel() {
         var invite = setupScroll.invitePackageObject()
+        if (setupScroll.app && setupScroll.app.inviteIsPeerShareable(invite)) {
+            return "Peer-shareable"
+        }
         var maximum = setupScroll.workspaceInviteMaxClaims(invite)
         return maximum === 1 ? "1 join" : maximum + " joins"
     }

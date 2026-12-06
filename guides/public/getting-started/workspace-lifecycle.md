@@ -82,6 +82,17 @@ or device:
 Treat an invite as a bearer credential until it expires, is revoked, or reaches
 its maximum. Anyone who receives it may consume one of the remaining joins.
 
+Choose **Shareable link** for a Member invite that a teammate can complete
+while the inviter is away. Update every workspace device before using this
+option. It expires after two days by default, and anybody with the link can
+join as a Member until expiry. Send it privately. Revocation stops new joins
+as teammates receive it. To remove somebody who has joined, remove the
+member from the workspace.
+
+The invite needs a reachable teammate with synchronized workspace history.
+If Chaft cannot reach one, the join stays pending and resumes as it retries.
+Workspaces using advanced MLS access continue to use inviter-served invites.
+
 Capacities above 20 require every workspace device to run a build that supports
 100-join invites. Older builds enforce the previous 20-join protocol bound and
 can reject higher-capacity invite events. Keep the maximum at 20 or fewer until

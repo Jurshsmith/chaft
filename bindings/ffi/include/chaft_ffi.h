@@ -494,6 +494,15 @@ char *chaft_runtime_prepare_workspace_invite_claim_result_json(
     const char *note,
     const char *response_peer_endpoint
 );
+char *chaft_runtime_prepare_workspace_invite_claim_with_avatar_result_json(
+    const char *data_dir,
+    const char *identity_file,
+    const char *artifact_json,
+    const char *display_name,
+    const char *note,
+    const char *response_peer_endpoint,
+    const char *avatar_id
+);
 char *chaft_runtime_claim_workspace_invite_result_json(
     const char *data_dir,
     const char *identity_file,
