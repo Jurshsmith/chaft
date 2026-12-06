@@ -578,8 +578,8 @@ ApplicationWindow {
             var id = String(actionId || "")
             if (id.indexOf("undo-delete:") === 0) {
                 root.undoMessageDelete(id.slice("undo-delete:".length))
-            } else if (id === "open-received-approval") {
-                root.openReceivedApprovalInvite(true)
+            } else if (id.indexOf("open-received-approval:") === 0) {
+                root.openReceivedApprovalInvite(true, id.slice("open-received-approval:".length))
             } else if (id === "open-access-requests") {
                 root.openAccessRequestsPanel()
             } else if (id === "invite-after-create") {
@@ -1121,7 +1121,7 @@ ApplicationWindow {
     function workspaceDisplayName(workspace) { return credentialLogic.workspaceDisplayName(workspace) }
     function workspaceRailItemsForSummaries(summaries) { return credentialLogic.workspaceRailItemsForSummaries(summaries) }
     function openWorkspaceEntry(mode, intent) { return credentialLogic.openWorkspaceEntry(mode, intent) }
-    function openReceivedApprovalInvite(forceOpen) { return credentialLogic.openReceivedApprovalInvite(forceOpen) }
+    function openReceivedApprovalInvite(forceOpen, requestId) { return credentialLogic.openReceivedApprovalInvite(forceOpen, requestId) }
     function openWorkspaceRequests() {
         root.addWorkspacePopup.close()
         root.workspaceRequestsDialog.open()
@@ -1223,7 +1223,7 @@ ApplicationWindow {
     function pendingAccessRequestRowByKey(key) { return actionsLogic.pendingAccessRequestRowByKey(key) }
     function pendingAccessRequestRowByRequestId(requestId) { return actionsLogic.pendingAccessRequestRowByRequestId(requestId) }
     function recordPendingAccessRequestFromArtifact(status, artifactText, selectedAvatarId) { return lifecycleLogic.recordPendingAccessRequestFromArtifact(status, artifactText, selectedAvatarId) }
-    function recordPendingAccessRequestFromCurrentJoinRequest(status) { return lifecycleLogic.recordPendingAccessRequestFromCurrentJoinRequest(status) }
+    function recordPendingAccessRequestFromCurrentJoinRequest(status, autoJoin) { return lifecycleLogic.recordPendingAccessRequestFromCurrentJoinRequest(status, autoJoin) }
     function pendingAccessRequestCopyText(row) { return lifecycleLogic.pendingAccessRequestCopyText(row) }
     function copyPendingAccessRequest(row) { return lifecycleLogic.copyPendingAccessRequest(row) }
     function openSavePendingAccessRequestDialog(row) { return lifecycleLogic.openSavePendingAccessRequestDialog(row) }

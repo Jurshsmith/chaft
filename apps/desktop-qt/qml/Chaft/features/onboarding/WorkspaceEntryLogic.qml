@@ -163,8 +163,8 @@ QtObject {
             var sentAt = root.app.backupPeerTimeLabel((row && row.sentAt) || "")
             var time = sentAt.length > 0 ? "Sent " + sentAt + ". " : ""
             return time + (root.secureInviteClaim
-                ? "Chaft will check for encrypted access."
-                : "Open the invite here when they send it.")
+                ? "Chaft will open the workspace as soon as access arrives."
+                : "Chaft will let you know when access arrives.")
         }
         if (root.joinRequestPreparedAction === "send-failed") {
             return root.secureInviteClaim
@@ -196,7 +196,8 @@ QtObject {
             return root.secureInviteClaim ? "Joining workspace" : "Sending request"
         }
         if (root.joinRequestPreparedAction === "sent") {
-            return "Waiting for " + root.joinRequestDeliveryLabel()
+            return root.secureInviteClaim ? "Joining workspace"
+                : "Waiting for " + root.joinRequestDeliveryLabel()
         }
         if (root.joinRequestPreparedAction === "send-failed") {
             return root.secureInviteClaim ? "Couldn't contact workspace" : "Request not sent"
@@ -276,6 +277,9 @@ QtObject {
 
     function sendPreparedJoinRequest() {
         if (!root.joinRequestPrepared && !root.prepareJoinRequest("prepared")) {
+            if (root.joinRequestDirectSubmitError.length === 0) {
+                root.joinRequestDirectSubmitError = "Could not prepare the join request."
+            }
             return
         }
         if (root.joinRequestPrepared && !root.app.keyTransferIsJoinRequest()) {
@@ -283,7 +287,8 @@ QtObject {
                 "Encrypted workspace access has arrived. Open it to finish joining."
             return
         }
-        if (!root.app.recordPendingAccessRequestFromCurrentJoinRequest("sending")) {
+        if (!root.app.recordPendingAccessRequestFromCurrentJoinRequest(
+                "sending", root.secureInviteClaim)) {
             root.joinRequestDirectSubmitError = root.secureInviteClaim
                 ? "Could not save the pending join request."
                 : "Could not save the pending access request."
@@ -375,9 +380,17 @@ QtObject {
         } else if (root.joinRequestPreparedAction === "save") {
             status = "file_ready"
         }
-        if (!root.app.recordPendingAccessRequestFromCurrentJoinRequest(status)) {
-            root.joinRequestDirectSubmitError =
-                "Could not save the pending access handoff. Restore disk access before closing."
+        var row = root.app.pendingAccessRequestRowByRequestId(
+            root.joinRequestPreparedRequestId)
+        if (row.status === "approved"
+                && root.app.openReceivedApprovalInvite(true, row.requestId)) {
+            return
+        }
+        if (row.status !== "approved" && row.status !== status
+                && !root.app.recordPendingAccessRequestFromCurrentJoinRequest(status)) {
+            root.joinRequestDirectSubmitError = root.app.keyTransferIsJoinRequest()
+                ? "Could not save the pending request. Try again before closing."
+                : "This request is no longer staged. Check Pending access to continue."
             return
         }
         root.close()

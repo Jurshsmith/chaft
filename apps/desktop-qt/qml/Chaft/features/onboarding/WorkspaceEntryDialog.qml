@@ -497,16 +497,22 @@ Dialog {
                     !== root.joinRequestPreparedRequestId) {
                 return
             }
+            var row = root.app.pendingAccessRequestRowByRequestId(requestId)
+            if (row.status === "approved") {
+                root.joinRequestPreparedAction = "sent"
+                root.app.openReceivedApprovalInvite(false, requestId)
+                return
+            }
             if (success) {
-                if (!root.app.recordPendingAccessRequestFromCurrentJoinRequest("sent")) {
+                if (!root.app.updatePendingAccessRequestStatus(row, "sent", "")) {
                     root.joinRequestDirectSubmitError =
-                        "Request sent, but Chaft could not save its pending response details. Keep this dialog open and restore disk access."
+                        "Request sent. Chaft couldn’t save its latest status and can still check for access."
                 }
                 root.joinRequestPreparedAction = "sent"
                 return
             }
             root.joinRequestDirectSubmitError = String(message || "")
-            root.app.recordPendingAccessRequestFromCurrentJoinRequest("send_failed")
+            root.app.updatePendingAccessRequestStatus(row, "send_failed", message)
             root.joinRequestPreparedAction = "send-failed"
         }
     }

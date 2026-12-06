@@ -316,7 +316,7 @@ QtObject {
         return true
     }
 
-    function openReceivedApprovalInvite(forceOpen) {
+    function openReceivedApprovalInvite(forceOpen, expectedRequestId) {
         var inviteText = String(chaftController.keyTransferJson || "").trim()
         if (inviteText.length === 0
                 || !chaftController.keyTransferFromJoinResponseInbox
@@ -326,14 +326,31 @@ QtObject {
         }
         var response = root.parsedCredentialObject(inviteText)
         var responseRequestId = String((response && response.requestId) || "").trim()
+        if (responseRequestId.length === 0
+                || (expectedRequestId && responseRequestId !== expectedRequestId)) {
+            return false
+        }
         var pendingRequest = root.pendingAccessRequestRowByRequestId(responseRequestId)
-        if (forceOpen !== true) {
+        if (pendingRequest.status !== "approved") {
+            return false
+        }
+        var entry = root.workspaceEntryDialog
+        var matchesEntry = entry.visible && entry.joinRequestPrepared
+            && entry.joinRequestPreparedRequestId === responseRequestId
+        var entryAvailable = !entry.visible || matchesEntry
+        var autoJoin = forceOpen !== true && pendingRequest.autoJoin === true
+            && root.keyTransferIsInviteResponse()
+            && (matchesEntry || (!entry.visible && root.currentWorkspaceId().length === 0))
+            && root.runtimeAccessReady && !chaftController.joinRequestSubmitInFlight
+            && !root.composerContextBusy
+        var actionId = "open-received-approval:" + responseRequestId
+        if (forceOpen !== true && !autoJoin) {
             if (pendingRequest.reminderHidden !== true) {
                 root.toastHost.show(
                     "success",
                     "Workspace access is ready to review.",
                     "Open access",
-                    "open-received-approval",
+                    actionId,
                     9000)
             }
             return false
@@ -343,17 +360,16 @@ QtObject {
                 "success",
                 "Workspace access received. Finish creating the workspace; Chaft will keep it ready to open.",
                 "Open when ready",
-                "open-received-approval",
+                actionId,
                 9000)
             return false
         }
-        if (root.composerContextBusy) {
+        if (!entryAvailable || entry.credentialImportPending || root.composerContextBusy) {
             root.toastHost.show(
                 "success",
-                "Workspace access received. Finish the current message "
-                    + "operation, then open it from the notification.",
-                "Open when ready",
-                "open-received-approval",
+                "Workspace access is ready. Finish what you’re doing, then open it under Pending access.",
+                "",
+                "",
                 9000)
             return false
         }
@@ -362,16 +378,10 @@ QtObject {
         root.workspaceEntryDialog.beginReceivedApproval(
             pendingDisplayName, responseRequestId)
         root.openWorkspaceEntry("join", "received-approval")
-        Qt.callLater(function() {
-            var currentInviteText = String(chaftController.keyTransferJson || "").trim()
-            if (!chaftController.keyTransferFromJoinResponseInbox
-                    || currentInviteText.length === 0
-                    || currentInviteText !== inviteText) {
-                return
-            }
-            root.workspaceEntryDialog.clearCredentialImportFailure()
-            root.loadWorkspaceCredentialText(currentInviteText)
-        })
+        root.loadWorkspaceCredentialText(inviteText)
+        if (autoJoin) {
+            root.submitWorkspaceJoin()
+        }
         return true
     }
 

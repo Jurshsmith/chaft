@@ -379,6 +379,11 @@ QVariantMap sanitizedPendingJoinRequests(const QVariantMap &requests) {
     if (!sourceInviteId.isEmpty()) {
       row.insert(QStringLiteral("sourceInviteId"), sourceInviteId);
     }
+    const auto autoJoin = request.value(QStringLiteral("autoJoin"));
+    if (sourceType == QStringLiteral("invite_claim") &&
+        autoJoin.metaType().id() == QMetaType::Bool && autoJoin.toBool()) {
+      row.insert(QStringLiteral("autoJoin"), true);
+    }
     if (!sourceDisplayName.isEmpty()) {
       row.insert(QStringLiteral("sourceDisplayName"), sourceDisplayName);
     }

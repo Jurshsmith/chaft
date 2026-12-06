@@ -7,7 +7,7 @@ QtObject {
     property var attachmentFetchJob: ({})
 
     function recordPendingAccessRequestFromArtifact(status, artifactText,
-                                                    selectedAvatarId) {
+                                                    selectedAvatarId, autoJoin) {
         var normalizedArtifactText = String(artifactText || "").trim()
         var request = root.parsedCredentialObject(normalizedArtifactText)
         var kind = String((request && request.kind) || "")
@@ -81,6 +81,8 @@ QtObject {
             sourceInviteId: String(request.sourceInviteId || "").trim(),
             sourceDisplayName: String(request.sourceDisplayName || "").trim(),
             sourceApprovalPolicy: String(request.sourceApprovalPolicy || "").trim(),
+            autoJoin: kind === "chaft.workspace-invite-claim.v1"
+                && (autoJoin === true || existing.autoJoin === true),
             status: normalizedStatus,
             createdAt: String(existing.createdAt || now),
             sentAt: normalizedStatus === "sent"
@@ -95,13 +97,13 @@ QtObject {
         return chaftController.storePendingJoinRequests(next)
     }
 
-    function recordPendingAccessRequestFromCurrentJoinRequest(status) {
+    function recordPendingAccessRequestFromCurrentJoinRequest(status, autoJoin) {
         if (!root.keyTransferIsJoinRequest()) {
             return false
         }
         return root.recordPendingAccessRequestFromArtifact(
             status, root.keyTransferFileText(),
-            root.workspaceEntryDialog.avatarIdText)
+            root.workspaceEntryDialog.avatarIdText, autoJoin)
     }
 
     function pendingAccessRequestCopyText(row) {
