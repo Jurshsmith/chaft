@@ -132,6 +132,8 @@ using RuntimeCreateWorkspaceInviteWithMaxClaimsResultJsonFn = decltype(
     &::chaft_runtime_create_workspace_invite_with_max_claims_result_json);
 using RuntimePrepareWorkspaceInviteClaimResultJsonFn =
     decltype(&::chaft_runtime_prepare_workspace_invite_claim_result_json);
+using RuntimePrepareWorkspaceInviteClaimWithAvatarResultJsonFn =
+    decltype(&::chaft_runtime_prepare_workspace_invite_claim_with_avatar_result_json);
 using RuntimeWorkspaceInviteEnvelopeResultJsonFn =
     decltype(&::chaft_runtime_claim_workspace_invite_result_json);
 using RuntimeRecordWorkspaceJoinRequestResultJsonFn =
@@ -262,9 +264,9 @@ constexpr qsizetype kMaxKeyKitReminders = 128;
 constexpr qsizetype kMinDecryptionKeyKitPassphraseCharacters = 12;
 constexpr qsizetype kMaxPendingJoinRequests = 5;
 constexpr qsizetype kMaxPendingJoinRequestKeyBytes = 160;
-constexpr qsizetype kMaxPendingJoinRequestArtifactBytes = 8192;
+constexpr qsizetype kMaxPendingJoinRequestArtifactBytes = 16 * 1024;
 constexpr qsizetype kMaxWorkspaceInviteArtifactKeyBytes = 128;
-constexpr qsizetype kMaxWorkspaceInviteArtifactBytes = 8192;
+constexpr qsizetype kMaxWorkspaceInviteArtifactBytes = 16 * 1024;
 constexpr int kMaxWorkspaceInviteClaims = 100;
 constexpr qint64 kMaxWorkspaceInviteArtifactStoreBytes = 512LL * 1024;
 constexpr int kWorkspaceInviteArtifactStoreSchemaVersion = 1;

@@ -239,23 +239,68 @@ pub(crate) fn runtime_submit_join_request_outbox_entry_direct_result(
                 "join request outbox entry is already acknowledged",
             ));
         }
-        let peer_endpoint = entry.peer_endpoint.clone().ok_or_else(|| {
-            ffi_error(
-                "join_request_outbox_peer_endpoint_required",
-                "queued join request has no peer endpoint",
-            )
-        })?;
-        let peer = direct_peer_address(peer_endpoint)?;
+        let now = current_unix_ms();
+        let parsed_invite = serde_json::from_str::<WorkspaceInviteClaim>(&entry.request_text).ok();
+        let peers = if let Some(routes) = parsed_invite
+            .as_ref()
+            .and_then(WorkspaceInviteClaim::peer_sharing_routes)
+        {
+            let mut endpoints = std::collections::BTreeSet::new();
+            let peers = routes
+                .iter()
+                .take(8)
+                .filter(|route| u64::try_from(route.expires_at_ms).is_ok_and(|expiry| expiry > now))
+                .filter(|route| endpoints.insert(route.endpoint.as_str()))
+                .filter_map(|route| direct_peer_address(route.endpoint.clone()).ok())
+                .collect::<Vec<_>>();
+            if peers.is_empty() {
+                return Err(ffi_error(
+                    "join_request_outbox_peer_endpoint_required",
+                    "No current teammate address is available for this invite.",
+                ));
+            }
+            peers
+        } else {
+            vec![direct_peer_address(
+                entry.peer_endpoint.clone().ok_or_else(|| {
+                    ffi_error(
+                        "join_request_outbox_peer_endpoint_required",
+                        "queued join request has no peer endpoint",
+                    )
+                })?,
+            )?]
+        };
         let workspace_id = entry.workspace_id.clone().map(WorkspaceId);
-        let request_bytes = entry.request_text.clone().into_bytes();
+        let request_bytes = entry.request_text.into_bytes();
 
         run_on_worker_thread(move || {
-            let transport = IrohTransport::shared_from_environment();
-            let submit_result = run_network_future(transport.submit_join_request(
-                &peer,
-                workspace_id.as_ref(),
-                request_bytes,
-            ))?;
+            let submit_result = run_network_future(async move {
+                let mut submissions = tokio::task::JoinSet::new();
+                for peer in peers {
+                    let transport = IrohTransport::shared_from_environment();
+                    let workspace_id = workspace_id.clone();
+                    let request_bytes = request_bytes.clone();
+                    submissions.spawn(async move {
+                        transport
+                            .submit_join_request(&peer, workspace_id.as_ref(), request_bytes)
+                            .await
+                            .map_err(|error| error.to_string())
+                    });
+                }
+                // A transport acknowledgement only means that a peer stored the
+                // request. Let all candidate peers finish so a non-authorizing
+                // peer can't keep an otherwise reachable workspace from joining.
+                let mut delivered = false;
+                let mut message = "No reachable teammate accepted delivery.".to_owned();
+                while let Some(result) = submissions.join_next().await {
+                    match result {
+                        Ok(Ok(())) => delivered = true,
+                        Ok(Err(error)) => message = error,
+                        Err(error) => message = error.to_string(),
+                    }
+                }
+                if delivered { Ok(()) } else { Err(message) }
+            })?;
             let entry = match submit_result {
                 Ok(()) => mark_join_request_outbox_entry(
                     &data_dir,

@@ -356,6 +356,7 @@ ApplicationWindow {
     property bool pendingWorkspaceImportActive: false
     property string pendingWorkspaceImportWorkspaceId: ""
     property string pendingWorkspaceImportRequestId: ""
+    property bool pendingWorkspaceImportUsesRuntimeProfile: false
     property string pendingWorkspaceImportPeerEndpoint: ""
     property string pendingWorkspaceImportSource: ""
     property string pendingWorkspaceImportInboxArtifact: ""
@@ -1105,6 +1106,7 @@ ApplicationWindow {
     function inviteExpiresAtIso(days) { return credentialLogic.inviteExpiresAtIso(days) }
     function inviteExpiryLabel(expiresAt) { return credentialLogic.inviteExpiryLabel(expiresAt) }
     function inviteExpired(expiresAt) { return credentialLogic.inviteExpired(expiresAt) }
+    function inviteIsPeerShareable(invite) { return credentialLogic.inviteIsPeerShareable(invite) }
     function inviteMaxClaims(invite) { return credentialLogic.inviteMaxClaims(invite) }
     function inviteClaimCount(invite) { return credentialLogic.inviteClaimCount(invite) }
     function inviteRemainingClaims(invite) { return credentialLogic.inviteRemainingClaims(invite) }
@@ -1149,7 +1151,7 @@ ApplicationWindow {
     function credentialCanSubmit(credentials, passphrase) { return credentialLogic.credentialCanSubmit(credentials, passphrase) }
     function credentialImportFailureSummary(source, status) { return credentialLogic.credentialImportFailureSummary(source, status) }
     function clearPendingWorkspaceImport() { return credentialLogic.clearPendingWorkspaceImport() }
-    function handleWorkspaceCredentialImportFinished(source, workspaceId, success, message, bootstrapRoutes) { return credentialLogic.handleWorkspaceCredentialImportFinished(source, workspaceId, success, message, bootstrapRoutes) }
+    function handleWorkspaceCredentialImportFinished(source, workspaceId, success, message, bootstrapRoutes, errorCode, profileReceipt) { return credentialLogic.handleWorkspaceCredentialImportFinished(source, workspaceId, success, message, bootstrapRoutes, errorCode, profileReceipt) }
     function workspaceCredentialApprovalContext(credentials) { return credentialLogic.workspaceCredentialApprovalContext(credentials) }
     function rebindWorkspaceEntryIdentity(credentials) { return credentialLogic.rebindWorkspaceEntryIdentity(credentials) }
     function loadWorkspaceCredentialText(text) { return credentialLogic.loadWorkspaceCredentialText(text) }

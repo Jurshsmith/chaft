@@ -153,14 +153,22 @@ impl LocalRuntime {
             .unwrap_or(canonical_claim.display_name);
 
         let mut event_ids = Vec::new();
+        let invite_avatar = &stored_receipt.receipt.avatar_id;
         let device_profile_missing = context
             .state
             .profiles
             .get(local_device_id)
             .is_none_or(|profile| profile.display_name.trim().is_empty());
         if device_profile_missing {
-            let updated =
-                self.update_device_profile(workspace_id.clone(), &effective_display_name)?;
+            let updated = if invite_avatar.is_empty() {
+                self.update_device_profile(workspace_id.clone(), &effective_display_name)?
+            } else {
+                self.update_device_profile_with_avatar(
+                    workspace_id.clone(),
+                    &effective_display_name,
+                    invite_avatar,
+                )?
+            };
             event_ids.push(updated.event_id);
         }
 
@@ -173,11 +181,20 @@ impl LocalRuntime {
                     .get(&link.person_id)
                     .is_none_or(|profile| profile.display_name.trim().is_empty()) =>
             {
-                let updated = self.update_person_profile(
-                    workspace_id.clone(),
-                    link.person_id.clone(),
-                    &effective_display_name,
-                )?;
+                let updated = if invite_avatar.is_empty() {
+                    self.update_person_profile(
+                        workspace_id.clone(),
+                        link.person_id.clone(),
+                        &effective_display_name,
+                    )?
+                } else {
+                    self.update_person_profile_with_avatar(
+                        workspace_id.clone(),
+                        link.person_id.clone(),
+                        &effective_display_name,
+                        invite_avatar,
+                    )?
+                };
                 if let Some(link_event_id) = updated.link_event_id {
                     event_ids.push(link_event_id);
                 }
@@ -185,8 +202,15 @@ impl LocalRuntime {
             }
             Some(_) => {}
             None => {
-                let updated = self
-                    .update_local_person_profile(workspace_id.clone(), &effective_display_name)?;
+                let updated = if invite_avatar.is_empty() {
+                    self.update_local_person_profile(workspace_id.clone(), &effective_display_name)?
+                } else {
+                    self.update_local_person_profile_with_avatar(
+                        workspace_id.clone(),
+                        &effective_display_name,
+                        invite_avatar,
+                    )?
+                };
                 if let Some(link_event_id) = updated.link_event_id {
                     event_ids.push(link_event_id);
                 }
@@ -260,6 +284,16 @@ impl LocalRuntime {
             .events
             .iter()
             .find(|signed| signed.event_id.0 == active_member_event_id)?;
+        if let EventBody::WorkspacePeerInviteRedeemed {
+            invite_id,
+            request_id,
+            invitee_device_id,
+            ..
+        } = &member_event.event.body
+        {
+            return (invitee_device_id == local_device_id)
+                .then(|| (invite_id.clone(), request_id.clone()));
+        }
         let EventBody::MemberInvited {
             invitee_device_id, ..
         } = &member_event.event.body
@@ -301,6 +335,9 @@ impl LocalRuntime {
         receipt: &WorkspaceInviteClaimReceipt,
         context: &WorkspaceWriteContext,
     ) -> Result<Option<CanonicalWorkspaceInviteClaim>, RuntimeError> {
+        if let Some(sharing) = &receipt.peer_sharing {
+            return Ok(self.canonical_peer_invite_claim(receipt, sharing, context));
+        }
         let local_device_id = self.identity.device_id();
         let request_events = context
             .events
@@ -886,6 +923,7 @@ pub(crate) fn validate_workspace_invite_claim_record_fields(
 pub(crate) fn validate_invite_artifact(
     artifact: &WorkspaceInviteArtifact,
 ) -> Result<(), RuntimeError> {
+    peer_sharing::validate_artifact_sharing(artifact)?;
     let max_claims = effective_workspace_invite_max_claims(artifact.max_claims);
     if artifact.kind != WORKSPACE_INVITE_ARTIFACT_KIND
         || artifact.schema_version != WORKSPACE_INVITE_SCHEMA_VERSION

@@ -344,6 +344,7 @@ fn assert_invalid_trust_snapshot(snapshot: TrustSnapshot) {
     ));
 }
 
+mod peer_invites;
 mod suite_01;
 mod suite_02;
 mod suite_03;

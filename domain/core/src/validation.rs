@@ -1,5 +1,7 @@
 use std::collections::HashSet;
 
+use chaft_types::PEER_INVITE_CLAIM_MAX_BYTES;
+
 use chaft_types::{
     ATTACHMENT_BLOB_HASH_MAX_BYTES, ATTACHMENT_CIPHERTEXT_MAX_BYTES,
     ATTACHMENT_DISPLAY_NAME_MAX_BYTES, ATTACHMENT_ID_MAX_BYTES, ATTACHMENT_KEY_ID_MAX_BYTES,
@@ -172,8 +174,12 @@ pub(crate) fn validate_event_body_ids(body: &EventBody) -> Result<(), Authorizat
         EventBody::WorkspaceInviteRecorded {
             invitee_device_id, ..
         } => validate_device_id_size("invitee device ID", invitee_device_id),
-        EventBody::WorkspaceInviteCapabilityCreated { .. } => Ok(()),
+        EventBody::WorkspaceInviteCapabilityCreated { .. }
+        | EventBody::WorkspacePeerInviteCreated { .. } => Ok(()),
         EventBody::WorkspaceInviteClaimed {
+            invitee_device_id, ..
+        }
+        | EventBody::WorkspacePeerInviteRedeemed {
             invitee_device_id, ..
         } => validate_device_id_size("invitee device ID", invitee_device_id),
         EventBody::WorkspaceInviteResolved { .. } => Ok(()),
@@ -665,6 +671,44 @@ pub(crate) fn validate_event_body_payload_sizes(
                 request_id,
                 WORKSPACE_JOIN_REQUEST_ID_MAX_BYTES,
             )
+        }
+        EventBody::WorkspacePeerInviteCreated {
+            invite_id,
+            display_name,
+            expires_at,
+            capability_public_key,
+        } => {
+            validate_event_text_size("invite ID", invite_id, WORKSPACE_INVITE_ID_MAX_BYTES)?;
+            validate_event_text_size(
+                "invite label",
+                display_name,
+                WORKSPACE_INVITE_LABEL_MAX_BYTES,
+            )?;
+            validate_event_text_required("invite expiry", expires_at)?;
+            validate_event_text_size(
+                "invite expiry",
+                expires_at,
+                WORKSPACE_INVITE_EXPIRES_AT_MAX_BYTES,
+            )?;
+            validate_event_text_size(
+                "invite capability public key",
+                capability_public_key,
+                WORKSPACE_INVITE_CAPABILITY_PUBLIC_KEY_MAX_BYTES,
+            )
+        }
+        EventBody::WorkspacePeerInviteRedeemed {
+            invite_id,
+            request_id,
+            proof_json,
+            ..
+        } => {
+            validate_event_text_size("invite ID", invite_id, WORKSPACE_INVITE_ID_MAX_BYTES)?;
+            validate_event_text_size(
+                "join request ID",
+                request_id,
+                WORKSPACE_JOIN_REQUEST_ID_MAX_BYTES,
+            )?;
+            validate_event_text_size("peer invite proof", proof_json, PEER_INVITE_CLAIM_MAX_BYTES)
         }
         EventBody::WorkspaceInviteResolved { invite_id, .. } => {
             validate_event_text_required("invite ID", invite_id)?;
@@ -1204,6 +1248,7 @@ pub(crate) fn validate_event_u64_size(
 pub(crate) enum Action {
     ManagePrivilegedRoles,
     InviteMember,
+    RedeemWorkspacePeerInvite,
     ManageWorkspaceSettings,
     ManageJoinRequests,
     UpdateMemberRole,
@@ -1218,6 +1263,7 @@ impl Action {
         match self {
             Self::ManagePrivilegedRoles => "manage_privileged_roles",
             Self::InviteMember => "invite_member",
+            Self::RedeemWorkspacePeerInvite => "redeem_workspace_peer_invite",
             Self::ManageWorkspaceSettings => "manage_workspace_settings",
             Self::ManageJoinRequests => "manage_join_requests",
             Self::UpdateMemberRole => "update_member_role",
@@ -1239,7 +1285,7 @@ pub(crate) fn require_role(role: WorkspaceRole, action: Action) -> Result<(), Au
         Action::ManageJoinRequests => matches!(role, WorkspaceRole::Owner | WorkspaceRole::Admin),
         Action::UpdateMemberRole => matches!(role, WorkspaceRole::Owner | WorkspaceRole::Admin),
         Action::RemoveMember => matches!(role, WorkspaceRole::Owner | WorkspaceRole::Admin),
-        Action::CreateChannel => matches!(
+        Action::CreateChannel | Action::RedeemWorkspacePeerInvite => matches!(
             role,
             WorkspaceRole::Owner | WorkspaceRole::Admin | WorkspaceRole::Member
         ),

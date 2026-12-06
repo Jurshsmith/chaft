@@ -325,15 +325,18 @@ public:
                                              const QString &sourceInviteId,
                                              const QString &sourceDisplayName,
                                              const QString &sourceApprovalPolicy);
+  Q_INVOKABLE QStringList accessHandoffPeerEndpoints(const QVariantMap &artifact,
+                                                    const QString &legacyEndpoint) const;
   Q_INVOKABLE bool submitWorkspaceJoinRequestDirect(
       const QString &peerEndpoint, const QString &workspaceId,
       const QString &requestJson);
   Q_INVOKABLE bool queueWorkspaceJoinRequestOutbox(
       const QString &peerEndpoint, const QString &workspaceId,
-      const QString &requestJson);
+      const QString &requestJson, bool quiet = false);
   Q_INVOKABLE bool pullAccessResponsesFromPeer(const QString &peerEndpoint,
                                                const QString &workspaceId,
-                                               const QString &requestId);
+                                               const QString &requestId,
+                                               bool userInitiated = true);
   Q_INVOKABLE bool stageWorkspaceAccessCard();
   Q_INVOKABLE bool runWorkspaceOwnership(const QString &workspaceId,
                                          const QString &requestId,
@@ -358,10 +361,11 @@ public:
       const QString &peerEndpoint, const QString &expiresAt);
   Q_INVOKABLE bool prepareClaimableWorkspaceInviteWithMaxClaims(
       const QString &inviteLabel, const QString &role,
-      const QString &peerEndpoint, const QString &expiresAt, int maxClaims);
+      const QString &peerEndpoint, const QString &expiresAt, int maxClaims,
+      bool peerShareable = false);
   Q_INVOKABLE bool prepareWorkspaceInviteClaim(
       const QString &artifactJson, const QString &displayName,
-      const QString &note);
+      const QString &note, const QString &avatarId = {});
   Q_INVOKABLE bool acceptWorkspaceInviteClaim(const QString &claimJson);
   Q_INVOKABLE bool importWorkspaceInviteResponse(const QString &responseJson);
   Q_INVOKABLE bool prepareApprovalInvitePackage(const QString &deviceId,
@@ -658,11 +662,14 @@ signals:
   void joinRequestDirectSubmitFinished(bool success, const QString &message);
   void joinRequestDirectSubmitCompleted(const QString &requestId, bool success,
                                         const QString &message);
+  void joinRequestOutboxDelivered(const QString &workspaceId, const QString &requestId);
   void workspaceCredentialImportFinished(const QString &source,
                                          const QString &workspaceId,
                                          bool success,
                                          const QString &message,
-                                         const QVariantList &bootstrapRoutes = {});
+                                         const QVariantList &bootstrapRoutes = {},
+                                         const QString &errorCode = {},
+                                         const QVariantMap &profileReceipt = {});
   void workspaceCreateFinished(const QString &workspaceId, bool success,
                                bool selected, const QString &message);
   void threadReplyPageFinished(const QString &workspaceId, const QString &channelId,
@@ -810,7 +817,7 @@ private:
                                      bool pullRequests, bool pullResponses,
                                      bool userInitiated,
                                      const QStringList &responseRequestIds);
-  bool queueJoinRequestInboxRefresh(bool userInitiated);
+  bool queueJoinRequestInboxRefresh(bool userInitiated, bool rotateHostedWorkspaces = false);
   void scheduleJoinRequestInboxPoll();
   bool queueJoinRequestOutboxDrain();
   void scheduleJoinRequestOutboxPoll();
@@ -983,7 +990,7 @@ private:
                                      quint64 generation);
   void runJoinRequestInboxRefresh(const QString &workspaceId,
                                   quint64 generation, bool userInitiated);
-  void runWorkspaceJoinRequestDirectSubmit(const QString &peerEndpoint,
+  void runWorkspaceJoinRequestDirectSubmit(const QStringList &peerEndpoints,
                                            const QString &workspaceId,
                                            const QString &requestJson,
                                            const QString &requestId);
@@ -1014,7 +1021,7 @@ private:
                                    const QString &role,
                                    const QString &peerEndpoint,
                                    const QString &expiresAt,
-                                   std::uint32_t maxClaims,
+                                   std::uint32_t maxClaims, bool peerShareable,
                                    quint64 generation);
   void runWorkspaceInviteClaim(const QString &claimJson, quint64 generation);
   void runWorkspaceApprovalInvitePackage(const QString &deviceId,
@@ -1191,6 +1198,8 @@ private:
       m_createWorkspaceInviteWithMaxClaimsJson = nullptr;
   RuntimePrepareWorkspaceInviteClaimResultJsonFn
       m_prepareWorkspaceInviteClaimJson = nullptr;
+  RuntimePrepareWorkspaceInviteClaimWithAvatarResultJsonFn
+      m_prepareWorkspaceInviteClaimWithAvatarJson = nullptr;
   RuntimeWorkspaceInviteEnvelopeResultJsonFn m_claimWorkspaceInviteJson = nullptr;
   RuntimeWorkspaceInviteEnvelopeResultJsonFn
       m_importWorkspaceInviteResponseJson = nullptr;
@@ -1317,6 +1326,7 @@ private:
   bool m_runtimeBackgroundServicesStarted = false;
   int m_backgroundReachabilityRetryAttempt = 0;
   bool m_joinRequestInboxInFlight = false;
+  QString m_lastHostedJoinRequestWorkspace;
   bool m_joinRequestOutboxInFlight = false;
   bool m_joinRequestSubmitInFlight = false;
   bool m_joinResponseInboxInFlight = false;

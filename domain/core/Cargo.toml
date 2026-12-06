@@ -8,12 +8,14 @@ version.workspace = true
 
 [dependencies]
 chaft-crypto = { path = "../../security/crypto" }
+chaft-identity = { path = "../../security/identity" }
 chaft-types = { path = "../types" }
+serde_json.workspace = true
 thiserror.workspace = true
+time.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true
-serde_json.workspace = true
 
 [lints]
 workspace = true

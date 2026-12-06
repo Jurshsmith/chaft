@@ -554,7 +554,7 @@ void ChaftController::runClaimableWorkspaceInvite(const QString &inviteLabel,
                                    const QString &role,
                                    const QString &peerEndpoint,
                                    const QString &expiresAt,
-                                   std::uint32_t maxClaims,
+                                   std::uint32_t maxClaims, bool peerShareable,
                                    quint64 generation) {
     const QPointer<ChaftController> guard(this);
     const auto createFn = m_createWorkspaceInviteWithMaxClaimsJson;
@@ -565,13 +565,14 @@ void ChaftController::runClaimableWorkspaceInvite(const QString &inviteLabel,
     const auto identityFile = m_identityFile;
     const auto workspaceId = m_workspaceId;
     const auto timelineLimit = configuredTimelineLimit();
-    const auto syncExpectation = peerEndpoint.isEmpty()
-                                     ? QStringLiteral("history_after_claim")
-                                     : QStringLiteral("history_from_inviter");
+    const auto syncExpectation = peerShareable
+        ? QStringLiteral("peer_shareable")
+        : (peerEndpoint.isEmpty() ? QStringLiteral("history_after_claim")
+                                  : QStringLiteral("history_from_inviter"));
     m_executor.submit(
         [guard, createFn, snapshotFn, snapshotLatestFn, freeString, runtimeDir,
          identityFile, workspaceId, inviteLabel, role, peerEndpoint, expiresAt,
-         maxClaims, syncExpectation, generation, timelineLimit]() {
+         maxClaims, syncExpectation, peerShareable, generation, timelineLimit]() {
           const auto runtimeDirBytes = runtimeDir.toUtf8();
           const auto identityFileBytes = identityFile.toUtf8();
           const auto workspaceIdBytes = workspaceId.toUtf8();
@@ -598,9 +599,12 @@ void ChaftController::runClaimableWorkspaceInvite(const QString &inviteLabel,
                               : QJsonObject();
           const auto artifact = value.value(QStringLiteral("artifact")).toObject();
           QString artifactJson;
-          if (!artifact.isEmpty()) {
+          if (peerShareable && !artifact.isEmpty()
+              && !artifact.value(QStringLiteral("peerSharing")).isObject()) {
+            error = QStringLiteral("Update Chaft before creating a peer-shareable invite.");
+          } else if (!artifact.isEmpty()) {
             artifactJson = QString::fromUtf8(
-                QJsonDocument(artifact).toJson(QJsonDocument::Indented));
+                QJsonDocument(artifact).toJson(QJsonDocument::Compact));
           }
 
           QJsonObject snapshotValue;

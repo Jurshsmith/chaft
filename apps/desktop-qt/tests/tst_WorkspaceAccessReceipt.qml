@@ -16,6 +16,25 @@ TestCase {
         property var pendingJoinRequests: ({})
         property string keyTransferJson: ""
         property int writes: 0
+        property bool accessEnvelopePullInFlight: false
+        property var offeredEndpoints: []
+        property var pulls: []
+        property var requeues: []
+        property bool joinRequestSubmitInFlight: false
+
+        function queueWorkspaceJoinRequestOutbox(endpoint, workspaceId, artifact, quiet) {
+            requeues = requeues.concat([{endpoint: endpoint, workspaceId: workspaceId,
+                                        artifact: artifact, quiet: quiet}])
+            return true
+        }
+
+        function accessHandoffPeerEndpoints(_payload, _legacy) { return offeredEndpoints }
+
+        function pullAccessResponsesFromPeer(endpoint, workspaceId, id, userInitiated) {
+            pulls = pulls.concat([{endpoint: endpoint, workspaceId: workspaceId,
+                                  id: id, userInitiated: userInitiated}])
+            return true
+        }
 
         function storePendingJoinRequests(requests) {
             writes += 1
@@ -42,10 +61,12 @@ TestCase {
     property WorkspaceEntryLogic entryLogic: WorkspaceEntryLogic { root: entry }
     property var toastHost: ({ show: function() {} })
     property bool approvalStaged: false
+    property var pendingAccessRequests: []
     property string pendingAccessRequestSentUnpersistedKey: ""
 
     function copyMap(value) { return Object.assign({}, value) }
     function parsedCredentialObject(text) { return JSON.parse(text) }
+    function pendingAccessRequestPayload(row) { return parsedCredentialObject(row.artifact) }
     function keyTransferFileText() { return chaftController.keyTransferJson }
     function keyTransferObject() { return JSON.parse(keyTransferFileText()) }
     function keyTransferIsJoinRequest() {
@@ -74,6 +95,13 @@ TestCase {
         chaftController.pendingJoinRequests = ({})
         chaftController.keyTransferJson = requestArtifact
         chaftController.writes = 0
+        chaftController.offeredEndpoints = []
+        chaftController.pulls = []
+        chaftController.requeues = []
+        chaftController.joinRequestSubmitInFlight = false
+        pendingAccessRequests = []
+        lifecycleLogic.lastAccessResponseEndpointByRequest = ({})
+        lifecycleLogic.lastPeerShareableRetryByRequest = ({})
         entry.closed = false
     }
 
@@ -120,6 +148,64 @@ TestCase {
         compare(row.status, "unverified_response")
         compare(row.error, "Unverified closure notice")
         compare(row.resolvedAt, "2026-03-01T12:00:00Z")
+    }
+
+    function test_peerShareableResponseChecksRotateAndKeepTheExactScope() {
+        var row = {
+            canCheckResponse: true,
+            peerShareableHandoff: true,
+            requestId: requestId,
+            workspaceId: "workspace-one",
+            deliveryPeerEndpoint: "old-route",
+            artifact: requestArtifact
+        }
+        pendingAccessRequests = [row]
+        chaftController.offeredEndpoints = ["peer-one", "peer-two"]
+        verify(lifecycleLogic.pullPendingAccessRequestResponse(row, false))
+        verify(lifecycleLogic.pullPendingAccessRequestResponse(row, true))
+        chaftController.offeredEndpoints = ["peer-one"]
+        verify(lifecycleLogic.pullPendingAccessRequestResponse(row, false))
+        compare(chaftController.pulls.length, 3)
+        compare(chaftController.pulls[0].endpoint, "peer-one")
+        compare(chaftController.pulls[1].endpoint, "peer-two")
+        compare(chaftController.pulls[2].endpoint, "peer-one")
+        compare(chaftController.pulls[1].workspaceId, row.workspaceId)
+        compare(chaftController.pulls[1].id, requestId)
+        compare(chaftController.pulls[0].userInitiated, false)
+        compare(chaftController.pulls[1].userInitiated, true)
+    }
+
+    function test_peerShareableRetriesTheExactSavedClaimAfterReopening() {
+        var row = {
+            autoJoin: true,
+            peerShareableHandoff: true,
+            requestId: requestId,
+            workspaceId: "workspace-one",
+            status: "ready_to_send",
+            createdAt: "2026-03-01T12:00:00Z",
+            artifact: requestArtifact
+        }
+        pendingAccessRequests = [row]
+        var now = Date.parse("2026-03-01T12:01:00Z")
+        verify(!lifecycleLogic.retryPeerShareableAccessRequest(row, now))
+        chaftController.offeredEndpoints = ["peer-one", "peer-two"]
+        verify(lifecycleLogic.retryPeerShareableAccessRequest(row, now))
+        compare(chaftController.requeues[0].endpoint, "peer-one")
+        compare(chaftController.requeues[0].artifact, requestArtifact)
+        compare(chaftController.requeues[0].workspaceId, row.workspaceId)
+        verify(chaftController.requeues[0].quiet)
+        verify(!lifecycleLogic.retryPeerShareableAccessRequest(row, now + 1))
+        row.status = "approved"
+        verify(!lifecycleLogic.retryPeerShareableAccessRequest(row, now + 31_000))
+        row.status = "unverified_response"
+        verify(!lifecycleLogic.retryPeerShareableAccessRequest(row, now + 31_000))
+        row.status = "sent"
+        row.autoJoin = false
+        verify(!lifecycleLogic.retryPeerShareableAccessRequest(row, now + 31_000))
+        row.autoJoin = true
+        row.workspaceId = "another-workspace"
+        verify(!lifecycleLogic.retryPeerShareableAccessRequest(row, now + 31_000))
+        compare(chaftController.requeues.length, 1)
     }
 
     function test_approvalArrivingWhileDismissIsOpenKeepsTheRequestTracked() {

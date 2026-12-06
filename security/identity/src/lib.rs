@@ -1,4 +1,5 @@
 mod kdf_cache;
+mod peer_invites;
 mod persistence;
 mod verification;
 
@@ -16,6 +17,7 @@ use thiserror::Error;
 use zeroize::Zeroizing;
 
 pub use crate::kdf_cache::clear_identity_kdf_cache;
+pub use crate::peer_invites::{validate_peer_invite_capability_key, verify_peer_invite_claim};
 pub use crate::verification::{
     detached_signing_bytes_v2, event_signing_bytes_v2, trust_snapshot_signing_bytes_v2,
     verify_detached_signature, verify_detached_signature_v2, verify_device_detached_signature,

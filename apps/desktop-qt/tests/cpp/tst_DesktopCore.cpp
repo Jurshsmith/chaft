@@ -1,3 +1,4 @@
+#include "access/AccessPayloadHelpers.h"
 #include "async/RuntimeExecutor.h"
 #include "config/DesktopConfigStore.h"
 #include "ffi/FfiJsonHelpers.h"
@@ -16,6 +17,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileOpenEvent>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QScopeGuard>
@@ -49,6 +51,42 @@ class DesktopCoreTests : public QObject {
   Q_OBJECT
 
 private slots:
+  void peerShareableInviteUsesOnlyLiveAdvertisedRoutes() {
+    const auto expired = QStringLiteral("direct+tcp://192.0.2.10:4000");
+    const auto first = QStringLiteral("direct+tcp://192.0.2.20:4000");
+    const auto second = QStringLiteral("direct+tcp://192.0.2.30:4000");
+    const auto unlisted = QStringLiteral("direct+tcp://192.0.2.40:4000");
+    const auto route = [](const QString &deviceId, const QString &endpoint, qint64 expires) {
+      return QJsonObject{{QStringLiteral("deviceId"), deviceId},
+                         {QStringLiteral("endpoint"), endpoint},
+                         {QStringLiteral("expiresAtMs"), expires}};
+    };
+    const QJsonArray routes{
+        route(QStringLiteral("expired"), expired, 150),
+        route(QStringLiteral("invalid"), QStringLiteral("bad-address"), 300),
+        route(QStringLiteral("member-one"), first, 250),
+        route(QStringLiteral("duplicate"), first, 250),
+        route(QStringLiteral("member-two"), second, 400),
+    };
+    const QJsonObject peerSharing{{QStringLiteral("routes"), routes}};
+    QJsonObject request{{QStringLiteral("kind"),
+                         QStringLiteral("chaft.workspace-invite-claim.v1")},
+                        {QStringLiteral("deliveryPeerEndpoint"), second},
+                        {QStringLiteral("peerSharing"), peerSharing}};
+    QVERIFY(workspaceInviteClaimRunsOnMember(request));
+    QCOMPARE(workspaceInviteHandoffEndpoints(request, unlisted, 200), (QStringList{second, first}));
+    QCOMPARE(workspaceInviteHandoffEndpoints(request, unlisted, 350), QStringList{second});
+    QVERIFY(workspaceInviteHandoffEndpoints(request, unlisted, 400).isEmpty());
+    request.insert(QStringLiteral("deliveryPeerEndpoint"), unlisted);
+    QCOMPARE(workspaceInviteHandoffEndpoints(request, unlisted, 200), (QStringList{first, second}));
+    request.remove(QStringLiteral("peerSharing"));
+    QVERIFY(!workspaceInviteClaimRunsOnMember(request));
+    QCOMPARE(workspaceInviteHandoffEndpoints(request, unlisted, 401), QStringList{unlisted});
+    request.insert(QStringLiteral("kind"), QStringLiteral("chaft.workspace-join-request.v1"));
+    request.insert(QStringLiteral("peerSharing"), peerSharing);
+    QVERIFY(!workspaceInviteClaimRunsOnMember(request));
+  }
+
   void macRuntimeMonitorCoalescesWakeAndDistinguishesLocalAddresses() {
 #if defined(Q_OS_MACOS)
     MacRuntimeMonitor monitor;

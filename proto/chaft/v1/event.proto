@@ -157,6 +157,21 @@ message WorkspaceInviteClaimed {
   string request_id = 3;
 }
 
+message WorkspacePeerInviteCreated {
+  string invite_id = 1;
+  string display_name = 2;
+  string expires_at = 3;
+  string capability_public_key = 4;
+}
+
+message WorkspacePeerInviteRedeemed {
+  string invite_id = 1;
+  string request_id = 2;
+  string invitee_device_id = 3;
+  uint64 redeemed_at_ms = 4;
+  string proof_json = 5;
+}
+
 message WorkspaceJoinRequestResolved {
   string request_id = 1;
   WorkspaceJoinRequestResolution resolution = 2;
@@ -399,6 +414,7 @@ message ThresholdGovernanceFinalized {
 }
 
 message EventBody {
+  reserved 44;
   oneof kind {
     WorkspaceCreated workspace_created = 1;
     MemberInvited member_invited = 2;
@@ -443,6 +459,8 @@ message EventBody {
     ThresholdGovernanceShareSubmitted threshold_governance_share_submitted = 41;
     ThresholdGovernanceFinalized threshold_governance_finalized = 42;
     WorkspaceDetailsUpdated workspace_details_updated = 43;
+    WorkspacePeerInviteCreated workspace_peer_invite_created = 45;
+    WorkspacePeerInviteRedeemed workspace_peer_invite_redeemed = 46;
   }
 }
 

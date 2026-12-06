@@ -382,6 +382,69 @@ bool accessApprovalMatchesCurrentHandoff(const QString &currentText,
   return true;
 }
 
+bool workspaceInviteClaimRunsOnMember(const QJsonObject &request) {
+  const auto peerSharing = request.value(QStringLiteral("peerSharing")).toObject();
+  return request.value(QStringLiteral("kind")).toString() ==
+             QStringLiteral("chaft.workspace-invite-claim.v1") &&
+         peerSharing.value(QStringLiteral("routes")).isArray();
+}
+
+bool workspaceMemberCanManageAccess(const QVariantMap &snapshot,
+                                    const QString &workspaceId,
+                                    const QString &localDeviceId) {
+  if (snapshot.value(QStringLiteral("workspaceId")).toString() != workspaceId ||
+      localDeviceId.isEmpty()) {
+    return false;
+  }
+  const auto members = snapshot.value(QStringLiteral("members")).toList();
+  for (const auto &member : members) {
+    const auto fields = member.toMap();
+    if (fields.value(QStringLiteral("deviceId")).toString() == localDeviceId) {
+      const auto role = fields.value(QStringLiteral("role")).toString().trimmed().toLower();
+      return role == QStringLiteral("owner") || role == QStringLiteral("admin");
+    }
+  }
+  return false;
+}
+
+QStringList workspaceInviteHandoffEndpoints(const QJsonObject &artifact,
+                                            const QString &legacyEndpoint,
+                                            qint64 nowMs) {
+  const auto peerSharing = artifact.value(QStringLiteral("peerSharing"));
+  const auto kind = artifact.value(QStringLiteral("kind")).toString();
+  const bool isSecureInvite = kind == QStringLiteral("chaft.workspace-invite.v2") ||
+                              kind == QStringLiteral("chaft.workspace-invite-claim.v1");
+  if (!isSecureInvite || !peerSharing.isObject()) {
+    const auto endpoint = legacyEndpoint.trimmed();
+    return endpoint.isEmpty() ? QStringList{} : QStringList{endpoint};
+  }
+
+  const auto primary = artifact.value(
+      kind == QStringLiteral("chaft.workspace-invite.v2")
+          ? QStringLiteral("peerEndpoint") : QStringLiteral("deliveryPeerEndpoint"))
+      .toString().trimmed();
+  QStringList endpoints;
+  QStringList deviceIds;
+  const auto peers = peerSharing.toObject().value(QStringLiteral("routes")).toArray();
+  QString validationError;
+  for (const auto &value : peers) {
+    const auto peer = value.toObject();
+    const auto endpoint = peer.value(QStringLiteral("endpoint")).toString().trimmed();
+    const auto deviceId = peer.value(QStringLiteral("deviceId")).toString().trimmed();
+    if (endpoints.size() < 8 && peer.value(QStringLiteral("expiresAtMs")).toInteger() > nowMs &&
+        !deviceId.isEmpty() && !deviceIds.contains(deviceId) &&
+        !endpoints.contains(endpoint) && validatePeerEndpointForUse(endpoint, &validationError)) {
+      endpoints.append(endpoint);
+      deviceIds.append(deviceId);
+    }
+  }
+  const auto primaryIndex = endpoints.indexOf(primary);
+  if (primaryIndex > 0) {
+    endpoints.move(primaryIndex, 0);
+  }
+  return endpoints;
+}
+
 bool workspaceInviteClaimErrorIsTerminal(const QString &message) {
   const auto normalized = message.trimmed().toLower();
   return normalized.contains(QStringLiteral("workspace invite claim is invalid")) ||

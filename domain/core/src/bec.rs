@@ -36,6 +36,8 @@ pub(crate) fn action_priority_class(body: &EventBody) -> u8 {
         | EventBody::WorkspaceInviteRecorded { .. }
         | EventBody::WorkspaceInviteCapabilityCreated { .. }
         | EventBody::WorkspaceInviteClaimed { .. }
+        | EventBody::WorkspacePeerInviteCreated { .. }
+        | EventBody::WorkspacePeerInviteRedeemed { .. }
         | EventBody::WorkspaceJoinRequestRecorded { .. }
         | EventBody::ChannelCreated { .. }
         | EventBody::DirectMessageChannelCreated { .. }

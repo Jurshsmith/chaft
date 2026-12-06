@@ -132,6 +132,10 @@ QtObject {
         var pendingRequest = approvalContext.recognized === true
             ? root.pendingAccessRequestRowByRequestId(responseRequestId)
             : ({})
+        // The signed peer-shareable response completes its original profile
+        // from the local Rust claim receipt, even after a restart.
+        var usesRuntimeProfile = credentialKind === "chaft.workspace-invite-response.v1"
+            && (parsedCredential.peerShareable === true || pendingRequest.peerShareableHandoff === true)
         // A decryption key kit does not carry device identity. Keep the
         // current local identity and do not overwrite its profile with a name
         // copied from whichever workspace was selected before the import.
@@ -179,17 +183,18 @@ QtObject {
                 ? chaftController.importRecoveryBundle(credentialJson, passphrase)
                 : chaftController.importWorkspaceKey(credentialJson))
         if (accepted) {
-            if (entryDisplayName.length > 0) {
+            if (!usesRuntimeProfile) {
                 root.clearPendingEntryDisplayName()
-                root.pendingEntryDisplayName = entryDisplayName
-                root.pendingEntryAvatarId = entryAvatarId
-                root.pendingEntryDisplayNameWorkspaceId =
-                    root.credentialWorkspaceId(credentials)
-                root.pendingEntryDisplayNameRequestId = responseRequestId
-            } else {
-                root.clearPendingEntryDisplayName()
+                if (entryDisplayName.length > 0) {
+                    root.pendingEntryDisplayName = entryDisplayName
+                    root.pendingEntryAvatarId = entryAvatarId
+                    root.pendingEntryDisplayNameWorkspaceId =
+                        root.credentialWorkspaceId(credentials)
+                    root.pendingEntryDisplayNameRequestId = responseRequestId
+                }
             }
             root.pendingWorkspaceImportActive = true
+            root.pendingWorkspaceImportUsesRuntimeProfile = usesRuntimeProfile
             root.pendingWorkspaceImportWorkspaceId = root.credentialWorkspaceId(credentials)
             root.pendingWorkspaceImportRequestId = responseRequestId
             root.pendingWorkspaceImportPeerEndpoint = peerEndpoint
@@ -1049,6 +1054,13 @@ QtObject {
                 row.reminderHidden = row.reminderHidden === true
                 var secureClaim = String(row.sourceType || "").trim()
                     === "invite_claim"
+                var payload = secureClaim ? root.pendingAccessRequestPayload(row) : null
+                row.peerShareableHandoff = Boolean(payload && payload.peerSharing)
+                if (row.peerShareableHandoff) {
+                    row.deliveryLabel = "a workspace teammate"
+                    row.deliveryHasAddress = chaftController.accessHandoffPeerEndpoints(
+                        payload, row.deliveryPeerEndpoint || "").length > 0
+                }
                 var badgeLabels = {
                     approved: "Approved",
                     closed: "Closed",
@@ -1076,9 +1088,10 @@ QtObject {
                     unverified_response: "Unverified response"
                 }
                 if (secureClaim) {
-                    badgeLabels.approved = "Ready"
+                    badgeLabels.approved = row.peerShareableHandoff ? "Review" : "Ready"
                     titleLabels = {
-                        approved: "Encrypted access received",
+                        approved: row.peerShareableHandoff
+                            ? "Workspace reply received" : "Encrypted access received",
                         closed: "Join request closed",
                         copied: "Join request copied",
                         declined: "Join request declined",

@@ -6,6 +6,7 @@ use chaft_types::{SupportedPeerEndpointHintRoute, supported_peer_endpoint_hint_r
 use super::*;
 
 const MAX_INVITE_BOOTSTRAP_ROUTES: usize = 4;
+pub(super) const MAX_PEER_SHAREABLE_ROUTES: usize = 8;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,17 +38,80 @@ pub(super) fn invite_bootstrap_routes(
     state: &WorkspaceState,
     claim: &WorkspaceInviteClaim,
 ) -> Vec<WorkspaceInviteBootstrapRoute> {
+    recent_member_routes(
+        state,
+        &claim.payload.delivery_device_id,
+        &claim.payload.device_id,
+        &claim.payload.delivery_peer_endpoint,
+        MAX_INVITE_BOOTSTRAP_ROUTES,
+    )
+}
+
+pub(super) fn peer_shareable_invite_routes(
+    state: &WorkspaceState,
+    issuer: &DeviceId,
+    issuer_endpoint: &str,
+    expires_at_ms: i64,
+) -> Vec<WorkspaceInviteBootstrapRoute> {
+    let mut routes = recent_member_routes(
+        state,
+        &issuer.0,
+        "",
+        issuer_endpoint,
+        MAX_PEER_SHAREABLE_ROUTES - 1,
+    );
+    // The short announcement TTL determines whether an endpoint may be
+    // selected now. A signed invite may retry the selected address for its
+    // own lifetime. Device authentication is still required after connecting.
+    for route in &mut routes {
+        route.expires_at_ms = expires_at_ms;
+    }
+    if !issuer_endpoint.is_empty() {
+        routes.insert(
+            0,
+            WorkspaceInviteBootstrapRoute {
+                device_id: issuer.0.clone(),
+                endpoint: issuer_endpoint.to_owned(),
+                expires_at_ms,
+            },
+        );
+    }
+    // Leave room for the signed creation event, the claim and its proofs.
+    let mut bytes_left = 4096_usize;
+    routes.retain(|route| {
+        let Ok(encoded) = serde_json::to_vec(route) else {
+            return false;
+        };
+        let Some(remaining) = bytes_left.checked_sub(encoded.len() + 1) else {
+            return false;
+        };
+        bytes_left = remaining;
+        true
+    });
+    routes
+}
+
+fn recent_member_routes(
+    state: &WorkspaceState,
+    issuer: &str,
+    recipient: &str,
+    primary_endpoint: &str,
+    limit: usize,
+) -> Vec<WorkspaceInviteBootstrapRoute> {
     let now = current_time_ms();
     let mut candidates = state
         .peer_endpoints
         .values()
         .filter(|peer| {
             !peer.is_backup_peer
-                && peer.device_id.0 != claim.payload.delivery_device_id
-                && peer.device_id.0 != claim.payload.device_id
-                && peer.endpoint != claim.payload.delivery_peer_endpoint
+                && peer.device_id.0 != issuer
+                && peer.device_id.0 != recipient
+                && peer.endpoint != primary_endpoint
                 && peer.expires_at_ms.is_some_and(|expires| expires > now)
-                && state.members.contains_key(&peer.device_id)
+                && state
+                    .members
+                    .get(&peer.device_id)
+                    .is_some_and(|member| peer_sharing::eligible_responder_role(member.role))
                 && usable_bootstrap_endpoint(&peer.endpoint)
         })
         .collect::<Vec<_>>();
@@ -75,7 +139,7 @@ pub(super) fn invite_bootstrap_routes(
                 expires_at_ms,
             })
         })
-        .take(MAX_INVITE_BOOTSTRAP_ROUTES)
+        .take(limit)
         .collect()
 }
 
@@ -103,7 +167,7 @@ fn current_time_ms() -> i64 {
     i64::try_from(crate::now_unix_ms()).unwrap_or(i64::MAX)
 }
 
-fn usable_bootstrap_endpoint(endpoint: &str) -> bool {
+pub(super) fn usable_bootstrap_endpoint(endpoint: &str) -> bool {
     if endpoint.trim() != endpoint || validate_peer_endpoint_input(endpoint).is_err() {
         return false;
     }

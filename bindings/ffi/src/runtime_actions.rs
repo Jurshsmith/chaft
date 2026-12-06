@@ -792,6 +792,7 @@ pub(crate) fn runtime_prepare_workspace_invite_claim_result(
     display_name: *const c_char,
     note: *const c_char,
     response_peer_endpoint: *const c_char,
+    avatar_id: *const c_char,
 ) -> FfiResult<WorkspaceInviteClaim> {
     result_envelope(|| {
         let runtime = open_runtime_from_ffi(data_dir, identity_file)?;
@@ -802,8 +803,15 @@ pub(crate) fn runtime_prepare_workspace_invite_claim_result(
         let note = read_c_string(note, "note")?;
         let response_peer_endpoint =
             read_c_string(response_peer_endpoint, "response_peer_endpoint")?;
+        let avatar_id = optional_c_string(avatar_id, "avatar_id")?.unwrap_or_default();
         runtime
-            .prepare_workspace_invite_claim(artifact, display_name, note, response_peer_endpoint)
+            .prepare_workspace_invite_claim_with_avatar(
+                artifact,
+                display_name,
+                note,
+                response_peer_endpoint,
+                &avatar_id,
+            )
             .map_err(|error| {
                 ffi_error(
                     "runtime_prepare_workspace_invite_claim_failed",
@@ -842,10 +850,15 @@ pub(crate) fn runtime_import_workspace_invite_response_result(
         runtime
             .import_workspace_invite_response(response)
             .map_err(|error| {
-                ffi_error(
-                    "runtime_import_workspace_invite_response_failed",
-                    error.to_string(),
-                )
+                let code = if matches!(
+                    error,
+                    chaft_runtime::RuntimeError::InvalidWorkspaceInviteResponse
+                ) {
+                    "workspace_invite_response_invalid"
+                } else {
+                    "runtime_import_workspace_invite_response_failed"
+                };
+                ffi_error(code, error.to_string())
             })
     })
 }

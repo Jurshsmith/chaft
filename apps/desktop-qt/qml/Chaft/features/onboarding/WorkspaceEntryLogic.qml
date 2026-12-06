@@ -82,9 +82,16 @@ QtObject {
         if (root.approvalInviteNeedsRequest) {
             return String(root.workspaceInvite.peerEndpoint || "").trim()
         }
-        return root.secureInviteClaim
-            ? String(root.claimableInvite.peerEndpoint || "").trim()
-            : ""
+        if (!root.secureInviteClaim) {
+            return ""
+        }
+        var legacyEndpoint = String(root.claimableInvite.peerEndpoint || "").trim()
+        if (!root.claimableInvite.peerSharing) {
+            return legacyEndpoint
+        }
+        var endpoints = chaftController.accessHandoffPeerEndpoints(
+            root.claimableInvite, legacyEndpoint)
+        return endpoints.length > 0 ? endpoints[0] : ""
     }
 
     function joinRequestSourceType() {
@@ -132,6 +139,9 @@ QtObject {
     }
 
     function joinRequestDeliveryLabel() {
+        if (root.secureInviteClaim && root.claimableInvite.peerSharing) {
+            return "a workspace teammate"
+        }
         var displayName = root.workspaceCardDeliveryDisplayName()
         if (displayName.length > 0) {
             return displayName
@@ -167,10 +177,13 @@ QtObject {
             var time = sentAt.length > 0 ? "Sent " + sentAt + ". " : ""
             return time + (root.secureInviteClaim
                 ? "Chaft is checking for access from " + target
-                    + ". If it does not arrive, ask them for a fresh invite."
+                    + ". If access does not arrive, ask an admin for a fresh invite."
                 : "Chaft will let you know when access arrives.")
         }
         if (root.joinRequestPreparedAction === "send-failed") {
+            if (root.secureInviteClaim && root.claimableInvite.peerSharing && row.autoJoin) {
+                return "No listed teammate answered. Chaft will retry while it’s open. You can also send the request directly to a teammate."
+            }
             return root.secureInviteClaim
                 ? "Could not reach " + target + ". Try again or send the join request manually."
                 : "Could not reach " + target + ". Copy the request link or save the file, then send it to them."
@@ -189,6 +202,10 @@ QtObject {
             return "Send the file to " + target + (root.secureInviteClaim
                 ? ", then open their encrypted access response here."
                 : ", then open their invite here.")
+        }
+        if (root.secureInviteClaim && root.claimableInvite.peerSharing
+                && root.workspaceCardDeliveryPeerEndpoint().length === 0) {
+            return "This link has no usable teammate address. Send the join request to your inviter or ask for a fresh invite."
         }
         return root.secureInviteClaim
             ? "Send this join request to " + target + ". You can return to it in Workspace requests."
@@ -235,7 +252,8 @@ QtObject {
             ? chaftController.prepareWorkspaceInviteClaim(
                 JSON.stringify(root.claimableInvite),
                 root.displayNameField.text,
-                root.joinRequestNoteArea.text)
+                root.joinRequestNoteArea.text,
+                root.avatarIdText)
             : chaftController.stageWorkspaceJoinRequest(
                     root.displayNameField.text,
                     root.joinRequestNoteArea.text,
@@ -279,7 +297,11 @@ QtObject {
             root.sendPreparedJoinRequest()
             return
         }
-        root.prepareJoinRequest("prepared")
+        if (root.prepareJoinRequest("prepared") && root.secureInviteClaim
+                && root.claimableInvite.peerSharing
+                && !root.app.recordPendingAccessRequestFromCurrentJoinRequest("ready_to_send", true)) {
+            root.joinRequestDirectSubmitError = "Chaft couldn’t save this request. Copy it or save it as a file to keep it."
+        }
     }
 
     function sendPreparedJoinRequest() {

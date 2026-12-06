@@ -5,6 +5,9 @@ import Chaft
 QtObject {
     required property var root
     property var attachmentFetchJob: ({})
+    property var lastAccessResponseEndpointByRequest: ({})
+    property var lastPeerShareableRetryByRequest: ({})
+    readonly property int peerShareableRetryInterval: 30000
     property string firstHistoryAttemptWorkspaceId: ""
     property string firstHistoryRequestedWorkspaceId: ""
     property var attemptedFirstHistoryEndpoints: []
@@ -277,12 +280,25 @@ QtObject {
         if (chaftController.accessEnvelopePullInFlight) {
             return false
         }
-        var endpoint = String((row && row.deliveryPeerEndpoint) || "").trim()
-        var workspaceId = String((row && row.workspaceId) || "").trim()
+        var endpoint = String(row.deliveryPeerEndpoint || "").trim()
+        var workspaceId = String(row.workspaceId || "").trim()
+        var requestId = String(row.requestId || "").trim()
+        if (row.peerShareableHandoff) {
+            var payload = root.pendingAccessRequestPayload(row)
+            var endpoints = payload ? chaftController.accessHandoffPeerEndpoints(payload, endpoint) : []
+            if (endpoints.length === 0) {
+                if (userInitiated) {
+                    root.toastHost.show("info", "These teammate addresses expired. Ask for a fresh invite.")
+                }
+                return false
+            }
+            var previous = lastAccessResponseEndpointByRequest[requestId] || ""
+            var index = endpoints.indexOf(previous)
+            endpoint = endpoints[(index + 1) % endpoints.length]
+        }
         if (endpoint.length === 0 || workspaceId.length === 0) {
             return false
         }
-        var requestId = String((row && row.requestId) || "").trim()
         if (String((row && row.status) || "") === "sent_unpersisted") {
             // Retry the durable status write, but do not block a response
             // check: the request artifact and correlation ID were saved before
@@ -291,13 +307,25 @@ QtObject {
         }
         if (requestId.length === 0
                 || !chaftController.pullAccessResponsesFromPeer(
-                    endpoint, workspaceId, requestId)) {
+                    endpoint, workspaceId, requestId, userInitiated === true)) {
             return false
+        }
+        if (row.peerShareableHandoff) {
+            var activeEndpoints = ({})
+            for (var activeRow of root.pendingAccessRequests) {
+                var activeRequestId = String(activeRow.requestId || "").trim()
+                if (Object.prototype.hasOwnProperty.call(lastAccessResponseEndpointByRequest, activeRequestId)) {
+                    activeEndpoints[activeRequestId] = lastAccessResponseEndpointByRequest[activeRequestId]
+                }
+            }
+            activeEndpoints[requestId] = endpoint
+            lastAccessResponseEndpointByRequest = activeEndpoints
         }
         if (userInitiated) {
             root.toastHost.show(
                 "info",
-                "Checking for approval from " + String(row.deliveryLabel || "the workspace admin") + ".",
+                row.peerShareableHandoff ? "Checking a teammate for workspace access."
+                    : "Checking for approval from " + String(row.deliveryLabel || "the workspace admin") + ".",
                 "",
                 "",
                 3000)
@@ -309,6 +337,44 @@ QtObject {
         return root.pullPendingAccessRequestResponse(row, true)
     }
 
+    function retryPeerShareableAccessRequest(row, now) {
+        if (!row.peerShareableHandoff || row.autoJoin !== true
+                || chaftController.joinRequestSubmitInFlight
+                || (row.status !== "ready_to_send" && row.status !== "send_failed"
+                    && row.status !== "sent" && row.status !== "sent_unpersisted")) {
+            return false
+        }
+        var requestId = String(row.requestId || "").trim()
+        var workspaceId = String(row.workspaceId || "").trim()
+        var payload = root.pendingAccessRequestPayload(row)
+        if (requestId.length === 0 || workspaceId.length === 0 || !payload
+                || payload.requestId !== requestId || payload.workspaceId !== workspaceId) {
+            return false
+        }
+        var recordedAttempt = Date.parse(row.lastAttemptAt || row.sentAt || row.createdAt || "")
+        var lastAttempt = lastPeerShareableRetryByRequest[requestId] || recordedAttempt
+        if (isFinite(lastAttempt) && now >= lastAttempt
+                && now - lastAttempt < peerShareableRetryInterval) {
+            return false
+        }
+        var endpoints = chaftController.accessHandoffPeerEndpoints(
+            payload, row.deliveryPeerEndpoint || "")
+        if (endpoints.length === 0) {
+            return false
+        }
+        var activeAttempts = ({})
+        for (var activeRow of root.pendingAccessRequests) {
+            var activeId = String(activeRow.requestId || "").trim()
+            if (Object.prototype.hasOwnProperty.call(lastPeerShareableRetryByRequest, activeId)) {
+                activeAttempts[activeId] = lastPeerShareableRetryByRequest[activeId]
+            }
+        }
+        activeAttempts[requestId] = now
+        lastPeerShareableRetryByRequest = activeAttempts
+        return chaftController.queueWorkspaceJoinRequestOutbox(
+            endpoints[0], workspaceId, row.artifact, true)
+    }
+
     function autoCheckPendingAccessRequestResponse() {
         if (!root.runtimeAccessReady || chaftController.accessEnvelopePullInFlight) {
             return false
@@ -316,6 +382,8 @@ QtObject {
         var rows = root.pendingAccessRequests || []
         if (rows.length === 0) {
             root.pendingAccessResponseAutoCheckLastKey = ""
+            lastPeerShareableRetryByRequest = ({})
+            lastAccessResponseEndpointByRequest = ({})
             return false
         }
         var startIndex = 0
@@ -328,12 +396,13 @@ QtObject {
         }
         for (var offset = 0; offset < rows.length; offset++) {
             var row = rows[(startIndex + offset) % rows.length] || ({})
-            if (!row.canCheckResponse) {
+            var queued = retryPeerShareableAccessRequest(row, Date.now())
+            if (!row.canCheckResponse && !queued) {
                 continue
             }
             root.pendingAccessResponseAutoCheckLastKey =
                 String(row.key || row.workspaceId || "").trim()
-            return root.pullPendingAccessRequestResponse(row, false)
+            return root.pullPendingAccessRequestResponse(row, false) || queued
         }
         return false
     }

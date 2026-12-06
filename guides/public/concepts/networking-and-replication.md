@@ -120,6 +120,14 @@ already redeemed the shareable invite and issued the encrypted response to
 that device. The other member supplies history using its existing sync
 permissions.
 
+For a shareable Member link, an updated teammate can verify the issuer's
+signed invitation and send access directly to the joining device. The
+original link contains signed address hints selected from recent workspace
+announcements. Chaft can retry those specific addresses until the invite
+expires. Address changes or network restrictions can still make a device
+unreachable. The link supports repeated joins, and signed revocations take
+effect as peers receive them.
+
 The detailed current boundary and remaining work are tracked in
 [Request-access transport hardening](https://github.com/Jurshsmith/chaft/blob/main/guides/request-access-transport-hardening.md).
 

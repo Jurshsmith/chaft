@@ -265,7 +265,7 @@ fn write_join_response_inbox_entry(
 ) -> Result<JoinResponseInboxEntry, FfiError> {
     let metadata = validate_join_response_payload(response_text)?;
     let workspace_id = resolve_join_response_workspace_id(workspace_id, metadata.workspace_id)?;
-    let entry_id = metadata.request_id;
+    let entry_id = metadata.entry_id;
     let inbox = open_join_response_inbox(data_dir, "join_response_inbox_write_failed")?;
 
     inbox
@@ -277,7 +277,7 @@ fn write_join_response_inbox_entry(
                 Ok(JoinResponseInboxEntry {
                     schema_version: JOIN_RESPONSE_INBOX_SCHEMA_VERSION,
                     entry_id: entry_id.clone(),
-                    request_id: entry_id.clone(),
+                    request_id: metadata.request_id.clone(),
                     workspace_id: workspace_id.clone(),
                     received_at_unix_ms: current_unix_ms(),
                     response_text: response_text.to_owned(),
@@ -371,17 +371,11 @@ fn validate_join_response_inbox_entry(entry: &JoinResponseInboxEntry) -> Result<
     }
     validate_join_response_entry_id(&entry.entry_id)?;
     validate_join_response_entry_id(&entry.request_id)?;
-    if entry.entry_id != entry.request_id {
-        return Err(ffi_error(
-            "join_response_inbox_entry_id_mismatch",
-            "join response inbox entry ID must match request ID",
-        ));
-    }
     if let Some(workspace_id) = &entry.workspace_id {
         direct_workspace_id_arg(workspace_id.clone())?;
     }
     let metadata = validate_join_response_payload(&entry.response_text)?;
-    if metadata.request_id != entry.request_id {
+    if metadata.request_id != entry.request_id || metadata.entry_id != entry.entry_id {
         return Err(ffi_error(
             "join_response_inbox_payload_id_mismatch",
             "join response payload request ID must match the inbox entry",
@@ -398,6 +392,7 @@ fn validate_join_response_inbox_entry(entry: &JoinResponseInboxEntry) -> Result<
 
 pub(crate) struct JoinResponseMetadata {
     pub(crate) request_id: String,
+    entry_id: String,
     pub(crate) workspace_id: Option<String>,
     invitee_device_id: Option<String>,
 }
@@ -471,6 +466,7 @@ pub(crate) fn validate_join_response_payload(
         .to_owned();
     direct_workspace_id_arg(workspace_id.clone())?;
     let mut invitee_device_id = None;
+    let mut response_entry_id = None;
     if kind == "chaft.workspace-invite.v1" {
         for field in ["inviteId", "inviteeDeviceId", "role"] {
             if object
@@ -517,6 +513,12 @@ pub(crate) fn validate_join_response_payload(
             ));
         }
         invitee_device_id = Some(ffi_device_id_arg(response.invitee_device_id().to_owned())?);
+        // Multiple teammates can answer one request independently. A bad
+        // candidate must not occupy the same durable slot as a valid reply.
+        response_entry_id = response
+            .peer_shareable_transport_digest()
+            .map_err(|error| ffi_error("join_response_payload_invalid", error.to_string()))?
+            .map(|digest| format!("peer-{digest}"));
     }
     if kind == "chaft.workspace-join-response.v1" {
         let resolution = object
@@ -551,6 +553,7 @@ pub(crate) fn validate_join_response_payload(
         .to_owned();
     validate_join_response_entry_id(&request_id)?;
     Ok(JoinResponseMetadata {
+        entry_id: response_entry_id.unwrap_or_else(|| request_id.clone()),
         request_id,
         workspace_id: Some(workspace_id),
         invitee_device_id,
@@ -631,4 +634,59 @@ fn current_unix_ms() -> u64 {
         .as_millis()
         .try_into()
         .unwrap_or(u64::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn peer_shareable_replies_occupy_independent_slots_for_one_request() {
+        let profile = tempfile::tempdir().unwrap();
+        let mut response = serde_json::json!({
+            "kind": "chaft.workspace-invite-response.v1",
+            "schemaVersion": 1,
+            "requestId": "req_same",
+            "workspaceId": "wrk_test",
+            "workspaceName": "Workspace",
+            "inviteId": "inv_same",
+            "inviteeDeviceId": "dev_joiner",
+            "role": "member",
+            "expiresAt": "",
+            "responderDeviceId": "dev_first",
+            "responderPublicKey": "first-key",
+            "senderEphemeralPublicKey": "ephemeral-key",
+            "sealedWorkspaceKey": {
+                "mode": "aes256_gcm_siv",
+                "key_id": "key",
+                "nonce": [0, 1, 2],
+                "aad": [],
+                "bytes": [3, 4, 5]
+            },
+            "peerEndpoint": "",
+            "createdAt": "",
+            "peerShareable": true,
+            "responderSignature": "first-signature"
+        });
+        let first_json = response.to_string();
+        let first =
+            write_join_response_inbox_entry(profile.path(), Some("wrk_test"), &first_json).unwrap();
+        let retry =
+            write_join_response_inbox_entry(profile.path(), Some("wrk_test"), &first_json).unwrap();
+        assert_eq!(retry.entry_id, first.entry_id);
+        response["responderDeviceId"] = serde_json::json!("dev_second");
+        response["responderSignature"] = serde_json::json!("second-signature");
+        let second = write_join_response_inbox_entry(
+            profile.path(),
+            Some("wrk_test"),
+            &response.to_string(),
+        )
+        .unwrap();
+        assert_ne!(first.entry_id, second.entry_id);
+        assert_eq!(first.request_id, second.request_id);
+        let replies =
+            list_join_response_inbox_entries(profile.path(), Some("wrk_test"), 8).unwrap();
+        assert_eq!(replies.len(), 2);
+        assert!(replies.iter().all(|reply| reply.request_id == "req_same"));
+    }
 }

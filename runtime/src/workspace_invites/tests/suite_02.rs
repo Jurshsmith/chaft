@@ -113,9 +113,9 @@ async fn sealed_invite_bootstraps_history_from_a_regular_member_with_the_issuer_
     member
         .publish_peer_endpoint(
             workspace_id.clone(),
-            "member-iroh".to_owned(),
+            "member-iroh",
             endpoint.clone(),
-            "iroh-direct".to_owned(),
+            "iroh-direct",
             false,
             Some(expiry),
         )
@@ -123,9 +123,9 @@ async fn sealed_invite_bootstraps_history_from_a_regular_member_with_the_issuer_
     member
         .publish_peer_endpoint(
             workspace_id.clone(),
-            "unreachable-loopback".to_owned(),
-            "direct+tcp://127.0.0.1:44944".to_owned(),
-            "direct-tcp".to_owned(),
+            "unreachable-loopback",
+            "direct+tcp://127.0.0.1:44944",
+            "direct-tcp",
             false,
             Some(expiry),
         )
@@ -447,4 +447,171 @@ fn invite_response_rejects_mismatched_sealed_workspace_key_aad() {
         invitee.import_workspace_invite_response(response),
         Err(RuntimeError::InvalidWorkspaceInviteResponse)
     ));
+}
+
+#[test]
+fn peer_shareable_invite_carries_authority_and_keeps_routes_until_link_expiry() {
+    use chaft_types::WorkspaceInviteResolution;
+
+    let owner_dir = tempdir().unwrap();
+    let member_dir = tempdir().unwrap();
+    let joiner_dir = tempdir().unwrap();
+    let other_dir = tempdir().unwrap();
+    let owner = LocalRuntime::open(owner_dir.path(), None).unwrap();
+    let member = LocalRuntime::open(member_dir.path(), None).unwrap();
+    let joiner = LocalRuntime::open(joiner_dir.path(), None).unwrap();
+    let other = LocalRuntime::open(other_dir.path(), None).unwrap();
+    let workspace = WorkspaceId(
+        owner
+            .create_workspace("Peer workspace", "general")
+            .unwrap()
+            .workspace_id,
+    );
+    owner
+        .invite_member(
+            workspace.clone(),
+            member.device_id().clone(),
+            WorkspaceRole::Member,
+        )
+        .unwrap();
+    for event in owner.workspace_write_context(&workspace).unwrap().events {
+        member.store.append_event(&event).unwrap();
+    }
+    member
+        .import_workspace_key(owner.export_workspace_key(workspace.clone()).unwrap())
+        .unwrap();
+    let announce_until = i64::try_from(crate::now_unix_ms()).unwrap() + 600_000;
+    let member_endpoint = "direct+tcp://192.0.2.40:53242";
+    member
+        .publish_peer_endpoint(
+            workspace.clone(),
+            "teammate",
+            member_endpoint,
+            "direct-tcp",
+            false,
+            Some(announce_until),
+        )
+        .unwrap();
+    for event in member.workspace_write_context(&workspace).unwrap().events {
+        owner.store.append_event(&event).unwrap();
+    }
+    let expires_at = (OffsetDateTime::now_utc() + time::Duration::hours(48))
+        .format(&Rfc3339)
+        .unwrap();
+    let created = owner
+        .create_workspace_invite(
+            workspace.clone(),
+            "Project members".to_owned(),
+            WorkspaceRole::Member,
+            expires_at,
+            String::new(),
+            peer_sharing::MODE.to_owned(),
+        )
+        .unwrap();
+    let sharing = created.artifact.peer_sharing.as_ref().unwrap();
+    assert_eq!(sharing.routes[0].device_id, member.device_id().0);
+    assert_eq!(sharing.routes[0].endpoint, member_endpoint);
+    assert!(sharing.routes[0].expires_at_ms > announce_until + 86_400_000);
+    assert!(
+        !member
+            .workspace_write_context(&workspace)
+            .unwrap()
+            .state
+            .invites
+            .contains_key(&created.invite_id)
+    );
+    let avatar_id = "relay-v1:g03:p04:c05";
+    let claim = joiner
+        .prepare_workspace_invite_claim_with_avatar(
+            created.artifact.clone(),
+            "New member".to_owned(),
+            String::new(),
+            String::new(),
+            avatar_id,
+        )
+        .unwrap();
+    assert!(!serde_json::to_string(&claim).unwrap().contains(avatar_id));
+    let mut tampered = claim.clone();
+    tampered.payload.response_encryption_public_key = "22".repeat(32);
+    assert!(matches!(
+        member.claim_workspace_invite(tampered),
+        Err(RuntimeError::InvalidWorkspaceInviteClaim)
+    ));
+    let accepted = member.claim_workspace_invite(claim.clone()).unwrap();
+    assert_eq!(
+        accepted.response.payload.responder_device_id,
+        member.device_id().0
+    );
+    assert_eq!(accepted.response.payload.peer_endpoint, member_endpoint);
+    joiner
+        .import_workspace_invite_response(accepted.response.clone())
+        .unwrap();
+    for event in member.workspace_write_context(&workspace).unwrap().events {
+        joiner.store.append_event(&event).unwrap();
+        owner.store.append_event(&event).unwrap();
+    }
+    joiner
+        .finalize_pending_workspace_invite_profile(&workspace)
+        .unwrap();
+    let state = joiner.workspace_write_context(&workspace).unwrap().state;
+    assert_eq!(
+        state.members.get(joiner.device_id()).unwrap().role,
+        WorkspaceRole::Member
+    );
+    assert_eq!(
+        state.profiles.get(joiner.device_id()).unwrap().display_name,
+        "New member"
+    );
+    assert_eq!(
+        state.profiles.get(joiner.device_id()).unwrap().avatar_id,
+        avatar_id
+    );
+    let link = state.person_device_links.get(joiner.device_id()).unwrap();
+    assert_eq!(
+        state
+            .person_profiles
+            .get(&link.person_id)
+            .unwrap()
+            .avatar_id,
+        avatar_id
+    );
+    assert_eq!(
+        state.invites.get(&created.invite_id).unwrap().claim_count,
+        1
+    );
+
+    owner
+        .resolve_workspace_invite(
+            workspace.clone(),
+            created.invite_id,
+            WorkspaceInviteResolution::Revoked,
+        )
+        .unwrap();
+    for event in owner.workspace_write_context(&workspace).unwrap().events {
+        member.store.append_event(&event).unwrap();
+    }
+    assert_eq!(
+        member.claim_workspace_invite(claim).unwrap().response,
+        accepted.response
+    );
+    let claim = other
+        .prepare_workspace_invite_claim(
+            created.artifact,
+            "Another joiner".to_owned(),
+            String::new(),
+            String::new(),
+        )
+        .unwrap();
+    assert!(matches!(
+        member.claim_workspace_invite(claim),
+        Err(RuntimeError::WorkspaceInviteNotClaimable { .. })
+    ));
+    assert!(
+        !member
+            .workspace_write_context(&workspace)
+            .unwrap()
+            .state
+            .members
+            .contains_key(other.device_id())
+    );
 }

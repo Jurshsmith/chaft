@@ -151,6 +151,7 @@ Dialog {
     property string joinRequestPreparedWorkspaceLabel: ""
     property string joinRequestPreparedDisplayName: ""
     property string joinRequestPreparedRequestId: ""
+    property string retryingPeerShareableRequestId: ""
     property string stagedJoinRequestId: ""
     readonly property var preparedAccessRequest: root.app && root.joinRequestPrepared
         ? root.app.pendingAccessRequestRowByRequestId(root.joinRequestPreparedRequestId)
@@ -354,6 +355,7 @@ Dialog {
     }
 
     function resetForm() {
+        root.retryingPeerShareableRequestId = ""
         createNameField.text = ""
         createChannelField.text = "general"
         createAccessPolicyBox.currentIndex = 0
@@ -384,6 +386,7 @@ Dialog {
     }
 
     function beginReceivedApproval(displayName, requestId) {
+        root.retryingPeerShareableRequestId = ""
         // Transition the matching request into its approval step without
         // dropping the identity captured when the request was signed.
         credentialsArea.text = ""
@@ -435,6 +438,7 @@ Dialog {
     }
 
     function resetCredentialSelection() {
+        root.retryingPeerShareableRequestId = ""
         root.credentialSelectionRevision += 1
         peerEndpointField.text = ""
         recoveryPassphraseField.text = ""
@@ -465,6 +469,15 @@ Dialog {
         root.credentialImportFailureTitle = "Couldn’t open that file"
         root.credentialImportFailureMessage = message
         root.credentialImportFailureDetail = detail
+    }
+
+    function showPeerShareableResponseRetry(requestId) {
+        credentialsArea.text = ""
+        root.retryingPeerShareableRequestId = requestId
+        root.clearCredentialImportFailure()
+        root.credentialImportFailureTitle = "Checking for workspace access"
+        root.credentialImportFailureMessage =
+            "Chaft couldn’t verify one reply. Your request is still saved and Chaft will check the listed teammates again."
     }
 
     function showCredentialImportFailure(source, status) {

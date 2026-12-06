@@ -141,6 +141,10 @@ QtObject {
         return isFinite(timestamp) && timestamp <= Date.now()
     }
 
+    function inviteIsPeerShareable(invite) {
+        return Boolean(invite && (invite.peerDelegated === true || invite.peerSharing))
+    }
+
     function inviteMaxClaims(invite) {
         var value = Number(invite && invite.maxClaims)
         if (!isFinite(value) || value < 1) {
@@ -150,12 +154,13 @@ QtObject {
     }
 
     function inviteClaimCount(invite) {
-        var maximum = root.inviteMaxClaims(invite)
         var value = Number(invite && invite.claimCount)
         if (!isFinite(value) || value < 0) {
             return 0
         }
-        return Math.min(maximum, Math.floor(value))
+        var count = Math.floor(value)
+        return root.inviteIsPeerShareable(invite) ? count
+            : Math.min(root.inviteMaxClaims(invite), count)
     }
 
     function inviteRemainingClaims(invite) {
@@ -331,14 +336,19 @@ QtObject {
             return false
         }
         var pendingRequest = root.pendingAccessRequestRowByRequestId(responseRequestId)
-        if (pendingRequest.status !== "approved") {
+        if (pendingRequest.status !== "approved"
+                || String(pendingRequest.workspaceId || "").trim()
+                    !== String(response.workspaceId || "").trim()) {
             return false
         }
         var entry = root.workspaceEntryDialog
-        var matchesEntry = entry.visible && entry.joinRequestPrepared
-            && entry.joinRequestPreparedRequestId === responseRequestId
+        var matchesEntry = entry.visible
+            && ((entry.joinRequestPrepared
+                    && entry.joinRequestPreparedRequestId === responseRequestId)
+                || entry.retryingPeerShareableRequestId === responseRequestId)
         var entryAvailable = !entry.visible || matchesEntry
         var autoJoin = forceOpen !== true && pendingRequest.autoJoin === true
+            && pendingRequest.sourceType === "invite_claim"
             && root.keyTransferIsInviteResponse()
             && (matchesEntry || (!entry.visible && root.currentWorkspaceId().length === 0))
             && root.runtimeAccessReady && !chaftController.joinRequestSubmitInFlight
@@ -787,11 +797,9 @@ QtObject {
             if (row !== null) {
                 rows.push(row)
             }
-            var inviteDeviceLimit = root.inviteMaxClaims(parsed)
-            row = root.credentialSummaryRow("Maximum joins",
-                inviteDeviceLimit === 1
-                    ? "1 join"
-                    : inviteDeviceLimit + " joins")
+            row = root.inviteIsPeerShareable(parsed)
+                ? root.credentialSummaryRow("Link type", "Peer-shareable")
+                : root.credentialSummaryRow("Maximum joins", root.inviteClaimLimitLabel(parsed))
             if (row !== null) {
                 rows.push(row)
             }
@@ -803,7 +811,9 @@ QtObject {
                 title: claimInviteExpired ? "Invite expired" : "Secure invite ready",
                 message: claimInviteExpired
                     ? "Ask a workspace admin for a new invite."
-                    : "Join from this device. Workspace access stays encrypted until the owner responds.",
+                    : (parsed.peerSharing
+                        ? "Join from this device when a workspace teammate is reachable."
+                        : "Join from this device. Workspace access stays encrypted until the owner responds."),
                 rows: rows,
                 canImport: false,
                 warning: claimInviteExpired
@@ -938,14 +948,29 @@ QtObject {
         root.pendingWorkspaceImportActive = false
         root.pendingWorkspaceImportWorkspaceId = ""
         root.pendingWorkspaceImportRequestId = ""
+        root.pendingWorkspaceImportUsesRuntimeProfile = false
         root.pendingWorkspaceImportPeerEndpoint = ""
         root.pendingWorkspaceImportSource = ""
         root.pendingWorkspaceImportInboxArtifact = ""
         root.workspaceEntryDialog.credentialImportPending = false
     }
 
+    function recoverRejectedPeerShareableResponse(errorCode, requestId, inboxArtifact) {
+        if (errorCode !== "workspace_invite_response_invalid" || !inboxArtifact
+                || !chaftController.keyTransferFromJoinResponseInbox
+                || String(chaftController.keyTransferJson || "").trim() !== inboxArtifact) {
+            return false
+        }
+        var row = root.pendingAccessRequestRowByRequestId(requestId)
+        if (!row.peerShareableHandoff || !chaftController.acknowledgeCurrentJoinResponseInboxEntry()) {
+            return false
+        }
+        root.workspaceEntryDialog.showPeerShareableResponseRetry(requestId)
+        return true
+    }
+
     function handleWorkspaceCredentialImportFinished(source, workspaceId,
-                                                     success, message, bootstrapRoutes) {
+                                                     success, message, bootstrapRoutes, errorCode, profileReceipt) {
         if (!root.pendingWorkspaceImportActive) {
             return
         }
@@ -961,19 +986,26 @@ QtObject {
             success = false
             message = "The imported access belongs to a different workspace."
         }
+        var requestId = root.pendingWorkspaceImportRequestId
+        var usesRuntimeProfile = root.pendingWorkspaceImportUsesRuntimeProfile
+        if (success && usesRuntimeProfile
+                && (!profileReceipt || profileReceipt.profileManagedByRuntime !== true
+                    || profileReceipt.requestId !== requestId)) {
+            success = false
+            message = "Chaft couldn’t confirm the saved join request."
+        }
         if (success) {
             var completedWorkspaceId = importedWorkspaceId.length > 0
                 ? importedWorkspaceId
                 : expectedWorkspaceId
-            var requestId = root.pendingWorkspaceImportRequestId
             var peerEndpoint = root.pendingWorkspaceImportPeerEndpoint
             var inboxArtifact = root.pendingWorkspaceImportInboxArtifact
             var privateRoomCount = normalizedSource === "recovery"
                 ? chaftController.lastRecoveryImportedChannelCount
                 : -1
             if (normalizedSource === "access") {
-                var holdRequestUntilProfileConfirmed =
-                    String(root.pendingEntryDisplayName || "").trim().length > 0
+                var holdRequestUntilProfileConfirmed = !usesRuntimeProfile
+                    && String(root.pendingEntryDisplayName || "").trim().length > 0
                     && root.pendingEntryDisplayNameWorkspaceId
                         === completedWorkspaceId
                 if (holdRequestUntilProfileConfirmed) {
@@ -1027,11 +1059,17 @@ QtObject {
             return
         }
         var failedSource = root.pendingWorkspaceImportSource
-        if (normalizedSource === "access" && root.pendingEntryDisplayNameWorkspaceId
-                === root.pendingWorkspaceImportWorkspaceId) {
+        if (normalizedSource === "access" && !usesRuntimeProfile
+                && root.pendingEntryDisplayNameWorkspaceId === root.pendingWorkspaceImportWorkspaceId) {
             root.clearPendingEntryDisplayName()
         }
+        var failedRequestId = root.pendingWorkspaceImportRequestId
+        var failedInboxArtifact = root.pendingWorkspaceImportInboxArtifact
         root.clearPendingWorkspaceImport()
+        if (failedSource === "access"
+                && recoverRejectedPeerShareableResponse(errorCode, failedRequestId, failedInboxArtifact)) {
+            return
+        }
         root.workspaceEntryDialog.showCredentialImportFailure(
             failedSource, String(message || "Workspace import failed."))
     }
