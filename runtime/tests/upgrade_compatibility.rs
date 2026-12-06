@@ -787,3 +787,118 @@ fn encrypted_backup_enforces_export_restore_size_caps_and_normalizes_dot_restore
         ));
     }
 }
+
+#[test]
+fn storage_format_preserves_unknown_keys_and_backup_honors_min_reader_version() {
+    let source_dir = tempfile::tempdir().unwrap();
+    let runtime = LocalRuntime::open(source_dir.path(), None).unwrap();
+    let created = runtime
+        .create_workspace("Forward Compat", "general")
+        .unwrap();
+    let workspace_id = WorkspaceId(created.workspace_id);
+    let channel_id = ChannelId(created.channel_id);
+    runtime
+        .send_message(workspace_id.clone(), channel_id, "Preserved message")
+        .unwrap();
+    drop(runtime);
+
+    // Preserve unknown keys + minReaderVersion = 2 in storage-format.json across LocalRuntime::open.
+    let envelope_path = source_dir.path().join("storage-format.json");
+    let mut envelope_json: serde_json::Value =
+        serde_json::from_slice(&fs::read(&envelope_path).unwrap()).unwrap();
+    envelope_json["storageFormatVersion"] = serde_json::json!(3);
+    envelope_json["minReaderVersion"] = serde_json::json!(2);
+    envelope_json["lastWriterAppVersion"] = serde_json::json!("0.0.0-old");
+    envelope_json["futureFeatureFlag"] = serde_json::json!(true);
+    fs::write(
+        &envelope_path,
+        serde_json::to_vec_pretty(&envelope_json).unwrap(),
+    )
+    .unwrap();
+
+    let reopened = LocalRuntime::open(source_dir.path(), None).unwrap();
+    let after_open: serde_json::Value =
+        serde_json::from_slice(&fs::read(&envelope_path).unwrap()).unwrap();
+    assert_eq!(after_open["storageFormatVersion"], 3);
+    assert_eq!(after_open["minReaderVersion"], 2);
+    assert_eq!(after_open["futureFeatureFlag"], true);
+
+    // Export encrypted backup while storageFormatVersion = 3, minReaderVersion = 2, events.db = v2.
+    let backup_dir = tempfile::tempdir().unwrap();
+    let compatible_backup = backup_dir.path().join("compat-v3-min2.chfbak");
+    reopened
+        .export_encrypted_backup(&compatible_backup, "compat-passphrase", false)
+        .unwrap();
+    drop(reopened);
+
+    let restored_target = tempfile::tempdir().unwrap();
+    let restored_dir = restored_target.path().join("restored");
+    LocalRuntime::restore_encrypted_backup(&compatible_backup, &restored_dir, "compat-passphrase")
+        .unwrap();
+    let restored_runtime = LocalRuntime::open(&restored_dir, None).unwrap();
+    let snapshot = restored_runtime
+        .decrypted_workspace_snapshot(workspace_id)
+        .unwrap();
+    assert!(
+        snapshot
+            .timeline
+            .iter()
+            .any(|row| row.body.contains("Preserved message"))
+    );
+    drop(restored_runtime);
+
+    // Now test storageFormatVersion = 3 with minReaderVersion = 3: restore must fail closed
+    // with NewerStorageFormat without creating the target directory.
+    let mut blocking_envelope: serde_json::Value =
+        serde_json::from_slice(&fs::read(&envelope_path).unwrap()).unwrap();
+    blocking_envelope["minReaderVersion"] = serde_json::json!(3);
+    fs::write(
+        &envelope_path,
+        serde_json::to_vec_pretty(&blocking_envelope).unwrap(),
+    )
+    .unwrap();
+    let reopened_for_blocking = LocalRuntime::open(source_dir.path(), None);
+    assert!(matches!(
+        reopened_for_blocking,
+        Err(RuntimeError::NewerStorageFormat {
+            found_format_version: 3,
+            min_reader_version: 3,
+            ..
+        })
+    ));
+
+    // Export from a live handle reading the minReaderVersion=3 envelope directly, then test restore fail-closed.
+    blocking_envelope["minReaderVersion"] = serde_json::json!(2);
+    fs::write(
+        &envelope_path,
+        serde_json::to_vec_pretty(&blocking_envelope).unwrap(),
+    )
+    .unwrap();
+    let live_exporter = LocalRuntime::open(source_dir.path(), None).unwrap();
+    blocking_envelope["minReaderVersion"] = serde_json::json!(3);
+    fs::write(
+        &envelope_path,
+        serde_json::to_vec_pretty(&blocking_envelope).unwrap(),
+    )
+    .unwrap();
+    let incompatible_backup = backup_dir.path().join("incompat-v3-min3.chfbak");
+    live_exporter
+        .export_encrypted_backup(&incompatible_backup, "compat-passphrase", false)
+        .unwrap();
+
+    let blocked_target = restored_target.path().join("should-not-exist");
+    let restore_err = LocalRuntime::restore_encrypted_backup(
+        &incompatible_backup,
+        &blocked_target,
+        "compat-passphrase",
+    );
+    assert!(matches!(
+        restore_err,
+        Err(RuntimeError::NewerStorageFormat {
+            found_format_version: 3,
+            min_reader_version: 3,
+            ..
+        })
+    ));
+    assert!(!blocked_target.exists());
+}
