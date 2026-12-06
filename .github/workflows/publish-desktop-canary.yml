@@ -566,6 +566,13 @@ jobs:
         with:
           python-version: "3.13.3"
 
+      - name: Install pinned macOS installer builder
+        run: |
+          python3 -m venv "${RUNNER_TEMP}/chaft-macos-installer"
+          "${RUNNER_TEMP}/chaft-macos-installer/bin/python" -m pip --isolated install \
+            --disable-pip-version-check --require-hashes --only-binary=:all: --no-cache-dir \
+            -r packaging/macos/requirements-installer.txt
+
       - name: Download unsigned macOS input
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
@@ -592,7 +599,7 @@ jobs:
           CHAFT_APPLE_NOTARY_PASSWORD: ${{ secrets.CHAFT_APPLE_NOTARY_PASSWORD }}
         run: |
           set -euo pipefail
-          python3 tools/desktop/sign-macos-release.py \
+          "${RUNNER_TEMP}/chaft-macos-installer/bin/python" tools/desktop/sign-macos-release.py \
             --package-dir build/macos-signing \
             --target "${{ matrix.target }}" \
             --entitlements apps/desktop-qt/resources/macos/Chaft.entitlements \
@@ -742,6 +749,8 @@ jobs:
 
       - name: Smoke downloaded macOS DMG
         if: runner.os == 'macOS'
+        env:
+          CHAFT_REQUIRE_BRANDED_INSTALLER: ${{ needs.preflight.outputs.sign_macos_effective }}
         run: tools/desktop/macos-dmg-smoke.sh build/canary-input
 
       - name: Verify downloaded macOS Developer ID signature, Gatekeeper, and stapled DMG
@@ -1118,6 +1127,8 @@ jobs:
 
       - name: Smoke macOS release download
         if: runner.os == 'macOS'
+        env:
+          CHAFT_REQUIRE_BRANDED_INSTALLER: ${{ needs.preflight.outputs.sign_macos_effective }}
         run: tools/desktop/macos-dmg-smoke.sh build/release-download
 
       - name: Verify downloaded macOS Developer ID signature, Gatekeeper, and stapled DMG

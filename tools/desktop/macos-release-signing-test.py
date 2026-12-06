@@ -19,6 +19,11 @@ from unittest import mock
 TOOLS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = TOOLS_DIR.parent.parent
 sys.path.insert(0, str(TOOLS_DIR))
+INSTALLER_COMMAND = (
+    sys.executable,
+    "-I",
+    str(REPO_ROOT / "packaging/macos/build-installer.py"),
+)
 
 
 def _load_sign_module():
@@ -172,9 +177,9 @@ class MacosReleaseSigningTests(unittest.TestCase):
             if call[0] == "ditto":
                 shutil.copytree(call[-2], call[-1], symlinks=True)
                 return sign_macos.CommandResult(0)
-            if call[:2] == ("hdiutil", "create"):
+            if call[:3] == INSTALLER_COMMAND:
                 out_path = Path(call[-1])
-                out_path.write_bytes(b"signed-udzo-dmg-bytes-before-staple")
+                out_path.write_bytes(b"branded-dmg-bytes-before-staple")
                 return sign_macos.CommandResult(0)
             if call[:2] == ("codesign", "--display") and "--entitlements" not in call:
                 return sign_macos.CommandResult(
@@ -269,8 +274,7 @@ class MacosReleaseSigningTests(unittest.TestCase):
         self.assertNotIn("--password", submit_call)
         self.assertNotIn(self.env["CHAFT_APPLE_NOTARY_PASSWORD"], submit_call)
 
-        # Verify inside-out codesign ordering: nested dylibs/frameworks/xpc BEFORE Chaft.app,
-        # and Chaft.app BEFORE DMG.
+        # The installer must receive the staged and verified signed app.
         sign_calls = [call for call in runner.calls if call[0] == "codesign" and "--sign" in call]
         signed_targets = [Path(call[-1]).name for call in sign_calls]
         self.assertIn("libchaft_ffi.dylib", signed_targets)
@@ -280,7 +284,21 @@ class MacosReleaseSigningTests(unittest.TestCase):
         self.assertLess(signed_targets.index("libchaft_ffi.dylib"), signed_targets.index("Chaft.app"))
         self.assertLess(signed_targets.index("QtCore.framework"), signed_targets.index("Chaft.app"))
         self.assertLess(signed_targets.index("Helper.xpc"), signed_targets.index("Chaft.app"))
-        self.assertLess(signed_targets.index("Chaft.app"), signed_targets.index(dmg_path.name))
+        builder_calls = [call for call in runner.calls if call[:3] == INSTALLER_COMMAND]
+        self.assertEqual(len(builder_calls), 1)
+        builder_call = builder_calls[0]
+        builder_index = runner.calls.index(builder_call)
+        app_sign_call = sign_calls[signed_targets.index("Chaft.app")]
+        dmg_sign_call = sign_calls[signed_targets.index(dmg_path.name)]
+        self.assertEqual(
+            builder_call,
+            (*INSTALLER_COMMAND, ditto_calls[0][-1], dmg_path.stem, dmg_sign_call[-1]),
+        )
+        self.assertEqual(app_sign_call[-1], ditto_calls[0][-1])
+        self.assertLess(runner.calls.index(app_sign_call), runner.calls.index(ent_calls[0]))
+        self.assertLess(runner.calls.index(ent_calls[0]), builder_index)
+        self.assertLess(builder_index, runner.calls.index(dmg_sign_call))
+        self.assertLess(runner.calls.index(dmg_sign_call), submit_idx)
 
         # Keychain cleanup always runs.
         self.assertTrue(any(call[:2] == ("security", "delete-keychain") for call in runner.calls))
@@ -369,6 +387,38 @@ class MacosReleaseSigningTests(unittest.TestCase):
                     temp_parent=str(self.root),
                 )
         self.assertEqual(dmg_path.read_bytes(), original)
+        self.assertTrue(any(call[:2] == ("security", "delete-keychain") for call in runner.calls))
+
+    def test_installer_failure_stops_before_notarization_and_preserves_inputs(self) -> None:
+        pkg_dir, dmg_path = write_sample_package_dir(self.root)
+        original_files = {file.name: file.read_bytes() for file in pkg_dir.iterdir()}
+        happy = self.make_happy_handler()
+
+        def fail_installer(call: tuple[str, ...]):
+            if call[:3] == INSTALLER_COMMAND:
+                Path(call[-1]).write_bytes(b"partial installer")
+                return sign_macos.CommandResult(1, stderr="cannot open installer artwork")
+            return happy(call)
+
+        runner = FakeRunner(fail_installer)
+        with mock.patch.dict(os.environ, self.env, clear=False):
+            with self.assertRaisesRegex(sign_macos.MacSigningError, "cannot open installer artwork"):
+                sign_macos.sign_and_notarize(
+                    package_dir=pkg_dir,
+                    target_name="macos-arm64",
+                    entitlements_path=self.entitlements,
+                    runner=runner,
+                    temp_parent=str(self.root),
+                )
+
+        self.assertEqual({file.name: file.read_bytes() for file in pkg_dir.iterdir()}, original_files)
+        self.assertFalse(any(call[:2] == ("hdiutil", "create") for call in runner.calls))
+        self.assertFalse(any(call[:2] == ("xcrun", "notarytool") for call in runner.calls))
+        self.assertFalse(any(call[:2] == ("xcrun", "stapler") for call in runner.calls))
+        self.assertFalse(any(
+            call[0] == "codesign" and "--sign" in call and Path(call[-1]).name == dmg_path.name
+            for call in runner.calls
+        ))
         self.assertTrue(any(call[:2] == ("security", "delete-keychain") for call in runner.calls))
 
     def test_rejects_forbidden_entitlements(self) -> None:
@@ -489,42 +539,43 @@ class MacosReleaseSigningTests(unittest.TestCase):
         self.assertLess(signed_names.index("chaft-helper"), signed_names.index("Chaft.app"))
         self.assertLess(signed_names.index("Chaft.app"), signed_names.index(dmg_path.name))
 
-    def test_hdiutil_create_retries_transient_resource_busy_and_cleans_partial_output(
+    def test_installer_builder_retries_resource_busy_and_cleans_partial_output(
         self,
     ) -> None:
-        stage_dir = self.root / "dmg-stage"
-        stage_dir.mkdir()
+        app_path = self.root / "Chaft.app"
+        app_path.mkdir()
         out_dmg = self.root / "Chaft-0.1.0-canary.5-macOS-x86_64.dmg"
-        attempts = {"count": 0}
+        attempts = 0
         sleeps: list[float] = []
 
-        def handler(call: tuple[str, ...]):
-            attempts["count"] += 1
-            if attempts["count"] < 3:
+        def handler(_call: tuple[str, ...]):
+            nonlocal attempts
+            attempts += 1
+            self.assertFalse(out_dmg.exists())
+            if attempts < 3:
                 out_dmg.write_bytes(b"partial")
                 return sign_macos.CommandResult(
                     1, stderr="hdiutil: create failed - Resource busy\n"
                 )
-            self.assertFalse(out_dmg.exists())
-            out_dmg.write_bytes(b"final-udzo-dmg")
+            out_dmg.write_bytes(b"final branded installer")
             return sign_macos.CommandResult(0)
 
         runner = FakeRunner(handler)
-        sign_macos.create_udzo_dmg(
+        sign_macos.build_installer_dmg(
             runner,
-            stage_dir=stage_dir,
-            volname="Chaft-0.1.0-canary.5-macOS-x86_64",
+            app_path=app_path,
+            volname=out_dmg.stem,
             output_dmg=out_dmg,
-            package_name=out_dmg.name,
             sleep_fn=sleeps.append,
         )
-        self.assertEqual(attempts["count"], 3)
+        expected = (*INSTALLER_COMMAND, str(app_path), out_dmg.stem, str(out_dmg))
+        self.assertEqual(runner.calls, [expected] * 3)
         self.assertEqual(sleeps, [3.0, 6.0])
-        self.assertEqual(out_dmg.read_bytes(), b"final-udzo-dmg")
+        self.assertEqual(out_dmg.read_bytes(), b"final branded installer")
 
-    def test_hdiutil_create_fails_immediately_on_non_transient_error(self) -> None:
-        stage_dir = self.root / "dmg-stage"
-        stage_dir.mkdir()
+    def test_installer_builder_fails_immediately_on_non_transient_error(self) -> None:
+        app_path = self.root / "Chaft.app"
+        app_path.mkdir()
         out_dmg = self.root / "Chaft-0.1.0-canary.5-macOS-x86_64.dmg"
         sleeps: list[float] = []
         runner = FakeRunner(
@@ -533,12 +584,11 @@ class MacosReleaseSigningTests(unittest.TestCase):
             )
         )
         with self.assertRaisesRegex(sign_macos.MacSigningError, "No space left on device"):
-            sign_macos.create_udzo_dmg(
+            sign_macos.build_installer_dmg(
                 runner,
-                stage_dir=stage_dir,
-                volname="Chaft-0.1.0-canary.5-macOS-x86_64",
+                app_path=app_path,
+                volname=out_dmg.stem,
                 output_dmg=out_dmg,
-                package_name=out_dmg.name,
                 sleep_fn=sleeps.append,
             )
         self.assertEqual(len(runner.calls), 1)

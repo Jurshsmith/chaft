@@ -267,6 +267,24 @@ if [ ! -s "$bundle_icon" ]; then
   printf 'packaged macOS application icon is missing: %s\n' "$bundle_icon" >&2
   exit 1
 fi
+if [ "${CHAFT_REQUIRE_BRANDED_INSTALLER:-false}" = "true" ]; then
+  installer_background="$script_dir/../../apps/desktop-qt/resources/macos/InstallerBackground.tiff"
+  if [ ! -s "$dmg_mount_dir/.DS_Store" ] \
+      || ! cmp -s "$installer_background" "$dmg_mount_dir/.background.tiff"; then
+    printf 'signed macOS installer is missing its Finder layout or expected artwork\n' >&2
+    exit 1
+  fi
+  if [ "$(readlink "$dmg_mount_dir/Applications")" != "/Applications" ]; then
+    printf 'signed macOS installer is missing its /Applications shortcut\n' >&2
+    exit 1
+  fi
+  require_tool GetFileInfo
+  if ! cmp -s "$bundle_icon" "$dmg_mount_dir/.VolumeIcon.icns" \
+      || [ "$(GetFileInfo -aC "$dmg_mount_dir")" != "1" ]; then
+    printf 'signed macOS installer is missing its custom disk icon\n' >&2
+    exit 1
+  fi
+fi
 short_version="$(printf '%s\n' "$plist_versions" | sed -n '1p')"
 bundle_version="$(printf '%s\n' "$plist_versions" | sed -n '2p')"
 if [ "$short_version" != "$source_version" ]; then
