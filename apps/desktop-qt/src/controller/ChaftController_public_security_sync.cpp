@@ -797,6 +797,11 @@ bool ChaftController::refreshHostedPeerEndpointHint() {
   }
 
 bool ChaftController::publishWorkspace(const QString &peerEndpoint) {
+    if (m_updateSyncBlocked) {
+      setSyncStatus(
+          QStringLiteral("Sync is paused until you install the required update."));
+      return false;
+    }
     if (!ensureRuntimeWorkspace()) {
       return false;
     }
@@ -821,18 +826,23 @@ bool ChaftController::publishWorkspace(const QString &peerEndpoint) {
   }
 
 bool ChaftController::backupWorkspace(const QString &peerEndpoint) {
+    if (m_updateSyncBlocked) {
+      setSyncStatus(
+          QStringLiteral("Sync is paused until you install the required update."));
+      return false;
+    }
     return startBackupWorkspace(peerEndpoint);
   }
 
 bool ChaftController::backupWorkspaceIfIdle(const QString &peerEndpoint) {
-    if (workspaceOperationInFlight()) {
+    if (m_updateSyncBlocked || workspaceOperationInFlight()) {
       return false;
     }
     return startBackupWorkspace(peerEndpoint);
   }
 
 bool ChaftController::backupConfiguredPeersIfIdle() {
-    if (workspaceOperationInFlight()) {
+    if (m_updateSyncBlocked || workspaceOperationInFlight()) {
       return false;
     }
     if (m_backupPeerEndpoints.isEmpty()) {
@@ -867,6 +877,11 @@ bool ChaftController::backupConfiguredPeersIfIdle() {
 
 bool ChaftController::publishEventWithTrustSnapshot(const QString &eventId,
                                                  const QString &peerEndpoint) {
+    if (m_updateSyncBlocked) {
+      setSyncStatus(
+          QStringLiteral("Sync is paused until you install the required update."));
+      return false;
+    }
     if (!ensureRuntimeWorkspace()) {
       return false;
     }
@@ -919,6 +934,11 @@ bool ChaftController::peerAddressAvailableForSync(const QString &peerEndpoint,
   }
 
 bool ChaftController::pullWorkspace(const QString &peerEndpoint) {
+    if (m_updateSyncBlocked) {
+      setSyncStatus(
+          QStringLiteral("Sync is paused until you install the required update."));
+      return false;
+    }
     if (!ensureRuntimeWorkspace()) {
       return false;
     }
@@ -944,6 +964,11 @@ bool ChaftController::pullWorkspace(const QString &peerEndpoint) {
 bool ChaftController::pullPrivateRoomHistory(const QString &workspaceId,
                                               const QString &channelId,
                                               const QString &peerEndpoint) {
+    if (m_updateSyncBlocked) {
+      setSyncStatus(
+          QStringLiteral("Sync is paused until you install the required update."));
+      return false;
+    }
     if (!ensureRuntimeWorkspace() || workspaceOperationInFlight() ||
         m_pullWorkspaceJson == nullptr || workspaceId != m_workspaceId ||
         m_workspaceSnapshot.value(QStringLiteral("workspaceId")).toString() != workspaceId) {
@@ -965,6 +990,11 @@ bool ChaftController::pullPrivateRoomHistory(const QString &workspaceId,
   }
 
 bool ChaftController::syncWorkspace(const QString &peerEndpoint) {
+    if (m_updateSyncBlocked) {
+      setSyncStatus(
+          QStringLiteral("Sync is paused until you install the required update."));
+      return false;
+    }
     if (!ensureRuntimeWorkspace()) {
       return false;
     }
@@ -989,7 +1019,7 @@ bool ChaftController::syncWorkspace(const QString &peerEndpoint) {
   }
 
 bool ChaftController::syncWorkspaceIfIdle(const QString &peerEndpoint) {
-    if (!m_automaticSyncEnabled || workspaceOperationInFlight()) {
+    if (m_updateSyncBlocked || !m_automaticSyncEnabled || workspaceOperationInFlight()) {
       return false;
     }
     return syncWorkspace(peerEndpoint);
@@ -1201,6 +1231,11 @@ bool ChaftController::loadNewerChannelTimeline(const QString &channelId) {
   }
 
 bool ChaftController::retryBlobTransfers(const QString &peerEndpoint) {
+    if (m_updateSyncBlocked) {
+      setSyncStatus(
+          QStringLiteral("Sync is paused until you install the required update."));
+      return false;
+    }
     if (!ensureRuntimeWorkspace()) {
       return false;
     }

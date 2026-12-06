@@ -436,6 +436,9 @@ void ChaftController::loadFfi() {
           reinterpret_cast<RuntimeRestoreEncryptedBackupResultJsonFn>(
               m_library.resolve(
                   "chaft_runtime_restore_encrypted_backup_result_json"));
+      m_verifyUpdateFeedV2Json =
+          reinterpret_cast<VerifyUpdateFeedV2ResultJsonFn>(
+              m_library.resolve("chaft_verify_update_feed_v2_result_json"));
       m_setIdentityPassphrase =
           reinterpret_cast<RuntimeSetIdentityPassphraseFn>(
               m_library.resolve("chaft_runtime_set_identity_passphrase"));

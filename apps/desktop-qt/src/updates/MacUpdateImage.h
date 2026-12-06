@@ -18,11 +18,15 @@ struct MacUpdateExpectation {
   QString target;
   QByteArray sha256;
   qint64 sizeBytes;
+  QString minBundleVersion;
+  QString stageAppParentDir;
 };
 
 struct VerifiedMacUpdateImage {
   std::shared_ptr<QTemporaryDir> staging;
   QString path;
+  QString stagedBundleDir;
+  QString stagedAppPath;
   QString error;
 };
 

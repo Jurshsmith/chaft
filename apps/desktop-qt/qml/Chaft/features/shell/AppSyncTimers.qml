@@ -15,6 +15,7 @@ Item {
     property alias hostedPeerHintRefreshTimer: hostedPeerHintRefreshTimer
     property alias pendingAccessResponseAutoCheckTimer: pendingAccessResponseAutoCheckTimer
     property var runtimeMonitor: typeof desktopRuntimeMonitor === "undefined" ? null : desktopRuntimeMonitor
+    readonly property var updatePolicyController: typeof updateController === "undefined" ? null : updateController
     readonly property bool hostedDirectAddressUnavailable: runtimeMonitor !== null
         && runtimeMonitor.networkRevision >= 0 && chaftController.peerHosting
         && runtimeMonitor.directListenerAddressUnavailable(chaftController.hostedPeerEndpoint)

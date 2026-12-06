@@ -672,8 +672,15 @@ QtObject {
         }
     }
 
+    readonly property var updatePolicyController: typeof updateController === "undefined" ? null : updateController
+
+    function updateSyncBlockedByPolicy() {
+        return updatePolicyController !== null && Boolean(updatePolicyController.syncBlocked)
+    }
+
     function syncSelectedPeerIfReady() {
         if (!root.runtimeWorkReady
+                || updateSyncBlockedByPolicy()
                 || root.workspaceOperationInFlight
                 || root.pendingEntryDisplayNameUpdateInFlight
                 || root.pendingJoinPeerEndpointTargetsCurrentWorkspace()
@@ -700,6 +707,7 @@ QtObject {
 
     function scheduleImmediatePeerSync() {
         if (!root.runtimeWorkReady || !root.autoSyncEnabled
+                || updateSyncBlockedByPolicy()
                 || root.preferredSyncPeerEndpoint().length === 0) {
             root.immediateSyncPending = false
             return false
@@ -716,6 +724,7 @@ QtObject {
         }
         var endpoint = root.preferredSyncPeerEndpoint()
         if (!root.runtimeWorkReady || !root.autoSyncEnabled
+                || updateSyncBlockedByPolicy()
                 || endpoint.length === 0) {
             root.immediateSyncPending = false
             return false

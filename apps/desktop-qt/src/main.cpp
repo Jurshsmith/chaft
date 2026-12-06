@@ -260,7 +260,7 @@ int main(int argc, char *argv[]) {
   QCoreApplication::setApplicationName(QStringLiteral("ChaftDesktop"));
   QGuiApplication::setApplicationDisplayName(QStringLiteral("Chaft"));
   QCoreApplication::setApplicationVersion(
-      QStringLiteral(CHAFT_DESKTOP_VERSION));
+      QStringLiteral(CHAFT_DISTRIBUTION_VERSION));
 #ifdef Q_OS_LINUX
   QGuiApplication::setDesktopFileName(
       QStringLiteral("io.github.jurshsmith.chaft"));
@@ -305,6 +305,23 @@ int main(int argc, char *argv[]) {
 
   ChaftController chaftController(initialWorkspaceSnapshot());
   UpdateController updateController;
+  updateController.setRuntimeDir(runtimeDir);
+  chaftController.setUpdateSyncBlocked(updateController.syncBlocked());
+  updateController.setFeedVerifier([&chaftController](const QString &requestJson) {
+    return chaftController.verifyUpdateFeedV2Json(requestJson);
+  });
+  updateController.setUpgradeShutdownHandler([&chaftController]() {
+    chaftController.shutdown();
+    return true;
+  });
+  QObject::connect(&updateController, &UpdateController::stateChanged,
+                   &chaftController, [&chaftController, &updateController]() {
+                     chaftController.setUpdateSyncBlocked(
+                         updateController.syncBlocked());
+                   });
+  if (!smoke && !qEnvironmentVariableIsSet("CHAFT_DISABLE_AUTO_UPDATE_CHECK")) {
+    updateController.startPeriodicChecks();
+  }
 #ifdef Q_OS_MACOS
   MacRuntimeMonitor runtimeMonitor;
 #endif
