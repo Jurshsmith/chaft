@@ -500,7 +500,6 @@ class CiWorkflowContractTests(unittest.TestCase):
         formal = job_block(self.ci, "formal_verification")
         self.assertIn("needs: classify", formal)
         self.assertIn("if: needs.classify.outputs.formal == 'true'", formal)
-        self.assertIn("tlaplus/tlaplus/releases/download/", formal)
         self.assertIn("leanprover/elan/releases/download/", formal)
         self.assertEqual(formal.count("sha256sum -c -"), 2)
         self.assertIn("tools/formal/run-formal-ci.sh", formal)
@@ -885,7 +884,13 @@ class CiWorkflowContractTests(unittest.TestCase):
         self.assertNotIn("elan-init.sh", formal)
         self.assertNotIn("raw.githubusercontent.com/leanprover/elan/master", formal)
         self.assertNotIn("/tmp/", formal)
-        self.assertIn("tla2tools.jar", formal)
+        self.assertRegex(formal, r'https://api\.github\.com/repos/tlaplus/tlaplus/releases/assets/\d+"')
+        self.assertIn("Accept: application/octet-stream", formal)
+        self.assertNotIn("github.com/tlaplus/tlaplus/releases/download/", formal)
+        self.assertRegex(
+            formal,
+            r'echo "[0-9a-f]{64}  \$HOME/\.local/share/tla/tla2tools\.jar" \| sha256sum -c -',
+        )
         self.assertIn("elan-x86_64-unknown-linux-gnu.tar.gz", formal)
         self.assertGreaterEqual(formal.count("sha256sum -c -"), 2)
         self.assertIn("tools/formal/run-formal-ci.sh", formal)
