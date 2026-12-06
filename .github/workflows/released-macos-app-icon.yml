@@ -1,0 +1,64 @@
+name: Released macOS app icon lookup
+
+on:
+  push:
+    branches: [verify-released-macos-app-icon]
+    paths:
+      - .github/workflows/released-macos-app-icon.yml
+      - tools/macos/check-released-app-icon.swift
+
+permissions:
+  contents: read
+
+jobs:
+  lookup:
+    name: macOS Sequoia ${{ matrix.arch }} file icon
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+            sha256: ac2519f371987be419176baa0cbea72ec4615e16fffc5a6c503650e586df34d0
+          - arch: x86_64
+            runner: macos-15-intel
+            sha256: 46fe41aa94f3f375b0f144548d547b6756622c825f09c6a1408443dc111cda23
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Query macOS for the icon of the released app
+        env:
+          ARCH: ${{ matrix.arch }}
+          SHA256: ${{ matrix.sha256 }}
+        run: |
+          set -euo pipefail
+          sw_vers
+          test "$(sw_vers -productVersion | cut -d. -f1)" = 15
+          test "$(uname -m)" = "${ARCH}"
+          stage="${RUNNER_TEMP}/icon-check"
+          mkdir -p "${stage}/mounted" "${stage}/Applications" "${stage}/icons"
+          dmg="Chaft-0.1.0-canary.7-macOS-${ARCH}.dmg"
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+            --output "${stage}/${dmg}" \
+            "https://github.com/Jurshsmith/chaft/releases/download/v0.1.0-canary.7/${dmg}"
+          printf '%s  %s\n' "${SHA256}" "${stage}/${dmg}" | shasum -a 256 -c -
+          xcrun swiftc -O tools/macos/check-released-app-icon.swift -o "${stage}/check-icon"
+          hdiutil attach -readonly -nobrowse -noautoopen -quiet \
+            -mountpoint "${stage}/mounted" "${stage}/${dmg}"
+          trap 'hdiutil detach -quiet "${stage}/mounted"' EXIT
+          mounted="${stage}/mounted/Chaft.app"
+          copied="${stage}/Applications/Chaft.app"
+          ditto "${mounted}" "${copied}"
+          codesign --verify --deep --strict "${mounted}"
+          codesign --verify --deep --strict "${copied}"
+          "${stage}/check-icon" "${mounted}" "${copied}" "${stage}/icons"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: macos-15-${{ matrix.arch }}-icon-readback
+          path: ${{ runner.temp }}/icon-check/icons/*.png
