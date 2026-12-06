@@ -761,3 +761,126 @@ fn runtime_action_ffi_creates_workspace_sends_and_decrypts_message() {
     assert!(!events_json.contains("ffi action plaintext"));
     assert!(!events_json.contains("ffi edited plaintext"));
 }
+
+#[test]
+fn ffi_verifies_signed_update_feed_v2_with_cve_block_sync_and_rejects_tamper() {
+    let tempdir = tempfile::tempdir().unwrap();
+    let root_path = tempdir.path().join("root.json");
+    let signer_path = tempdir.path().join("signer.json");
+    let root_anchor = chaft_runtime::generate_update_signing_key_file(&root_path, "Root 1").unwrap();
+    let signer_anchor =
+        chaft_runtime::generate_update_signing_key_file(&signer_path, "Feed 1").unwrap();
+
+    let now: i64 = 1_800_000_000;
+    let delegation = chaft_runtime::RootDelegationV2 {
+        schema_version: 2,
+        delegation_version: 1,
+        min_feed_sequence: 1,
+        not_before: chaft_runtime::format_update_timestamp_utc(now - 60).unwrap(),
+        expires_at: chaft_runtime::format_update_timestamp_utc(now + 86_400).unwrap(),
+        feed_signing_keys: vec![chaft_runtime::DelegatedFeedKey {
+            key_id: signer_anchor.key_id,
+            public_key_hex: signer_anchor.public_key_hex,
+            channels: vec!["stable".to_owned()],
+            not_before: chaft_runtime::format_update_timestamp_utc(now - 60).unwrap(),
+            expires_at: chaft_runtime::format_update_timestamp_utc(now + 86_400).unwrap(),
+        }],
+        revoked_key_ids: Vec::new(),
+    };
+    let signed_del = chaft_runtime::sign_root_delegation(&[root_path], &delegation).unwrap();
+    let mut targets = std::collections::BTreeMap::new();
+    targets.insert(
+        "macos-arm64".to_owned(),
+        chaft_runtime::UpdateFeedTargetV2 {
+            version: "0.2.0".to_owned(),
+            bundle_version: Some("10200900".to_owned()),
+            tag: "v0.2.0".to_owned(),
+            published_at: Some(chaft_runtime::format_update_timestamp_utc(now - 60).unwrap()),
+            signing_status: "notarized".to_owned(),
+            minimum_os_version: Some("12.0".to_owned()),
+            filename: "Chaft-0.2.0-macOS-arm64.dmg".to_owned(),
+            download_url: "https://chaft.ai/releases/download/v0.2.0/Chaft-0.2.0-macOS-arm64.dmg"
+                .to_owned(),
+            release_page_url: "https://chaft.ai/releases/0.2.0/".to_owned(),
+            sha256: "b".repeat(64),
+            size_bytes: 42_000_000,
+            storage_format_version: 2,
+            min_reader_storage_format_version: Some(1),
+            protocol_version: Some(1),
+        },
+    );
+    let feed = chaft_runtime::UpdateFeedV2 {
+        schema_version: 2,
+        feed_type: chaft_runtime::UPDATE_FEED_V2_TYPE.to_owned(),
+        channel: "stable".to_owned(),
+        sequence: 2,
+        published_at: chaft_runtime::format_update_timestamp_utc(now - 60).unwrap(),
+        expires_at: chaft_runtime::format_update_timestamp_utc(now + 86_400).unwrap(),
+        storage_format_version: 2,
+        protocol_version: 1,
+        policy: chaft_runtime::UpdateLifecyclePolicy {
+            revoked_versions: vec![chaft_runtime::UpdateRevocationRule {
+                version: "0.1.0".to_owned(),
+                severity: "critical".to_owned(),
+                cve: Some("CVE-2026-9999".to_owned()),
+                reason: "Blocked for CVE".to_owned(),
+                advisory_url: Some("https://chaft.ai/releases/0.2.0/".to_owned()),
+                block_sync: true,
+            }],
+            ..Default::default()
+        },
+        targets,
+    };
+    let envelope =
+        chaft_runtime::sign_update_feed(&signer_path, signed_del, &serde_json::to_vec(&feed).unwrap())
+            .unwrap();
+    let trust_store = chaft_runtime::RootTrustStore {
+        schema_version: 2,
+        threshold: 1,
+        ceremony_pending: false,
+        roots: vec![root_anchor],
+    };
+
+    let req_ok = std::ffi::CString::new(
+        serde_json::to_string(&json!({
+            "envelopeJson": serde_json::to_string(&envelope).unwrap(),
+            "trustStoreJson": serde_json::to_string(&trust_store).unwrap(),
+            "expectedChannel": "stable",
+            "currentVersion": "0.1.0",
+            "target": "macos-arm64",
+            "currentOsVersion": "14.5",
+            "nowUnixSecs": now,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let resp_ok_raw = unsafe { take_ffi_string(chaft_verify_update_feed_v2_result_json(req_ok.as_ptr())) };
+    let resp_ok: Value = serde_json::from_str(&resp_ok_raw).unwrap();
+    assert_eq!(resp_ok["ok"], true);
+    assert_eq!(resp_ok["value"]["decision"]["state"], "security_required");
+    assert_eq!(resp_ok["value"]["decision"]["blockSync"], true);
+    assert_eq!(resp_ok["value"]["decision"]["cve"], "CVE-2026-9999");
+
+    let mut tampered = envelope;
+    tampered.key_id = "0000000000000000".to_owned();
+    let req_bad = std::ffi::CString::new(
+        serde_json::to_string(&json!({
+            "envelopeJson": serde_json::to_string(&tampered).unwrap(),
+            "trustStoreJson": serde_json::to_string(&trust_store).unwrap(),
+            "expectedChannel": "stable",
+            "currentVersion": "0.1.0",
+            "target": "macos-arm64",
+            "nowUnixSecs": now,
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let resp_bad_raw =
+        unsafe { take_ffi_string(chaft_verify_update_feed_v2_result_json(req_bad.as_ptr())) };
+    let resp_bad: Value = serde_json::from_str(&resp_bad_raw).unwrap();
+    assert_eq!(resp_bad["ok"], false);
+    assert_eq!(
+        resp_bad["error"]["code"],
+        "update_feed_verification_failed"
+    );
+}

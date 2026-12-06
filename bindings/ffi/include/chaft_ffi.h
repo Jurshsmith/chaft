@@ -725,6 +725,7 @@ char *chaft_runtime_restore_encrypted_backup_result_json(
     const char *target_data_dir,
     const char *passphrase
 );
+char *chaft_verify_update_feed_v2_result_json(const char *request_json);
 
 /* exports_sync.rs */
 char *chaft_runtime_workspace_publish_queue_result_json(

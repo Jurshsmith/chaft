@@ -312,6 +312,8 @@ pub enum RuntimeError {
     BackupDestinationUnsafe,
     #[error("backup restore target directory must be empty")]
     BackupRestoreTargetNotEmpty,
+    #[error("update policy error: {0}")]
+    UpdatePolicy(String),
 }
 
 impl RuntimeError {

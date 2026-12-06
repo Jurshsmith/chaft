@@ -1,9 +1,14 @@
-use std::ffi::c_char;
+use std::{
+    ffi::c_char,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use chaft_runtime::{
-    EncryptedBackupExportSummary, EncryptedBackupRestoreSummary, LocalRuntime, StorageFormatStatus,
+    EncryptedBackupExportSummary, EncryptedBackupRestoreSummary, LocalRuntime, RootTrustStore,
+    StorageFormatStatus, UpdatePolicyEvaluationInput, VerifiedUpdatePolicyResult,
+    evaluate_update_policy, verify_signed_update_feed,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use crate::{
@@ -106,5 +111,73 @@ pub(crate) fn runtime_restore_encrypted_backup_result(
             .map_err(|error| {
                 ffi_error("runtime_restore_encrypted_backup_failed", error.to_string())
             })
+    })
+}
+
+const FFI_UPDATE_FEED_REQUEST_MAX_BYTES: usize = 512 * 1024;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct VerifyUpdateFeedV2Request {
+    envelope_json: String,
+    trust_store_json: String,
+    expected_channel: String,
+    current_version: String,
+    target: String,
+    #[serde(default)]
+    current_os_version: Option<String>,
+    #[serde(default)]
+    install_bucket: Option<String>,
+    #[serde(default)]
+    now_unix_secs: Option<i64>,
+    #[serde(default)]
+    min_seen_delegation_version: u64,
+    #[serde(default)]
+    min_seen_feed_sequence: u64,
+}
+
+pub(crate) fn verify_update_feed_v2_result(
+    request_json: *const c_char,
+) -> FfiResult<VerifiedUpdatePolicyResult> {
+    result_envelope(|| {
+        let raw_request = read_c_string_with_max_bytes(
+            request_json,
+            "request_json",
+            FFI_UPDATE_FEED_REQUEST_MAX_BYTES,
+            "update_feed_request_too_large",
+            "512 KiB",
+        )?;
+        let req: VerifyUpdateFeedV2Request = serde_json::from_str(&raw_request)
+            .map_err(|err| ffi_error("invalid_update_feed_request", err.to_string()))?;
+        let trust_store: RootTrustStore = serde_json::from_str(&req.trust_store_json)
+            .map_err(|err| ffi_error("invalid_update_trust_store", err.to_string()))?;
+        let now_secs = req.now_unix_secs.unwrap_or_else(|| {
+            let secs = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            i64::try_from(secs).unwrap_or(i64::MAX)
+        });
+        let verified = verify_signed_update_feed(
+            req.envelope_json.as_bytes(),
+            &trust_store,
+            &req.expected_channel,
+            now_secs,
+            req.min_seen_delegation_version,
+            req.min_seen_feed_sequence,
+        )
+        .map_err(|err| ffi_error("update_feed_verification_failed", err.to_string()))?;
+        let decision = evaluate_update_policy(
+            &verified.feed,
+            &UpdatePolicyEvaluationInput {
+                current_version: req.current_version,
+                target: req.target,
+                current_os_version: req.current_os_version,
+                install_bucket: req.install_bucket,
+                now_unix_secs: Some(now_secs),
+            },
+        )
+        .map_err(|err| ffi_error("update_policy_evaluation_failed", err.to_string()))?;
+        Ok(VerifiedUpdatePolicyResult { verified, decision })
     })
 }
