@@ -50,6 +50,10 @@ pub enum RuntimeError {
     WorkspaceInviteNotFound { invite_id: String },
     #[error("workspace invite {invite_id} is not claimable")]
     WorkspaceInviteNotClaimable { invite_id: String },
+    #[error(
+        "Teammates can only complete Member invites in workspaces without advanced MLS access. Create an inviter-served invite instead."
+    )]
+    WorkspacePeerInviteUnsupported,
     #[error("workspace invite {invite_id} has expired")]
     WorkspaceInviteExpired { invite_id: String },
     #[error("workspace invite {invite_id} has already been claimed")]

@@ -428,6 +428,7 @@ impl WorkspaceState {
                         approval_policy: approval_policy.clone(),
                         sync_expectation: sync_expectation.clone(),
                         capability_public_key: String::new(),
+                        peer_delegated: false,
                         max_claims: 1,
                         claim_count: 0,
                         created_event_id: signed.event_id.clone(),
@@ -475,6 +476,7 @@ impl WorkspaceState {
                         approval_policy: "preapproved".to_owned(),
                         sync_expectation: sync_expectation.clone(),
                         capability_public_key: capability_public_key.clone(),
+                        peer_delegated: false,
                         max_claims,
                         claim_count: 0,
                         created_event_id: signed.event_id.clone(),
@@ -514,6 +516,69 @@ impl WorkspaceState {
                     signed.event.author_device_id.clone(),
                     signed.event.timestamp.physical_ms,
                 );
+            }
+            EventBody::WorkspacePeerInviteCreated {
+                invite_id,
+                display_name,
+                expires_at,
+                capability_public_key,
+            } => {
+                self.invites.insert(
+                    invite_id.clone(),
+                    WorkspaceInviteView {
+                        invite_id: invite_id.clone(),
+                        invitee_device_id: DeviceId(String::new()),
+                        display_name: display_name.clone(),
+                        invitee_display_name: None,
+                        invite_label: display_name.clone(),
+                        role: WorkspaceRole::Member,
+                        request_id: None,
+                        expires_at: expires_at.clone(),
+                        approval_policy: "preapproved".to_owned(),
+                        sync_expectation: "peer_shareable".to_owned(),
+                        capability_public_key: capability_public_key.clone(),
+                        peer_delegated: true,
+                        max_claims: u32::MAX,
+                        claim_count: 0,
+                        created_event_id: signed.event_id.clone(),
+                        created_by_device_id: signed.event.author_device_id.clone(),
+                        created_physical_ms: signed.event.timestamp.physical_ms,
+                        status: WorkspaceInviteStatus::Invited,
+                        accepted_event_id: None,
+                        accepted_physical_ms: None,
+                        resolved_event_id: None,
+                        resolved_by_device_id: None,
+                        resolved_physical_ms: None,
+                    },
+                );
+            }
+            EventBody::WorkspacePeerInviteRedeemed {
+                invite_id,
+                request_id,
+                invitee_device_id,
+                ..
+            } => {
+                if let std::collections::hash_map::Entry::Vacant(member) =
+                    self.members.entry(invitee_device_id.clone())
+                {
+                    member.insert(WorkspaceMemberView {
+                        device_id: invitee_device_id.clone(),
+                        role: WorkspaceRole::Member,
+                        membership_event_id: signed.event_id.clone(),
+                    });
+                    if let Some(invite) = self.invites.get_mut(invite_id) {
+                        invite.invitee_device_id = invitee_device_id.clone();
+                        invite.request_id = Some(request_id.clone());
+                        invite.claim_count = invite.claim_count.saturating_add(1);
+                    }
+                    self.approve_join_request_from_invite(
+                        request_id,
+                        invitee_device_id,
+                        signed.event_id.clone(),
+                        signed.event.author_device_id.clone(),
+                        signed.event.timestamp.physical_ms,
+                    );
+                }
             }
             EventBody::WorkspaceInviteResolved {
                 invite_id,
@@ -1075,6 +1140,8 @@ impl WorkspaceState {
             EventBody::WorkspaceInviteRecorded { .. }
                 | EventBody::WorkspaceInviteCapabilityCreated { .. }
                 | EventBody::WorkspaceInviteClaimed { .. }
+                | EventBody::WorkspacePeerInviteCreated { .. }
+                | EventBody::WorkspacePeerInviteRedeemed { .. }
                 | EventBody::WorkspaceInviteResolved { .. }
         ) {
             return;

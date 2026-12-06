@@ -82,9 +82,16 @@ QtObject {
         if (root.approvalInviteNeedsRequest) {
             return String(root.workspaceInvite.peerEndpoint || "").trim()
         }
-        return root.secureInviteClaim
-            ? String(root.claimableInvite.peerEndpoint || "").trim()
-            : ""
+        if (!root.secureInviteClaim) {
+            return ""
+        }
+        var legacyEndpoint = String(root.claimableInvite.peerEndpoint || "").trim()
+        if (!root.claimableInvite.peerSharing) {
+            return legacyEndpoint
+        }
+        var endpoints = chaftController.accessHandoffPeerEndpoints(
+            root.claimableInvite, legacyEndpoint)
+        return endpoints.length > 0 ? endpoints[0] : ""
     }
 
     function joinRequestSourceType() {
@@ -132,6 +139,9 @@ QtObject {
     }
 
     function joinRequestDeliveryLabel() {
+        if (root.secureInviteClaim && root.claimableInvite.peerSharing) {
+            return "a workspace teammate"
+        }
         var displayName = root.workspaceCardDeliveryDisplayName()
         if (displayName.length > 0) {
             return displayName
@@ -153,20 +163,27 @@ QtObject {
     }
 
     function joinRequestPreparedMessage() {
+        var row = root.preparedAccessRequest
+        if (root.preparedAccessResponseReceived) {
+            return String(row.statusMessage || "")
+        }
         var target = root.joinRequestDeliveryLabel()
         if (root.joinRequestPreparedAction === "sending") {
             return (root.secureInviteClaim ? "Contacting " : "Sending your request to ")
                 + target + ". Keep this window open until delivery finishes."
         }
         if (root.joinRequestPreparedAction === "sent") {
-            var row = root.app.pendingAccessRequestRowByRequestId(root.joinRequestPreparedRequestId)
-            var sentAt = root.app.backupPeerTimeLabel((row && row.sentAt) || "")
+            var sentAt = root.app.backupPeerTimeLabel(row.sentAt || "")
             var time = sentAt.length > 0 ? "Sent " + sentAt + ". " : ""
             return time + (root.secureInviteClaim
-                ? "Chaft will check for encrypted access."
-                : "Open the invite here when they send it.")
+                ? "Chaft is checking for access from " + target
+                    + ". If access does not arrive, ask an admin for a fresh invite."
+                : "Chaft will let you know when access arrives.")
         }
         if (root.joinRequestPreparedAction === "send-failed") {
+            if (root.secureInviteClaim && root.claimableInvite.peerSharing && row.autoJoin) {
+                return "No listed teammate answered. Chaft will retry while it’s open. You can also send the request directly to a teammate."
+            }
             return root.secureInviteClaim
                 ? "Could not reach " + target + ". Try again or send the join request manually."
                 : "Could not reach " + target + ". Copy the request link or save the file, then send it to them."
@@ -186,14 +203,21 @@ QtObject {
                 ? ", then open their encrypted access response here."
                 : ", then open their invite here.")
         }
+        if (root.secureInviteClaim && root.claimableInvite.peerSharing
+                && root.workspaceCardDeliveryPeerEndpoint().length === 0) {
+            return "This link has no usable teammate address. Send the join request to your inviter or ask for a fresh invite."
+        }
         return root.secureInviteClaim
             ? "Send this join request to " + target + ". You can return to it in Workspace requests."
             : "Copy the request link or save the file, then send it to " + target + ". You can return to it in Workspace requests."
     }
 
     function joinRequestPreparedTitle() {
+        if (root.preparedAccessResponseReceived) {
+            return String(root.preparedAccessRequest.statusTitle || "")
+        }
         if (root.joinRequestPreparedAction === "sending") {
-            return root.secureInviteClaim ? "Joining workspace" : "Sending request"
+            return "Sending request"
         }
         if (root.joinRequestPreparedAction === "sent") {
             return "Waiting for " + root.joinRequestDeliveryLabel()
@@ -228,7 +252,8 @@ QtObject {
             ? chaftController.prepareWorkspaceInviteClaim(
                 JSON.stringify(root.claimableInvite),
                 root.displayNameField.text,
-                root.joinRequestNoteArea.text)
+                root.joinRequestNoteArea.text,
+                root.avatarIdText)
             : chaftController.stageWorkspaceJoinRequest(
                     root.displayNameField.text,
                     root.joinRequestNoteArea.text,
@@ -242,8 +267,11 @@ QtObject {
                     root.joinRequestSourceDisplayName(),
                     root.joinRequestSourceApprovalPolicy())
         if (!prepared) {
+            root.joinRequestDirectSubmitError = String(chaftController.syncStatus || "").trim()
+                || "Could not prepare the join request."
             return false
         }
+        root.joinRequestDirectSubmitError = ""
         root.joinRequestPrepared = true
         root.joinRequestPreparedAction = String(action || "prepared")
         root.joinRequestPreparedWorkspaceLabel = root.joinRequestTargetLabel()
@@ -251,6 +279,7 @@ QtObject {
         var preparedRequest = root.app ? root.app.keyTransferObject() : null
         root.joinRequestPreparedRequestId = String(
             (preparedRequest && preparedRequest.requestId) || "").trim()
+        root.stagedJoinRequestId = root.joinRequestPreparedRequestId
         root.displayNameEditing = false
         return true
     }
@@ -268,9 +297,10 @@ QtObject {
             root.sendPreparedJoinRequest()
             return
         }
-        if (!root.prepareJoinRequest("prepared")) {
-            root.joinRequestDirectSubmitError = String(
-                chaftController.syncStatus || "Could not prepare the join request.")
+        if (root.prepareJoinRequest("prepared") && root.secureInviteClaim
+                && root.claimableInvite.peerSharing
+                && !root.app.recordPendingAccessRequestFromCurrentJoinRequest("ready_to_send", true)) {
+            root.joinRequestDirectSubmitError = "Chaft couldn’t save this request. Copy it or save it as a file to keep it."
         }
     }
 
@@ -278,12 +308,11 @@ QtObject {
         if (!root.joinRequestPrepared && !root.prepareJoinRequest("prepared")) {
             return
         }
-        if (root.joinRequestPrepared && !root.app.keyTransferIsJoinRequest()) {
-            root.joinRequestDirectSubmitError =
-                "Encrypted workspace access has arrived. Open it to finish joining."
+        if (!canUsePreparedJoinRequest()) {
             return
         }
-        if (!root.app.recordPendingAccessRequestFromCurrentJoinRequest("sending")) {
+        if (!root.app.recordPendingAccessRequestFromCurrentJoinRequest(
+                "sending", root.secureInviteClaim)) {
             root.joinRequestDirectSubmitError = root.secureInviteClaim
                 ? "Could not save the pending join request."
                 : "Could not save the pending access request."
@@ -307,7 +336,7 @@ QtObject {
         if (!root.joinRequestPrepared && !root.prepareJoinRequest("prepared")) {
             return
         }
-        if (!root.app.keyTransferIsJoinRequest()) {
+        if (!canUsePreparedJoinRequest()) {
             return
         }
         if (root.app.copyKeyTransferArtifact(
@@ -327,7 +356,7 @@ QtObject {
         if (!root.joinRequestPrepared && !root.prepareJoinRequest("prepared")) {
             return
         }
-        if (!root.app.keyTransferIsJoinRequest()) {
+        if (!canUsePreparedJoinRequest()) {
             return
         }
         root.joinRequestDirectSubmitError = ""
@@ -359,25 +388,77 @@ QtObject {
     }
 
     function joinRequestCanEditDetails() {
-        return root.joinRequestPrepared
+        return root.joinRequestPrepared && !root.preparedAccessResponseReceived
             && (root.joinRequestPreparedAction === "prepared"
                 || root.joinRequestPreparedAction === "save-failed")
     }
 
-    function finishPreparedJoinRequest() {
-        var status = "ready_to_send"
-        if (root.joinRequestPreparedAction === "sent") {
-            status = "sent"
-        } else if (root.joinRequestPreparedAction === "send-failed") {
-            status = "send_failed"
-        } else if (root.joinRequestPreparedAction === "copied") {
-            status = "copied"
-        } else if (root.joinRequestPreparedAction === "save") {
-            status = "file_ready"
+    function preparedAccessActionLabel() {
+        var action = root.joinRequestPreparedAction
+        if (action === "sending") {
+            return "Sending…"
         }
-        if (!root.app.recordPendingAccessRequestFromCurrentJoinRequest(status)) {
+        if (root.preparedAccessResponseReceived) {
+            return root.preparedAccessRequest.status === "approved" ? "Open access" : "Close"
+        }
+        if (action === "sent" || action === "copied" || action === "save") {
+            return "Close"
+        }
+        if (action === "save-failed") {
+            return "Try saving again"
+        }
+        if (action === "send-failed") {
+            return "Try again"
+        }
+        if (root.joinRequestCanSendDirect()) {
+            return root.secureInviteClaim ? "Join workspace" : "Send request"
+        }
+        return "Copy request"
+    }
+
+    function stagedJoinRequestMatches(requestId) {
+        if (requestId.length === 0 || !root.app.keyTransferIsJoinRequest()) {
+            return false
+        }
+        var artifact = root.app.keyTransferObject()
+        return String((artifact && artifact.requestId) || "").trim() === requestId
+    }
+
+    function canUsePreparedJoinRequest() {
+        if (root.preparedAccessResponseReceived) {
+            return false
+        }
+        if (stagedJoinRequestMatches(root.joinRequestPreparedRequestId)) {
+            return true
+        }
+        root.joinRequestDirectSubmitError =
+            "This request is no longer staged. Check Pending access to continue."
+        return false
+    }
+
+    function releaseTrackedJoinRequest() {
+        var requestId = root.stagedJoinRequestId
+        if (!stagedJoinRequestMatches(requestId)) {
+            return
+        }
+        var row = root.app.pendingAccessRequestRowByRequestId(requestId)
+        var savedArtifact = String(row.artifact || "").trim()
+        if (savedArtifact.length > 0 && savedArtifact === root.app.keyTransferFileText().trim()) {
+            chaftController.clearKeyTransferJson()
+        }
+    }
+
+    function finishPreparedJoinRequest() {
+        var row = root.preparedAccessRequest
+        if (row.status === "approved") {
+            root.app.openReceivedApprovalInvite(true, row.requestId)
+            return
+        }
+        if (root.joinRequestPreparedAction === "save" && !row.key
+                && (!canUsePreparedJoinRequest()
+                    || !root.app.recordPendingAccessRequestFromCurrentJoinRequest("file_ready"))) {
             root.joinRequestDirectSubmitError =
-                "Could not save the pending access handoff. Restore disk access before closing."
+                "The file is saved. Chaft couldn’t save its response tracking. Restore disk access and try again."
             return
         }
         root.close()

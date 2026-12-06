@@ -1106,6 +1106,7 @@ Item {
 
     FileDialog {
         id: workspaceCredentialDialog
+        property int openedForSelection: -1
         title: root.workspaceEntryDialog.keyKitMode
             ? "Open recovery key backup"
             : "Open invite, workspace request link, recovery key backup, or access file"
@@ -1113,7 +1114,9 @@ Item {
         nameFilters: root.workspaceCredentialNameFilters(
             root.workspaceEntryDialog.keyKitMode)
         onAccepted: {
-            root.loadWorkspaceCredentialUrl(selectedFile)
+            if (openedForSelection === root.workspaceEntryDialog.credentialSelectionRevision) {
+                root.loadWorkspaceCredentialUrl(selectedFile)
+            }
         }
     }
 

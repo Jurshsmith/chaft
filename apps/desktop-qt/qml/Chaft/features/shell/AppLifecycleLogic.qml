@@ -5,9 +5,22 @@ import Chaft
 QtObject {
     required property var root
     property var attachmentFetchJob: ({})
+    property var lastAccessResponseEndpointByRequest: ({})
+    property var lastPeerShareableRetryByRequest: ({})
+    readonly property int peerShareableRetryInterval: 30000
+    property string firstHistoryAttemptWorkspaceId: ""
+    property string firstHistoryRequestedWorkspaceId: ""
+    property var attemptedFirstHistoryEndpoints: []
+    property double firstHistoryRetryAt: 0
+
+    function requestHasRecordedResponse(status) {
+        return status === "unverified_response" || status === "approved"
+            || status === "declined" || status === "closed"
+            || status === "profile_pending" || status === "profile_written"
+    }
 
     function recordPendingAccessRequestFromArtifact(status, artifactText,
-                                                    selectedAvatarId) {
+                                                    selectedAvatarId, autoJoin) {
         var normalizedArtifactText = String(artifactText || "").trim()
         var request = root.parsedCredentialObject(normalizedArtifactText)
         var kind = String((request && request.kind) || "")
@@ -52,6 +65,10 @@ QtObject {
         }
         var existing = root.copyMap(
             existingKey.length > 0 ? next[existingKey] : ({}))
+        if (requestHasRecordedResponse(existing.status)
+                || root.pendingAccessRequestRowByKey(existingKey).status === "approved") {
+            return true
+        }
         if (existingKey.length > 0 && existingKey !== key) {
             delete next[existingKey]
         }
@@ -81,6 +98,8 @@ QtObject {
             sourceInviteId: String(request.sourceInviteId || "").trim(),
             sourceDisplayName: String(request.sourceDisplayName || "").trim(),
             sourceApprovalPolicy: String(request.sourceApprovalPolicy || "").trim(),
+            autoJoin: kind === "chaft.workspace-invite-claim.v1"
+                && (autoJoin === true || existing.autoJoin === true),
             status: normalizedStatus,
             createdAt: String(existing.createdAt || now),
             sentAt: normalizedStatus === "sent"
@@ -95,13 +114,13 @@ QtObject {
         return chaftController.storePendingJoinRequests(next)
     }
 
-    function recordPendingAccessRequestFromCurrentJoinRequest(status) {
+    function recordPendingAccessRequestFromCurrentJoinRequest(status, autoJoin) {
         if (!root.keyTransferIsJoinRequest()) {
             return false
         }
-        return root.recordPendingAccessRequestFromArtifact(
+        return recordPendingAccessRequestFromArtifact(
             status, root.keyTransferFileText(),
-            root.workspaceEntryDialog.avatarIdText)
+            root.workspaceEntryDialog.avatarIdText, autoJoin)
     }
 
     function pendingAccessRequestCopyText(row) {
@@ -179,6 +198,10 @@ QtObject {
             return false
         }
         var updated = root.copyMap(next[key])
+        if (requestHasRecordedResponse(updated.status)
+                || root.pendingAccessRequestRowByKey(key).status === "approved") {
+            return true
+        }
         updated.status = String(status || "ready_to_send").trim()
         if (updated.status === "sent") {
             updated.sentAt = (new Date()).toISOString()
@@ -257,12 +280,25 @@ QtObject {
         if (chaftController.accessEnvelopePullInFlight) {
             return false
         }
-        var endpoint = String((row && row.deliveryPeerEndpoint) || "").trim()
-        var workspaceId = String((row && row.workspaceId) || "").trim()
+        var endpoint = String(row.deliveryPeerEndpoint || "").trim()
+        var workspaceId = String(row.workspaceId || "").trim()
+        var requestId = String(row.requestId || "").trim()
+        if (row.peerShareableHandoff) {
+            var payload = root.pendingAccessRequestPayload(row)
+            var endpoints = payload ? chaftController.accessHandoffPeerEndpoints(payload, endpoint) : []
+            if (endpoints.length === 0) {
+                if (userInitiated) {
+                    root.toastHost.show("info", "These teammate addresses expired. Ask for a fresh invite.")
+                }
+                return false
+            }
+            var previous = lastAccessResponseEndpointByRequest[requestId] || ""
+            var index = endpoints.indexOf(previous)
+            endpoint = endpoints[(index + 1) % endpoints.length]
+        }
         if (endpoint.length === 0 || workspaceId.length === 0) {
             return false
         }
-        var requestId = String((row && row.requestId) || "").trim()
         if (String((row && row.status) || "") === "sent_unpersisted") {
             // Retry the durable status write, but do not block a response
             // check: the request artifact and correlation ID were saved before
@@ -271,13 +307,25 @@ QtObject {
         }
         if (requestId.length === 0
                 || !chaftController.pullAccessResponsesFromPeer(
-                    endpoint, workspaceId, requestId)) {
+                    endpoint, workspaceId, requestId, userInitiated === true)) {
             return false
+        }
+        if (row.peerShareableHandoff) {
+            var activeEndpoints = ({})
+            for (var activeRow of root.pendingAccessRequests) {
+                var activeRequestId = String(activeRow.requestId || "").trim()
+                if (Object.prototype.hasOwnProperty.call(lastAccessResponseEndpointByRequest, activeRequestId)) {
+                    activeEndpoints[activeRequestId] = lastAccessResponseEndpointByRequest[activeRequestId]
+                }
+            }
+            activeEndpoints[requestId] = endpoint
+            lastAccessResponseEndpointByRequest = activeEndpoints
         }
         if (userInitiated) {
             root.toastHost.show(
                 "info",
-                "Checking for approval from " + String(row.deliveryLabel || "the workspace admin") + ".",
+                row.peerShareableHandoff ? "Checking a teammate for workspace access."
+                    : "Checking for approval from " + String(row.deliveryLabel || "the workspace admin") + ".",
                 "",
                 "",
                 3000)
@@ -289,6 +337,44 @@ QtObject {
         return root.pullPendingAccessRequestResponse(row, true)
     }
 
+    function retryPeerShareableAccessRequest(row, now) {
+        if (!row.peerShareableHandoff || row.autoJoin !== true
+                || chaftController.joinRequestSubmitInFlight
+                || (row.status !== "ready_to_send" && row.status !== "send_failed"
+                    && row.status !== "sent" && row.status !== "sent_unpersisted")) {
+            return false
+        }
+        var requestId = String(row.requestId || "").trim()
+        var workspaceId = String(row.workspaceId || "").trim()
+        var payload = root.pendingAccessRequestPayload(row)
+        if (requestId.length === 0 || workspaceId.length === 0 || !payload
+                || payload.requestId !== requestId || payload.workspaceId !== workspaceId) {
+            return false
+        }
+        var recordedAttempt = Date.parse(row.lastAttemptAt || row.sentAt || row.createdAt || "")
+        var lastAttempt = lastPeerShareableRetryByRequest[requestId] || recordedAttempt
+        if (isFinite(lastAttempt) && now >= lastAttempt
+                && now - lastAttempt < peerShareableRetryInterval) {
+            return false
+        }
+        var endpoints = chaftController.accessHandoffPeerEndpoints(
+            payload, row.deliveryPeerEndpoint || "")
+        if (endpoints.length === 0) {
+            return false
+        }
+        var activeAttempts = ({})
+        for (var activeRow of root.pendingAccessRequests) {
+            var activeId = String(activeRow.requestId || "").trim()
+            if (Object.prototype.hasOwnProperty.call(lastPeerShareableRetryByRequest, activeId)) {
+                activeAttempts[activeId] = lastPeerShareableRetryByRequest[activeId]
+            }
+        }
+        activeAttempts[requestId] = now
+        lastPeerShareableRetryByRequest = activeAttempts
+        return chaftController.queueWorkspaceJoinRequestOutbox(
+            endpoints[0], workspaceId, row.artifact, true)
+    }
+
     function autoCheckPendingAccessRequestResponse() {
         if (!root.runtimeAccessReady || chaftController.accessEnvelopePullInFlight) {
             return false
@@ -296,6 +382,8 @@ QtObject {
         var rows = root.pendingAccessRequests || []
         if (rows.length === 0) {
             root.pendingAccessResponseAutoCheckLastKey = ""
+            lastPeerShareableRetryByRequest = ({})
+            lastAccessResponseEndpointByRequest = ({})
             return false
         }
         var startIndex = 0
@@ -308,12 +396,13 @@ QtObject {
         }
         for (var offset = 0; offset < rows.length; offset++) {
             var row = rows[(startIndex + offset) % rows.length] || ({})
-            if (!row.canCheckResponse) {
+            var queued = retryPeerShareableAccessRequest(row, Date.now())
+            if (!row.canCheckResponse && !queued) {
                 continue
             }
             root.pendingAccessResponseAutoCheckLastKey =
                 String(row.key || row.workspaceId || "").trim()
-            return root.pullPendingAccessRequestResponse(row, false)
+            return root.pullPendingAccessRequestResponse(row, false) || queued
         }
         return false
     }
@@ -347,6 +436,10 @@ QtObject {
         if (!Object.prototype.hasOwnProperty.call(next, key)) {
             return false
         }
+        if (root.pendingAccessRequestRowByKey(key).status === "approved") {
+            root.toastHost.show("info", "Open the approval or hide its reminder to keep it for later.")
+            return false
+        }
         delete next[key]
         var stored = chaftController.storePendingJoinRequests(next)
         if (stored && key === root.pendingAccessRequestSentUnpersistedKey) {
@@ -357,7 +450,7 @@ QtObject {
 
     function confirmDismissPendingAccessRequest(row) {
         var key = String((row && row.key) || (row && row.workspaceId) || "").trim()
-        if (key.length === 0) {
+        if (key.length === 0 || root.pendingAccessRequestRowByKey(key).status === "approved") {
             return false
         }
         var workspace = String((row && row.workspaceLabel) || "this workspace").trim()
@@ -676,8 +769,11 @@ QtObject {
         if (!root.runtimeWorkReady
                 || root.workspaceOperationInFlight
                 || root.pendingEntryDisplayNameUpdateInFlight
-                || root.pendingJoinPeerEndpointTargetsCurrentWorkspace()
                 || !root.autoSyncEnabled) {
+            return
+        }
+        if (root.pendingJoinPeerEndpointTargetsCurrentWorkspace()
+                && root.pullPendingJoinPeerIfReady()) {
             return
         }
         if (chaftController.peerHosting
@@ -686,6 +782,9 @@ QtObject {
                 return
             }
             root.hostedRuntimeReconcileDue = false
+        }
+        if (firstHistoryBootstrapEndpoints().length > 0) {
+            return
         }
         var endpoint = root.preferredSyncPeerEndpoint()
         if (endpoint.length > 0) {
@@ -750,10 +849,12 @@ QtObject {
         return false
     }
 
-    function rememberJoinWaitingForPeer(workspaceId, notify, source, privateRoomCount) {
+    function rememberJoinWaitingForPeer(workspaceId, notify, source, privateRoomCount,
+                                        bootstrapRoutes, primaryEndpoint) {
         var entrySource = String(source || "access").trim()
         var count = privateRoomCount === undefined ? -1 : Number(privateRoomCount)
-        if (!chaftController.rememberFirstHistory(workspaceId, entrySource, count)) {
+        if (!chaftController.rememberFirstHistory(workspaceId, entrySource, count,
+                bootstrapRoutes || [], String(primaryEndpoint || ""))) {
             root.toastHost.show("warning", "Chaft could not save this history reminder.", "", "", 5000)
         }
         if (notify !== false) {
@@ -805,6 +906,9 @@ QtObject {
         if (root.pendingJoinPullWorkspaceId === root.currentWorkspaceId()) {
             return "Checking for earlier messages with a teammate."
         }
+        if (root.autoSyncEnabled && firstHistoryBootstrapEndpoints().length > 0) {
+            return "Chaft will fetch earlier messages when a teammate is reachable."
+        }
         if (chaftController.peerUpdateState === "history_unavailable") {
             return "This device did not have workspace history. Try another teammate’s address."
         }
@@ -827,7 +931,8 @@ QtObject {
         if (root.pendingJoinPullWorkspaceId === root.currentWorkspaceId()) {
             return "Checking…"
         }
-        if (chaftController.peerUpdateState === "history_unavailable") {
+        if (firstHistoryBootstrapEndpoints().length === 0
+                && chaftController.peerUpdateState === "history_unavailable") {
             return "Change address"
         }
         return firstHistoryPeerEndpoint().length > 0 ? "Fetch history" : "Add address"
@@ -893,6 +998,18 @@ QtObject {
     }
 
     function handleFirstSyncWaitingAction() {
+        if (firstHistoryBootstrapEndpoints().length > 0) {
+            if (root.workspaceOperationInFlight) {
+                return false
+            }
+            firstHistoryRetryAt = 0
+            attemptedFirstHistoryEndpoints = []
+            if (pullPendingJoinPeerIfReady(true)) {
+                firstHistoryRequestedWorkspaceId = root.currentWorkspaceId()
+                return true
+            }
+            return false
+        }
         var endpoint = firstHistoryPeerEndpoint()
         if (endpoint.length === 0
                 || chaftController.peerUpdateState === "history_unavailable") {
@@ -908,9 +1025,40 @@ QtObject {
         return true
     }
 
+    function firstHistoryBootstrapEndpoints() {
+        var history = root.pendingFirstHistory || ({})
+        var routes = history.bootstrapRoutes || []
+        var primary = String(history.primaryEndpoint || "").trim()
+        if (primary.length === 0 && routes.length === 0) {
+            return []
+        }
+        var endpoints = []
+        var saved = String(chaftController.defaultPeerEndpoint || "").trim()
+        for (var directEndpoint of [saved, primary]) {
+            if (directEndpoint.length > 0 && endpoints.indexOf(directEndpoint) < 0
+                    && chaftController.peerAddressAvailableForSync(directEndpoint, false)) {
+                endpoints.push(directEndpoint)
+            }
+        }
+        for (var route of routes) {
+            var endpoint = String(route.endpoint || "").trim()
+            if (Number(route.expiresAtMs) > Date.now()
+                    && endpoint.length > 0 && endpoints.indexOf(endpoint) < 0
+                    && chaftController.peerAddressAvailableForSync(endpoint, true)) {
+                endpoints.push(endpoint)
+            }
+        }
+        var discovered = root.preferredSyncPeerEndpoint()
+        if (discovered.length > 0 && endpoints.indexOf(discovered) < 0) {
+            endpoints.push(discovered)
+        }
+        return endpoints
+    }
+
     function firstHistoryPeerEndpoint() {
         return root.preferredSyncPeerEndpoint()
             || String(root.pendingJoinPeerEndpoints[root.currentWorkspaceId()] || "").trim()
+            || firstHistoryBootstrapEndpoints()[0] || ""
     }
 
     function forgetPendingJoinPeerEndpoint(workspaceId) {
@@ -919,24 +1067,46 @@ QtObject {
         root.pendingJoinPeerEndpoints = endpoints
     }
 
-    function pendingJoinPeerEndpointTargetsCurrentWorkspace() {
-        return root.autoSyncEnabled
-            && String(root.pendingJoinPeerEndpoints[root.currentWorkspaceId()] || "").trim().length > 0
+    function nextPendingJoinPeerEndpoint() {
+        var workspaceId = root.currentWorkspaceId()
+        var initial = String(root.pendingJoinPeerEndpoints[workspaceId] || "").trim()
+        if (initial.length > 0) {
+            return initial
+        }
+        var endpoints = firstHistoryBootstrapEndpoints()
+        if (firstHistoryAttemptWorkspaceId !== workspaceId
+                || (firstHistoryRetryAt > 0 && Date.now() >= firstHistoryRetryAt)) {
+            return endpoints[0] || ""
+        }
+        return endpoints.find(function(endpoint) {
+            return attemptedFirstHistoryEndpoints.indexOf(endpoint) < 0
+        }) || ""
     }
 
-    function pullPendingJoinPeerIfReady() {
+    function pendingJoinPeerEndpointTargetsCurrentWorkspace() {
+        return (root.autoSyncEnabled || firstHistoryRequestedWorkspaceId === root.currentWorkspaceId())
+            && nextPendingJoinPeerEndpoint().length > 0
+    }
+
+    function pullPendingJoinPeerIfReady(userInitiated) {
         var workspaceId = root.currentWorkspaceId()
-        var endpoint = String(root.pendingJoinPeerEndpoints[workspaceId] || "").trim()
-        if (!root.pendingJoinPeerEndpointTargetsCurrentWorkspace()
-                || !root.runtimeWorkReady
-                || root.workspaceOperationInFlight
+        if ((!root.autoSyncEnabled && userInitiated !== true
+                    && firstHistoryRequestedWorkspaceId !== workspaceId)
+                || !root.runtimeWorkReady || root.workspaceOperationInFlight
                 || root.pendingEntryDisplayNameUpdateInFlight) {
             return false
         }
-        forgetPendingJoinPeerEndpoint(workspaceId)
-        if (!chaftController.pullWorkspace(endpoint)) {
+        var endpoint = nextPendingJoinPeerEndpoint()
+        if (endpoint.length === 0 || !chaftController.pullWorkspace(endpoint)) {
             return false
         }
+        forgetPendingJoinPeerEndpoint(workspaceId)
+        if (firstHistoryAttemptWorkspaceId !== workspaceId || firstHistoryRetryAt > 0) {
+            firstHistoryAttemptWorkspaceId = workspaceId
+            attemptedFirstHistoryEndpoints = []
+            firstHistoryRetryAt = 0
+        }
+        attemptedFirstHistoryEndpoints = attemptedFirstHistoryEndpoints.concat(endpoint)
         root.pendingJoinPullWorkspaceId = workspaceId
         return true
     }
@@ -946,16 +1116,38 @@ QtObject {
             return
         }
         root.pendingJoinPullWorkspaceId = ""
+        var manualFetch = firstHistoryRequestedWorkspaceId === workspaceId
         if (root.currentWorkspaceId() !== workspaceId) {
+            if (manualFetch) {
+                firstHistoryRequestedWorkspaceId = ""
+            }
+            if (firstHistoryAttemptWorkspaceId === workspaceId) {
+                firstHistoryAttemptWorkspaceId = ""
+            }
             return
         }
         if (outcome === "checked") {
+            firstHistoryRequestedWorkspaceId = ""
+            firstHistoryAttemptWorkspaceId = ""
             if (chaftController.peerHosting) {
                 chaftController.refreshHostedPeerEndpointHint()
             }
             root.toastHost.show("success", "History checked with a teammate.", "", "", 4000)
-        } else if (outcome === "failed") {
-            root.toastHost.show("warning", "Couldn’t fetch history. Try again when a teammate is reachable.", "", "", 5000)
+        } else if (firstHistoryBootstrapEndpoints().length > 0) {
+            if (nextPendingJoinPeerEndpoint().length > 0) {
+                root.scheduleControllerIdleWork()
+            } else {
+                firstHistoryRequestedWorkspaceId = ""
+                firstHistoryRetryAt = Date.now() + 30000
+                if (manualFetch) {
+                    root.toastHost.show("warning", "Couldn’t fetch history. Try again when a teammate is reachable.", "", "", 5000)
+                }
+            }
+        } else {
+            firstHistoryRequestedWorkspaceId = ""
+            if (outcome === "failed") {
+                root.toastHost.show("warning", "Couldn’t fetch history. Try again when a teammate is reachable.", "", "", 5000)
+            }
         }
     }
 

@@ -80,6 +80,7 @@ fn snapshot_json_uses_qml_friendly_camel_case_fields() {
             approval_policy: "invite_file".to_owned(),
             sync_expectation: "endpoint_bootstrap".to_owned(),
             capability_public_key: String::new(),
+            peer_delegated: false,
             max_claims: 1,
             claim_count: 0,
             remaining_claims: 1,

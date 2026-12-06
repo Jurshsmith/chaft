@@ -105,6 +105,12 @@ pub enum AuthorizationError {
     InviteAlreadyCreated { invite_id: String },
     #[error("invite {invite_id:?} has been revoked")]
     InviteRevoked { invite_id: String },
+    #[error("peer invite {invite_id:?} requires verified creation history")]
+    PeerInviteHistoryRequired { invite_id: String },
+    #[error("peer invite {invite_id:?} has invalid authority or proof")]
+    InvalidPeerInvite { invite_id: String },
+    #[error("peer invite {invite_id:?} has expired")]
+    PeerInviteExpired { invite_id: String },
     #[error("invite {invite_id:?} has already been accepted")]
     InviteAlreadyAccepted { invite_id: String },
     #[error("invite {invite_id:?} has no claims remaining")]

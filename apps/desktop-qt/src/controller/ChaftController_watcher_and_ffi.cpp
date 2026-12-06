@@ -670,6 +670,10 @@ void ChaftController::loadFfi() {
           reinterpret_cast<RuntimePrepareWorkspaceInviteClaimResultJsonFn>(
               m_library.resolve(
                   "chaft_runtime_prepare_workspace_invite_claim_result_json"));
+      m_prepareWorkspaceInviteClaimWithAvatarJson =
+          reinterpret_cast<RuntimePrepareWorkspaceInviteClaimWithAvatarResultJsonFn>(
+              m_library.resolve(
+                  "chaft_runtime_prepare_workspace_invite_claim_with_avatar_result_json"));
       m_claimWorkspaceInviteJson =
           reinterpret_cast<RuntimeWorkspaceInviteEnvelopeResultJsonFn>(
               m_library.resolve(

@@ -458,6 +458,16 @@ pub(crate) fn reject_if_event_uses_revoked_device(
             event.event_id, event.event.author_device_id.0
         )));
     }
+    if let EventBody::WorkspacePeerInviteRedeemed {
+        invitee_device_id, ..
+    } = &event.event.body
+        && revoked_devices.contains(invitee_device_id)
+    {
+        return Err(NetError::Protocol(format!(
+            "event {} attempts to authorize revoked device {}",
+            event.event_id, invitee_device_id.0
+        )));
+    }
     let authorized_target = match &event.event.body {
         EventBody::MemberInvited {
             invitee_device_id, ..

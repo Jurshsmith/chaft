@@ -113,6 +113,9 @@ QtObject {
             return "This invite is ready to send. Copy the link or save the file from this row."
         }
         if (status === "invited") {
+            if (setupScroll.app.inviteIsPeerShareable(invite)) {
+                return "The original link is unavailable on this Mac. Revoke it before creating a new link."
+            }
             if (setupScroll.workspaceInviteRequiresApproval(invite)) {
                 return "This approval invite is still open, but the original link or file is not available here. Replace it to create a fresh one."
             }
@@ -134,6 +137,9 @@ QtObject {
                 : "Send the invite link or file to " + label + "."
         }
         if (status === "invited") {
+            if (setupScroll.app.inviteIsPeerShareable(invite)) {
+                return ""
+            }
             return setupScroll.workspaceInviteUsesClaims(invite)
                 ? "Replace the missing invite, then share the new one privately."
                 : "Replace the missing invite, then send the new link or file to " + label + "."
@@ -418,6 +424,11 @@ QtObject {
         if (!setupScroll.canCreateReplacementWorkspaceInvite(invite)) {
             return false
         }
+        if (setupScroll.app.inviteIsPeerShareable(invite)) {
+            setupScroll.invitePeopleDialog.openPeerShareableInvite(
+                setupScroll.workspaceInviteTrackingLabel(invite))
+            return true
+        }
         if (setupScroll.workspaceInviteUsesClaims(invite)) {
             return chaftController.prepareClaimableWorkspaceInviteWithMaxClaims(
                 setupScroll.workspaceInviteTrackingLabel(invite),
@@ -440,6 +451,7 @@ QtObject {
             || String((invite && invite.inviteeDeviceId) || "").trim().length > 0
         return setupScroll.workspaceInviteStatus(invite) === "invited"
             && !setupScroll.canShareCurrentWorkspaceInvite(invite)
+            && !setupScroll.app.inviteIsPeerShareable(invite)
             && setupScroll.app.runtimeWorkReady
             && setupScroll.app.canManageWorkspaceAccess()
             && String((invite && invite.inviteId) || "").trim().length > 0
@@ -644,6 +656,13 @@ QtObject {
         var label = setupScroll.workspaceInviteLabel(invite)
         var lostOpenInvite = setupScroll.workspaceInviteStatus(invite) === "invited"
             && !setupScroll.canShareCurrentWorkspaceInvite(invite)
+        if (setupScroll.app.inviteIsPeerShareable(invite)) {
+            return setupScroll.app.confirmSetupAction(
+                "Revoke invite",
+                "Teammates stop accepting new joins when they receive the revocation. People who already joined keep their access.",
+                "Revoke invite",
+                "revoke-workspace-invite:" + inviteId)
+        }
         var title = lostOpenInvite ? "Close invite" : "Revoke invite"
         var confirmLabel = lostOpenInvite ? "Close invite" : "Revoke invite"
         var message = lostOpenInvite

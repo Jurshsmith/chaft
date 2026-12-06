@@ -232,6 +232,30 @@ pub(crate) fn encode_event_body(body: &EventBody) -> WireEventBody {
             invitee_device_id: invitee_device_id.0.clone(),
             request_id: request_id.clone(),
         }),
+        EventBody::WorkspacePeerInviteCreated {
+            invite_id,
+            display_name,
+            expires_at,
+            capability_public_key,
+        } => Kind::WorkspacePeerInviteCreated(WireWorkspacePeerInviteCreated {
+            invite_id: invite_id.clone(),
+            display_name: display_name.clone(),
+            expires_at: expires_at.clone(),
+            capability_public_key: capability_public_key.clone(),
+        }),
+        EventBody::WorkspacePeerInviteRedeemed {
+            invite_id,
+            request_id,
+            invitee_device_id,
+            redeemed_at_ms,
+            proof_json,
+        } => Kind::WorkspacePeerInviteRedeemed(WireWorkspacePeerInviteRedeemed {
+            invite_id: invite_id.clone(),
+            request_id: request_id.clone(),
+            invitee_device_id: invitee_device_id.0.clone(),
+            redeemed_at_ms: *redeemed_at_ms,
+            proof_json: proof_json.clone(),
+        }),
         EventBody::WorkspaceInviteResolved {
             invite_id,
             resolution,
@@ -673,6 +697,19 @@ pub(crate) fn decode_event_body(body: WireEventBody) -> Result<EventBody, WireEr
             invite_id: body.invite_id,
             invitee_device_id: DeviceId(body.invitee_device_id),
             request_id: body.request_id,
+        }),
+        Kind::WorkspacePeerInviteCreated(body) => Ok(EventBody::WorkspacePeerInviteCreated {
+            invite_id: body.invite_id,
+            display_name: body.display_name,
+            expires_at: body.expires_at,
+            capability_public_key: body.capability_public_key,
+        }),
+        Kind::WorkspacePeerInviteRedeemed(body) => Ok(EventBody::WorkspacePeerInviteRedeemed {
+            invite_id: body.invite_id,
+            request_id: body.request_id,
+            invitee_device_id: DeviceId(body.invitee_device_id),
+            redeemed_at_ms: body.redeemed_at_ms,
+            proof_json: body.proof_json,
         }),
         Kind::WorkspaceInviteResolved(body) => Ok(EventBody::WorkspaceInviteResolved {
             invite_id: body.invite_id,

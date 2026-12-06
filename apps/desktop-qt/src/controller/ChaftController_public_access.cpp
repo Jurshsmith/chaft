@@ -37,12 +37,17 @@ namespace chaft::desktop {
 
 bool ChaftController::queueWorkspaceJoinRequestOutbox(
       const QString &peerEndpoint, const QString &workspaceId,
-      const QString &requestJson) {
+      const QString &requestJson, bool quiet) {
+    const auto reportFailure = [this, quiet](const QString &message) {
+      if (!quiet) {
+        setSyncStatus(message);
+      }
+    };
     if (!ensureFfiReady()) {
       return false;
     }
     if (m_queueJoinRequestOutboxJson == nullptr) {
-      setSyncStatus(QStringLiteral("access request queue unavailable"));
+      reportFailure(QStringLiteral("access request queue unavailable"));
       return false;
     }
 
@@ -59,13 +64,13 @@ bool ChaftController::queueWorkspaceJoinRequestOutbox(
              &metadataError)) ||
         !validateMetadataTextForWrite(
             normalizedRequestJson, kMaxPendingJoinRequestArtifactBytes,
-            QStringLiteral("access request"), QStringLiteral("8 KB"),
+            QStringLiteral("access request"), QStringLiteral("16 KB"),
             &metadataError)) {
-      setSyncStatus(metadataError);
+      reportFailure(metadataError);
       return false;
     }
     if (normalizedRequestJson.isEmpty()) {
-      setSyncStatus(QStringLiteral("access request required"));
+      reportFailure(QStringLiteral("access request required"));
       return false;
     }
 
@@ -84,7 +89,7 @@ bool ChaftController::queueWorkspaceJoinRequestOutbox(
     const auto value =
         error.isEmpty() ? resultValueFromJson(json, &error) : QJsonObject();
     if (value.isEmpty()) {
-      setSyncStatus(error);
+      reportFailure(error);
       return false;
     }
     queueJoinRequestOutboxDrain();
@@ -93,14 +98,15 @@ bool ChaftController::queueWorkspaceJoinRequestOutbox(
 
 bool ChaftController::pullAccessResponsesFromPeer(const QString &peerEndpoint,
                                                const QString &workspaceId,
-                                               const QString &requestId) {
+                                               const QString &requestId,
+                                               bool userInitiated) {
     const auto normalizedRequestId = requestId.trimmed();
     if (normalizedRequestId.isEmpty()) {
       setSyncStatus(QStringLiteral("access request ID required"));
       return false;
     }
     return queueAccessEnvelopePullFromPeer(peerEndpoint, workspaceId, false, true,
-                                           true, {normalizedRequestId});
+                                           userInitiated, {normalizedRequestId});
   }
 
 bool ChaftController::stageWorkspaceAccessCard() {
@@ -379,7 +385,8 @@ bool ChaftController::prepareClaimableWorkspaceInvite(
 
 bool ChaftController::prepareClaimableWorkspaceInviteWithMaxClaims(
       const QString &inviteLabel, const QString &role,
-      const QString &peerEndpoint, const QString &expiresAt, int maxClaims) {
+      const QString &peerEndpoint, const QString &expiresAt, int maxClaims,
+      bool peerShareable) {
     if (isWorkspaceInviteResponseText(m_keyTransferJson)) {
       setSyncStatus(QStringLiteral(
           "return or save the current secure access response first"));
@@ -413,6 +420,11 @@ bool ChaftController::prepareClaimableWorkspaceInviteWithMaxClaims(
       setSyncStatus(metadataError);
       return false;
     }
+    if (peerShareable &&
+        (normalizedRole != QStringLiteral("member") || normalizedExpiresAt.isEmpty())) {
+      setSyncStatus(QStringLiteral("Peer-shareable invites require the Member role and an expiry."));
+      return false;
+    }
     if ((!normalizedInviteLabel.isEmpty() &&
          !validateMetadataTextForWrite(
              normalizedInviteLabel, kMaxInviteLabelBytes,
@@ -435,13 +447,13 @@ bool ChaftController::prepareClaimableWorkspaceInviteWithMaxClaims(
     runClaimableWorkspaceInvite(normalizedInviteLabel, normalizedRole,
                                 normalizedPeerEndpoint, normalizedExpiresAt,
                                 static_cast<std::uint32_t>(maxClaims),
-                                generation);
+                                peerShareable, generation);
     return true;
   }
 
 bool ChaftController::prepareWorkspaceInviteClaim(
       const QString &artifactJson, const QString &displayName,
-      const QString &note) {
+      const QString &note, const QString &avatarId) {
     if (isWorkspaceInviteResponseText(m_keyTransferJson)) {
       setSyncStatus(QStringLiteral(
           "return or save the current secure access response first"));
@@ -485,22 +497,34 @@ bool ChaftController::prepareWorkspaceInviteClaim(
     const auto displayNameBytes = normalizedDisplayName.toUtf8();
     const auto noteBytes = normalizedNote.toUtf8();
     const auto responsePeerEndpointBytes = shareableHostedPeerEndpoint().toUtf8();
+    const auto avatarIdBytes = avatarId.trimmed().toUtf8();
+    const auto artifact = QJsonDocument::fromJson(artifactBytes).object();
+    const bool peerShareable = artifact.value(QStringLiteral("peerSharing")).isObject();
+    if (peerShareable && m_prepareWorkspaceInviteClaimWithAvatarJson == nullptr) {
+      setSyncStatus(QStringLiteral("Update Chaft to join with this peer-shareable invite."));
+      return false;
+    }
+    const auto identityPath =
+        identityFileBytes.isEmpty() ? nullptr : identityFileBytes.constData();
+    auto *raw = peerShareable
+        ? m_prepareWorkspaceInviteClaimWithAvatarJson(
+              runtimeDirBytes.constData(), identityPath, artifactBytes.constData(),
+              displayNameBytes.constData(), noteBytes.constData(),
+              responsePeerEndpointBytes.constData(), avatarIdBytes.constData())
+        : m_prepareWorkspaceInviteClaimJson(
+              runtimeDirBytes.constData(), identityPath, artifactBytes.constData(),
+              displayNameBytes.constData(), noteBytes.constData(),
+              responsePeerEndpointBytes.constData());
     QString error;
-    const auto resultJson = takeFfiString(
-        m_prepareWorkspaceInviteClaimJson(
-            runtimeDirBytes.constData(),
-            identityFileBytes.isEmpty() ? nullptr : identityFileBytes.constData(),
-            artifactBytes.constData(), displayNameBytes.constData(),
-            noteBytes.constData(), responsePeerEndpointBytes.constData()),
-        m_freeString, &error);
+    const auto resultJson = takeFfiString(raw, m_freeString, &error);
     const auto value =
         error.isEmpty() ? resultValueFromJson(resultJson, &error) : QJsonObject();
     if (value.isEmpty()) {
       setSyncStatus(error);
       return false;
     }
-    const auto bytes = QJsonDocument(value).toJson(QJsonDocument::Indented);
-    if (bytes.size() > kMaxKeyTransferJsonBytes) {
+    const auto bytes = QJsonDocument(value).toJson(QJsonDocument::Compact);
+    if (bytes.size() > kMaxPendingJoinRequestArtifactBytes) {
       setSyncStatus(QStringLiteral("invite join request is too large"));
       return false;
     }
@@ -535,7 +559,7 @@ bool ChaftController::acceptWorkspaceInviteClaim(const QString &claimJson) {
     if (normalizedClaimJson.isEmpty() ||
         !validateJsonTextForImport(
             normalizedClaimJson, kMaxPendingJoinRequestArtifactBytes,
-            QStringLiteral("invite join request"), QStringLiteral("8 KB"),
+            QStringLiteral("invite join request"), QStringLiteral("16 KB"),
             &validationError)) {
       setSyncStatus(validationError.isEmpty()
                         ? QStringLiteral("invite join request required")

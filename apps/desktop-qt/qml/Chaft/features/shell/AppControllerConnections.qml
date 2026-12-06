@@ -120,7 +120,11 @@ Item {
             if (chaftController.keyTransferFromJoinResponseInbox
                     && (root.keyTransferIsInvitePackage()
                         || root.keyTransferIsInviteResponse())) {
-                root.openReceivedApprovalInvite(false)
+                var approval = root.keyTransferObject()
+                var requestId = String((approval && approval.requestId) || "").trim()
+                if (requestId.length > 0) {
+                    Qt.callLater(root.openReceivedApprovalInvite, false, requestId)
+                }
             }
         }
         function onAutoBackupEnabledChanged() {
@@ -170,9 +174,9 @@ Item {
             root.finishAttachmentFetch(workspaceId, outcome)
         }
         function onWorkspaceCredentialImportFinished(source, workspaceId,
-                                                     success, message) {
+                                                     success, message, bootstrapRoutes, errorCode, profileReceipt) {
             root.handleWorkspaceCredentialImportFinished(
-                source, workspaceId, success, message)
+                source, workspaceId, success, message, bootstrapRoutes, errorCode, profileReceipt)
         }
         function onDeviceProfileUpdateFinished(workspaceId, displayName,
                                                success, message) {
@@ -237,6 +241,24 @@ Item {
                 root.pendingAccessRequestSentUnpersistedKey = ""
             }
         }
+        function onJoinRequestOutboxDelivered(workspaceId, requestId) {
+            var row = root.pendingAccessRequestRowByRequestId(requestId)
+            if (!row.peerShareableHandoff || row.autoJoin !== true
+                    || row.workspaceId !== workspaceId
+                    || (row.status !== "ready_to_send" && row.status !== "send_failed"
+                        && row.status !== "sent_unpersisted")) {
+                return
+            }
+            if (!root.updatePendingAccessRequestStatus(row, "sent", "")) {
+                return
+            }
+            var dialog = root.workspaceEntryDialog
+            if (dialog.visible && dialog.joinRequestPreparedRequestId === requestId
+                    && dialog.joinRequestPreparedAction === "send-failed") {
+                dialog.joinRequestDirectSubmitError = ""
+                dialog.joinRequestPreparedAction = "sent"
+            }
+        }
         function onJoinRequestDirectSubmitCompleted(requestId, success, message) {
             if (root.pendingAccessRequestSendingKey.length === 0) {
                 return
@@ -251,6 +273,9 @@ Item {
                 === "invite_claim"
             row.key = root.pendingAccessRequestSendingKey
             root.pendingAccessRequestSendingKey = ""
+            if (row.isTerminalStatus || row.status === "unverified_response") {
+                return
+            }
             var statusSaved = root.updatePendingAccessRequestStatus(
                 row,
                 success ? "sent" : "send_failed",

@@ -19,7 +19,7 @@ Dialog {
     property string inviteMode: "single"
     readonly property bool formEditable: !root.creationPending
         && !chaftController.keyTransferInFlight
-    readonly property var expiryDays: [1, 7, 30, 0]
+    readonly property var expiryDays: root.peerShareableInvite ? [1, 2, 7] : [1, 7, 30, 0]
     readonly property var groupClaimLimitOptions: [
         { label: "5", value: 5 },
         { label: "10", value: 10 },
@@ -29,6 +29,7 @@ Dialog {
     ]
     property int selectedGroupClaimLimit: 10
     readonly property bool groupInvite: root.inviteMode === "group"
+    readonly property bool peerShareableInvite: root.inviteMode === "peer_shareable"
     readonly property bool customClaimLimit: root.groupInvite
         && root.selectedGroupClaimLimit === 0
     readonly property bool customClaimLimitValid: !root.customClaimLimit
@@ -47,7 +48,8 @@ Dialog {
     readonly property bool adminInvite:
         String(roleBox.currentValue || "member") === "admin"
     readonly property bool reusableInvite: root.groupInvite
-    readonly property bool inviteNeverExpires: expiryBox.currentIndex === 3
+    readonly property bool inviteNeverExpires: !root.peerShareableInvite
+        && expiryBox.currentIndex === 3
     readonly property bool reusableNeverExpires: root.reusableInvite
         && root.inviteNeverExpires
     readonly property bool expandedCapacityInvite: root.reusableInvite
@@ -79,6 +81,13 @@ Dialog {
         ? Popup.NoAutoClose
         : Popup.CloseOnEscape
 
+    property var requestedPeerShareableLabel: null
+
+    function openPeerShareableInvite(label) {
+        root.requestedPeerShareableLabel = String(label || "")
+        root.open()
+    }
+
     function resetForm() {
         inviteLabelField.text = ""
         roleBox.currentIndex = 0
@@ -92,6 +101,18 @@ Dialog {
         root.createdInvite = ({})
         root.createdInviteLink = ""
         highRiskConfirmation.checked = false
+        peerShareableCompatibilityConfirmation.checked = false
+    }
+
+    function selectPeerShareableInvite() {
+        root.inviteMode = "peer_shareable"
+        var memberIndex = roleBox.indexOfValue("member")
+        if (memberIndex >= 0) {
+            roleBox.currentIndex = memberIndex
+        }
+        expiryBox.currentIndex = 1
+        highRiskConfirmation.checked = false
+        peerShareableCompatibilityConfirmation.checked = false
     }
 
     function selectGroupClaimLimit(value) {
@@ -169,7 +190,11 @@ Dialog {
 
     onOpened: {
         root.resetForm()
-        if (String(chaftController.smokeUiState || "")
+        if (root.requestedPeerShareableLabel !== null) {
+            root.selectPeerShareableInvite()
+            inviteLabelField.text = root.requestedPeerShareableLabel
+            root.requestedPeerShareableLabel = null
+        } else if (String(chaftController.smokeUiState || "")
                 === "setup-invite-dialog") {
             root.inviteMode = "group"
             root.selectedGroupClaimLimit = 25
@@ -221,17 +246,36 @@ Dialog {
         var maximum = root.app.inviteMaxClaims(root.createdInvite)
         var expiry = String(root.createdInvite.expiresAt || "")
         var expiryDate = new Date(expiry)
-        return [
+        var details = [
             { text: "Workspace", value: false },
             { text: String(root.createdInvite.workspaceName || root.createdInvite.workspaceId), value: true },
             { text: "Role", value: false },
             { text: root.app.roleLabel(root.createdInvite.role || "member"), value: true },
             { text: "Expires", value: false },
             { text: isNaN(expiryDate.getTime()) ? root.app.inviteExpiryLabel(expiry)
-                : Qt.formatDateTime(expiryDate, "MMM d, yyyy h:mm AP"), value: true },
-            { text: "Capacity", value: false },
-            { text: maximum === 1 ? "1 device" : "Up to " + maximum + " devices", value: true }
+                : Qt.formatDateTime(expiryDate, "MMM d, yyyy h:mm AP"), value: true }
         ]
+        if (root.createdInvite.peerSharing) {
+            details.push({ text: "Link type", value: false },
+                { text: "Peer-shareable", value: true })
+        } else {
+            details.push({ text: "Capacity", value: false },
+                { text: maximum === 1 ? "1 device" : "Up to " + maximum + " devices", value: true })
+        }
+        return details
+    }
+
+    function createdInviteDeliveryMessage() {
+        var endpoint = String(root.createdInvite.peerEndpoint || "")
+        if (root.createdInvite.peerSharing) {
+            var routes = chaftController.accessHandoffPeerEndpoints(root.createdInvite, endpoint)
+            return routes.length > 0
+                ? "Recipients can join while a listed teammate is online. Chaft checks the available addresses automatically."
+                : "This link has no usable teammate address. Recipients can still send you a join request link or file."
+        }
+        return endpoint.length > 0
+            ? "The recipient can join automatically while this Mac is reachable. If it’s offline or unreachable, they can send you a join request link or file."
+            : "The recipient will need to send you a join request link or file. You can open it in People & Access → Requests."
     }
 
     function saveCreatedInvite() {
@@ -276,7 +320,7 @@ Dialog {
             Layout.fillWidth: true
             text: root.createdStepActive
                 ? "Send the link or file privately to the intended recipients."
-                : "Choose the access, expiry, and join limit."
+                : "Choose how people can use the link and when it expires."
             color: Tokens.textMuted
             font.pixelSize: Tokens.fontSizeSm
             wrapMode: Text.WordWrap
@@ -335,9 +379,7 @@ Dialog {
                 Text {
                     objectName: "inviteReviewDelivery"
                     Layout.fillWidth: true
-                    text: String(root.createdInvite.peerEndpoint || "").length > 0
-                        ? "The recipient can join automatically while this Mac is reachable. If it’s offline or unreachable, they can send you a join request link or file."
-                        : "The recipient will need to send you a join request link or file. You can open it in People & Access → Requests."
+                    text: root.createdInviteDeliveryMessage()
                     color: Tokens.textMuted
                     font.pixelSize: Tokens.fontSizeSm
                     wrapMode: Text.WordWrap
@@ -381,7 +423,7 @@ Dialog {
                     Layout.fillWidth: true
                     text: "Single-use"
                     checkable: true
-                    checked: !root.groupInvite
+                    checked: root.inviteMode === "single"
                     enabled: root.formEditable
                     ButtonGroup.group: inviteTypeButtonGroup
                     Accessible.role: Accessible.RadioButton
@@ -390,7 +432,11 @@ Dialog {
                         ? "Selected"
                         : "Allow one device to join"
                     onClicked: {
+                        var fromPeerShareable = root.peerShareableInvite
                         root.inviteMode = "single"
+                        if (fromPeerShareable) {
+                            expiryBox.currentIndex = 1
+                        }
                         highRiskConfirmation.checked = false
                     }
                     Keys.onRightPressed: {
@@ -414,8 +460,16 @@ Dialog {
                         ? "Selected"
                         : "Allow multiple devices to join"
                     onClicked: {
+                        var fromPeerShareable = root.peerShareableInvite
                         root.inviteMode = "group"
+                        if (fromPeerShareable) {
+                            expiryBox.currentIndex = 1
+                        }
                         highRiskConfirmation.checked = false
+                    }
+                    Keys.onRightPressed: {
+                        root.selectPeerShareableInvite()
+                        peerShareableInviteButton.forceActiveFocus()
                     }
                     Keys.onLeftPressed: {
                         root.inviteMode = "single"
@@ -423,13 +477,35 @@ Dialog {
                         singleUseInviteButton.forceActiveFocus()
                     }
                 }
+
+                Button {
+                    id: peerShareableInviteButton
+                    objectName: "peerShareableInviteButton"
+                    Layout.fillWidth: true
+                    text: "Peer-shareable"
+                    checkable: true
+                    checked: root.peerShareableInvite
+                    enabled: root.formEditable
+                    ButtonGroup.group: inviteTypeButtonGroup
+                    Accessible.role: Accessible.RadioButton
+                    Accessible.name: "Peer-shareable invite"
+                    Accessible.description: "Let reachable teammates complete Member joins"
+                    onClicked: root.selectPeerShareableInvite()
+                    Keys.onLeftPressed: {
+                        root.inviteMode = "group"
+                        expiryBox.currentIndex = 1
+                        groupInviteButton.forceActiveFocus()
+                    }
+                }
             }
 
             Text {
                 Layout.fillWidth: true
-                text: root.groupInvite
-                    ? "Share one invite privately with the intended people."
-                    : "Send this invite privately. One device can use it."
+                text: root.peerShareableInvite
+                    ? "Anyone with the active link can join as a Member while a listed teammate is reachable. Share it privately."
+                    : (root.groupInvite
+                        ? "Share one invite privately with the intended people."
+                        : "Send this invite privately. One device can use it.")
                 color: Tokens.textMuted
                 font.pixelSize: Tokens.fontSizeXs
                 wrapMode: Text.WordWrap
@@ -457,7 +533,7 @@ Dialog {
                     model: root.roleOptions
                     textRole: "label"
                     valueRole: "role"
-                    enabled: root.formEditable
+                    enabled: root.formEditable && !root.peerShareableInvite
                     Accessible.name: "Invited role"
                     onActivated: highRiskConfirmation.checked = false
                 }
@@ -477,7 +553,8 @@ Dialog {
                 ComboBox {
                     id: expiryBox
                     Layout.fillWidth: true
-                    model: ["1 day", "7 days", "30 days", "Never"]
+                    model: root.peerShareableInvite ? ["24 hours", "48 hours", "7 days"]
+                        : ["1 day", "7 days", "30 days", "Never"]
                     currentIndex: 1
                     enabled: root.formEditable
                     Accessible.name: "Invite expiry"
@@ -613,6 +690,17 @@ Dialog {
         }
 
         CheckBox {
+            id: peerShareableCompatibilityConfirmation
+            objectName: "peerShareableCompatibilityConfirmation"
+            Layout.fillWidth: true
+            visible: root.peerShareableInvite
+            enabled: root.formEditable
+            text: "Every workspace device runs a version that supports peer-shareable invites"
+            wrapText: true
+            Accessible.name: text
+        }
+
+        CheckBox {
             id: highRiskConfirmation
             Layout.fillWidth: true
             visible: root.highRiskInvite
@@ -686,12 +774,13 @@ Dialog {
                 enabled: root.app && root.app.runtimeWorkReady
                     && root.app.canManageWorkspaceAccess()
                     && (!root.highRiskInvite || highRiskConfirmation.checked)
+                    && (!root.peerShareableInvite || peerShareableCompatibilityConfirmation.checked)
                     && root.customClaimLimitValid
                     && !root.creationPending
                     && !chaftController.keyTransferInFlight
                 onClicked: {
                     root.creationError = ""
-                    var role = String(roleBox.currentValue || "member")
+                    var role = root.peerShareableInvite ? "member" : String(roleBox.currentValue || "member")
                     var days = root.expiryDays[expiryBox.currentIndex]
                     root.creationPending = true
                     root.creationDispatching = true
@@ -700,7 +789,8 @@ Dialog {
                             role,
                             root.app.preferredInvitePeerEndpoint(),
                             root.app.inviteExpiresAtIso(days),
-                            root.selectedMaxClaims)
+                            root.selectedMaxClaims,
+                            root.peerShareableInvite)
                     root.creationDispatching = false
                     if (accepted) {
                         if (!chaftController.keyTransferInFlight) {

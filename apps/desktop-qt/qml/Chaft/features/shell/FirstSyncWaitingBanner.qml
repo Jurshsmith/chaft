@@ -66,6 +66,11 @@ Rectangle {
                 y: firstSyncWaitingMoreButton.height
 
                 MenuItem {
+                    text: "Use a different address"
+                    onTriggered: banner.root.focusPeerAddressField()
+                }
+
+                MenuItem {
                     text: "Copy help note"
                     enabled: banner.root.runtimeAccessReady
                     onTriggered: banner.root.copyFirstSyncWaitingHelpNote()

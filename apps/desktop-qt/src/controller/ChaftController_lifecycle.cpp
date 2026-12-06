@@ -1342,6 +1342,21 @@ bool ChaftController::stageWorkspaceJoinRequest(const QString &displayName,
     return true;
   }
 
+QStringList ChaftController::accessHandoffPeerEndpoints(const QVariantMap &artifact,
+                                                        const QString &legacyEndpoint) const {
+    const auto object = QJsonObject::fromVariantMap(artifact);
+    const auto endpoints = workspaceInviteHandoffEndpoints(
+        object, legacyEndpoint, QDateTime::currentMSecsSinceEpoch());
+    const bool advertised = object.value(QStringLiteral("peerSharing")).isObject();
+    QStringList usable;
+    for (const auto &endpoint : endpoints) {
+      if (peerAddressAvailableForSync(endpoint, advertised)) {
+        usable.append(endpoint);
+      }
+    }
+    return usable;
+  }
+
 bool ChaftController::submitWorkspaceJoinRequestDirect(
       const QString &peerEndpoint, const QString &workspaceId,
       const QString &requestJson) {
@@ -1361,19 +1376,14 @@ bool ChaftController::submitWorkspaceJoinRequestDirect(
     const auto normalizedWorkspaceId = workspaceId.trimmed();
     const auto normalizedRequestJson = requestJson.trimmed();
     QString metadataError;
-    if (normalizedPeerEndpoint.isEmpty()) {
-      setSyncStatus(QStringLiteral("admin sharing address required"));
-      return false;
-    }
-    if (!validatePeerEndpointForUse(normalizedPeerEndpoint, &metadataError) ||
-        (!normalizedWorkspaceId.isEmpty() &&
+    if ((!normalizedWorkspaceId.isEmpty() &&
          !validateMetadataTextForWrite(
              normalizedWorkspaceId, kMaxWorkspaceIdBytes,
              QStringLiteral("workspace ID"), QStringLiteral("128 bytes"),
              &metadataError)) ||
         !validateMetadataTextForWrite(
             normalizedRequestJson, kMaxPendingJoinRequestArtifactBytes,
-            QStringLiteral("access request"), QStringLiteral("8 KB"),
+            QStringLiteral("access request"), QStringLiteral("16 KB"),
             &metadataError)) {
       setSyncStatus(metadataError);
       return false;
@@ -1400,8 +1410,24 @@ bool ChaftController::submitWorkspaceJoinRequestDirect(
       return false;
     }
 
+    const auto request = requestDocument.object();
+    if (!request.value(QStringLiteral("peerSharing")).isObject() &&
+        !normalizedPeerEndpoint.isEmpty() &&
+        !validatePeerEndpointForUse(normalizedPeerEndpoint, &metadataError)) {
+      setSyncStatus(metadataError);
+      return false;
+    }
+    const auto endpoints = accessHandoffPeerEndpoints(request.toVariantMap(),
+                                                       normalizedPeerEndpoint);
+    if (endpoints.isEmpty()) {
+      setSyncStatus(normalizedPeerEndpoint.isEmpty()
+                        ? QStringLiteral("teammate address required")
+                        : QStringLiteral("no eligible teammate addresses are available"));
+      return false;
+    }
+
     setSyncStatus(QStringLiteral("sending access request..."));
-    runWorkspaceJoinRequestDirectSubmit(normalizedPeerEndpoint,
+    runWorkspaceJoinRequestDirectSubmit(endpoints,
                                         normalizedWorkspaceId,
                                         normalizedRequestJson, requestId);
     return true;

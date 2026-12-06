@@ -905,7 +905,8 @@ void ChaftController::runAccessEnvelopePullFromPeer(const QString &peerEndpoint,
         });
   }
 
-bool ChaftController::queueJoinRequestInboxRefresh(bool userInitiated) {
+bool ChaftController::queueJoinRequestInboxRefresh(bool userInitiated,
+                                                     bool rotateHostedWorkspaces) {
     if (!hasRuntimeWorkspace()) {
       if (userInitiated) {
         setSyncStatus(QStringLiteral("open a workspace first"));
@@ -935,6 +936,19 @@ bool ChaftController::queueJoinRequestInboxRefresh(bool userInitiated) {
       return false;
     }
 
+    if (rotateHostedWorkspaces) {
+      QStringList localWorkspaces{workspaceId};
+      for (const auto &value : m_workspaceSummaries) {
+        const auto localId = value.toMap().value(QStringLiteral("workspaceId")).toString();
+        if (!localId.isEmpty() && !localWorkspaces.contains(localId)) {
+          localWorkspaces.append(localId);
+        }
+      }
+      const auto previous = localWorkspaces.indexOf(m_lastHostedJoinRequestWorkspace);
+      workspaceId = localWorkspaces.at((previous + 1) % localWorkspaces.size());
+      m_lastHostedJoinRequestWorkspace = workspaceId;
+    }
+
     setJoinRequestInboxInFlight(true);
     if (userInitiated) {
       setSyncStatus(QStringLiteral("checking access requests..."));
@@ -952,7 +966,7 @@ void ChaftController::scheduleJoinRequestInboxPoll() {
       if (!peerHosting()) {
         return;
       }
-      queueJoinRequestInboxRefresh(false);
+      queueJoinRequestInboxRefresh(false, true);
       scheduleJoinRequestInboxPoll();
     });
   }

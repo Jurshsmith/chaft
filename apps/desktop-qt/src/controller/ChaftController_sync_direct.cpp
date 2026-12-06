@@ -122,7 +122,9 @@ bool ChaftController::savePrivateRoomHistoryRecovery(const QString &workspaceId,
 
 bool ChaftController::rememberFirstHistory(const QString &workspaceId,
                                            const QString &source,
-                                           int privateRoomCount) {
+                                           int privateRoomCount,
+                                           const QVariantList &bootstrapRoutes,
+                                           const QString &primaryEndpoint) {
     const auto target = normalizedSelectedWorkspaceId(workspaceId);
     if (target.isEmpty() || (source != QStringLiteral("access") &&
                              source != QStringLiteral("recovery"))) {
@@ -132,7 +134,12 @@ bool ChaftController::rememberFirstHistory(const QString &workspaceId,
     if (source == QStringLiteral("recovery") && privateRoomCount >= 0) {
       row.insert(QStringLiteral("privateRoomCount"), privateRoomCount);
     }
+    if (source == QStringLiteral("access") && !bootstrapRoutes.isEmpty()) {
+      row.insert(QStringLiteral("bootstrapRoutes"), bootstrapRoutes);
+      row.insert(QStringLiteral("primaryEndpoint"), primaryEndpoint);
+    }
     m_pendingFirstHistory.insert(target, row);
+    m_pendingFirstHistory = sanitizedPendingFirstHistory(m_pendingFirstHistory);
     const auto persisted = persistDesktopConfig();
     emit pendingFirstHistoryChanged();
     return persisted;

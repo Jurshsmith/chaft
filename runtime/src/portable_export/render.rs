@@ -436,6 +436,13 @@ pub(crate) fn portable_actor_history(
             } => {
                 roles.insert(invitee_device_id.clone(), *role);
             }
+            EventBody::WorkspacePeerInviteRedeemed {
+                invitee_device_id, ..
+            } => {
+                roles
+                    .entry(invitee_device_id.clone())
+                    .or_insert(WorkspaceRole::Member);
+            }
             EventBody::MemberRoleUpdated {
                 member_device_id,
                 role,
@@ -663,6 +670,8 @@ pub(crate) fn portable_event_body_scope(
         | EventBody::WorkspaceInviteRecorded { .. }
         | EventBody::WorkspaceInviteCapabilityCreated { .. }
         | EventBody::WorkspaceInviteClaimed { .. }
+        | EventBody::WorkspacePeerInviteCreated { .. }
+        | EventBody::WorkspacePeerInviteRedeemed { .. }
         | EventBody::WorkspaceInviteResolved { .. }
         | EventBody::WorkspaceJoinRequestRecorded { .. }
         | EventBody::WorkspaceJoinRequestResolved { .. }

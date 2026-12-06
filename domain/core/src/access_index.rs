@@ -1,10 +1,12 @@
 use std::collections::{HashMap, HashSet};
 
+use chaft_identity::{validate_peer_invite_capability_key, verify_peer_invite_claim};
 use chaft_types::{
-    ChannelId, ContentKeyScope, DeviceId, EventBody, EventId, MessageId, PersonId, SignedEvent,
-    WorkspaceId, WorkspaceJoinRequestResolution, WorkspaceRole,
+    ChannelId, ContentKeyScope, DeviceId, EventBody, EventId, MessageId, PeerInviteClaim, PersonId,
+    SignedEvent, WorkspaceId, WorkspaceJoinRequestResolution, WorkspaceRole,
     effective_workspace_invite_max_claims,
 };
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 use crate::{
     AuthorizationError,
@@ -27,6 +29,9 @@ pub struct WorkspaceAccessIndex {
     messages: HashMap<MessageId, MessageAccess>,
     event_channels: HashMap<EventId, ChannelId>,
     invites: HashMap<String, WorkspaceInviteAccess>,
+    peer_invite_request_ids: HashSet<String>,
+    peer_invite_event_parents: HashMap<EventId, Vec<EventId>>,
+    has_full_invite_history: bool,
     join_requests: HashMap<String, WorkspaceJoinRequestAccess>,
     person_links: HashMap<DeviceId, PersonId>,
     removed_device_ids: HashSet<DeviceId>,
@@ -59,6 +64,24 @@ pub(crate) struct WorkspaceInviteAccess {
     claimed_device_ids: HashSet<DeviceId>,
     claimed_request_ids: HashSet<String>,
     approved_device_request_pairs: HashSet<(DeviceId, String)>,
+    peer_terms: Option<PeerInviteTerms>,
+}
+
+#[derive(Debug, Clone)]
+struct PeerInviteTerms {
+    creation_event_id: EventId,
+    created_at_ms: u64,
+    expires_at_ms: u64,
+    capability_public_key: String,
+    admissions: HashMap<DeviceId, PeerInviteClaim>,
+    revocation_event_ids: HashSet<EventId>,
+}
+
+fn peer_invite_times(event: &SignedEvent, expires_at: &str) -> Option<(u64, u64)> {
+    let created_at_ms = u64::try_from(event.event.timestamp.physical_ms).ok()?;
+    let expires_at = OffsetDateTime::parse(expires_at, &Rfc3339).ok()?;
+    let expires_at_ms = u64::try_from(expires_at.unix_timestamp_nanos() / 1_000_000).ok()?;
+    (created_at_ms > 0 && expires_at_ms > created_at_ms).then_some((created_at_ms, expires_at_ms))
 }
 
 #[derive(Debug, Clone)]
@@ -76,6 +99,9 @@ impl WorkspaceAccessIndex {
             messages: HashMap::new(),
             event_channels: HashMap::new(),
             invites: HashMap::new(),
+            peer_invite_request_ids: HashSet::new(),
+            peer_invite_event_parents: HashMap::new(),
+            has_full_invite_history: true,
             join_requests: HashMap::new(),
             person_links: HashMap::new(),
             removed_device_ids: HashSet::new(),
@@ -261,6 +287,34 @@ impl WorkspaceAccessIndex {
                     require_role(author_role, Action::InviteMember)
                 }
             }
+            EventBody::WorkspacePeerInviteCreated {
+                invite_id,
+                expires_at,
+                capability_public_key,
+                ..
+            } => {
+                let author_role = self.require_rooted_member(&event.event.author_device_id)?;
+                require_role(author_role, Action::InviteMember)?;
+                if self.invites.contains_key(invite_id) {
+                    return Err(AuthorizationError::InviteAlreadyCreated {
+                        invite_id: invite_id.clone(),
+                    });
+                }
+                if !self.has_full_invite_history {
+                    return Err(AuthorizationError::PeerInviteHistoryRequired {
+                        invite_id: invite_id.clone(),
+                    });
+                }
+                if event.event.channel_id.is_some()
+                    || peer_invite_times(event, expires_at).is_none()
+                    || !validate_peer_invite_capability_key(capability_public_key)
+                {
+                    return Err(AuthorizationError::InvalidPeerInvite {
+                        invite_id: invite_id.clone(),
+                    });
+                }
+                Ok(())
+            }
             EventBody::WorkspaceInviteClaimed {
                 invite_id,
                 invitee_device_id,
@@ -273,6 +327,11 @@ impl WorkspaceAccessIndex {
                         invite_id: invite_id.clone(),
                     }
                 })?;
+                if invite.peer_terms.is_some() {
+                    return Err(AuthorizationError::InvalidPeerInvite {
+                        invite_id: invite_id.clone(),
+                    });
+                }
                 if invite.revoked {
                     return Err(AuthorizationError::InviteRevoked {
                         invite_id: invite_id.clone(),
@@ -312,6 +371,20 @@ impl WorkspaceAccessIndex {
                 }
                 Ok(())
             }
+            EventBody::WorkspacePeerInviteRedeemed {
+                invite_id,
+                request_id,
+                invitee_device_id,
+                redeemed_at_ms,
+                proof_json,
+            } => self.authorize_peer_invite_redemption(
+                event,
+                invite_id,
+                request_id,
+                invitee_device_id,
+                *redeemed_at_ms,
+                proof_json,
+            ),
             EventBody::WorkspaceInviteResolved { invite_id, .. } => {
                 let author_role = self.require_rooted_member(&event.event.author_device_id)?;
                 require_role(author_role, Action::InviteMember)?;
@@ -320,6 +393,19 @@ impl WorkspaceAccessIndex {
                         invite_id: invite_id.clone(),
                     }
                 })?;
+                if let Some(terms) = &invite.peer_terms {
+                    if event.event.channel_id.is_some() {
+                        return Err(AuthorizationError::InvalidPeerInvite {
+                            invite_id: invite_id.clone(),
+                        });
+                    }
+                    if self.peer_invite_has_prior_revocation(event, terms) {
+                        return Err(AuthorizationError::InviteRevoked {
+                            invite_id: invite_id.clone(),
+                        });
+                    }
+                    return Ok(());
+                }
                 if invite.revoked {
                     return Err(AuthorizationError::InviteRevoked {
                         invite_id: invite_id.clone(),
@@ -691,8 +777,129 @@ impl WorkspaceAccessIndex {
         }
     }
 
+    fn authorize_peer_invite_redemption(
+        &self,
+        event: &SignedEvent,
+        invite_id: &str,
+        request_id: &str,
+        invitee_device_id: &DeviceId,
+        redeemed_at_ms: u64,
+        proof_json: &str,
+    ) -> Result<(), AuthorizationError> {
+        let author = &event.event.author_device_id;
+        let author_role = self.require_rooted_member(author)?;
+        require_role(author_role, Action::RedeemWorkspacePeerInvite)?;
+        if !self.has_full_invite_history {
+            return Err(AuthorizationError::PeerInviteHistoryRequired {
+                invite_id: invite_id.to_owned(),
+            });
+        }
+        let invalid = || AuthorizationError::InvalidPeerInvite {
+            invite_id: invite_id.to_owned(),
+        };
+        let invite =
+            self.invites
+                .get(invite_id)
+                .ok_or_else(|| AuthorizationError::InviteNotFound {
+                    invite_id: invite_id.to_owned(),
+                })?;
+        let terms = invite.peer_terms.as_ref().ok_or_else(invalid)?;
+        if self.peer_invite_has_prior_revocation(event, terms) {
+            return Err(AuthorizationError::InviteRevoked {
+                invite_id: invite_id.to_owned(),
+            });
+        }
+        if event.event.channel_id.is_some()
+            || author == invitee_device_id
+            || self.removed_device_ids.contains(invitee_device_id)
+            || !event.event.parents.contains(&terms.creation_event_id)
+            || u64::try_from(event.event.timestamp.physical_ms).ok() != Some(redeemed_at_ms)
+            || redeemed_at_ms < terms.created_at_ms
+        {
+            return Err(invalid());
+        }
+        if redeemed_at_ms >= terms.expires_at_ms {
+            return Err(AuthorizationError::PeerInviteExpired {
+                invite_id: invite_id.to_owned(),
+            });
+        }
+        let claim = serde_json::from_str::<PeerInviteClaim>(proof_json).map_err(|_| invalid())?;
+        if claim.fields.workspace_id != self.workspace_id.0
+            || claim.fields.invite_id != invite_id
+            || claim.fields.request_id != request_id
+            || claim.fields.claimant_device_id != invitee_device_id.0
+            || !verify_peer_invite_claim(&terms.capability_public_key, &claim)
+        {
+            return Err(invalid());
+        }
+        if self.roles.contains_key(invitee_device_id)
+            && terms.admissions.get(invitee_device_id) == Some(&claim)
+        {
+            // A concurrent response to the same claimant may be a parent of
+            // later events. Accept its proof without granting membership again.
+            return Ok(());
+        }
+        if self.roles.contains_key(invitee_device_id)
+            || terms.admissions.contains_key(invitee_device_id)
+            || self.peer_invite_request_ids.contains(request_id)
+        {
+            return Err(AuthorizationError::InviteAlreadyClaimed {
+                invite_id: invite_id.to_owned(),
+                invitee_device_id: invitee_device_id.clone(),
+                request_id: request_id.to_owned(),
+            });
+        }
+        if let Some(request) = self.join_requests.get(request_id) {
+            if &request.requester_device_id != invitee_device_id {
+                return Err(AuthorizationError::InviteTargetMismatch {
+                    invite_id: invite_id.to_owned(),
+                    expected_device_id: request.requester_device_id.clone(),
+                    actual_device_id: invitee_device_id.clone(),
+                });
+            }
+            if request.resolved.is_some() {
+                return Err(AuthorizationError::JoinRequestAlreadyResolved {
+                    request_id: request_id.to_owned(),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn peer_invite_has_prior_revocation(
+        &self,
+        event: &SignedEvent,
+        terms: &PeerInviteTerms,
+    ) -> bool {
+        if terms.revocation_event_ids.is_empty() {
+            return false;
+        }
+        let mut unseen = event.event.parents.iter().collect::<Vec<_>>();
+        let mut visited = HashSet::new();
+        while let Some(parent_id) = unseen.pop() {
+            if terms.revocation_event_ids.contains(parent_id) {
+                return true;
+            }
+            if visited.insert(parent_id)
+                && let Some(parents) = self.peer_invite_event_parents.get(parent_id)
+            {
+                unseen.extend(parents);
+            }
+        }
+        false
+    }
+
     fn apply_authorized(&mut self, event: &SignedEvent) {
         self.snapshot_sequence = self.snapshot_sequence.saturating_add(1);
+        if !self.peer_invite_event_parents.is_empty()
+            || matches!(
+                event.event.body,
+                EventBody::WorkspacePeerInviteCreated { .. }
+            )
+        {
+            self.peer_invite_event_parents
+                .insert(event.event_id.clone(), event.event.parents.clone());
+        }
         match &event.event.body {
             EventBody::WorkspaceCreated { .. } => {
                 self.root_seen = true;
@@ -744,6 +951,7 @@ impl WorkspaceAccessIndex {
                         claimed_device_ids: HashSet::new(),
                         claimed_request_ids: HashSet::new(),
                         approved_device_request_pairs,
+                        peer_terms: None,
                     },
                 );
                 if let Some(req_id) = request_id
@@ -769,8 +977,38 @@ impl WorkspaceAccessIndex {
                         claimed_device_ids: HashSet::new(),
                         claimed_request_ids: HashSet::new(),
                         approved_device_request_pairs: HashSet::new(),
+                        peer_terms: None,
                     },
                 );
+            }
+            EventBody::WorkspacePeerInviteCreated {
+                invite_id,
+                expires_at,
+                capability_public_key,
+                ..
+            } => {
+                if let Some((created_at_ms, expires_at_ms)) = peer_invite_times(event, expires_at) {
+                    self.invites.insert(
+                        invite_id.clone(),
+                        WorkspaceInviteAccess {
+                            max_claims: u32::MAX,
+                            claim_count: 0,
+                            revoked: false,
+                            invitee_device_id: None,
+                            claimed_device_ids: HashSet::new(),
+                            claimed_request_ids: HashSet::new(),
+                            approved_device_request_pairs: HashSet::new(),
+                            peer_terms: Some(PeerInviteTerms {
+                                creation_event_id: event.event_id.clone(),
+                                created_at_ms,
+                                expires_at_ms,
+                                capability_public_key: capability_public_key.clone(),
+                                admissions: HashMap::new(),
+                                revocation_event_ids: HashSet::new(),
+                            }),
+                        },
+                    );
+                }
             }
             EventBody::WorkspaceInviteClaimed {
                 invite_id,
@@ -792,12 +1030,42 @@ impl WorkspaceAccessIndex {
                     req.resolved = Some(WorkspaceJoinRequestResolution::Approved);
                 }
             }
-            EventBody::WorkspaceInviteResolved { invite_id, .. } => {
+            EventBody::WorkspacePeerInviteRedeemed {
+                invite_id,
+                request_id,
+                invitee_device_id,
+                proof_json,
+                ..
+            } => {
                 if let Some(invite) = self.invites.get_mut(invite_id)
-                    && !invite.revoked
-                    && invite.claim_count < invite.max_claims
+                    && let Some(terms) = &mut invite.peer_terms
+                    && let std::collections::hash_map::Entry::Vacant(admission) =
+                        terms.admissions.entry(invitee_device_id.clone())
+                    && let Ok(claim) = serde_json::from_str::<PeerInviteClaim>(proof_json)
                 {
-                    invite.revoked = true;
+                    admission.insert(claim);
+                    self.roles
+                        .insert(invitee_device_id.clone(), WorkspaceRole::Member);
+                    self.peer_invite_request_ids.insert(request_id.clone());
+                    invite.claim_count = invite.claim_count.saturating_add(1);
+                    invite.claimed_device_ids.insert(invitee_device_id.clone());
+                    invite.claimed_request_ids.insert(request_id.clone());
+                    invite
+                        .approved_device_request_pairs
+                        .insert((invitee_device_id.clone(), request_id.clone()));
+                    if let Some(request) = self.join_requests.get_mut(request_id) {
+                        request.resolved = Some(WorkspaceJoinRequestResolution::Approved);
+                    }
+                }
+            }
+            EventBody::WorkspaceInviteResolved { invite_id, .. } => {
+                if let Some(invite) = self.invites.get_mut(invite_id) {
+                    if let Some(terms) = &mut invite.peer_terms {
+                        terms.revocation_event_ids.insert(event.event_id.clone());
+                        invite.revoked = true;
+                    } else if invite.claim_count < invite.max_claims {
+                        invite.revoked = true;
+                    }
                 }
             }
             EventBody::WorkspaceJoinRequestRecorded {
@@ -986,6 +1254,8 @@ impl WorkspaceAccessIndex {
             EventBody::WorkspaceInviteRecorded { .. }
                 | EventBody::WorkspaceInviteCapabilityCreated { .. }
                 | EventBody::WorkspaceInviteClaimed { .. }
+                | EventBody::WorkspacePeerInviteCreated { .. }
+                | EventBody::WorkspacePeerInviteRedeemed { .. }
                 | EventBody::WorkspaceInviteResolved { .. }
         ) {
             for invite in self.invites.values_mut() {
