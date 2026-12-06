@@ -51,10 +51,15 @@ Dialog {
     readonly property bool incomingAccessRequest:
         root.credentialKind === "chaft.workspace-join-request.v1"
         || root.credentialKind === "chaft.workspace-invite-claim.v1"
+    readonly property string incomingAccessRequestWorkspaceId: root.incomingAccessRequest
+        ? String(root.credentialObject.workspaceId || "").trim() : ""
+    readonly property bool incomingAccessRequestForAnotherWorkspace: root.app
+        && root.incomingAccessRequestWorkspaceId.length > 0
+        && root.incomingAccessRequestWorkspaceId !== root.app.currentWorkspaceId()
     readonly property bool canReviewIncomingAccessRequest:
         root.incomingAccessRequest && root.app.runtimeWorkReady
         && root.app.canManageWorkspaceAccess()
-        && String(root.credentialObject.workspaceId || "") === root.app.currentWorkspaceId()
+        && root.incomingAccessRequestWorkspaceId === root.app.currentWorkspaceId()
         && String(root.app.workspaceSnapshot.workspaceId || "") === root.app.currentWorkspaceId()
     readonly property var recoveryBundle: root.app
         ? root.app.credentialRecoveryBundleObject(root.credentialObject)
@@ -104,7 +109,9 @@ Dialog {
     readonly property var workspaceCard: root.app
         ? root.app.workspaceCardObjectFromCredentials(credentialsArea.text)
         : null
-    readonly property bool workspaceCardAllowsRequests: !root.secureInviteExpired
+    readonly property bool requestInviteExpired: root.secureInviteExpired
+        || (root.approvalInviteNeedsRequest && root.app.inviteExpired(root.workspaceInvite.expiresAt))
+    readonly property bool workspaceCardAllowsRequests: !root.requestInviteExpired
         && (root.workspaceCard === null
             || (root.app && root.app.workspaceAccessPolicyAllowsRequests(root.workspaceCard.accessPolicy)))
     readonly property bool joinRequestHasContext: root.workspaceCard !== null
@@ -914,6 +921,17 @@ Dialog {
                             color: root.credentialSummary.warning ? Tokens.warningText : Tokens.textMuted
                             font.pixelSize: Tokens.fontSizeXs
                             wrapMode: Text.WordWrap
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            visible: root.incomingAccessRequestForAnotherWorkspace
+                            text: "This request belongs to another workspace. Switch to that workspace and reopen the request to review it."
+                            color: Tokens.warningText
+                            font.pixelSize: Tokens.fontSizeXs
+                            wrapMode: Text.WordWrap
+                            Accessible.role: Accessible.AlertMessage
+                            Accessible.name: text
                         }
 
                         Repeater {

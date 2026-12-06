@@ -127,7 +127,7 @@ ColumnLayout {
 
         Text {
             Layout.fillWidth: true
-            text: root.secureInviteExpired
+            text: root.requestInviteExpired
                 ? "Invite expired"
                 : "Invite required"
             color: Tokens.textStrong
@@ -138,8 +138,8 @@ ColumnLayout {
 
         Text {
             Layout.fillWidth: true
-            text: root.secureInviteExpired
-                ? "Ask an owner or admin for a fresh secure invite."
+            text: root.requestInviteExpired
+                ? "Ask an owner or admin for a fresh invite."
                 : "This workspace is invite only. Ask an owner or admin for a Chaft invite, then paste or open it here."
             color: Tokens.textMuted
             font.pixelSize: Tokens.fontSizeXs
