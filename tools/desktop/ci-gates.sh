@@ -84,6 +84,8 @@ run_contracts() {
     run_step \
       "QML contract tests" \
       env QT_QPA_PLATFORM=offscreen \
+      QT_QUICK_CONTROLS_STYLE=Basic \
+      QT_QUICK_BACKEND=software \
       qmltestrunner \
       -input "$repo_root/apps/desktop-qt/tests" \
       -import "$repo_root/apps/desktop-qt/qml"
