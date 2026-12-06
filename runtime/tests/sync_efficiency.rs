@@ -264,8 +264,30 @@ async fn no_change_sync_keeps_persistent_gap_health_after_cache_corruption_and_r
     assert_eq!(cached.pulled.gaps, initial.pulled.gaps);
 
     let health_cache_path = target_dir.path().join("materialization-health-cache.json");
-    assert!(health_cache_path.is_file());
-    std::fs::write(&health_cache_path, br#"{"schemaVersion":1,"workspaces":["#)
+    let mut legacy_cache: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(&health_cache_path).expect("read derived materialization health cache"),
+    )
+    .expect("materialization health cache contains valid JSON");
+    legacy_cache["schemaVersion"] = 1.into();
+    legacy_cache["workspaces"][0]
+        .as_object_mut()
+        .expect("workspace health cache entry")
+        .remove("deleted");
+    std::fs::write(
+        &health_cache_path,
+        serde_json::to_vec(&legacy_cache).unwrap(),
+    )
+    .expect("replace cache with previous format");
+    transport.reset_inventory_fetch_count();
+    let upgraded = target
+        .sync_workspace_direct(&transport, &peer, workspace_id.clone())
+        .await
+        .expect("recompute gap health from the previous cache format");
+    assert_eq!(transport.inventory_fetch_count(), 1);
+    assert_eq!(upgraded.pulled.gaps, initial.pulled.gaps);
+    assert!(!upgraded.pulled.deleted);
+
+    std::fs::write(&health_cache_path, br#"{"schemaVersion":2,"workspaces":["#)
         .expect("corrupt derived materialization health cache");
     drop(target);
 
@@ -284,7 +306,8 @@ async fn no_change_sync_keeps_persistent_gap_health_after_cache_corruption_and_r
         &std::fs::read(health_cache_path).expect("read repaired health cache"),
     )
     .expect("health cache was rewritten as valid JSON");
-    assert_eq!(repaired_cache["schemaVersion"], 1);
+    assert_eq!(repaired_cache["schemaVersion"], 2);
+    assert_eq!(repaired_cache["workspaces"][0]["deleted"], false);
 
     shutdown_tx.send(()).expect("stop persistent-gap peer");
     server_task
