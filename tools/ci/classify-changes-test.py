@@ -105,6 +105,23 @@ class PathClassificationTests(unittest.TestCase):
             },
         )
 
+    def test_invite_redemption_service_runs_rust_coverage(self) -> None:
+        paths_and_scopes = {
+            "Cargo.toml": {"rust", "rust_test", "rust_smoke", "formal"},
+            "src/http.rs": {"rust", "rust_test", "rust_smoke", "formal"},
+            "src/ledger/tests.rs": {"rust", "rust_test"},
+            "Dockerfile": {"rust", "rust_test"},
+            "Dockerfile.dockerignore": {"rust", "rust_test"},
+            "docker-entrypoint.sh": {"rust", "rust_test"},
+            "README.md": set(),
+        }
+        for path, scopes in paths_and_scopes.items():
+            with self.subTest(path=path):
+                result = self.classify("apps/chaft-invite-redemption/" + path)
+                self.assertEqual(enabled(result), scopes)
+                self.assertEqual(result.unknown_paths, ())
+                self.assertFalse(result.scopes["full"])
+
     def test_cli_source_reaches_desktop_smoke(self) -> None:
         result = self.classify("apps/chaft-cli/src/main.rs")
         self.assertEqual(
@@ -229,6 +246,15 @@ class PathClassificationTests(unittest.TestCase):
             enabled(result),
             {"desktop_contract", "desktop", "release_contract", "package", "local_install"},
         )
+
+    def test_bundled_invite_redemption_config_runs_native_build_and_packaging(self) -> None:
+        result = self.classify("packaging/invite-redemption.json")
+        self.assertEqual(
+            enabled(result),
+            {"desktop_contract", "desktop", "release_contract", "package", "local_install"},
+        )
+        self.assertEqual(result.unknown_paths, ())
+        self.assertFalse(result.scopes["full"])
 
     def test_packaging_and_release_tools_avoid_rust_and_debug_desktop(self) -> None:
         for path in (

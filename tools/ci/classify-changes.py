@@ -96,9 +96,18 @@ WEBSITE_ROOT_FILES = frozenset(
         "SECURITY.md",
     }
 )
+INVITE_REDEMPTION_PREFIX = "apps/chaft-invite-redemption/"
+INVITE_REDEMPTION_DEPLOY_INPUTS = frozenset(
+    {
+        INVITE_REDEMPTION_PREFIX + "Dockerfile",
+        INVITE_REDEMPTION_PREFIX + "Dockerfile.dockerignore",
+        INVITE_REDEMPTION_PREFIX + "docker-entrypoint.sh",
+    }
+)
 RUST_WORKSPACE_PREFIXES = (
     "application/",
     "apps/chaft-cli/",
+    INVITE_REDEMPTION_PREFIX,
     "apps/chaft-node/",
     "bindings/ffi/",
     "domain/",
@@ -111,13 +120,16 @@ RUST_WORKSPACE_PREFIXES = (
 )
 RUST_TEST_ONLY_FILES = frozenset(
     {
+        INVITE_REDEMPTION_PREFIX + "src/ledger/tests.rs",
         "bindings/ffi/ffi-exports.txt",
         "bindings/ffi/ffi-json-contract.snapshot.json",
         "bindings/ffi/src/tests.rs",
     }
 )
 DESKTOP_RUST_PREFIXES = tuple(
-    prefix for prefix in RUST_WORKSPACE_PREFIXES if prefix != "tests/"
+    prefix
+    for prefix in RUST_WORKSPACE_PREFIXES
+    if prefix not in {"tests/", INVITE_REDEMPTION_PREFIX}
 )
 ROOT_RUST_RELEASE_INPUTS = frozenset(
     {
@@ -127,7 +139,9 @@ ROOT_RUST_RELEASE_INPUTS = frozenset(
     }
 )
 ROOT_RUST_QUALITY_CONFIGS = frozenset({"clippy.toml", "deny.toml"})
-ROOT_DESKTOP_INPUTS = frozenset({"CMakeLists.txt", "CMakePresets.json"})
+ROOT_DESKTOP_INPUTS = frozenset(
+    {"CMakeLists.txt", "CMakePresets.json", "packaging/invite-redemption.json"}
+)
 ROOT_DESKTOP_QUALITY_CONFIGS = frozenset(
     {".clang-format", ".clang-tidy", ".qmllint.ini"}
 )
@@ -323,6 +337,11 @@ def classify_path(path: str) -> PathImpact:
 
     if path.startswith("benchmarks/"):
         return PathImpact(frozenset({"rust", "benchmark"}))
+
+    if path == INVITE_REDEMPTION_PREFIX + "README.md":
+        return PathImpact(frozenset())
+    if path in INVITE_REDEMPTION_DEPLOY_INPUTS:
+        return PathImpact(frozenset({"rust", "rust_test"}))
 
     if _is_rust_test_only(path):
         if (
