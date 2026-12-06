@@ -177,6 +177,44 @@ fn native_iroh_endpoint_rejects_zero_port_direct_address() {
 }
 
 #[test]
+fn native_iroh_endpoint_accepts_reserved_forward_compat_query_params_and_rejects_unknown_keys() {
+    let endpoint_id = SecretKey::generate().public();
+    let base = format!("iroh://{endpoint_id}");
+    let with_reserved_addr =
+        format!("{base}?addr=127.0.0.1:7777&v=2&alpn=dev.chaft.sync.v2&x-cap=rbsr");
+    let parsed_addr =
+        parse_native_endpoint(&with_reserved_addr, &IrohTransportConfig::default()).unwrap();
+    assert_eq!(parsed_addr.endpoint, format!("{base}?addr=127.0.0.1:7777"));
+
+    let discovery_only = format!("{base}?v=2");
+    assert!(matches!(
+        parse_native_endpoint(&discovery_only, &IrohTransportConfig::default()),
+        Err(NetError::Unavailable(_))
+    ));
+    let discovery_config = IrohTransportConfig {
+        allow_public_discovery: true,
+        ..IrohTransportConfig::default()
+    };
+    let parsed_discovery = parse_native_endpoint(&discovery_only, &discovery_config).unwrap();
+    assert_eq!(parsed_discovery.endpoint, base);
+
+    for bad in [
+        format!("{base}?addr=127.0.0.1:7777&foo=bar"),
+        format!("{base}?addr=127.0.0.1:7777&v=0"),
+        format!("{base}?addr=127.0.0.1:7777&x-a=bad space"),
+        format!("{base}?x-1=a&x-2=b&x-3=c&x-4=d&x-5=e&x-6=f&x-7=g&x-8=h&x-9=i"),
+    ] {
+        assert!(
+            matches!(
+                parse_native_endpoint(&bad, &discovery_config),
+                Err(NetError::Protocol(_))
+            ),
+            "expected protocol error for {bad}"
+        );
+    }
+}
+
+#[test]
 fn iroh_transport_config_from_env_lookup_keeps_public_network_off_by_default() {
     let config = IrohTransportConfig::from_env_lookup(|_| None);
 
@@ -1000,6 +1038,7 @@ async fn native_iroh_fetch_blobs_splits_after_bounded_oversized_response_error()
                     inventory_total_count: None,
                     inventory_next_cursor: None,
                     rbsr_results: Vec::new(),
+                    peer_capabilities: None,
                 }
             } else {
                 let blobs = request
@@ -1023,6 +1062,7 @@ async fn native_iroh_fetch_blobs_splits_after_bounded_oversized_response_error()
                     inventory_total_count: None,
                     inventory_next_cursor: None,
                     rbsr_results: Vec::new(),
+                    peer_capabilities: None,
                 }
             };
             write_native_test_response(&mut stream, response).await;
@@ -1166,6 +1206,7 @@ async fn native_iroh_put_blob_chunked_uploads_repeated_chunk_hash_once() {
                         inventory_total_count: None,
                         inventory_next_cursor: None,
                         rbsr_results: Vec::new(),
+                        peer_capabilities: None,
                     }
                 }
                 1 => {
@@ -1191,6 +1232,7 @@ async fn native_iroh_put_blob_chunked_uploads_repeated_chunk_hash_once() {
                         inventory_total_count: None,
                         inventory_next_cursor: None,
                         rbsr_results: Vec::new(),
+                        peer_capabilities: None,
                     }
                 }
                 _ => {
@@ -1211,6 +1253,7 @@ async fn native_iroh_put_blob_chunked_uploads_repeated_chunk_hash_once() {
                         inventory_total_count: None,
                         inventory_next_cursor: None,
                         rbsr_results: Vec::new(),
+                        peer_capabilities: None,
                     }
                 }
             };

@@ -58,6 +58,7 @@ fn empty_sync_request(kind: WireSyncRequestKind) -> WireSyncRequest {
         inventory_limit: None,
         inventory_after_rowid: None,
         rbsr_ranges: Vec::new(),
+        peer_capabilities: None,
     }
 }
 

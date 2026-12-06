@@ -1,6 +1,7 @@
 use chaft_types::{
-    ChannelId, DeviceId, EventId, MessageId, PersonId, SignedTrustSnapshot, TrustSnapshot,
-    TrustSnapshotChannel, TrustSnapshotEventChannel, TrustSnapshotInvite, TrustSnapshotJoinRequest,
+    ChannelId, DeviceId, EventId, MAX_SUPPORTED_SIGNABLE_EVENT_SCHEMA_VERSION, MessageId,
+    PersonId, SignedTrustSnapshot, TrustSnapshot, TrustSnapshotChannel,
+    TrustSnapshotEventChannel, TrustSnapshotInvite, TrustSnapshotJoinRequest,
     TrustSnapshotMessage, TrustSnapshotPersonDeviceLink, TrustSnapshotRole,
     TrustSnapshotThresholdPolicy, TrustSnapshotThresholdProposal, TrustSnapshotThresholdRecovery,
     TrustSnapshotThresholdShare, WorkspaceId,
@@ -453,8 +454,9 @@ pub fn decode_trust_snapshot(bytes: &[u8]) -> Result<SignedTrustSnapshot, WireEr
         Err(_) => {
             let signed: SignedTrustSnapshot =
                 serde_json::from_slice(bytes).map_err(WireError::TrustSnapshot)?;
-            if signed.root_event.event.schema_version == 0 {
-                return Err(WireError::InvalidSchemaVersion(0));
+            let schema_version = signed.root_event.event.schema_version;
+            if schema_version == 0 || schema_version > MAX_SUPPORTED_SIGNABLE_EVENT_SCHEMA_VERSION {
+                return Err(WireError::InvalidSchemaVersion(schema_version));
             }
             verify_signed_event_id(&signed.root_event)?;
             Ok(signed)

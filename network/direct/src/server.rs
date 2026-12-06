@@ -350,6 +350,7 @@ pub(crate) fn sync_error_response(error: NetError) -> WireSyncResponse {
         inventory_total_count: None,
         inventory_next_cursor: None,
         rbsr_results: Vec::new(),
+        peer_capabilities: None,
     }
 }
 
@@ -591,6 +592,7 @@ pub(crate) fn handle_request_with_trust_pins(
                 inventory_total_count: Some(total_count),
                 inventory_next_cursor,
                 rbsr_results: Vec::new(),
+                peer_capabilities: None,
             })
         }
         WireSyncRequestKind::FetchEvents => {
@@ -633,6 +635,7 @@ pub(crate) fn handle_request_with_trust_pins(
                 inventory_total_count: None,
                 inventory_next_cursor: None,
                 rbsr_results: Vec::new(),
+                peer_capabilities: None,
             };
             for event in &events {
                 response.event_envelopes.push(encode_event_envelope(event));
@@ -841,6 +844,7 @@ pub(crate) fn handle_request_with_trust_pins(
                 inventory_total_count: None,
                 inventory_next_cursor: None,
                 rbsr_results: Vec::new(),
+                peer_capabilities: None,
             })
         }
         WireSyncRequestKind::SubmitJoinRequest => {
@@ -890,6 +894,7 @@ pub(crate) fn handle_request_with_trust_pins(
                 inventory_total_count: None,
                 inventory_next_cursor: None,
                 rbsr_results: Vec::new(),
+                peer_capabilities: None,
             })
         }
         WireSyncRequestKind::SubmitJoinResponse => {
@@ -939,6 +944,7 @@ pub(crate) fn handle_request_with_trust_pins(
                 inventory_total_count: None,
                 inventory_next_cursor: None,
                 rbsr_results: Vec::new(),
+                peer_capabilities: None,
             })
         }
         WireSyncRequestKind::FetchJoinRequests => {
@@ -1005,6 +1011,7 @@ pub(crate) fn handle_request_with_trust_pins(
                 inventory_total_count: None,
                 inventory_next_cursor: None,
                 rbsr_results: Vec::new(),
+                peer_capabilities: None,
             };
             validate_sync_response_frame_len("fetch-join-responses", &response)?;
             Ok(response)
@@ -1078,6 +1085,7 @@ pub(crate) fn handle_request_with_trust_pins(
                 inventory_total_count: None,
                 inventory_next_cursor: None,
                 rbsr_results: Vec::new(),
+                peer_capabilities: None,
             })
         }
         WireSyncRequestKind::FetchBlobs => {
@@ -1110,6 +1118,7 @@ pub(crate) fn handle_request_with_trust_pins(
                 inventory_total_count: None,
                 inventory_next_cursor: None,
                 rbsr_results: Vec::new(),
+                peer_capabilities: None,
             };
             for hash in request.blob_hashes {
                 if let Some(availability) = blob_store
@@ -1187,6 +1196,7 @@ pub(crate) fn handle_request_with_trust_pins(
                 inventory_total_count: None,
                 inventory_next_cursor: None,
                 rbsr_results: Vec::new(),
+                peer_capabilities: None,
             };
             for hash in request.blob_hashes {
                 if let Some(availability) = blob_store
@@ -1244,9 +1254,27 @@ pub(crate) fn handle_request_with_trust_pins(
                 inventory_total_count: None,
                 inventory_next_cursor: None,
                 rbsr_results,
+                peer_capabilities: None,
             };
             validate_sync_response_frame_len("rbsr-reconcile", &response)?;
             Ok(response)
+        }
+        WireSyncRequestKind::PeerHello => {
+            validate_request_shape(
+                &request,
+                "peer-hello",
+                AllowedRequestFields {
+                    peer_capabilities: true,
+                    ..AllowedRequestFields::empty()
+                },
+            )?;
+            if let Some(ref peer_caps) = request.peer_capabilities {
+                let _ = validate_peer_capabilities(peer_caps)?;
+            }
+            Ok(WireSyncResponse {
+                peer_capabilities: Some(local_peer_capabilities()),
+                ..Default::default()
+            })
         }
         WireSyncRequestKind::Unspecified => Ok(WireSyncResponse {
             event_ids: Vec::new(),
@@ -1259,6 +1287,7 @@ pub(crate) fn handle_request_with_trust_pins(
             inventory_total_count: None,
             inventory_next_cursor: None,
             rbsr_results: Vec::new(),
+            peer_capabilities: None,
         }),
     }
 }

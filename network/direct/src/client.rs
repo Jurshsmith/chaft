@@ -26,6 +26,13 @@ impl ChaftTransport for DirectTransport {
         validate_inventory_page_response(&response, 0)
     }
 
+    async fn peer_hello(
+        &self,
+        peer: &PeerAddress,
+    ) -> Result<Option<chaft_net::PeerCapabilities>, NetError> {
+        parse_peer_hello_response(request_peer(peer, peer_hello_request()).await?)
+    }
+
     async fn fetch_inventory(&self, peer: &PeerAddress) -> Result<Vec<EventId>, NetError> {
         fetch_inventory_paged(peer, None).await
     }
@@ -56,6 +63,7 @@ impl ChaftTransport for DirectTransport {
             inventory_limit: None,
             inventory_after_rowid: None,
             rbsr_ranges: Vec::new(),
+            peer_capabilities: None,
         };
         let mut response = request_peer(peer, request).await?;
         response_error(response.error.take())?;
@@ -218,6 +226,7 @@ pub(crate) fn access_envelope_wire_request(
         inventory_limit: max_entries.map(|limit| limit as u64),
         inventory_after_rowid: None,
         rbsr_ranges: Vec::new(),
+        peer_capabilities: None,
     }
 }
 
@@ -313,6 +322,7 @@ impl DirectTransport {
             inventory_limit: Some(limit as u64),
             inventory_after_rowid: None,
             rbsr_ranges: Vec::new(),
+            peer_capabilities: None,
         };
         let mut response = request_peer(peer, request).await?;
         response_error(response.error.take())?;
@@ -343,6 +353,7 @@ impl DirectTransport {
             inventory_limit: Some(limit as u64),
             inventory_after_rowid: Some(after_rowid),
             rbsr_ranges: Vec::new(),
+            peer_capabilities: None,
         };
         let mut response = request_peer(peer, request).await?;
         response_error(response.error.take())?;
@@ -527,6 +538,7 @@ impl DirectTransport {
             inventory_limit: None,
             inventory_after_rowid: None,
             rbsr_ranges: Vec::new(),
+            peer_capabilities: None,
         };
         let mut manifest_response = request_peer(peer, manifest_request).await?;
         response_error(manifest_response.error.take())?;
@@ -628,6 +640,7 @@ impl DirectTransport {
                 inventory_limit: None,
                 inventory_after_rowid: None,
                 rbsr_ranges: Vec::new(),
+                peer_capabilities: None,
             },
         )
         .await?;
@@ -841,6 +854,7 @@ pub async fn reconcile_rbsr_with_transport<T: RbsrTransport + ?Sized>(
             inventory_total_count: None,
             inventory_next_cursor: None,
             rbsr_results,
+            peer_capabilities: None,
         };
         session.apply_batch_results(&ranges, &response)?;
     }

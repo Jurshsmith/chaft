@@ -23,6 +23,7 @@ fn fetch_blobs_response_rejects_more_blobs_than_requested_before_hashing() {
         inventory_total_count: None,
         inventory_next_cursor: None,
         rbsr_results: Vec::new(),
+        peer_capabilities: None,
     };
 
     let error = validate_fetch_blobs_response(&response, &requested)
@@ -53,6 +54,7 @@ fn fetch_blobs_response_rejects_duplicate_descriptors() {
         inventory_total_count: None,
         inventory_next_cursor: None,
         rbsr_results: Vec::new(),
+        peer_capabilities: None,
     };
 
     let error = validate_fetch_blobs_response(&response, &requested)
@@ -89,6 +91,7 @@ fn fetch_blobs_response_rejects_more_descriptors_than_requested_before_conversio
         inventory_total_count: None,
         inventory_next_cursor: None,
         rbsr_results: Vec::new(),
+        peer_capabilities: None,
     };
 
     let error = validate_fetch_blobs_response(&response, &requested)
@@ -123,6 +126,7 @@ fn fetch_blob_availability_response_rejects_duplicate_entries() {
         inventory_total_count: None,
         inventory_next_cursor: None,
         rbsr_results: Vec::new(),
+        peer_capabilities: None,
     };
 
     let error = validate_fetch_blob_availability_response(&response, &requested)
@@ -161,6 +165,7 @@ fn fetch_blob_availability_response_rejects_more_entries_than_requested_before_c
         inventory_total_count: None,
         inventory_next_cursor: None,
         rbsr_results: Vec::new(),
+        peer_capabilities: None,
     };
 
     let error = validate_fetch_blob_availability_response(&response, &requested)
@@ -201,6 +206,7 @@ fn fetch_blobs_response_rejects_more_availability_than_requested_before_conversi
         inventory_total_count: None,
         inventory_next_cursor: None,
         rbsr_results: Vec::new(),
+        peer_capabilities: None,
     };
 
     let error = validate_fetch_blobs_response(&response, &requested)
@@ -233,6 +239,7 @@ fn fetch_blobs_response_rejects_noncanonical_availability_available_chunk_hash()
         inventory_total_count: None,
         inventory_next_cursor: None,
         rbsr_results: Vec::new(),
+        peer_capabilities: None,
     };
 
     let error = validate_fetch_blobs_response(&response, &requested)
@@ -265,6 +272,7 @@ fn fetch_blob_availability_response_rejects_noncanonical_missing_chunk_hash() {
         inventory_total_count: None,
         inventory_next_cursor: None,
         rbsr_results: Vec::new(),
+        peer_capabilities: None,
     };
 
     let error = validate_fetch_blob_availability_response(&response, &requested)
@@ -310,6 +318,7 @@ fn blob_put_request_does_not_require_event_store_lock() {
             inventory_limit: None,
             inventory_after_rowid: None,
             rbsr_ranges: Vec::new(),
+            peer_capabilities: None,
         },
         store,
         Some(Arc::new(blob_store.clone())),
@@ -348,6 +357,7 @@ fn malformed_publish_is_rejected_before_event_store_lock() {
             inventory_limit: None,
             inventory_after_rowid: None,
             rbsr_ranges: Vec::new(),
+            peer_capabilities: None,
         },
         store,
         None,
@@ -441,6 +451,7 @@ fn conflicting_blob_manifest_overwrite_is_rejected() {
         inventory_limit: None,
         inventory_after_rowid: None,
         rbsr_ranges: Vec::new(),
+        peer_capabilities: None,
     };
     let first_resp = handle_request(first_req, store.clone(), Some(blob_store.clone())).unwrap();
     assert_eq!(first_resp.error, None);
@@ -467,6 +478,7 @@ fn conflicting_blob_manifest_overwrite_is_rejected() {
         inventory_limit: None,
         inventory_after_rowid: None,
         rbsr_ranges: Vec::new(),
+        peer_capabilities: None,
     };
     let err = handle_request(conflict_req, store, Some(blob_store))
         .unwrap_err()

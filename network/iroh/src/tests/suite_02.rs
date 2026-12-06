@@ -51,6 +51,7 @@ async fn native_iroh_put_blob_chunked_ignores_available_chunks_from_mismatched_d
                         inventory_total_count: None,
                         inventory_next_cursor: None,
                         rbsr_results: Vec::new(),
+                        peer_capabilities: None,
                     }
                 }
                 1 => {
@@ -79,6 +80,7 @@ async fn native_iroh_put_blob_chunked_ignores_available_chunks_from_mismatched_d
                         inventory_total_count: None,
                         inventory_next_cursor: None,
                         rbsr_results: Vec::new(),
+                        peer_capabilities: None,
                     }
                 }
                 _ => {
@@ -105,6 +107,7 @@ async fn native_iroh_put_blob_chunked_ignores_available_chunks_from_mismatched_d
                         inventory_total_count: None,
                         inventory_next_cursor: None,
                         rbsr_results: Vec::new(),
+                        peer_capabilities: None,
                     }
                 }
             };
@@ -164,6 +167,7 @@ async fn native_iroh_chunked_upload_uses_availability_probe_after_manifest() {
                 inventory_total_count: None,
                 inventory_next_cursor: None,
                 rbsr_results: Vec::new(),
+                peer_capabilities: None,
             },
         )
         .await;
@@ -195,6 +199,7 @@ async fn native_iroh_chunked_upload_uses_availability_probe_after_manifest() {
                 inventory_total_count: None,
                 inventory_next_cursor: None,
                 rbsr_results: Vec::new(),
+                peer_capabilities: None,
             },
         )
         .await;

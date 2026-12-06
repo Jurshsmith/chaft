@@ -16,7 +16,8 @@ use chaft_net_direct::{
     MAX_FETCH_BLOB_HASHES_PER_REQUEST, MAX_FETCH_EVENT_IDS_PER_REQUEST, MAX_FRAME_LEN,
     MAX_INVENTORY_EVENT_IDS_PER_PULL, MAX_INVENTORY_EVENT_IDS_PER_RESPONSE,
     MAX_WHOLE_BLOB_UPLOAD_BATCH_BYTES, PreparedAccessEnvelopeExchange, RbsrTransport,
-    build_publish_events_requests, prepare_join_request_fetch, prepare_join_request_submission,
+    build_publish_events_requests, parse_peer_hello_response, peer_hello_request,
+    prepare_join_request_fetch, prepare_join_request_submission,
     prepare_join_response_fetch, prepare_join_response_submission,
     prepare_scoped_join_response_fetch, rbsr_reconcile_request, request_sync_stream,
     response_error_may_be_oversized_response, validate_empty_ack_response,
@@ -693,18 +694,7 @@ impl IrohTransport {
         hashes: Vec<String>,
     ) -> Result<WireSyncResponse, NetError> {
         if hashes.is_empty() {
-            return Ok(WireSyncResponse {
-                event_ids: Vec::new(),
-                events: Vec::new(),
-                error: None,
-                blobs: Vec::new(),
-                blob_descriptors: Vec::new(),
-                blob_availability: Vec::new(),
-                event_envelopes: Vec::new(),
-                inventory_total_count: None,
-                inventory_next_cursor: None,
-                rbsr_results: Vec::new(),
-            });
+            return Ok(WireSyncResponse::default());
         }
 
         validate_request_blob_hashes(&hashes)?;
@@ -763,18 +753,7 @@ impl IrohTransport {
         hashes: Vec<String>,
     ) -> Result<WireSyncResponse, NetError> {
         if hashes.is_empty() {
-            return Ok(WireSyncResponse {
-                event_ids: Vec::new(),
-                events: Vec::new(),
-                error: None,
-                blobs: Vec::new(),
-                blob_descriptors: Vec::new(),
-                blob_availability: Vec::new(),
-                event_envelopes: Vec::new(),
-                inventory_total_count: None,
-                inventory_next_cursor: None,
-                rbsr_results: Vec::new(),
-            });
+            return Ok(WireSyncResponse::default());
         }
 
         validate_request_blob_hashes(&hashes)?;
@@ -1046,6 +1025,18 @@ impl ChaftTransport for IrohTransport {
                 validate_inventory_response(&response)?;
                 validate_inventory_page_response(&response, 0)
             }
+        }
+    }
+
+    async fn peer_hello(
+        &self,
+        peer: &PeerAddress,
+    ) -> Result<Option<chaft_net::PeerCapabilities>, NetError> {
+        match self.resolve_peer(peer)? {
+            ResolvedPeer::DirectTcp(peer) => self.direct.peer_hello(&peer).await,
+            ResolvedPeer::NativeIroh { endpoint } => parse_peer_hello_response(
+                self.native_request(&endpoint, peer_hello_request()).await?,
+            ),
         }
     }
 

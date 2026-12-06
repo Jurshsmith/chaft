@@ -6,13 +6,16 @@ pub use client_wire::*;
 #[cfg(feature = "formal-trace")]
 pub mod formal_trace;
 mod framing;
+mod peer_hello;
 mod rbsr;
 mod server;
 mod traits;
 mod trust_pins;
 mod validation;
 
+pub use chaft_wire::{WireRbsrRange, WireRbsrRangeResult};
 pub use client::*;
+pub use peer_hello::*;
 pub use rbsr::{
     RbsrClientSession, RbsrItem, RbsrReconcileDiff, compute_rbsr_fingerprint,
     load_sorted_rbsr_items_from_store, validate_rbsr_request_ranges,
