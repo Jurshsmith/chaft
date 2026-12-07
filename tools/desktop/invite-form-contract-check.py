@@ -222,8 +222,9 @@ class InviteFormContracts(unittest.TestCase):
             "&& (!root.peerShareableInvite || peerShareableCompatibilityConfirmation.checked)",
             self.invite,
         )
-        self.assertIn('[1, 2, 7] : [1, 7, 30, 0]', self.invite)
-        self.assertIn("expiryBox.currentIndex = 1", function_body(
+        self.assertIn('{ label: "3 days", days: 3 }', self.invite)
+        self.assertIn('{ label: "3 days", days: 3 }', read(SETUP_QML))
+        self.assertIn("expiryBox.currentIndex = expiryBox.indexOfValue(2)", function_body(
             self.invite, "selectPeerShareableInvite"
         ))
         self.assertIn("Keys.onRightPressed", self.invite)

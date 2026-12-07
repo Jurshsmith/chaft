@@ -25,6 +25,10 @@ T.ComboBox {
         required property int index
 
         width: ListView.view ? ListView.view.width : control.width - 10
+        implicitHeight: Math.max(Tokens.controlHeightMd,
+                                 implicitContentHeight + topPadding + bottomPadding)
+        text: model[control.textRole.length > 0 ? control.textRole : "modelData"]
+        Accessible.name: text
         padding: 6
         leftPadding: 10
         rightPadding: 10
@@ -37,7 +41,7 @@ T.ComboBox {
             Text {
                 width: Math.max(0, delegateItem.width - delegateItem.leftPadding - delegateItem.rightPadding - 18)
                 anchors.verticalCenter: parent.verticalCenter
-                text: model[control.textRole.length > 0 ? control.textRole : "modelData"]
+                text: delegateItem.text
                 textFormat: Text.PlainText
                 font.pixelSize: Tokens.fontSizeSm
                 font.weight: delegateItem.index === control.currentIndex ? Font.DemiBold : Font.Normal
