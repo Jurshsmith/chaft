@@ -9,10 +9,10 @@ Dialog {
     property var app
     property var request: ({})
     property var roleOptions: []
+    required property var expiryOptions
     property string actionError: ""
     property string pendingRequestId: ""
     property bool verificationCodeCopied: false
-    readonly property var expiryDays: [1, 7, 30, 0]
     readonly property bool actionPending: root.pendingRequestId.length > 0
         || chaftController.keyTransferInFlight
     readonly property bool canManageAccess: root.app
@@ -21,7 +21,8 @@ Dialog {
     readonly property bool formEditable: !root.actionPending && root.canManageAccess
     readonly property bool highRiskApproval:
         String(roleBox.currentValue || "member") === "admin"
-    readonly property bool approvalNeverExpires: expiryBox.currentIndex === 3
+    readonly property bool approvalNeverExpires: expiryBox.currentIndex >= 0
+        && expiryBox.currentValue === 0
     signal approveRequested(string role, int days)
     signal declineRequested()
 
@@ -72,7 +73,7 @@ Dialog {
 
     onOpened: {
         roleBox.currentIndex = root.roleIndexFor(root.requestedRole())
-        expiryBox.currentIndex = 1
+        expiryBox.currentIndex = expiryBox.indexOfValue(7)
         highRiskConfirmation.checked = false
         root.actionError = ""
         root.pendingRequestId = ""
@@ -272,8 +273,10 @@ Dialog {
                 ComboBox {
                     id: expiryBox
                     Layout.fillWidth: true
-                    model: ["1 day", "7 days", "30 days", "Never"]
-                    currentIndex: 1
+                    model: root.expiryOptions
+                    textRole: "label"
+                    valueRole: "days"
+                    currentIndex: indexOfValue(7)
                     enabled: root.formEditable
                     Accessible.name: "Approval validity"
                     onActivated: highRiskConfirmation.checked = false
@@ -359,12 +362,13 @@ Dialog {
                 highlighted: true
                 text: root.pendingRequestId.length > 0 ? "Preparing…" : "Approve"
                 enabled: root.formEditable && root.requesterDeviceId().length > 0
+                    && expiryBox.currentIndex >= 0
                     && (!root.highRiskApproval || highRiskConfirmation.checked)
                 onClicked: {
                     root.actionError = ""
                     root.approveRequested(
                         String(roleBox.currentValue || "member"),
-                        root.expiryDays[expiryBox.currentIndex])
+                        Number(expiryBox.currentValue))
                 }
             }
         }

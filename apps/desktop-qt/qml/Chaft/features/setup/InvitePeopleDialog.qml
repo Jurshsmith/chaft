@@ -8,6 +8,7 @@ Dialog {
 
     property var app
     property var roleOptions: []
+    required property var expiryOptions
     property bool creationPending: false
     property bool creationDispatching: false
     property string creationError: ""
@@ -19,7 +20,12 @@ Dialog {
     property string inviteMode: "single"
     readonly property bool formEditable: !root.creationPending
         && !chaftController.keyTransferInFlight
-    readonly property var expiryDays: root.peerShareableInvite ? [1, 2, 7] : [1, 7, 30, 0]
+    readonly property var peerInviteExpiryOptions: [
+        { label: "24 hours", days: 1 },
+        { label: "48 hours", days: 2 },
+        { label: "3 days", days: 3 },
+        { label: "7 days", days: 7 }
+    ]
     readonly property var groupClaimLimitOptions: [
         { label: "5", value: 5 },
         { label: "10", value: 10 },
@@ -48,8 +54,8 @@ Dialog {
     readonly property bool adminInvite:
         String(roleBox.currentValue || "member") === "admin"
     readonly property bool reusableInvite: root.groupInvite
-    readonly property bool inviteNeverExpires: !root.peerShareableInvite
-        && expiryBox.currentIndex === 3
+    readonly property bool inviteNeverExpires: expiryBox.currentIndex >= 0
+        && expiryBox.currentValue === 0
     readonly property bool reusableNeverExpires: root.reusableInvite
         && root.inviteNeverExpires
     readonly property bool expandedCapacityInvite: root.reusableInvite
@@ -90,9 +96,9 @@ Dialog {
 
     function resetForm() {
         inviteLabelField.text = ""
-        roleBox.currentIndex = 0
-        expiryBox.currentIndex = 1
         root.inviteMode = "single"
+        roleBox.currentIndex = 0
+        expiryBox.currentIndex = expiryBox.indexOfValue(7)
         root.selectedGroupClaimLimit = 10
         customClaimLimitField.text = ""
         root.customClaimLimitTouched = false
@@ -110,7 +116,7 @@ Dialog {
         if (memberIndex >= 0) {
             roleBox.currentIndex = memberIndex
         }
-        expiryBox.currentIndex = 1
+        expiryBox.currentIndex = expiryBox.indexOfValue(2)
         highRiskConfirmation.checked = false
         peerShareableCompatibilityConfirmation.checked = false
     }
@@ -198,7 +204,7 @@ Dialog {
                 === "setup-invite-dialog") {
             root.inviteMode = "group"
             root.selectedGroupClaimLimit = 25
-            expiryBox.currentIndex = 3
+            expiryBox.currentIndex = expiryBox.indexOfValue(0)
             for (var index = 0; index < root.roleOptions.length; index += 1) {
                 if (String(root.roleOptions[index].role || "") === "admin") {
                     roleBox.currentIndex = index
@@ -435,7 +441,7 @@ Dialog {
                         var fromPeerShareable = root.peerShareableInvite
                         root.inviteMode = "single"
                         if (fromPeerShareable) {
-                            expiryBox.currentIndex = 1
+                            expiryBox.currentIndex = expiryBox.indexOfValue(7)
                         }
                         highRiskConfirmation.checked = false
                     }
@@ -463,7 +469,7 @@ Dialog {
                         var fromPeerShareable = root.peerShareableInvite
                         root.inviteMode = "group"
                         if (fromPeerShareable) {
-                            expiryBox.currentIndex = 1
+                            expiryBox.currentIndex = expiryBox.indexOfValue(7)
                         }
                         highRiskConfirmation.checked = false
                     }
@@ -493,7 +499,7 @@ Dialog {
                     onClicked: root.selectPeerShareableInvite()
                     Keys.onLeftPressed: {
                         root.inviteMode = "group"
-                        expiryBox.currentIndex = 1
+                        expiryBox.currentIndex = expiryBox.indexOfValue(7)
                         groupInviteButton.forceActiveFocus()
                     }
                 }
@@ -504,8 +510,8 @@ Dialog {
                 text: root.peerShareableInvite
                     ? "Anyone with the active link can join as a Member while a listed teammate is reachable. Share it privately."
                     : (root.groupInvite
-                        ? "Share one invite privately with the intended people."
-                        : "Send this invite privately. One device can use it.")
+                        ? "Multiple devices can use the link. Automatic joins need this Mac to be reachable."
+                        : "One device can use the link. Automatic joins need this Mac to be reachable.")
                 color: Tokens.textMuted
                 font.pixelSize: Tokens.fontSizeXs
                 wrapMode: Text.WordWrap
@@ -529,6 +535,7 @@ Dialog {
 
                 ComboBox {
                     id: roleBox
+                    objectName: "inviteRoleComboBox"
                     Layout.fillWidth: true
                     model: root.roleOptions
                     textRole: "label"
@@ -552,10 +559,12 @@ Dialog {
 
                 ComboBox {
                     id: expiryBox
+                    objectName: "inviteExpiryComboBox"
                     Layout.fillWidth: true
-                    model: root.peerShareableInvite ? ["24 hours", "48 hours", "7 days"]
-                        : ["1 day", "7 days", "30 days", "Never"]
-                    currentIndex: 1
+                    model: root.peerShareableInvite ? root.peerInviteExpiryOptions : root.expiryOptions
+                    textRole: "label"
+                    valueRole: "days"
+                    currentIndex: indexOfValue(7)
                     enabled: root.formEditable
                     Accessible.name: "Invite expiry"
                     onActivated: highRiskConfirmation.checked = false
@@ -565,7 +574,18 @@ Dialog {
 
         Text {
             Layout.fillWidth: true
-            text: root.app ? root.app.roleDescription(String(roleBox.currentValue || "member")) : ""
+            text: {
+                if (root.peerShareableInvite) {
+                    return "Peer-shareable links grant Member access. An owner can change the role after the person joins."
+                }
+                if (!root.app) {
+                    return ""
+                }
+                var description = root.app.roleDescription(String(roleBox.currentValue || "member"))
+                return root.app.canManageWorkspaceOwners()
+                    ? description
+                    : description + " Only workspace owners can invite Admins."
+            }
             visible: text.length > 0
             color: Tokens.textMuted
             font.pixelSize: Tokens.fontSizeXs
@@ -776,12 +796,13 @@ Dialog {
                     && (!root.highRiskInvite || highRiskConfirmation.checked)
                     && (!root.peerShareableInvite || peerShareableCompatibilityConfirmation.checked)
                     && root.customClaimLimitValid
+                    && expiryBox.currentIndex >= 0
                     && !root.creationPending
                     && !chaftController.keyTransferInFlight
                 onClicked: {
                     root.creationError = ""
                     var role = root.peerShareableInvite ? "member" : String(roleBox.currentValue || "member")
-                    var days = root.expiryDays[expiryBox.currentIndex]
+                    var days = Number(expiryBox.currentValue)
                     root.creationPending = true
                     root.creationDispatching = true
                     var accepted = chaftController.prepareClaimableWorkspaceInviteWithMaxClaims(

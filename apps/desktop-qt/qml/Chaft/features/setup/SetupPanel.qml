@@ -18,7 +18,13 @@ ScrollView {
     readonly property var lightThemes: Themes.catalog.filter(function (theme) {
         return theme.dark !== true
     })
-    readonly property var inviteExpiryDayOptions: [1, 7, 30, 0]
+    readonly property var standardInviteExpiryOptions: [
+        { label: "1 day", days: 1 },
+        { label: "3 days", days: 3 },
+        { label: "7 days", days: 7 },
+        { label: "30 days", days: 30 },
+        { label: "Never", days: 0 }
+    ]
     readonly property var primaryWorkspaceAccessPolicyOptions: [
         { label: "Invite only", value: "invite_only" },
         { label: "People can request access", value: "request_access" }
@@ -532,6 +538,7 @@ ScrollView {
         id: invitePeopleDialog
         app: setupScroll.app
         roleOptions: setupScroll.inviteRoleOptions()
+        expiryOptions: setupScroll.standardInviteExpiryOptions
     }
 
     ReviewAccessRequestDialog {
@@ -539,6 +546,7 @@ ScrollView {
         app: setupScroll.app
         request: setupScroll.reviewAccessRequest
         roleOptions: setupScroll.inviteRoleOptions()
+        expiryOptions: setupScroll.standardInviteExpiryOptions
         onApproveRequested: function(role, days) {
             var request = setupScroll.reviewAccessRequest
             if (!setupScroll.approveJoinRequestWithOptions(request, role, days)) {
