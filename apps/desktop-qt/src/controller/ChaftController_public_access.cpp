@@ -111,8 +111,7 @@ bool ChaftController::pullAccessResponsesFromPeer(const QString &peerEndpoint,
 
 bool ChaftController::stageWorkspaceAccessCard() {
     if (isWorkspaceInviteResponseText(m_keyTransferJson)) {
-      setSyncStatus(QStringLiteral(
-          "return or save the current secure access response first"));
+      setSyncStatus(pendingWorkspaceAccessResponseStatus());
       return false;
     }
     if (!ensureRuntimeWorkspace()) {
@@ -181,8 +180,7 @@ bool ChaftController::stageWorkspaceInvitePackage(const QString &deviceId,
                                                const QString &expiresAt,
                                                const QString &approvalPolicy) {
     if (isWorkspaceInviteResponseText(m_keyTransferJson)) {
-      setSyncStatus(QStringLiteral(
-          "return or save the current secure access response first"));
+      setSyncStatus(pendingWorkspaceAccessResponseStatus());
       return false;
     }
     if (!ensureRuntimeWorkspace()) {
@@ -282,8 +280,7 @@ bool ChaftController::prepareWorkspaceInvitePackage(const QString &deviceId,
                                                  const QString &requestId,
                                                  const QString &responseDeliveryPeerEndpoint) {
     if (isWorkspaceInviteResponseText(m_keyTransferJson)) {
-      setSyncStatus(QStringLiteral(
-          "return or save the current secure access response first"));
+      setSyncStatus(pendingWorkspaceAccessResponseStatus());
       return false;
     }
     if (!ensureRuntimeWorkspace()) {
@@ -388,8 +385,7 @@ bool ChaftController::prepareClaimableWorkspaceInviteWithMaxClaims(
       const QString &peerEndpoint, const QString &expiresAt, int maxClaims,
       bool peerShareable) {
     if (isWorkspaceInviteResponseText(m_keyTransferJson)) {
-      setSyncStatus(QStringLiteral(
-          "return or save the current secure access response first"));
+      setSyncStatus(pendingWorkspaceAccessResponseStatus());
       return false;
     }
     if (!ensureRuntimeWorkspace()) {
@@ -455,8 +451,7 @@ bool ChaftController::prepareWorkspaceInviteClaim(
       const QString &artifactJson, const QString &displayName,
       const QString &note, const QString &avatarId) {
     if (isWorkspaceInviteResponseText(m_keyTransferJson)) {
-      setSyncStatus(QStringLiteral(
-          "return or save the current secure access response first"));
+      setSyncStatus(pendingWorkspaceAccessResponseStatus());
       return false;
     }
     if (!ensureFfiReady() || m_prepareWorkspaceInviteClaimJson == nullptr) {
@@ -547,8 +542,7 @@ bool ChaftController::acceptWorkspaceInviteClaim(const QString &claimJson) {
     }
     if (!m_keyTransferJson.trimmed().isEmpty()) {
       setSyncStatus(isWorkspaceInviteResponseText(m_keyTransferJson)
-                        ? QStringLiteral(
-                              "return or save the current secure access response first")
+                        ? pendingWorkspaceAccessResponseStatus()
                         : QStringLiteral(
                               "finish the current access handoff before approving this join request"));
       return false;
@@ -624,8 +618,7 @@ bool ChaftController::prepareApprovalInvitePackage(const QString &deviceId,
                                                 const QString &inviteeDisplayName,
                                                 const QString &expiresAt) {
     if (isWorkspaceInviteResponseText(m_keyTransferJson)) {
-      setSyncStatus(QStringLiteral(
-          "return or save the current secure access response first"));
+      setSyncStatus(pendingWorkspaceAccessResponseStatus());
       return false;
     }
     if (!ensureRuntimeWorkspace()) {

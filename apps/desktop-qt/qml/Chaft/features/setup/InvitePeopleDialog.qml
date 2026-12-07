@@ -9,6 +9,10 @@ Dialog {
     property var app
     property var roleOptions: []
     required property var expiryOptions
+    property bool pendingAccessResponse: false
+    signal reviewAccessResponseRequested()
+    readonly property bool accessResponseBlocksCreation: root.pendingAccessResponse
+        && !root.createdStepActive
     property bool creationPending: false
     property bool creationDispatching: false
     property string creationError: ""
@@ -67,6 +71,12 @@ Dialog {
 
     ButtonGroup {
         id: inviteTypeButtonGroup
+    }
+
+    onAccessResponseBlocksCreationChanged: {
+        if (root.accessResponseBlocksCreation) {
+            root.creationError = ""
+        }
     }
 
     onHighRiskInviteChanged: {
@@ -215,7 +225,9 @@ Dialog {
         root.creationPending = false
         root.creationDispatching = false
         root.creationError = ""
-        if (root.groupInvite) {
+        if (root.accessResponseBlocksCreation) {
+            reviewAccessResponseButton.forceActiveFocus()
+        } else if (root.groupInvite) {
             groupInviteButton.forceActiveFocus()
         } else {
             singleUseInviteButton.forceActiveFocus()
@@ -244,8 +256,10 @@ Dialog {
             return
         }
         root.creationPending = false
-        root.creationError = String(chaftController.syncStatus
-            || "Could not create the invite. Try again.")
+        if (!root.accessResponseBlocksCreation) {
+            root.creationError = String(chaftController.syncStatus
+                || "Could not create the invite. Try again.")
+        }
     }
 
     function createdInviteSummary() {
@@ -324,6 +338,7 @@ Dialog {
 
         Text {
             Layout.fillWidth: true
+            visible: !root.accessResponseBlocksCreation
             text: root.createdStepActive
                 ? "Send the link or file privately to the intended recipients."
                 : "Choose how people can use the link and when it expires."
@@ -398,7 +413,7 @@ Dialog {
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.preferredHeight: inviteFormColumn.implicitHeight
-            visible: !root.createdStepActive
+            visible: !root.createdStepActive && !root.accessResponseBlocksCreation
             clip: true
             contentWidth: availableWidth
             ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
@@ -683,6 +698,7 @@ Dialog {
 
         LabeledField {
             id: inviteLabelField
+            objectName: "inviteLabelInput"
             Layout.fillWidth: true
             label: "Invite label (optional)"
             placeholderText: "e.g. Design team"
@@ -730,6 +746,18 @@ Dialog {
             Accessible.name: text
         }
             }
+        }
+
+        Text {
+            objectName: "inviteAccessResponseNotice"
+            Layout.fillWidth: true
+            visible: root.accessResponseBlocksCreation
+            text: "Finish the waiting access response before creating another invite."
+            color: Tokens.textStrong
+            font.pixelSize: Tokens.fontSizeSm
+            wrapMode: Text.WordWrap
+            Accessible.role: Accessible.AlertMessage
+            Accessible.name: text
         }
 
         Text {
@@ -786,12 +814,24 @@ Dialog {
             }
 
             Button {
-                visible: !root.createdStepActive
+                id: reviewAccessResponseButton
+                objectName: "reviewPendingAccessResponse"
+                visible: root.accessResponseBlocksCreation
+                highlighted: true
+                text: "Review access response"
+                enabled: root.formEditable
+                onClicked: root.reviewAccessResponseRequested()
+            }
+
+            Button {
+                objectName: "createInviteButton"
+                visible: !root.createdStepActive && !root.accessResponseBlocksCreation
                 highlighted: true
                 text: root.creationPending || chaftController.keyTransferInFlight
                     ? "Creating..."
                     : "Create invite"
-                enabled: root.app && root.app.runtimeWorkReady
+                enabled: !root.accessResponseBlocksCreation
+                    && root.app && root.app.runtimeWorkReady
                     && root.app.canManageWorkspaceAccess()
                     && (!root.highRiskInvite || highRiskConfirmation.checked)
                     && (!root.peerShareableInvite || peerShareableCompatibilityConfirmation.checked)
@@ -820,8 +860,10 @@ Dialog {
                         return
                     } else {
                         root.creationPending = false
-                        root.creationError = String(chaftController.syncStatus
-                            || "Could not create the invite. Try again.")
+                        if (!root.accessResponseBlocksCreation) {
+                            root.creationError = String(chaftController.syncStatus
+                                || "Could not create the invite. Try again.")
+                        }
                     }
                 }
             }

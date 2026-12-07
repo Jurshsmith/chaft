@@ -77,8 +77,8 @@ Item {
             } else if (id.indexOf("replace-workspace-invite:") === 0) {
                 root.setupPanel.startPendingWorkspaceInviteReplacement(
                     id.slice("replace-workspace-invite:".length))
-            } else if (id === "discard-secure-invite-response") {
-                root.setupPanel.discardSecureInviteResponse()
+            } else if (id === "finish-access-response") {
+                root.setupPanel.finishAccessResponse()
             } else if (id.indexOf("dismiss-pending-access-request:") === 0) {
                 root.dismissPendingAccessRequest({
                     key: id.slice("dismiss-pending-access-request:".length)
@@ -1307,6 +1307,7 @@ Item {
         property string transferText: ""
         property string transferKind: ""
         property bool transferIsRecoveryBundle: false
+        property bool transferIsOutgoingInviteResponse: false
         property string operationToken: ""
         property bool trackPendingAccessRequest: false
         title: transferIsRecoveryBundle ? "Save message key backup" : "Save " + transferLabel
@@ -1326,6 +1327,7 @@ Item {
             transferText = ""
             transferKind = ""
             transferIsRecoveryBundle = false
+            transferIsOutgoingInviteResponse = false
             operationToken = ""
             trackPendingAccessRequest = false
         }
@@ -1335,6 +1337,7 @@ Item {
             var savedText = transferText
             var savedKind = transferKind
             var savedToken = operationToken
+            var savedOutgoingInviteResponse = transferIsOutgoingInviteResponse
             var recoveryBundleMatches = !transferIsRecoveryBundle
                 || (root.keyTransferIsRecoveryBundle()
                     && root.keyTransferFileText() === savedText
@@ -1352,12 +1355,20 @@ Item {
                 if (transferIsRecoveryBundle) {
                     root.setKeyKitReminder(root.currentWorkspaceId(), false)
                     root.toastHost.show("success", "Message key backup saved.")
+                    releaseMatchingRecoveryBundle()
+                } else if (savedOutgoingInviteResponse
+                        && !chaftController.keyTransferFromJoinResponseInbox
+                        && root.keyTransferIsInviteResponse()
+                        && root.keyTransferFileText() === savedText) {
+                    chaftController.clearKeyTransferJson()
+                    root.toastHost.show("success", "Access file saved. Send it to the requester.")
                 }
-                releaseMatchingRecoveryBundle()
             } else if (transferIsRecoveryBundle) {
                 root.toastHost.show("error", recoveryBundleMatches
                     ? "Message key backup could not be saved. Choose another location."
                     : "The prepared backup changed. Prepare a new message key backup.")
+            } else if (savedOutgoingInviteResponse) {
+                root.toastHost.show("error", "Could not save the access file. Choose another location.")
             }
             resetTransfer()
             return saved

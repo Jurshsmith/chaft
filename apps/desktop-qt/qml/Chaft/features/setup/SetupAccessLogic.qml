@@ -746,7 +746,6 @@ QtObject {
         }
         setupScroll.manualInviteClaimError = ""
         setupScroll.manualInviteClaimPending = true
-        setupScroll.secureAccessReadyDismissed = false
         if (chaftController.acceptWorkspaceInviteClaim(
                     JSON.stringify(request))) {
             return true

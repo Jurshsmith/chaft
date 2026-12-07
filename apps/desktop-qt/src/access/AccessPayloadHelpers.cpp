@@ -294,6 +294,10 @@ bool isWorkspaceInviteResponseText(const QString &text) {
              QStringLiteral("chaft.workspace-invite-response.v1");
 }
 
+QString pendingWorkspaceAccessResponseStatus() {
+  return QStringLiteral("Review the access response in People & Access before continuing.");
+}
+
 bool accessApprovalMatchesCurrentHandoff(const QString &currentText,
                                          const QString &approvalText) {
   const auto currentTrimmed = currentText.trimmed();

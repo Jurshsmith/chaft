@@ -61,8 +61,8 @@ Item {
         return setupPanel.startPendingWorkspaceInviteReplacement(inviteId)
     }
 
-    function discardSecureInviteResponse() {
-        return setupPanel.discardSecureInviteResponse()
+    function finishAccessResponse() {
+        return setupPanel.finishAccessResponse()
     }
 
     function openPeopleAccessSection() {
