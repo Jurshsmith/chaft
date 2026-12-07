@@ -32,7 +32,7 @@ rust-version = "1.97.1"
 version = "0.1.0"
 
 [workspace.dependencies]
-aes-gcm-siv = "0.11"
+aes-gcm-siv = "0.12"
 anyhow = "1"
 argon2 = { version = "0.5", features = ["zeroize"] }
 async-trait = "0.1"
