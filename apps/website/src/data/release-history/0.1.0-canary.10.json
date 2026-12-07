@@ -1,0 +1,119 @@
+{
+  "schemaVersion": 2,
+  "channel": "canary",
+  "status": "published",
+  "version": "0.1.0-canary.10",
+  "tag": "v0.1.0-canary.10",
+  "publishedAt": "2026-12-06T22:38:03Z",
+  "commit": "e3578ab124c4df10580f20c06c6f8a2617d3c77d",
+  "releaseUrl": "https://github.com/Jurshsmith/chaft/releases/tag/v0.1.0-canary.10",
+  "sourceUrl": "https://github.com/Jurshsmith/chaft",
+  "releaseEvidence": {
+    "qtSource": {
+      "filename": "Chaft-Qt-6.8.4-corresponding-source.zip",
+      "url": "https://github.com/Jurshsmith/chaft/releases/download/v0.1.0-canary.10/Chaft-Qt-6.8.4-corresponding-source.zip",
+      "sizeBytes": 89478736,
+      "sha256": "e419478bc660fd45e796a2e54c99345abf5aa9582a30ab923b9163086968e1e4"
+    },
+    "qtSourceChecksums": {
+      "filename": "Chaft-Qt-6.8.4-corresponding-source.zip.sha256",
+      "url": "https://github.com/Jurshsmith/chaft/releases/download/v0.1.0-canary.10/Chaft-Qt-6.8.4-corresponding-source.zip.sha256",
+      "sizeBytes": 106,
+      "sha256": "e1172d88fb4912a500014c55842d7b701059bcceb03a08480d0e0c75ff4485f0"
+    },
+    "inventory": {
+      "filename": "chaft-desktop-release-inventory.json",
+      "url": "https://github.com/Jurshsmith/chaft/releases/download/v0.1.0-canary.10/chaft-desktop-release-inventory.json",
+      "sizeBytes": 3658,
+      "sha256": "6409e4f6485ba755cb02baa6299efe2e8118859661fa8872a6c587af18b37c6d"
+    },
+    "aggregateChecksums": {
+      "filename": "chaft-desktop-release-SHA256SUMS",
+      "url": "https://github.com/Jurshsmith/chaft/releases/download/v0.1.0-canary.10/chaft-desktop-release-SHA256SUMS",
+      "sizeBytes": 1389,
+      "sha256": "139793898f9702ce4037d38e9d736a206363df33a79e6fb5af1945bd838eceae"
+    }
+  },
+  "assets": [
+    {
+      "id": "macos-x86_64-dmg",
+      "os": "macos",
+      "platformLabel": "macOS",
+      "arch": "x86_64",
+      "format": "dmg",
+      "filename": "Chaft-0.1.0-canary.10-macOS-x86_64.dmg",
+      "url": "https://github.com/Jurshsmith/chaft/releases/download/v0.1.0-canary.10/Chaft-0.1.0-canary.10-macOS-x86_64.dmg",
+      "available": true,
+      "sizeBytes": 47634221,
+      "sha256": "60eab03197bcd64bc2aa8ee3de7f32c7e305459ca5133f69854a6425d6e2e8a8",
+      "signingStatus": "notarized",
+      "evidence": {
+        "checksums": {
+          "filename": "chaft-desktop-macos-x86_64-SHA256SUMS",
+          "url": "https://github.com/Jurshsmith/chaft/releases/download/v0.1.0-canary.10/chaft-desktop-macos-x86_64-SHA256SUMS",
+          "sizeBytes": 105,
+          "sha256": "3489eb802bd84970a27680dd8133ddcb5e43d6cc961e8a6b48071124bbfc3845"
+        },
+        "sbom": {
+          "filename": "chaft-desktop-macos-x86_64-sbom.cdx.json",
+          "url": "https://github.com/Jurshsmith/chaft/releases/download/v0.1.0-canary.10/chaft-desktop-macos-x86_64-sbom.cdx.json",
+          "sizeBytes": 258194,
+          "sha256": "45a1dfc99b19522b8d77be2d746f79bc52a77b58a0bf461ddae379ca420436d2"
+        },
+        "provenance": {
+          "filename": "chaft-desktop-macos-x86_64-provenance.json",
+          "url": "https://github.com/Jurshsmith/chaft/releases/download/v0.1.0-canary.10/chaft-desktop-macos-x86_64-provenance.json",
+          "sizeBytes": 15940,
+          "sha256": "725f6561a6461eac53f61a5d30e98cbaf0acf079dd01708d4da2b710eaa41b7f"
+        },
+        "signature": null,
+        "verification": {
+          "filename": "chaft-desktop-macos-x86_64-verification.json",
+          "url": "https://github.com/Jurshsmith/chaft/releases/download/v0.1.0-canary.10/chaft-desktop-macos-x86_64-verification.json",
+          "sizeBytes": 15409,
+          "sha256": "170d36cc58ee1b7c2e97a0eb75299606b9e7e3d3d6fa97afa90717146a853bff"
+        }
+      }
+    },
+    {
+      "id": "macos-arm64-dmg",
+      "os": "macos",
+      "platformLabel": "macOS",
+      "arch": "arm64",
+      "format": "dmg",
+      "filename": "Chaft-0.1.0-canary.10-macOS-arm64.dmg",
+      "url": "https://github.com/Jurshsmith/chaft/releases/download/v0.1.0-canary.10/Chaft-0.1.0-canary.10-macOS-arm64.dmg",
+      "available": true,
+      "sizeBytes": 43143283,
+      "sha256": "e4b6b8e634c0a8886ceb222ad802a514417087b9c234df21f3567fbdda88ee98",
+      "signingStatus": "notarized",
+      "evidence": {
+        "checksums": {
+          "filename": "chaft-desktop-macos-arm64-SHA256SUMS",
+          "url": "https://github.com/Jurshsmith/chaft/releases/download/v0.1.0-canary.10/chaft-desktop-macos-arm64-SHA256SUMS",
+          "sizeBytes": 104,
+          "sha256": "a54af040ff38f26c28994b5646149ec4d612bf88e8f748903e1ecc131c6c5c76"
+        },
+        "sbom": {
+          "filename": "chaft-desktop-macos-arm64-sbom.cdx.json",
+          "url": "https://github.com/Jurshsmith/chaft/releases/download/v0.1.0-canary.10/chaft-desktop-macos-arm64-sbom.cdx.json",
+          "sizeBytes": 258188,
+          "sha256": "febdf83d06cfa4e9c8bdc18cbf581609dbee48daa0edab23bd91771fb9b99947"
+        },
+        "provenance": {
+          "filename": "chaft-desktop-macos-arm64-provenance.json",
+          "url": "https://github.com/Jurshsmith/chaft/releases/download/v0.1.0-canary.10/chaft-desktop-macos-arm64-provenance.json",
+          "sizeBytes": 15914,
+          "sha256": "6882ee0d93a90d7626c9914f070344a4609e0e654ce72950921be7538b66d5e2"
+        },
+        "signature": null,
+        "verification": {
+          "filename": "chaft-desktop-macos-arm64-verification.json",
+          "url": "https://github.com/Jurshsmith/chaft/releases/download/v0.1.0-canary.10/chaft-desktop-macos-arm64-verification.json",
+          "sizeBytes": 15318,
+          "sha256": "69c0553676b02b72b49193da5973b3431c10b2788cfd65de4f9c879fd9a00d40"
+        }
+      }
+    }
+  ]
+}
