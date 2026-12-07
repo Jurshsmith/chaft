@@ -1154,8 +1154,7 @@ QVariantMap ChaftController::workspaceInviteArtifactSummary(const QString &invit
 
 bool ChaftController::stageWorkspaceInviteArtifact(const QString &inviteId) {
     if (isWorkspaceInviteResponseText(m_keyTransferJson)) {
-      setSyncStatus(QStringLiteral(
-          "return or save the current secure access response first"));
+      setSyncStatus(pendingWorkspaceAccessResponseStatus());
       return false;
     }
     pruneWorkspaceInviteArtifacts(m_workspaceSnapshot);
@@ -1227,8 +1226,7 @@ bool ChaftController::stageWorkspaceJoinRequest(const QString &displayName,
                                              const QString &sourceDisplayName,
                                              const QString &sourceApprovalPolicy) {
     if (isWorkspaceInviteResponseText(m_keyTransferJson)) {
-      setSyncStatus(QStringLiteral(
-          "return or save the current secure access response first"));
+      setSyncStatus(pendingWorkspaceAccessResponseStatus());
       return false;
     }
     if (workspaceOperationInFlight()) {

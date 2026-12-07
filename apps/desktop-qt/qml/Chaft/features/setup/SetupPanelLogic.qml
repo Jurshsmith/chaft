@@ -631,41 +631,34 @@ QtObject {
     }
 
     function unreturnedInviteResponseReason() {
-        return "Return or save the encrypted access response before starting another access handoff."
+        return "Review the access response in People & Access before continuing."
     }
 
-    function discardSecureInviteResponse() {
-        if (!setupScroll.hasUnreturnedInviteResponse()) {
+    function finishAccessResponse() {
+        var confirmedResponse = setupScroll.outgoingAccessResponseToFinish
+        setupScroll.outgoingAccessResponseToFinish = ""
+        if (!setupScroll.hasUnreturnedInviteResponse()
+                || chaftController.keyTransferFromJoinResponseInbox
+                || confirmedResponse.length === 0
+                || String(chaftController.keyTransferJson || "") !== confirmedResponse) {
             return false
         }
-        if (chaftController.keyTransferFromJoinResponseInbox) {
-            if (setupScroll.secureResponseDiscardPending) {
-                return false
-            }
-            if (!chaftController.acknowledgeCurrentJoinResponseInboxEntry()) {
-                setupScroll.manualInviteClaimError =
-                    "Could not clear the received response. Try again."
-                return false
-            }
-            setupScroll.manualInviteClaimError = ""
-            setupScroll.secureResponseDiscardPending = true
-            return true
-        }
         setupScroll.manualInviteClaimError = ""
-        setupScroll.secureAccessReadyDismissed = true
         chaftController.clearKeyTransferJson()
         return true
     }
 
-    function confirmDiscardSecureInviteResponse() {
-        if (!setupScroll.hasUnreturnedInviteResponse()) {
+    function confirmFinishAccessResponse() {
+        if (!setupScroll.hasUnreturnedInviteResponse()
+                || chaftController.keyTransferFromJoinResponseInbox) {
             return false
         }
+        setupScroll.outgoingAccessResponseToFinish = String(chaftController.keyTransferJson || "")
         setupScroll.app.confirmSetupAction(
-            "Clear encrypted access",
-            "Clear this encrypted access response? Do this only after you copied, saved, or returned it. Otherwise the recipient cannot finish joining.",
-            "Clear response",
-            "discard-secure-invite-response")
+            "Finish sharing access?",
+            "The requester needs the response to join. Send it or save a copy before you finish.",
+            "Finish handoff",
+            "finish-access-response")
         return true
     }
 

@@ -20,6 +20,7 @@ QByteArray workspaceJoinResponseJson(const QString &workspaceId, const QString &
 QByteArray workspaceAccessCardJson(const QString &workspaceId, const QString &workspaceName, const QString &accessPolicy, const QString &peerEndpoint, const QString &adminDeviceId, const QString &adminDisplayName);
 QString keyTransferStatusLabel(const QByteArray &bytes);
 bool isWorkspaceInviteResponseText(const QString &text);
+QString pendingWorkspaceAccessResponseStatus();
 bool accessApprovalMatchesCurrentHandoff(const QString &currentText, const QString &approvalText);
 bool workspaceInviteClaimRunsOnMember(const QJsonObject &request);
 bool workspaceMemberCanManageAccess(const QVariantMap &snapshot,

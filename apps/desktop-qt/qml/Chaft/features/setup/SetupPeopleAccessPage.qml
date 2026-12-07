@@ -42,6 +42,16 @@ SetupSection {
         memberSearchField.forceActiveFocus()
     }
 
+    function focusPendingAccessResponse() {
+        if (pendingAccessResponseCard.visible) {
+            if (pendingAccessResponseCard.received) {
+                openReceivedAccessResponseButton.forceActiveFocus()
+            } else {
+                copyOutgoingAccessResponseButton.forceActiveFocus()
+            }
+        }
+    }
+
     function restartMemberSearch() {
         memberSearchRequestId += 1
         memberSearchPage = null
@@ -142,6 +152,123 @@ SetupSection {
             }
         }
         return rows
+    }
+
+    Rectangle {
+        id: pendingAccessResponseCard
+        objectName: "pendingAccessResponseCard"
+        readonly property bool received: chaftController.keyTransferFromJoinResponseInbox
+        Layout.fillWidth: true
+        visible: setupScroll.hasUnreturnedInviteResponse()
+        implicitHeight: secureAccessReadyColumn.implicitHeight
+            + Tokens.space3 * 2
+        radius: Tokens.radiusSm
+        color: Qt.rgba(Tokens.accent.r, Tokens.accent.g,
+                       Tokens.accent.b, 0.1)
+        border.width: 1
+        border.color: Qt.rgba(Tokens.accent.r, Tokens.accent.g,
+                              Tokens.accent.b, 0.45)
+
+        ColumnLayout {
+            id: secureAccessReadyColumn
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.margins: Tokens.space3
+            spacing: Tokens.space2
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Tokens.space2
+
+                Text {
+                    Layout.fillWidth: true
+                    text: pendingAccessResponseCard.received
+                        ? "Workspace access received"
+                        : "Access response ready to send"
+                    color: Tokens.textStrong
+                    font.pixelSize: Tokens.fontSizeSm
+                    font.weight: Font.DemiBold
+                }
+
+                StatusChip {
+                    text: "Device-bound"
+                    description: "Only the requesting device can open it"
+                    secure: true
+                    minWidth: 104
+                    maxWidth: 132
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: pendingAccessResponseCard.received
+                    ? "Open the approval to review and join the workspace."
+                    : setupScroll.outgoingAccessResponseCopied
+                        ? "Paste the response into a message to the requester, then choose Done."
+                        : "Copy the response to send it now, or save a file to share later."
+                color: Tokens.textMuted
+                font.pixelSize: Tokens.fontSizeXs
+                wrapMode: Text.WordWrap
+            }
+
+            Text {
+                Layout.fillWidth: true
+                visible: setupScroll.manualInviteClaimError.length > 0
+                text: setupScroll.manualInviteClaimError
+                color: Tokens.warningText
+                font.pixelSize: Tokens.fontSizeXs
+                wrapMode: Text.WordWrap
+            }
+
+            Button {
+                id: openReceivedAccessResponseButton
+                objectName: "openReceivedAccessResponse"
+                visible: pendingAccessResponseCard.received
+                enabled: !chaftController.keyTransferInFlight
+                highlighted: true
+                text: "Open access"
+                onClicked: {
+                    var response = setupScroll.keyTransferObject()
+                    if (response && app.openReceivedApprovalInvite(true, String(response.requestId || ""))) {
+                        setupScroll.manualInviteClaimError = ""
+                    } else {
+                        setupScroll.manualInviteClaimError = "Open this approval from Workspace requests."
+                    }
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                visible: !pendingAccessResponseCard.received
+                spacing: Tokens.space2
+
+                Button {
+                    id: copyOutgoingAccessResponseButton
+                    objectName: "copyOutgoingAccessResponse"
+                    Layout.fillWidth: true
+                    enabled: !chaftController.keyTransferInFlight
+                    text: setupScroll.outgoingAccessResponseCopied ? "Copied access" : "Copy access"
+                    onClicked: setupScroll.outgoingAccessResponseCopied = app.copyKeyTransferArtifact("secure access")
+                }
+
+                Button {
+                    objectName: "saveOutgoingAccessResponse"
+                    Layout.fillWidth: true
+                    enabled: !chaftController.keyTransferInFlight
+                    text: "Save access file"
+                    onClicked: app.openSaveKeyTransferDialog("secure access")
+                }
+
+                Button {
+                    objectName: "finishOutgoingAccessResponse"
+                    enabled: !chaftController.keyTransferInFlight
+                    text: "Done"
+                    Accessible.description: "Finish after sending or saving the access response"
+                    onClicked: setupScroll.confirmFinishAccessResponse()
+                }
+            }
+        }
     }
 
     RowLayout {
@@ -506,92 +633,6 @@ SetupSection {
                 font.family: Tokens.fontMono
                 font.pixelSize: Tokens.fontSizeXs
                 elide: Text.ElideMiddle
-            }
-        }
-    }
-
-    Rectangle {
-        Layout.fillWidth: true
-        visible: setupScroll.peopleAccessTab === "requests"
-            && setupScroll.keyTransferIsInviteResponse()
-            && !setupScroll.secureAccessReadyDismissed
-        implicitHeight: secureAccessReadyColumn.implicitHeight
-            + Tokens.space3 * 2
-        radius: Tokens.radiusSm
-        color: Qt.rgba(Tokens.accent.r, Tokens.accent.g,
-                       Tokens.accent.b, 0.1)
-        border.width: 1
-        border.color: Qt.rgba(Tokens.accent.r, Tokens.accent.g,
-                              Tokens.accent.b, 0.45)
-
-        ColumnLayout {
-            id: secureAccessReadyColumn
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.margins: Tokens.space3
-            spacing: Tokens.space2
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: Tokens.space2
-
-                Text {
-                    Layout.fillWidth: true
-                    text: "Approval ready to send"
-                    color: Tokens.textStrong
-                    font.pixelSize: Tokens.fontSizeSm
-                    font.weight: Font.DemiBold
-                }
-
-                StatusChip {
-                    text: "Device-bound"
-                    description: "Only the requesting device can open it"
-                    secure: true
-                    minWidth: 104
-                    maxWidth: 132
-                }
-            }
-
-            Text {
-                Layout.fillWidth: true
-                text: "Send the encrypted response to the requester. Copy it or save a file before clearing this handoff."
-                color: Tokens.textMuted
-                font.pixelSize: Tokens.fontSizeXs
-                wrapMode: Text.WordWrap
-            }
-
-            Text {
-                Layout.fillWidth: true
-                visible: setupScroll.manualInviteClaimError.length > 0
-                text: setupScroll.manualInviteClaimError
-                color: Tokens.warningText
-                font.pixelSize: Tokens.fontSizeXs
-                wrapMode: Text.WordWrap
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: Tokens.space2
-
-                Button {
-                    Layout.fillWidth: true
-                    text: "Copy access"
-                    onClicked: app.copyKeyTransferArtifact("secure access")
-                }
-
-                Button {
-                    Layout.fillWidth: true
-                    text: "Save access file"
-                    onClicked: app.openSaveKeyTransferDialog("secure access")
-                }
-
-                Button {
-                    text: "Clear"
-                    ToolTip.visible: hovered
-                    ToolTip.text: "Clear this response after it has been returned"
-                    onClicked: setupScroll.confirmDiscardSecureInviteResponse()
-                }
             }
         }
     }

@@ -172,8 +172,7 @@ bool ChaftController::removeChannelMember(const QString &channelId,
 
 bool ChaftController::exportWorkspaceKey() {
     if (isWorkspaceInviteResponseText(m_keyTransferJson)) {
-      setSyncStatus(QStringLiteral(
-          "return or save the current secure access response first"));
+      setSyncStatus(pendingWorkspaceAccessResponseStatus());
       return false;
     }
     if (!ensureRuntimeWorkspace()) {
@@ -196,8 +195,7 @@ bool ChaftController::exportWorkspaceKey() {
 
 bool ChaftController::exportTrustSnapshot() {
     if (isWorkspaceInviteResponseText(m_keyTransferJson)) {
-      setSyncStatus(QStringLiteral(
-          "return or save the current secure access response first"));
+      setSyncStatus(pendingWorkspaceAccessResponseStatus());
       return false;
     }
     if (!ensureRuntimeWorkspace()) {
@@ -297,8 +295,7 @@ bool ChaftController::importWorkspaceKey(const QString &keyJson) {
 
 bool ChaftController::exportChannelKey(const QString &channelId) {
     if (isWorkspaceInviteResponseText(m_keyTransferJson)) {
-      setSyncStatus(QStringLiteral(
-          "return or save the current secure access response first"));
+      setSyncStatus(pendingWorkspaceAccessResponseStatus());
       return false;
     }
     if (!ensureRuntimeWorkspace()) {
@@ -404,8 +401,7 @@ bool ChaftController::importChannelKey(const QString &keyJson) {
 
 bool ChaftController::exportRecoveryBundle(const QString &passphrase) {
     if (isWorkspaceInviteResponseText(m_keyTransferJson)) {
-      setSyncStatus(QStringLiteral(
-          "return or save the current secure access response first"));
+      setSyncStatus(pendingWorkspaceAccessResponseStatus());
       return false;
     }
     if (!ensureRuntimeWorkspace()) {

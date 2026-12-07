@@ -46,10 +46,10 @@ ScrollView {
     property string peopleAccessTab: "members"
     property bool inviteComposerVisible: false
     property bool inviteReadyDismissed: false
-    property bool secureAccessReadyDismissed: false
     property bool manualInviteClaimPending: false
     property string manualInviteClaimError: ""
-    property bool secureResponseDiscardPending: false
+    property string outgoingAccessResponseToFinish: ""
+    property bool outgoingAccessResponseCopied: false
     property var reviewAccessRequest: ({})
     property bool showRequestHistory: false
     property bool showInviteHistory: false
@@ -181,8 +181,8 @@ ScrollView {
     function keyTransferIsInviteResponse() { return panelLogic.keyTransferIsInviteResponse() }
     function hasUnreturnedInviteResponse() { return panelLogic.hasUnreturnedInviteResponse() }
     function unreturnedInviteResponseReason() { return panelLogic.unreturnedInviteResponseReason() }
-    function discardSecureInviteResponse() { return panelLogic.discardSecureInviteResponse() }
-    function confirmDiscardSecureInviteResponse() { return panelLogic.confirmDiscardSecureInviteResponse() }
+    function finishAccessResponse() { return panelLogic.finishAccessResponse() }
+    function confirmFinishAccessResponse() { return panelLogic.confirmFinishAccessResponse() }
     function keyTransferIsWorkspaceCard() { return panelLogic.keyTransferIsWorkspaceCard() }
     function keyTransferIsWorkspaceKey() { return panelLogic.keyTransferIsWorkspaceKey() }
     function keyTransferIsAccessFile() { return panelLogic.keyTransferIsAccessFile() }
@@ -427,10 +427,13 @@ ScrollView {
                 setupScroll.addAnotherDeviceOpenSaveWhenReady = false
                 setupScroll.manualInviteClaimPending = false
                 setupScroll.manualInviteClaimError = ""
-                setupScroll.secureResponseDiscardPending = false
+                setupScroll.outgoingAccessResponseToFinish = ""
+                setupScroll.outgoingAccessResponseCopied = false
             }
         }
         function onKeyTransferJsonChanged() {
+            setupScroll.outgoingAccessResponseToFinish = ""
+            setupScroll.outgoingAccessResponseCopied = false
             var transferText = String(chaftController.keyTransferJson || "")
             setupScroll.messageKeyBackupPreparedAtMs =
                 setupScroll.keyTransferIsRecoveryBundle() ? Date.now() : 0
@@ -461,7 +464,6 @@ ScrollView {
                 smokeSetupInviteScrollTimer.restart()
             } else if (setupScroll.keyTransferIsInviteResponse()) {
                 setupScroll.peopleAccessTab = "requests"
-                setupScroll.secureAccessReadyDismissed = false
             }
         }
         function onKeyTransferInFlightChanged() {
@@ -489,20 +491,6 @@ ScrollView {
             setupScroll.loadedJoinRequestText = ""
             setupScroll.updatingInviteDeviceField = false
             setupScroll.peopleAccessTab = "requests"
-            setupScroll.secureAccessReadyDismissed = false
-        }
-        function onJoinResponseInboxEntryAcknowledged(success, message) {
-            if (!setupScroll.secureResponseDiscardPending) {
-                return
-            }
-            setupScroll.secureResponseDiscardPending = false
-            if (!success) {
-                setupScroll.manualInviteClaimError = String(
-                    message || "Could not clear the received response. Try again.")
-                return
-            }
-            setupScroll.manualInviteClaimError = ""
-            setupScroll.secureAccessReadyDismissed = true
         }
         function onWorkspaceSnapshotChanged() {
             setupScroll.syncDisplayNameDraft(false)
@@ -539,6 +527,15 @@ ScrollView {
         app: setupScroll.app
         roleOptions: setupScroll.inviteRoleOptions()
         expiryOptions: setupScroll.standardInviteExpiryOptions
+        pendingAccessResponse: setupScroll.hasUnreturnedInviteResponse()
+        onReviewAccessResponseRequested: {
+            if (!setupScroll.hasUnreturnedInviteResponse()) {
+                return
+            }
+            invitePeopleDialog.close()
+            setupScroll.openAccessRequestsSection()
+            Qt.callLater(peopleAccessPage.focusPendingAccessResponse)
+        }
     }
 
     ReviewAccessRequestDialog {
