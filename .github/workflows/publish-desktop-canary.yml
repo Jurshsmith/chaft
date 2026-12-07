@@ -420,7 +420,7 @@ jobs:
 
       - name: Download exact trusted SDK artifact
         if: steps.reuse.outputs.found == 'true'
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ steps.reuse.outputs.artifact_id }}
           run-id: ${{ steps.reuse.outputs.run_id }}
@@ -574,7 +574,7 @@ jobs:
             -r packaging/macos/requirements-installer.txt
 
       - name: Download unsigned macOS input
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: canary-unsigned-${{ matrix.target }}-${{ needs.preflight.outputs.distribution_version }}-${{ needs.preflight.outputs.commit }}
           path: build/macos-signing
@@ -658,7 +658,7 @@ jobs:
           python-version: "3.13.3"
 
       - name: Download unsigned Linux input
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: canary-unsigned-linux-x86_64-${{ needs.preflight.outputs.distribution_version }}-${{ needs.preflight.outputs.commit }}
           path: build/linux-signing
@@ -733,7 +733,7 @@ jobs:
           persist-credentials: false
 
       - name: Download exact canary input
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: canary-${{ matrix.target }}-${{ needs.preflight.outputs.distribution_version }}-${{ needs.preflight.outputs.commit }}
           path: build/canary-input
@@ -805,7 +805,7 @@ jobs:
 
       - name: Download Windows x86-64 canary input
         if: contains(needs.preflight.outputs.selected_targets, 'windows-x86_64')
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: canary-windows-x86_64-${{ needs.preflight.outputs.distribution_version }}-${{ needs.preflight.outputs.commit }}
           path: build/canary-inputs/windows-x86_64
@@ -813,7 +813,7 @@ jobs:
 
       - name: Download macOS Intel canary input
         if: contains(needs.preflight.outputs.selected_targets, 'macos-x86_64')
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: canary-macos-x86_64-${{ needs.preflight.outputs.distribution_version }}-${{ needs.preflight.outputs.commit }}
           path: build/canary-inputs/macos-x86_64
@@ -821,7 +821,7 @@ jobs:
 
       - name: Download macOS Apple Silicon canary input
         if: contains(needs.preflight.outputs.selected_targets, 'macos-arm64')
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: canary-macos-arm64-${{ needs.preflight.outputs.distribution_version }}-${{ needs.preflight.outputs.commit }}
           path: build/canary-inputs/macos-arm64
@@ -829,14 +829,14 @@ jobs:
 
       - name: Download Linux x86-64 canary input
         if: contains(needs.preflight.outputs.selected_targets, 'linux-x86_64')
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: canary-linux-x86_64-${{ needs.preflight.outputs.distribution_version }}-${{ needs.preflight.outputs.commit }}
           path: build/canary-inputs/linux-x86_64
           digest-mismatch: error
 
       - name: Download Qt corresponding source
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: canary-qt-source-${{ needs.preflight.outputs.distribution_version }}-${{ needs.preflight.outputs.commit }}
           path: build/canary-inputs/qt-source
@@ -903,7 +903,7 @@ jobs:
           persist-credentials: false
 
       - name: Download audited base namespace
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: canary-base-${{ needs.preflight.outputs.distribution_version }}-${{ needs.preflight.outputs.commit }}
           path: build/canary-base
@@ -1259,7 +1259,7 @@ jobs:
           persist-credentials: false
 
       - name: Download native verification receipts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: canary-*-receipt-${{ needs.preflight.outputs.distribution_version }}
           path: build/canary-receipts

@@ -202,7 +202,7 @@ jobs:
           NODE
 
       - name: Download exact Preview artifact outside the trusted checkout
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ steps.preview.outputs.artifact_name }}
           path: ${{ runner.temp }}/chaft-preview-artifact
@@ -339,7 +339,7 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Download original immutable Preview artifact
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ needs.preflight.outputs.artifact_name }}
           path: ${{ runner.temp }}/chaft-preview-artifact
