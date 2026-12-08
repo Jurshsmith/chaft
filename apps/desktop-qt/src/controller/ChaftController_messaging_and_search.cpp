@@ -659,7 +659,7 @@ void ChaftController::runChannelTimelineLatestLoad(const QString &channelId,
     const auto runtimeDir = m_runtimeDir;
     const auto identityFile = m_identityFile;
     const auto workspaceId = m_workspaceId;
-    m_executor.submit([guard, snapshotFn, freeString, runtimeDir,
+    if (!m_executor.submit([guard, snapshotFn, freeString, runtimeDir,
                                     identityFile, workspaceId, channelId,
                                     timelineLimit, generation,
                                     runtimeWriteGeneration, operationId]() {
@@ -704,12 +704,14 @@ void ChaftController::runChannelTimelineLatestLoad(const QString &channelId,
             }
             if (value.isEmpty()) {
               guard->setSyncStatus(error);
+              emit guard->latestRoomHistoryFailed(workspaceId, channelId);
               return;
             }
             if (value.value(QStringLiteral("timelineChannelId")).toString() !=
                 channelId) {
               guard->setSyncStatus(
                   QStringLiteral("room history page was stale"));
+              emit guard->latestRoomHistoryFailed(workspaceId, channelId);
               return;
             }
 
@@ -725,7 +727,10 @@ void ChaftController::runChannelTimelineLatestLoad(const QString &channelId,
                                             : QStringLiteral("messages")));
           },
           Qt::QueuedConnection);
-    });
+    })) {
+      finishTimelineLoad(operationId);
+      emit latestRoomHistoryFailed(workspaceId, channelId);
+    }
   }
 
 void ChaftController::runChannelTimelinePageLoad(const QString &channelId,

@@ -18,6 +18,9 @@ Rectangle {
         && Boolean(root.timelineWindow.hasMoreAfter)
     property int newerPagePreviousCount: -1
     property bool newerPageFailed: false
+    property bool latestHistoryFailed: false
+    property bool olderHistoryFailed: false
+    property int olderHistoryStart: -1
 
     Layout.fillWidth: true
     Layout.fillHeight: true
@@ -36,7 +39,17 @@ Rectangle {
         function onWorkspaceMemberSearchFinished(workspaceId, requestToken, page) {
             composer.teammateSuggestions.finishSearch(workspaceId, requestToken, page)
         }
+        function onLatestRoomHistoryFailed(workspaceId, channelId) {
+            if (workspaceId === root.currentWorkspaceId() && channelId === root.selectedChannelId) {
+                pane.latestHistoryFailed = true
+            }
+        }
         function onTimelineLoadInFlightChanged() {
+            if (!chaftController.timelineLoadInFlight && pane.olderHistoryStart >= 0) {
+                pane.olderHistoryFailed = Number(root.timelineWindow.startIndex || 0) >= pane.olderHistoryStart
+                pane.olderHistoryStart = -1
+                if (pane.olderHistoryFailed) timelineView.cancelPrepend()
+            }
             if (!chaftController.timelineLoadInFlight && pane.newerPagePreviousCount >= 0) {
                 pane.newerPageFailed = pane.olderTimelineSlice
                     && Number(pane.root.timelineWindow.itemCount) <= pane.newerPagePreviousCount
@@ -50,12 +63,36 @@ Rectangle {
         function onSelectedChannelIdChanged() {
             pane.newerPagePreviousCount = -1
             pane.newerPageFailed = false
+            pane.resetHistoryFailure()
             if (pane.pendingDraftEdit
                     && pane.pendingDraftEdit.channelId !== pane.root.selectedChannelId) {
                 pane.pendingDraftEdit = null
             }
         }
         function onSelectedChannelKeyChanged() { pane.resumeDraftEdit() }
+        function onSelectedChannelTimelineReadyChanged() {
+            if (root.selectedChannelTimelineReady) pane.latestHistoryFailed = false
+        }
+    }
+
+    function resetHistoryFailure() {
+        latestHistoryFailed = false
+        olderHistoryFailed = false
+        olderHistoryStart = -1
+    }
+
+    function loadOlderHistory() {
+        olderHistoryFailed = false
+        olderHistoryStart = Number(root.timelineWindow.startIndex || 0)
+        timelineView.prepareForPrepend()
+        var loaded = root.selectedChannelTimelineReady
+            ? chaftController.loadOlderChannelTimeline(root.selectedChannel.channelId)
+            : chaftController.loadOlderTimeline()
+        if (!loaded) {
+            olderHistoryStart = -1
+            olderHistoryFailed = true
+            timelineView.cancelPrepend()
+        }
     }
 
     function localRoomName(channelId) {
@@ -387,23 +424,46 @@ Rectangle {
             }
         }
 
-        Button {
-            Layout.alignment: Qt.AlignHCenter
-            visible: root.hasWorkspaceContent
-                && root.runtimeWorkReady
-                && !root.runtimeSearchReady
-                && Boolean(root.timelineWindow.hasMoreBefore)
-            enabled: !root.workspaceOperationInFlight
-            text: "Load older"
-            onClicked: {
-                timelineView.prepareForPrepend()
-                var loaded = root.selectedChannelTimelineReady
-                    ? chaftController.loadOlderChannelTimeline(root.selectedChannel.channelId)
-                    : chaftController.loadOlderTimeline()
-                if (!loaded) {
-                    timelineView.cancelPrepend()
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.leftMargin: Tokens.space4
+            Layout.rightMargin: Tokens.space4
+            visible: root.runtimeWorkReady && (pane.latestHistoryFailed || pane.olderHistoryFailed)
+
+            Text {
+                Layout.fillWidth: true
+                text: pane.latestHistoryFailed
+                    ? "Couldn’t load this room’s history." : "Couldn’t load older messages."
+                color: Tokens.warningText
+                font.pixelSize: Tokens.fontSizeSm
+                wrapMode: Text.WordWrap
+                Accessible.role: Accessible.AlertMessage
+            }
+
+            Button {
+                text: "Retry"
+                flat: true
+                enabled: !root.workspaceOperationInFlight && !chaftController.timelineLoadInFlight
+                onClicked: {
+                    if (pane.latestHistoryFailed) {
+                        pane.latestHistoryFailed = false
+                        if (!chaftController.loadChannelTimelineLatest(root.selectedChannelId)) {
+                            pane.latestHistoryFailed = true
+                        }
+                    } else {
+                        pane.loadOlderHistory()
+                    }
                 }
             }
+        }
+
+        Button {
+            Layout.alignment: Qt.AlignHCenter
+            visible: root.hasWorkspaceContent && root.runtimeWorkReady && !root.runtimeSearchReady
+                && !pane.olderHistoryFailed && Boolean(root.timelineWindow.hasMoreBefore)
+            enabled: !root.workspaceOperationInFlight && !chaftController.timelineLoadInFlight
+            text: pane.olderHistoryStart >= 0 ? "Loading older messages…" : "Load older"
+            onClicked: pane.loadOlderHistory()
         }
 
         TimelineView {
@@ -420,7 +480,9 @@ Rectangle {
                 ? "Messages with " + root.selectedChannelDisplayName
                 : "Messages in " + root.selectedChannelDisplayName
             recentMessageSharing: chaftController.recentMessageSharing || ({})
-            emptyText: root.selectedTimelineEmptyText()
+            emptyText: pane.latestHistoryFailed ? "Room history unavailable"
+                : (root.runtimeWorkReady && !root.selectedChannelTimelineReady
+                    && root.selectedChannelId.length > 0 ? "Loading room history…" : root.selectedTimelineEmptyText())
             actionsEnabled: root.runtimeWorkReady
                 && !root.composerOperationPending
             attachmentFetchStatus: function(messageId, selector) {

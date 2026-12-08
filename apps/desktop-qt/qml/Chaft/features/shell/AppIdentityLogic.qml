@@ -236,6 +236,10 @@ QtObject {
                 || root.timelineChannelId === normalizedChannelId) {
             return false
         }
+        if (chaftController.timelineLoadInFlight) {
+            root.controllerIdleWorkPending = true
+            return false
+        }
         return chaftController.loadChannelTimelineLatest(normalizedChannelId)
     }
 

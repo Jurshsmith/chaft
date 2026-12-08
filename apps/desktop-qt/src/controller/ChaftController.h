@@ -649,6 +649,7 @@ signals:
   void peerHostingInFlightChanged();
   void syncInFlightChanged();
   void timelineLoadInFlightChanged();
+  void latestRoomHistoryFailed(const QString &workspaceId, const QString &channelId);
   void workspaceOperationInFlightChanged();
   void workspaceDeletionFinished(const QString &workspaceId, bool success, const QString &error);
   void workspaceOwnershipFinished(const QString &workspaceId,

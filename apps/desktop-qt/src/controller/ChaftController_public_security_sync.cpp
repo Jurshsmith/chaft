@@ -1146,6 +1146,7 @@ bool ChaftController::loadChannelTimelineLatest(const QString &channelId) {
     }
     if (m_runtimeChannelSnapshotLatestJson == nullptr) {
       setSyncStatus(QStringLiteral("room history unavailable"));
+      emit latestRoomHistoryFailed(m_workspaceId, normalizedChannelId);
       return false;
     }
 
