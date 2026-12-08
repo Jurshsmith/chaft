@@ -227,6 +227,46 @@ Popup {
                     wrapMode: Text.WordWrap
                 }
 
+                Repeater {
+                    model: popup.root.workspaceStatus.selectedRoomMembershipChanges.filter(function(change) {
+                        return !change.leaving
+                    })
+                    delegate: ColumnLayout {
+                        id: roomMembershipStatus
+                        required property var modelData
+                        Layout.fillWidth: true
+                        spacing: Tokens.space1
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: popup.root.workspaceStatus.roomMembershipMessage(roomMembershipStatus.modelData)
+                            textFormat: Text.PlainText
+                            wrapMode: Text.WordWrap
+                            color: roomMembershipStatus.modelData.outcome === "applying" ? Tokens.textMuted : Tokens.warningText
+                            font.pixelSize: Tokens.fontSizeXs
+                            Accessible.role: Accessible.AlertMessage
+                            Accessible.name: text
+                        }
+
+                        Button {
+                            visible: roomMembershipStatus.modelData.outcome !== "applying"
+                            enabled: popup.root.runtimeWorkReady && !popup.root.workspaceOperationInFlight
+                                && !popup.root.workspaceStatus.roomMembershipApplying
+                            text: roomMembershipStatus.modelData.outcome === "failed" ? "Try again" : "Check for updates"
+                            onClicked: {
+                                var change = roomMembershipStatus.modelData
+                                if (change.outcome === "failed") {
+                                    popup.root.workspaceStatus.submitRoomMembership(change.workspaceId,
+                                        change.channelId, change.deviceId, change.adding)
+                                } else {
+                                    popup.close()
+                                    popup.root.checkSelectedPrivateRoomKey()
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Text {
                     Layout.fillWidth: true
                     text: "People with access"
@@ -278,7 +318,7 @@ Popup {
                                     && String(channelAccessMemberRow.modelData.deviceId || "") !== String(chaftController.deviceId || "")
                                 text: "Remove"
                                 Layout.preferredWidth: 74
-                                enabled: popup.root.runtimeWorkReady
+                                enabled: popup.root.runtimeWorkReady && !popup.root.workspaceStatus.roomMembershipApplying
                                     && popup.root.selectedChannelKey.length > 0
                                 onClicked: popup.root.confirmRevokeSelectedChannelMember(
                                     channelAccessMemberRow.modelData.deviceId,
@@ -316,7 +356,7 @@ Popup {
 
                     Button {
                         text: "Add to room"
-                        enabled: popup.root.runtimeWorkReady
+                        enabled: popup.root.runtimeWorkReady && !popup.root.workspaceStatus.roomMembershipApplying
                             && channelAccessGrantCombo.currentIndex >= 0
                         onClicked: popup.root.grantSelectedPrivateRoomAccess(channelAccessGrantCombo)
                         ToolTip.visible: hovered && !enabled
@@ -488,6 +528,7 @@ Popup {
                     visible: popup.root.selectedChannelCanLeave
                     text: "Leave room"
                     flat: true
+                    enabled: !popup.root.workspaceStatus.roomMembershipApplying
                     onClicked: {
                         popup.close()
                         popup.root.confirmLeaveSelectedPrivateRoom()

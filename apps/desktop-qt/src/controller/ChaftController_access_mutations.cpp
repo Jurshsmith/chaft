@@ -1229,7 +1229,7 @@ void ChaftController::runChannelMemberAdd(const QString &channelId, const QStrin
     const auto identityFile = m_identityFile;
     const auto workspaceId = m_workspaceId;
     const auto timelineLimit = configuredTimelineLimit();
-    m_executor.submit([guard, addFn, snapshotFn, snapshotLatestFn,
+    const bool submitted = m_executor.submit([guard, addFn, snapshotFn, snapshotLatestFn,
                                     freeString, runtimeDir, identityFile,
                                     workspaceId, channelId, deviceId,
                                     generation, timelineLimit]() {
@@ -1265,10 +1265,20 @@ void ChaftController::runChannelMemberAdd(const QString &channelId, const QStrin
       }
       QMetaObject::invokeMethod(
           guard.data(),
-          [guard, value, snapshotValue, error, snapshotError, workspaceId,
+          [guard, value, snapshotValue, error, snapshotError, workspaceId, channelId, deviceId,
            provisioningState, provisioningError, generation]() {
             if (guard.isNull()) {
               return;
+            }
+            const auto outcome = value.isEmpty() ? QStringLiteral("failed")
+                : provisioningState.isEmpty() || provisioningState == QStringLiteral("ready")
+                    || provisioningState == QStringLiteral("mls_welcome_published")
+                    ? QStringLiteral("saved")
+                    : provisioningState == QStringLiteral("failed")
+                        ? QStringLiteral("provisioning_failed") : QStringLiteral("pending");
+            emit guard->roomMembershipChangeFinished(workspaceId, channelId, deviceId, true, outcome);
+            if (!value.isEmpty() && guard->m_workspaceId == workspaceId) {
+              guard->noteLocalWorkspaceMutationCommitted();
             }
             if (generation < guard->m_lastAppliedRuntimeWriteGeneration) {
               guard->queueRuntimeSnapshotRefreshIfCurrent(!value.isEmpty(),
@@ -1280,6 +1290,7 @@ void ChaftController::runChannelMemberAdd(const QString &channelId, const QStrin
               return;
             }
             if (snapshotValue.isEmpty()) {
+              guard->queueRuntimeSnapshotRefreshIfCurrent(true, workspaceId);
               guard->setSyncStatus(snapshotError);
               return;
             }
@@ -1292,7 +1303,6 @@ void ChaftController::runChannelMemberAdd(const QString &channelId, const QStrin
 
             guard->applyRuntimeSnapshot(snapshotValue, false);
             guard->m_lastAppliedRuntimeWriteGeneration = generation;
-            guard->noteLocalWorkspaceMutationCommitted();
             if (provisioningState.isEmpty() ||
                 provisioningState == QStringLiteral("ready") ||
                 provisioningState == QStringLiteral("mls_welcome_published")) {
@@ -1315,6 +1325,10 @@ void ChaftController::runChannelMemberAdd(const QString &channelId, const QStrin
           },
           Qt::QueuedConnection);
     });
+    if (!submitted) {
+      setSyncStatus(QStringLiteral("could not start room access change"));
+      emit roomMembershipChangeFinished(workspaceId, channelId, deviceId, true, QStringLiteral("failed"));
+    }
   }
 
 void ChaftController::runChannelMemberRemove(const QString &channelId, const QString &deviceId,
@@ -1329,7 +1343,7 @@ void ChaftController::runChannelMemberRemove(const QString &channelId, const QSt
     const auto identityFile = m_identityFile;
     const auto workspaceId = m_workspaceId;
     const auto timelineLimit = configuredTimelineLimit();
-    m_executor.submit([guard, openMlsFn, rotationFn, snapshotFn,
+    const bool submitted = m_executor.submit([guard, openMlsFn, rotationFn, snapshotFn,
                                     snapshotLatestFn, freeString, runtimeDir,
                                     identityFile, workspaceId, channelId,
                                     deviceId, generation, timelineLimit]() {
@@ -1400,10 +1414,15 @@ void ChaftController::runChannelMemberRemove(const QString &channelId, const QSt
       }
       QMetaObject::invokeMethod(
           guard.data(),
-          [guard, value, snapshotValue, error, snapshotError, workspaceId,
+          [guard, value, snapshotValue, error, snapshotError, workspaceId, channelId, deviceId,
            successStatus, generation]() {
             if (guard.isNull()) {
               return;
+            }
+            const auto outcome = value.isEmpty() ? QStringLiteral("failed") : QStringLiteral("saved");
+            emit guard->roomMembershipChangeFinished(workspaceId, channelId, deviceId, false, outcome);
+            if (!value.isEmpty() && guard->m_workspaceId == workspaceId) {
+              guard->noteLocalWorkspaceMutationCommitted();
             }
             if (generation < guard->m_lastAppliedRuntimeWriteGeneration) {
               guard->queueRuntimeSnapshotRefreshIfCurrent(!value.isEmpty(),
@@ -1415,6 +1434,7 @@ void ChaftController::runChannelMemberRemove(const QString &channelId, const QSt
               return;
             }
             if (snapshotValue.isEmpty()) {
+              guard->queueRuntimeSnapshotRefreshIfCurrent(true, workspaceId);
               guard->setSyncStatus(snapshotError);
               return;
             }
@@ -1432,6 +1452,10 @@ void ChaftController::runChannelMemberRemove(const QString &channelId, const QSt
           },
           Qt::QueuedConnection);
     });
+    if (!submitted) {
+      setSyncStatus(QStringLiteral("could not start room access change"));
+      emit roomMembershipChangeFinished(workspaceId, channelId, deviceId, false, QStringLiteral("failed"));
+    }
   }
 
 } // namespace chaft::desktop

@@ -502,6 +502,8 @@ bool ChaftController::runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
       const auto pulledMissingBlobCount =
           jsonCountOrArraySize(pulledValue, QStringLiteral("missingBlobCount"),
                                QStringLiteral("missingBlobHashes"));
+      const auto provisioningOutcomes = pulledValue.value(QStringLiteral("openmlsCatchup"))
+          .toObject().value(QStringLiteral("channelProvisioningOutcomes")).toArray();
       const auto compromiseResponse =
           pulledValue.value(QStringLiteral("compromiseResponse"));
       const auto compromiseSummary =
@@ -541,7 +543,7 @@ bool ChaftController::runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
            fetchedBlobCount, pulledMissingBlobCount, pendingHistoryCount,
            pendingItemCount, historyOutcome, compromiseSummary, error, errorCode, snapshotError,
            mode, peerEndpoint, peerDeviceId, savedEndpoint, workspaceId, generation, updatesRuntime,
-           recoveryChannelId, receivedRoomCheckEventIds, operationId]() {
+           recoveryChannelId, receivedRoomCheckEventIds, provisioningOutcomes, operationId]() {
             if (guard.isNull()) {
               return;
             }
@@ -572,6 +574,18 @@ bool ChaftController::runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
                                                                historyOutcome, receivedRoomCheckEventIds);
                   }
                 });
+            for (const auto &entry : provisioningOutcomes) {
+              const auto item = entry.toObject();
+              const auto state = item.value(QStringLiteral("provisioningState")).toString();
+              if (state == QStringLiteral("ready") || state == QStringLiteral("mls_welcome_published")
+                  || state == QStringLiteral("failed")) {
+                emit guard->roomMembershipChangeFinished(
+                    workspaceId, item.value(QStringLiteral("channelId")).toString(),
+                    item.value(QStringLiteral("memberDeviceId")).toString(), true,
+                    state == QStringLiteral("failed") ? QStringLiteral("provisioning_failed")
+                                                       : QStringLiteral("saved"));
+              }
+            }
             if (mode == DirectSyncMode::Backup) {
               const bool checked =
                   publishedValue.value(QStringLiteral("workspaceId")).toString() ==

@@ -26,6 +26,20 @@ QtObject {
         && ((chaftController.hasRuntimeWorkspace === true && !workspaceDeleted)
             || chaftController.rawEventStoreMode === true))
     property var pendingNotificationTarget: null
+    property var roomMembershipAttempts: ({})
+    property Connections roomMembershipConnection: Connections {
+        target: statusLogicRoot.hasRuntimeController ? chaftController : null
+        ignoreUnknownSignals: true
+        function onRoomMembershipChangeFinished(workspaceId, channelId, deviceId, adding, outcome) {
+            statusLogicRoot.finishRoomMembership(workspaceId, channelId, deviceId, adding, outcome)
+        }
+    }
+    readonly property var selectedRoomMembershipChanges: Object.values(roomMembershipAttempts).filter(function(change) {
+        return change.workspaceId === root.currentWorkspaceId() && change.channelId === root.selectedChannelKey
+    })
+    readonly property bool roomMembershipApplying: selectedRoomMembershipChanges.some(function(change) {
+        return change.outcome === "applying"
+    })
     readonly property double demoTime: Date.now()
     readonly property var demoWorkspaceSnapshot: ({
         workspaceId: "demo-workspace",
@@ -284,8 +298,80 @@ QtObject {
                 false)
             return true
         }
-        return deviceId.length > 0
-            && chaftController.addChannelMember(root.selectedChannelKey, deviceId)
+        return submitRoomMembership(root.currentWorkspaceId(), root.selectedChannelKey, deviceId, true)
+    }
+
+    function roomMembershipKey(workspaceId, channelId, deviceId) {
+        return JSON.stringify([workspaceId, channelId, deviceId])
+    }
+
+    function submitRoomMembership(workspaceId, channelId, deviceId, adding) {
+        if (!root.runtimeWorkReady || workspaceId !== root.currentWorkspaceId()
+                || channelId !== root.selectedChannelKey || !channelId || !deviceId) {
+            root.toastHost.show("info", "Open the original room to change its access.")
+            return false
+        }
+        if (roomMembershipApplying) return false
+        var leaving = !adding && deviceId === chaftController.deviceId
+        var eligible = leaving ? root.selectedChannelCanLeave
+            : root.canManageWorkspaceAccess() && (adding
+                ? root.selectedChannelGrantCandidates : root.selectedChannelAccessMembers).some(function(person) {
+                    return person.deviceId === deviceId
+                })
+        if (!eligible) {
+            root.toastHost.show("info", "This room access change is no longer available. Review the current access list.")
+            return false
+        }
+        var people = adding ? root.selectedChannelGrantCandidates : root.selectedChannelAccessMembers
+        var person = people.find(function(row) { return row.deviceId === deviceId }) || ({})
+        var key = roomMembershipKey(workspaceId, channelId, deviceId)
+        var next = Object.assign({}, roomMembershipAttempts)
+        next[key] = {workspaceId: workspaceId, channelId: channelId, deviceId: deviceId, adding: adding,
+            leaving: leaving, name: String(person.displayLabel || root.unnamedPersonLabel(deviceId)),
+            roomName: root.selectedChannelDisplayName, outcome: "applying"}
+        roomMembershipAttempts = next
+        var started = adding ? chaftController.addChannelMember(channelId, deviceId)
+            : chaftController.removeChannelMember(channelId, deviceId)
+        if (!started) finishRoomMembership(workspaceId, channelId, deviceId, adding, "failed")
+        return started
+    }
+
+    function finishRoomMembership(workspaceId, channelId, deviceId, adding, outcome) {
+        var key = roomMembershipKey(workspaceId, channelId, deviceId)
+        var change = roomMembershipAttempts[key]
+        if (!change || change.adding !== adding || change.outcome === "failed") return
+        var next = Object.assign({}, roomMembershipAttempts)
+        if (outcome === "saved") {
+            delete next[key]
+            if (workspaceId === root.currentWorkspaceId()) {
+                var text = adding ? "Secure access prepared for " + change.name + "."
+                    : change.leaving ? "You left #" + change.roomName + "."
+                    : "Removed " + change.name + " from #" + change.roomName + "."
+                root.toastHost.show("info", text)
+            }
+        } else {
+            next[key] = Object.assign({}, change, {outcome: outcome})
+        }
+        roomMembershipAttempts = next
+    }
+
+    function roomMembershipMessage(change) {
+        if (change.leaving) return change.outcome === "applying" ? "Leaving this room…" : "Couldn’t leave this room."
+        if (change.outcome === "applying") return (change.adding ? "Adding " : "Removing ") + change.name + "…"
+        if (change.outcome === "provisioning_failed") return change.name
+            + " was added. Chaft couldn’t prepare secure message access. Ask them to open Chaft, then check for updates."
+        if (change.outcome === "pending") return change.name
+            + " was added. Secure message access is preparing. Ask them to keep Chaft open."
+        return change.adding ? "Couldn’t add " + change.name + " to this room."
+            : "Couldn’t remove " + change.name + " from this room."
+    }
+
+    function confirmedRoomMembership(payload, adding) {
+        var ids = payload.split("::").map(decodeURIComponent)
+        if (ids.length === (adding === null ? 2 : 3)) {
+            return submitRoomMembership(ids[0], ids[1], adding === null ? chaftController.deviceId : ids[2], adding === true)
+        }
+        return false
     }
 
     function confirmRevokeSelectedChannelMember(deviceId, displayLabel) {
@@ -301,7 +387,8 @@ QtObject {
             "Remove private-room access",
             "Remove " + label + " from this private room? New messages here will be protected from them after the access refresh completes.",
             "Remove",
-            "revoke-channel-member:" + root.selectedChannelKey + "::" + normalizedDeviceId,
+            "revoke-channel-member:" + encodeURIComponent(root.currentWorkspaceId())
+                + "::" + encodeURIComponent(root.selectedChannelKey) + "::" + encodeURIComponent(normalizedDeviceId),
             true)
         return true
     }
@@ -341,7 +428,8 @@ QtObject {
             "Leave room",
             "Leave this private room? It will disappear from your sidebar on this device. Ask an admin to add you again if you need access later.",
             "Leave",
-            "leave-private-room:" + root.selectedChannelKey,
+            "leave-private-room:" + encodeURIComponent(root.currentWorkspaceId())
+                + "::" + encodeURIComponent(root.selectedChannelKey),
             true)
         return true
     }

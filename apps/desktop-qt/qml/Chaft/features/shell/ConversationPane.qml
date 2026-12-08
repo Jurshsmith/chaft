@@ -356,6 +356,32 @@ Rectangle {
             root: pane.root
         }
 
+        Repeater {
+            model: root.workspaceStatus.selectedRoomMembershipChanges.filter(function(change) {
+                return change.leaving
+            })
+            delegate: RowLayout {
+                id: leaveRoomStatus
+                required property var modelData
+                Layout.fillWidth: true
+                Text {
+                    Layout.fillWidth: true
+                    text: root.workspaceStatus.roomMembershipMessage(leaveRoomStatus.modelData)
+                    textFormat: Text.PlainText
+                    wrapMode: Text.WordWrap
+                    color: leaveRoomStatus.modelData.outcome === "failed" ? Tokens.warningText : Tokens.textMuted
+                    Accessible.role: Accessible.AlertMessage
+                    Accessible.name: text
+                }
+                Button {
+                    visible: leaveRoomStatus.modelData.outcome === "failed"
+                    enabled: root.selectedChannelCanLeave
+                    text: "Try leaving again"
+                    onClicked: root.confirmLeaveSelectedPrivateRoom()
+                }
+            }
+        }
+
         PrivateRoomHistoryCard {
             recovery: root.privateRoomRecovery
             visible: root.conversationDestination && !root.searchHasTerms
