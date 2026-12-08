@@ -1379,10 +1379,7 @@ Item {
                 root.localPathFromUrl(selectedFile),
                 root.keyTransferFileExtension(transferLabel)))
         }
-        onRejected: {
-            releaseMatchingRecoveryBundle()
-            resetTransfer()
-        }
+        onRejected: resetTransfer()
     }
 
     FileDialog {

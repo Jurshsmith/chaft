@@ -171,6 +171,8 @@ class ChaftController : public QObject {
   Q_PROPERTY(bool runtimeLocked READ runtimeLocked NOTIFY runtimeUnlockChanged)
   Q_PROPERTY(bool runtimeUnlockClearable READ runtimeUnlockClearable NOTIFY
                  runtimeUnlockChanged)
+  Q_PROPERTY(QString pendingSecurityTransferStatus READ pendingSecurityTransferStatus
+             NOTIFY keyTransferJsonChanged)
   Q_PROPERTY(QString keyTransferJson READ keyTransferJson NOTIFY
                  keyTransferJsonChanged)
   Q_PROPERTY(bool keyTransferFromJoinResponseInbox READ
@@ -308,6 +310,7 @@ public:
   Q_INVOKABLE bool restartWithDefaultRuntimeProfile();
   Q_INVOKABLE bool updateWorkspaceInvitePeerEndpoint(
       const QString &peerEndpoint);
+  QString pendingSecurityTransferStatus() const;
   Q_INVOKABLE void clearKeyTransferJson();
   Q_INVOKABLE bool hasWorkspaceInviteArtifact(const QString &inviteId) const;
   Q_INVOKABLE QVariantMap

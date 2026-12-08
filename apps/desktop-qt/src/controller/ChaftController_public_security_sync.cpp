@@ -170,9 +170,24 @@ bool ChaftController::removeChannelMember(const QString &channelId,
     return true;
   }
 
+QString ChaftController::pendingSecurityTransferStatus() const {
+    if (m_keyTransferJson.isEmpty() || keyTransferFromJoinResponseInbox()) {
+      return {};
+    }
+    const auto label = keyTransferStatusLabel(m_keyTransferJson.toUtf8());
+    if (label == QStringLiteral("secure access")) {
+      return pendingWorkspaceAccessResponseStatus();
+    }
+    if (label == QStringLiteral("decryption key kit")) {
+      return QStringLiteral("Save or discard the prepared message key backup first.");
+    }
+    return {};
+  }
+
 bool ChaftController::exportWorkspaceKey() {
-    if (isWorkspaceInviteResponseText(m_keyTransferJson)) {
-      setSyncStatus(pendingWorkspaceAccessResponseStatus());
+    const auto pendingTransfer = pendingSecurityTransferStatus();
+    if (!pendingTransfer.isEmpty()) {
+      setSyncStatus(pendingTransfer);
       return false;
     }
     if (!ensureRuntimeWorkspace()) {
@@ -194,8 +209,9 @@ bool ChaftController::exportWorkspaceKey() {
   }
 
 bool ChaftController::exportTrustSnapshot() {
-    if (isWorkspaceInviteResponseText(m_keyTransferJson)) {
-      setSyncStatus(pendingWorkspaceAccessResponseStatus());
+    const auto pendingTransfer = pendingSecurityTransferStatus();
+    if (!pendingTransfer.isEmpty()) {
+      setSyncStatus(pendingTransfer);
       return false;
     }
     if (!ensureRuntimeWorkspace()) {
@@ -217,6 +233,11 @@ bool ChaftController::exportTrustSnapshot() {
   }
 
 bool ChaftController::rotateWorkspaceManualKeys() {
+    const auto pendingTransfer = pendingSecurityTransferStatus();
+    if (!pendingTransfer.isEmpty()) {
+      setSyncStatus(pendingTransfer);
+      return false;
+    }
     if (!ensureRuntimeWorkspace()) {
       return false;
     }
@@ -294,8 +315,9 @@ bool ChaftController::importWorkspaceKey(const QString &keyJson) {
   }
 
 bool ChaftController::exportChannelKey(const QString &channelId) {
-    if (isWorkspaceInviteResponseText(m_keyTransferJson)) {
-      setSyncStatus(pendingWorkspaceAccessResponseStatus());
+    const auto pendingTransfer = pendingSecurityTransferStatus();
+    if (!pendingTransfer.isEmpty()) {
+      setSyncStatus(pendingTransfer);
       return false;
     }
     if (!ensureRuntimeWorkspace()) {
@@ -330,6 +352,11 @@ bool ChaftController::exportChannelKey(const QString &channelId) {
   }
 
 bool ChaftController::rotateChannelKey(const QString &channelId) {
+    const auto pendingTransfer = pendingSecurityTransferStatus();
+    if (!pendingTransfer.isEmpty()) {
+      setSyncStatus(pendingTransfer);
+      return false;
+    }
     if (!ensureRuntimeWorkspace()) {
       return false;
     }
@@ -400,8 +427,9 @@ bool ChaftController::importChannelKey(const QString &keyJson) {
   }
 
 bool ChaftController::exportRecoveryBundle(const QString &passphrase) {
-    if (isWorkspaceInviteResponseText(m_keyTransferJson)) {
-      setSyncStatus(pendingWorkspaceAccessResponseStatus());
+    const auto pendingTransfer = pendingSecurityTransferStatus();
+    if (!pendingTransfer.isEmpty()) {
+      setSyncStatus(pendingTransfer);
       return false;
     }
     if (!ensureRuntimeWorkspace()) {
