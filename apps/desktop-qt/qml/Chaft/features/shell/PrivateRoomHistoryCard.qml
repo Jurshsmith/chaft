@@ -56,18 +56,17 @@ Rectangle {
 
         Flow {
             Layout.fillWidth: true
-            visible: alternativeTeammate.visible || alternativeAddress.visible
+            visible: card.recovery.canChooseTeammate
+                || (card.recovery.choosingRoute && !card.recovery.askingForAddress)
             spacing: Tokens.space2
 
             Button {
-                id: alternativeTeammate
                 visible: card.recovery.canChooseTeammate
                 text: "Try another teammate"
                 onClicked: card.recovery.chooseTeammate()
             }
 
             Button {
-                id: alternativeAddress
                 visible: card.recovery.choosingRoute && !card.recovery.askingForAddress
                 text: "Use a new address"
                 onClicked: {
