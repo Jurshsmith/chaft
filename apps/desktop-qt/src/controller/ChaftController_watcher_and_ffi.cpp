@@ -361,7 +361,7 @@ void ChaftController::setRuntimeUnlockError(const QString &error) {
   }
 
 void ChaftController::handleRuntimeUnlockFailure(const QString &error) {
-    if (!isRuntimeUnlockError(error)) {
+    if (m_runtimeUnlockInFlight || !isRuntimeUnlockError(error)) {
       return;
     }
 

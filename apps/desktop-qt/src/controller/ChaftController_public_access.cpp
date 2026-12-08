@@ -683,6 +683,9 @@ bool ChaftController::prepareApprovalInvitePackage(const QString &deviceId,
   }
 
 bool ChaftController::unlockRuntime(const QString &passphrase) {
+    if (m_runtimeUnlockInFlight) {
+      return false;
+    }
     setRuntimeUnlockError({});
     if (!validateRuntimePathsForDispatch()) {
       setRuntimeUnlockError(QStringLiteral(
@@ -710,13 +713,19 @@ bool ChaftController::unlockRuntime(const QString &passphrase) {
     }
     m_identityPassphrase = passphrase;
     m_identityPassphraseFromEnvironment = false;
-    m_runtimeAccessSuspendedUntilUnlock = false;
-    setRuntimeUnlockRequired(false);
+    m_runtimeUnlockInFlight = true;
+    setRuntimeUnlockRequired(true);
     emit runtimeUnlockChanged();
-
     setSyncStatus(QStringLiteral("unlocking workspace..."));
-    queueRuntimeHydration();
-    return true;
+    if (queueRuntimeHydration(true)) {
+      return true;
+    }
+    m_runtimeUnlockInFlight = false;
+    clearStoredRuntimeUnlockPassphrase();
+    secureWipeString(m_identityPassphrase);
+    setRuntimeUnlockError(QStringLiteral(
+        "Chaft couldn’t start opening this local profile. Try again."));
+    return false;
   }
 
 void ChaftController::requestRuntimeUnlock() {

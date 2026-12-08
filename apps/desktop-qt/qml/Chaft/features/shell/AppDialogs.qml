@@ -1136,11 +1136,21 @@ Item {
         width: Math.min(root.width - 48, 420)
         height: Math.min(implicitHeight, Math.max(220, root.height - Tokens.space6))
         visible: chaftController.runtimeUnlockRequired && !root.runtimeUnlockDismissed
-        closePolicy: Popup.CloseOnEscape
+        closePolicy: chaftController.runtimeUnlockInFlight ? Popup.NoAutoClose : Popup.CloseOnEscape
         title: "Unlock Chaft"
 
+        Connections {
+            target: chaftController
+            function onRuntimeUnlockChanged() {
+                if (runtimeUnlockDialog.visible && chaftController.runtimeUnlockError.length > 0) {
+                    runtimeUnlockDialog.unlockError = chaftController.runtimeUnlockError
+                    runtimePassphraseField.forceFieldFocus()
+                }
+            }
+        }
+
         function attemptUnlock() {
-            if (runtimePassphraseField.text.trim().length === 0) {
+            if (chaftController.runtimeUnlockInFlight || runtimePassphraseField.text.trim().length === 0) {
                 return
             }
             if (chaftController.unlockRuntime(runtimePassphraseField.text)) {
@@ -1175,6 +1185,7 @@ Item {
                     Layout.fillWidth: true
                     label: "Profile passphrase"
                     placeholderText: "Enter passphrase"
+                    enabled: !chaftController.runtimeUnlockInFlight
                     echoMode: runtimeUnlockDialog.showPassphrase
                         ? TextInput.Normal
                         : TextInput.Password
@@ -1209,6 +1220,7 @@ Item {
 
                 Button {
                     text: "Not now"
+                    enabled: !chaftController.runtimeUnlockInFlight
                     Accessible.name: "Unlock Chaft later"
                     onClicked: {
                         runtimePassphraseField.text = ""
@@ -1219,8 +1231,9 @@ Item {
 
                 Button {
                     highlighted: true
-                    text: "Unlock"
-                    enabled: runtimePassphraseField.text.trim().length > 0
+                    text: chaftController.runtimeUnlockInFlight ? "Unlocking…" : "Unlock"
+                    enabled: !chaftController.runtimeUnlockInFlight
+                        && runtimePassphraseField.text.trim().length > 0
                     Accessible.name: "Unlock Chaft"
                     onClicked: runtimeUnlockDialog.attemptUnlock()
                 }

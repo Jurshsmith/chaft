@@ -703,21 +703,21 @@ void ChaftController::startRuntimeBackgroundServices() {
     }
   }
 
-void ChaftController::queueRuntimeHydration() {
+bool ChaftController::queueRuntimeHydration(bool unlockAttempt) {
     if (!m_ffiReady || m_freeString == nullptr) {
-      return;
+      return false;
     }
     if (!validateRuntimePathsForDispatch()) {
-      return;
+      return false;
     }
     QString workspaceId;
     if (!selectedWorkspaceIdForDispatch(&workspaceId, true, QString())) {
-      return;
+      return false;
     }
 
     const auto generation = ++m_runtimeWriteGeneration;
     const auto summariesGeneration = ++m_workspaceSummariesGeneration;
-    runRuntimeHydration(generation, summariesGeneration, workspaceId);
+    return runRuntimeHydration(generation, summariesGeneration, workspaceId, unlockAttempt);
   }
 
 bool ChaftController::queueAccessEnvelopePullFromPeer(const QString &peerEndpoint,

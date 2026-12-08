@@ -361,7 +361,9 @@ public:
                                                 const QString &inviteeDisplayName,
                                                 const QString &expiresAt);
   Q_PROPERTY(QString runtimeUnlockError READ runtimeUnlockError NOTIFY runtimeUnlockChanged)
+  Q_PROPERTY(bool runtimeUnlockInFlight READ runtimeUnlockInFlight NOTIFY runtimeUnlockChanged)
   QString runtimeUnlockError() const { return m_runtimeUnlockError; }
+  bool runtimeUnlockInFlight() const { return m_runtimeUnlockInFlight; }
   Q_INVOKABLE bool unlockRuntime(const QString &passphrase);
   Q_INVOKABLE void requestRuntimeUnlock();
   Q_INVOKABLE void clearRuntimeUnlock();
@@ -748,6 +750,7 @@ private:
   void setRuntimeUnlockError(const QString &error);
   bool persistBooleanPreference(bool &current, bool requested);
   QString m_runtimeUnlockError;
+  bool m_runtimeUnlockInFlight = false;
   void clearRuntimeSensitiveViewState();
   void loadPrivateComposerDrafts();
   void startQueuedComposerDraftSave();
@@ -813,7 +816,7 @@ private:
   void queuePublishQueueRefresh();
   void queueWorkspaceStorageHealthRefresh();
   void startRuntimeBackgroundServices();
-  void queueRuntimeHydration();
+  bool queueRuntimeHydration(bool unlockAttempt = false);
   bool queueAccessEnvelopePullFromPeer(const QString &peerEndpoint,
                                        const QString &workspaceId,
                                        bool pullRequests, bool pullResponses,
@@ -874,8 +877,8 @@ private:
   void runWorkspaceMemberPageLoad(std::size_t startIndex, std::size_t limit,
                                   const QString &workspaceId,
                                   quint64 generation);
-  void runRuntimeHydration(quint64 generation, quint64 summariesGeneration,
-                           const QString &requestedWorkspaceId);
+  bool runRuntimeHydration(quint64 generation, quint64 summariesGeneration,
+                           const QString &requestedWorkspaceId, bool unlockAttempt);
   void runPublishQueueRefresh(quint64 generation, const QString &workspaceId);
   void runWorkspaceStorageHealthRefresh(quint64 generation,
                                         const QString &workspaceId);
