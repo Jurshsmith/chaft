@@ -359,6 +359,7 @@ SetupSection {
         property string mode: "add"
         property string workspaceId: ""
         property bool checkedReplacement: false
+        property string handoffStatus: ""
         readonly property bool canInvite: app && app.canManageWorkspaceAccess()
         readonly property string deviceName: Qt.platform.os === "osx" ? "Mac" : "device"
         readonly property string workspaceName: app
@@ -378,6 +379,7 @@ SetupSection {
             mode = nextMode
             workspaceId = app.currentWorkspaceId()
             checkedReplacement = false
+            handoffStatus = ""
             open()
         }
 
@@ -394,6 +396,16 @@ SetupSection {
             } else {
                 app.openPeopleAccess(false)
             }
+        }
+
+        function copyLocalDeviceCode() {
+            if (app.currentWorkspaceId() !== workspaceId) {
+                close()
+                return
+            }
+            handoffStatus = app.copyTextToClipboard(chaftController.deviceId, "device support code")
+                ? "Code copied. Match it in People & Access on the device that will remove this one."
+                : "Couldn’t copy this device’s code. Try again."
         }
 
         contentItem: ScrollView {
@@ -455,8 +467,9 @@ SetupSection {
                 Text {
                     Layout.fillWidth: true
                     visible: deviceChangeGuide.mode === "retire"
-                    text: "From another authorized device, open People & Access in " + deviceChangeGuide.workspaceName
-                        + " and verify the old device’s code before removing it. An owner or admin may need to do this."
+                    text: "To retire this " + deviceChangeGuide.deviceName
+                        + ", copy its code. On another device with permission to remove members, open People & Access in "
+                        + deviceChangeGuide.workspaceName + " and match that code before removing it."
                     color: Tokens.textStrong
                     font.pixelSize: Tokens.fontSizeSm
                     wrapMode: Text.WordWrap
@@ -470,10 +483,38 @@ SetupSection {
                     onToggled: deviceChangeGuide.checkedReplacement = checked
                 }
 
-                RowLayout {
+                Text {
                     Layout.fillWidth: true
+                    visible: deviceChangeGuide.mode === "replace" && deviceChangeGuide.checkedReplacement
+                    text: "When you’re ready to remove this " + deviceChangeGuide.deviceName
+                        + ", match its code in People & Access on another device with permission to remove it."
+                    color: Tokens.textStrong
+                    font.pixelSize: Tokens.fontSizeSm
+                    wrapMode: Text.WordWrap
+                }
 
-                    Item { Layout.fillWidth: true }
+                Text {
+                    Layout.fillWidth: true
+                    visible: deviceChangeGuide.mode !== "add"
+                    text: "If this device is the primary owner, transfer primary ownership before removing it."
+                    color: Tokens.textMuted
+                    font.pixelSize: Tokens.fontSizeSm
+                    wrapMode: Text.WordWrap
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    visible: text.length > 0
+                    text: deviceChangeGuide.handoffStatus
+                    color: Tokens.textMuted
+                    font.pixelSize: Tokens.fontSizeSm
+                    wrapMode: Text.WordWrap
+                    Accessible.role: Accessible.AlertMessage
+                }
+
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: Tokens.space2
 
                     Button {
                         text: "Close"
@@ -482,10 +523,18 @@ SetupSection {
 
                     Button {
                         objectName: "deviceGuideReviewAccess"
-                        visible: deviceChangeGuide.mode !== "add"
-                        text: "Review device access"
-                        enabled: deviceChangeGuide.mode === "retire" || deviceChangeGuide.checkedReplacement
+                        visible: deviceChangeGuide.mode === "retire" && deviceChangeGuide.canInvite
+                        text: "Find another device in People"
                         onClicked: deviceChangeGuide.navigate("access")
+                    }
+
+                    Button {
+                        objectName: "deviceGuideCopyThisDeviceCode"
+                        visible: deviceChangeGuide.mode !== "add"
+                        text: "Copy this " + deviceChangeGuide.deviceName + "’s code"
+                        enabled: chaftController.deviceId.length > 0
+                            && (deviceChangeGuide.mode === "retire" || deviceChangeGuide.checkedReplacement)
+                        onClicked: deviceChangeGuide.copyLocalDeviceCode()
                     }
                 }
             }
