@@ -66,9 +66,12 @@ QtObject {
 
     function availableRoutes() {
         var members = roomTeammates()
+        var seen = new Set()
         return root.syncTeammateOptions().filter(function(route) {
-            return chaftController.peerAddressAvailableForSync(route.endpoint, false)
-                && members.some(function(member) { return member.deviceId === route.key })
+            if (seen.has(route.endpoint) || !chaftController.peerAddressAvailableForSync(route.endpoint, false)
+                    || !members.some(function(member) { return member.deviceId === route.key })) return false
+            seen.add(route.endpoint)
+            return true
         }).map(function(route) {
             return { name: route.label === "Unnamed teammate" ? "" : route.label, endpoint: route.endpoint }
         })
@@ -96,7 +99,8 @@ QtObject {
     }
 
     function detail() {
-        if (state === "fetching") return "Checking this room’s history with " + helper + "."
+        if (state === "fetching") return attempt.manual ? "Checking this room’s history at the address you entered."
+            : "Checking this room’s history with " + helper + "."
         if (state === "checking_keys") return "Chaft reached the address and is checking which messages can open on this device."
         if (state === "restored") return "Previously unavailable messages or keys can now be used on this device."
         if (state === "new_address") return "Ask a teammate with this room’s history for a Chaft address, then paste it here."
@@ -175,8 +179,9 @@ QtObject {
             updateAddress("")
             return true
         }
-        var operation = { key: key, workspaceId: workspaceId, channelId: channelId, manual: askingForAddress }
-        if (address.length === 0) {
+        var operation = {key: key, workspaceId: workspaceId, channelId: channelId,
+            manual: askingForAddress, endpoint: address}
+        if (operation.endpoint.length === 0) {
             var greeting = name ? "Hi " + name + ", " : "Hi, "
             var note = greeting + "could you open Chaft and share an address so I can fetch history in #"
                 + root.selectedChannelDisplayName + " in " + root.workspaceDisplayName(root.workspaceSnapshot) + "?"
@@ -192,7 +197,7 @@ QtObject {
         }).map(function(item) { return item.eventId })
         operation.keyPendingBefore = root.selectedChannelKeyPending
         attempt = operation
-        if (!chaftController.pullPrivateRoomHistory(workspaceId, channelId, address)) {
+        if (!chaftController.pullPrivateRoomHistory(operation.workspaceId, operation.channelId, operation.endpoint)) {
             attempt = null
             setResult(operation, operation.manual ? "retry_address" : "retry", "connection")
             return false

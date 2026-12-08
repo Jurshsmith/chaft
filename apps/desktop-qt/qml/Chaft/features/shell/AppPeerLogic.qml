@@ -726,7 +726,7 @@ QtObject {
         }
         var preferred = root.preferredSyncPeerEndpoint()
         var hints = root.peerEndpointHints.filter(function(hint) {
-            return hint.deviceId.length > 0 && hint.deviceId !== chaftController.deviceId
+            return String(hint.deviceId || "").length > 0 && hint.deviceId !== chaftController.deviceId
                 && !root.isPeerEndpointExpired(hint)
                 && chaftController.peerAddressAvailableForSync(hint.endpoint, true)
         })
