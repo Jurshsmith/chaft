@@ -948,6 +948,21 @@ SetupSection {
                 enabled: !management.deletionSubmitting
             }
 
+            Text {
+                Layout.fillWidth: true
+                text: "Ask each teammate and replica operator to confirm their build supports shared workspace deletion. Chaft can check capability on this device only."
+                color: Tokens.textMuted
+                font.pixelSize: Tokens.fontSizeSm
+                wrapMode: Text.WordWrap
+            }
+
+            Button {
+                text: "Copy upgrade checklist"
+                onClicked: management.app.copyTextToClipboard(
+                    "Before deleting a Chaft workspace: update every Mac and replica to a build that supports shared workspace deletion. Ask each teammate and replica operator to confirm. Mac downloads: https://chaft.ai/download/",
+                    "workspace deletion checklist")
+            }
+
             CheckBox {
                 id: deleteWorkspaceUpgradeConfirmed
                 objectName: "deleteWorkspaceUpgradeConfirmed"

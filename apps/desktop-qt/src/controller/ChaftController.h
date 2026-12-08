@@ -416,6 +416,8 @@ public:
   Q_INVOKABLE bool selectWorkspace(const QString &workspaceId);
   Q_INVOKABLE bool deleteWorkspace(const QString &workspaceId, const QStringList &closureRoutes = {});
   Q_INVOKABLE bool workspaceDeletionAvailable() const;
+  Q_INVOKABLE bool retryWorkspaceClosureDelivery(const QString &workspaceId,
+                                                 const QStringList &closureRoutes);
   Q_INVOKABLE bool setWorkspaceHidden(const QString &workspaceId, bool hidden);
   Q_INVOKABLE bool createWorkspace(const QString &name,
                                    const QString &defaultChannelName,
@@ -582,6 +584,8 @@ public:
   bool updateSyncBlocked() const { return m_updateSyncBlocked; }
 
 signals:
+  void workspaceClosureDeliveryStarted(const QString &workspaceId);
+  void workspaceClosureDeliveryFinished(const QString &workspaceId, int attempted, int contacted);
   void workspaceAccessCheckFinished(const QString &workspaceId, bool success,
                                     int signalCount, const QString &status);
   void workspaceSnapshotChanged();
@@ -762,6 +766,7 @@ private:
   bool ensureRuntimeWorkspace();
   bool workspaceIsDeleted(const QString &workspaceId) const;
   void queueWorkspaceClosureDelivery(const QString &workspaceId, const QStringList &closureRoutes);
+  QSet<QString> m_workspaceClosureDeliveriesInFlight;
   bool
   callWorkspaceOpenMlsAction(RuntimeOpenMlsWorkspaceActionResultJsonFn function,
                              const QString &unavailableStatus,
