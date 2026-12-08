@@ -944,7 +944,7 @@ void ChaftController::runWorkspaceSearch(const QString &query, quint64 generatio
     const auto runtimeDir = m_runtimeDir;
     const auto identityFile = m_identityFile;
     const auto workspaceId = m_workspaceId;
-    m_executor.submit([guard, searchFn, freeString, runtimeDir,
+    if (!m_executor.submit([guard, searchFn, freeString, runtimeDir,
                                     identityFile, workspaceId, query,
                                     generation]() {
       const auto runtimeDirBytes = runtimeDir.toUtf8();
@@ -975,13 +975,16 @@ void ChaftController::runWorkspaceSearch(const QString &query, quint64 generatio
             }
             if (value.isEmpty()) {
               guard->setSyncStatus(error);
+              emit guard->workspaceSearchFailed(workspaceId, query, false, error);
               return;
             }
 
             guard->applyWorkspaceSearchResults(query, value);
           },
           Qt::QueuedConnection);
-    });
+    })) {
+      emit workspaceSearchFailed(workspaceId, query, false, QString());
+    }
   }
 
 bool ChaftController::searchWorkspaceMembers(const QString &query, const QString &requestToken) {
@@ -1037,7 +1040,7 @@ void ChaftController::runWorkspaceChannelSearch(const QString &query, quint64 ge
     const auto runtimeDir = m_runtimeDir;
     const auto identityFile = m_identityFile;
     const auto workspaceId = m_workspaceId;
-    m_executor.submit([guard, searchFn, freeString, runtimeDir,
+    if (!m_executor.submit([guard, searchFn, freeString, runtimeDir,
                                     identityFile, workspaceId, query,
                                     generation]() {
       const auto runtimeDirBytes = runtimeDir.toUtf8();
@@ -1069,13 +1072,16 @@ void ChaftController::runWorkspaceChannelSearch(const QString &query, quint64 ge
             }
             if (value.isEmpty()) {
               guard->setSyncStatus(error);
+              emit guard->workspaceSearchFailed(workspaceId, query, true, error);
               return;
             }
 
             guard->applyWorkspaceChannelSearchResults(query, value);
           },
           Qt::QueuedConnection);
-    });
+    })) {
+      emit workspaceSearchFailed(workspaceId, query, true, QString());
+    }
   }
 
 void ChaftController::setSyncInFlight(bool syncInFlight) {

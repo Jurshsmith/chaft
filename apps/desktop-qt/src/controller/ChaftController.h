@@ -644,6 +644,7 @@ signals:
   void deviceIdChanged();
   void messageSearchChanged();
   void channelSearchChanged();
+  void workspaceSearchFailed(const QString &workspaceId, const QString &query, bool channelSearch, const QString &error);
   void hostedPeerChanged();
   void peerHostingInFlightChanged();
   void syncInFlightChanged();

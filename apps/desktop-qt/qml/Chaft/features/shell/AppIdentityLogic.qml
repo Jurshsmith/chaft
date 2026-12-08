@@ -359,6 +359,9 @@ QtObject {
         if (root.searchResultsLoading) {
             return "Searching local workspace history…"
         }
+        if (root.searchResultsPane.searchFailureText.length > 0) {
+            return root.searchResultsPane.searchFailureText
+        }
         var messageCount = root.messageSearchHitCountLabel()
         var conversationCount = root.filteredChannels.length
         return messageCount

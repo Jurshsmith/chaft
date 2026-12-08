@@ -48,8 +48,7 @@ Item {
                 return
             }
             if (root.indexedSearchHasTerms) {
-                chaftController.searchWorkspaceMessages(root.searchQuery)
-                chaftController.searchWorkspaceChannels(root.searchQuery)
+                root.searchResultsPane.runSearch()
             } else {
                 chaftController.searchWorkspaceMessages("")
                 chaftController.searchWorkspaceChannels("")

@@ -202,7 +202,8 @@ ApplicationWindow {
     readonly property bool searchResultsLoading: root.searchHasTerms
         && root.runtimeWorkReady
         && root.indexedSearchHasTerms
-        && (!root.runtimeSearchReady || !root.channelSearchReady)
+        && ((!root.runtimeSearchReady && !root.searchResultsPane.messageSearchFailed)
+            || (!root.channelSearchReady && !root.searchResultsPane.channelSearchFailed))
     readonly property var channelTimeline: timeline.filter(function(item) {
         return root.timelineItemInSelectedChannel(item)
     })
@@ -642,7 +643,6 @@ ApplicationWindow {
         id: smokeTimers
         root: root
     }
-
 
     onWidthChanged: root.scheduleWindowGeometryPersist()
     onHeightChanged: root.scheduleWindowGeometryPersist()
