@@ -3,6 +3,17 @@ import Chaft
 
 QtObject {
     required property var root
+    readonly property string readyInviteApprovalRequestId: root.requestAccessContext === true && root.app
+        ? root.app.readyApprovalRequestIdForInvite(root.claimableInvite) : ""
+    readonly property bool outgoingAccessResponseBlocksJoin: root.requestAccessContext === true
+        && root.workspaceCardAllowsRequests && root.app
+        && root.app.keyTransferIsInviteResponse()
+        && !chaftController.keyTransferFromJoinResponseInbox
+    readonly property string joinResponseRecoveryAction: outgoingAccessResponseBlocksJoin
+        ? "Save access file" : (readyInviteApprovalRequestId.length > 0 ? "Open access" : "")
+    readonly property string joinResponseRecoveryMessage: outgoingAccessResponseBlocksJoin
+        ? "Save the access response you prepared for someone else, then continue joining."
+        : "Access is ready. Open it to finish joining."
 
     function joinRequestWorkspaceId() {
         if (root.workspaceCard !== null) {
@@ -293,6 +304,14 @@ QtObject {
 
     function startWorkspaceAccess() {
         root.joinRequestDirectSubmitError = ""
+        if (outgoingAccessResponseBlocksJoin) {
+            root.app.openSaveKeyTransferDialog("secure access")
+            return
+        }
+        if (readyInviteApprovalRequestId.length > 0) {
+            root.app.openReceivedApprovalInvite(true, readyInviteApprovalRequestId, true)
+            return
+        }
         if (root.joinRequestCanSendDirect()) {
             root.sendPreparedJoinRequest()
             return

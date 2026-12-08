@@ -1122,7 +1122,8 @@ ApplicationWindow {
     function workspaceDisplayName(workspace) { return credentialLogic.workspaceDisplayName(workspace) }
     function workspaceRailItemsForSummaries(summaries) { return credentialLogic.workspaceRailItemsForSummaries(summaries) }
     function openWorkspaceEntry(mode, intent) { return credentialLogic.openWorkspaceEntry(mode, intent) }
-    function openReceivedApprovalInvite(forceOpen, requestId) { return credentialLogic.openReceivedApprovalInvite(forceOpen, requestId) }
+    function readyApprovalRequestIdForInvite(invite) { return credentialLogic.readyApprovalRequestIdForInvite(invite) }
+    function openReceivedApprovalInvite(forceOpen, requestId, fromInviteForm) { return credentialLogic.openReceivedApprovalInvite(forceOpen, requestId, fromInviteForm) }
     function openWorkspaceRequests() {
         root.addWorkspacePopup.close()
         root.workspaceRequestsDialog.open()

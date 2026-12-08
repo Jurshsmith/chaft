@@ -1267,7 +1267,9 @@ bool ChaftController::stageWorkspaceJoinRequest(const QString &displayName,
                                              const QString &sourceInviteId,
                                              const QString &sourceDisplayName,
                                              const QString &sourceApprovalPolicy) {
-    if (isWorkspaceInviteResponseText(m_keyTransferJson)) {
+    // Received approvals remain in the durable inbox when a new request is staged.
+    if (isWorkspaceInviteResponseText(m_keyTransferJson) &&
+        !keyTransferFromJoinResponseInbox()) {
       setSyncStatus(pendingWorkspaceAccessResponseStatus());
       return false;
     }

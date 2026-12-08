@@ -450,7 +450,9 @@ bool ChaftController::prepareClaimableWorkspaceInviteWithMaxClaims(
 bool ChaftController::prepareWorkspaceInviteClaim(
       const QString &artifactJson, const QString &displayName,
       const QString &note, const QString &avatarId) {
-    if (isWorkspaceInviteResponseText(m_keyTransferJson)) {
+    // Received approvals remain in the durable inbox when a new request is staged.
+    if (isWorkspaceInviteResponseText(m_keyTransferJson) &&
+        !keyTransferFromJoinResponseInbox()) {
       setSyncStatus(pendingWorkspaceAccessResponseStatus());
       return false;
     }
