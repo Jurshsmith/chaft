@@ -214,7 +214,14 @@ Item {
             if (!success && String(message || "").length > 0) {
                 failureMessage += ": " + String(message)
             }
-            if (!closeWhenFinished) {
+            root.closeAfterWorkspaceExport = false
+            var closingToast = root.toastHost.entries.find(function (entry) {
+                return entry.actionId === "keep-open-during-workspace-export"
+            })
+            if (closingToast) {
+                root.toastHost.dismiss(closingToast.toastId)
+            }
+            if (!closeWhenFinished || !success) {
                 root.toastHost.show(
                     success ? "success" : "warning",
                     success
@@ -224,7 +231,6 @@ Item {
                     actionId,
                     success ? 6500 : 8000)
             } else {
-                root.closeAfterWorkspaceExport = false
                 Qt.callLater(function() {
                     root.close()
                 })
