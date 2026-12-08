@@ -46,7 +46,7 @@ TestCase {
 
     function init() {
         chaftController.alerts = []
-        verify(chaftController.setNotificationPreviewEnabled(true))
+        chaftController.notificationPreviewEnabled = true
         chaftController.selectedWorkspaceId = "workspace-a"
         chaftController.workspaceSummaries = []
         workspaceSnapshot = { workspaceId: "workspace-a" }
@@ -100,7 +100,7 @@ TestCase {
         logic.handleUnreadNotificationCountChanged()
         compare(chaftController.alerts[0].message, "New message")
         compare(chaftController.alerts[0].channelId, "new-room")
-        verify(chaftController.setNotificationPreviewEnabled(false))
+        chaftController.notificationPreviewEnabled = false
         channels = [channels[0], room("new-room", "Public name", [event("other", "Riley", 112)])]
         logic.handleUnreadNotificationCountChanged()
         compare(chaftController.alerts[1].message, "New message")
