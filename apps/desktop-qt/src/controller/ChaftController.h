@@ -263,6 +263,7 @@ public:
   bool hasRuntimeWorkspace() const;
   bool rawEventStoreMode() const;
   Q_INVOKABLE bool searchQueryHasTerms(const QString &query) const;
+  Q_INVOKABLE bool searchQueryWithinLimit(const QString &query) const;
   Q_INVOKABLE bool copyText(const QString &text,
                             const QString &label = QString());
   Q_INVOKABLE bool showDesktopNotification(const QString &title, const QString &message,
@@ -636,8 +637,8 @@ signals:
   void recentMessageSharingChanged();
   void automaticSyncEnabledChanged();
   void incomingPeerConnectionsAllowedChanged();
-  void workspaceHistoryCheckFinished(const QString &workspaceId,
-                                     const QString &outcome);
+  void workspaceHistoryCheckFinished(const QString &workspaceId, const QString &outcome,
+                                     const QStringList &receivedBlobHashes);
   void windowGeometryChanged();
   void lastCreatedChannelChanged();
   void themeModeChanged();
@@ -647,10 +648,14 @@ signals:
   void deviceIdChanged();
   void messageSearchChanged();
   void channelSearchChanged();
+  void workspaceSearchFailed(const QString &workspaceId, const QString &query, bool channelSearch, const QString &error);
   void hostedPeerChanged();
   void peerHostingInFlightChanged();
   void syncInFlightChanged();
   void timelineLoadInFlightChanged();
+  void directMessageOpenFinished(const QString &workspaceId, const QString &deviceId, const QString &channelId, const QString &outcome);
+  void roomMembershipChangeFinished(const QString &workspaceId, const QString &channelId, const QString &deviceId, bool adding, const QString &outcome);
+  void latestRoomHistoryFailed(const QString &workspaceId, const QString &channelId);
   void workspaceOperationInFlightChanged();
   void workspaceDeletionFinished(const QString &workspaceId, bool success, const QString &error);
   void workspaceOwnershipFinished(const QString &workspaceId,

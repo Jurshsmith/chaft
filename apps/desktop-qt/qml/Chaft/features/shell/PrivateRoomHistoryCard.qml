@@ -54,6 +54,28 @@ Rectangle {
             Accessible.name: text
         }
 
+        Flow {
+            Layout.fillWidth: true
+            visible: card.recovery.canChooseTeammate
+                || (card.recovery.choosingRoute && !card.recovery.askingForAddress)
+            spacing: Tokens.space2
+
+            Button {
+                visible: card.recovery.canChooseTeammate
+                text: "Try another teammate"
+                onClicked: card.recovery.chooseTeammate()
+            }
+
+            Button {
+                visible: card.recovery.choosingRoute && !card.recovery.askingForAddress
+                text: "Use a new address"
+                onClicked: {
+                    card.recovery.chooseAddress()
+                    addressField.forceActiveFocus()
+                }
+            }
+        }
+
         RowLayout {
             Layout.fillWidth: true
             visible: card.recovery.showAction

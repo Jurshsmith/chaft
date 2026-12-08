@@ -659,7 +659,7 @@ void ChaftController::runChannelTimelineLatestLoad(const QString &channelId,
     const auto runtimeDir = m_runtimeDir;
     const auto identityFile = m_identityFile;
     const auto workspaceId = m_workspaceId;
-    m_executor.submit([guard, snapshotFn, freeString, runtimeDir,
+    if (!m_executor.submit([guard, snapshotFn, freeString, runtimeDir,
                                     identityFile, workspaceId, channelId,
                                     timelineLimit, generation,
                                     runtimeWriteGeneration, operationId]() {
@@ -704,12 +704,14 @@ void ChaftController::runChannelTimelineLatestLoad(const QString &channelId,
             }
             if (value.isEmpty()) {
               guard->setSyncStatus(error);
+              emit guard->latestRoomHistoryFailed(workspaceId, channelId);
               return;
             }
             if (value.value(QStringLiteral("timelineChannelId")).toString() !=
                 channelId) {
               guard->setSyncStatus(
                   QStringLiteral("room history page was stale"));
+              emit guard->latestRoomHistoryFailed(workspaceId, channelId);
               return;
             }
 
@@ -725,7 +727,10 @@ void ChaftController::runChannelTimelineLatestLoad(const QString &channelId,
                                             : QStringLiteral("messages")));
           },
           Qt::QueuedConnection);
-    });
+    })) {
+      finishTimelineLoad(operationId);
+      emit latestRoomHistoryFailed(workspaceId, channelId);
+    }
   }
 
 void ChaftController::runChannelTimelinePageLoad(const QString &channelId,
@@ -944,7 +949,7 @@ void ChaftController::runWorkspaceSearch(const QString &query, quint64 generatio
     const auto runtimeDir = m_runtimeDir;
     const auto identityFile = m_identityFile;
     const auto workspaceId = m_workspaceId;
-    m_executor.submit([guard, searchFn, freeString, runtimeDir,
+    if (!m_executor.submit([guard, searchFn, freeString, runtimeDir,
                                     identityFile, workspaceId, query,
                                     generation]() {
       const auto runtimeDirBytes = runtimeDir.toUtf8();
@@ -975,13 +980,16 @@ void ChaftController::runWorkspaceSearch(const QString &query, quint64 generatio
             }
             if (value.isEmpty()) {
               guard->setSyncStatus(error);
+              emit guard->workspaceSearchFailed(workspaceId, query, false, error);
               return;
             }
 
             guard->applyWorkspaceSearchResults(query, value);
           },
           Qt::QueuedConnection);
-    });
+    })) {
+      emit workspaceSearchFailed(workspaceId, query, false, QString());
+    }
   }
 
 bool ChaftController::searchWorkspaceMembers(const QString &query, const QString &requestToken) {
@@ -1037,7 +1045,7 @@ void ChaftController::runWorkspaceChannelSearch(const QString &query, quint64 ge
     const auto runtimeDir = m_runtimeDir;
     const auto identityFile = m_identityFile;
     const auto workspaceId = m_workspaceId;
-    m_executor.submit([guard, searchFn, freeString, runtimeDir,
+    if (!m_executor.submit([guard, searchFn, freeString, runtimeDir,
                                     identityFile, workspaceId, query,
                                     generation]() {
       const auto runtimeDirBytes = runtimeDir.toUtf8();
@@ -1069,13 +1077,16 @@ void ChaftController::runWorkspaceChannelSearch(const QString &query, quint64 ge
             }
             if (value.isEmpty()) {
               guard->setSyncStatus(error);
+              emit guard->workspaceSearchFailed(workspaceId, query, true, error);
               return;
             }
 
             guard->applyWorkspaceChannelSearchResults(query, value);
           },
           Qt::QueuedConnection);
-    });
+    })) {
+      emit workspaceSearchFailed(workspaceId, query, true, QString());
+    }
   }
 
 void ChaftController::setSyncInFlight(bool syncInFlight) {

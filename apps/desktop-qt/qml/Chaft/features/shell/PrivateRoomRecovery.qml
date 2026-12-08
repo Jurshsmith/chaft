@@ -8,17 +8,21 @@ QtObject {
     property var attempt: null
     property var results: ({})
     property var addressDrafts: ({})
+    property var routeSelections: ({})
     readonly property string workspaceId: root.currentWorkspaceId()
     readonly property string channelId: root.selectedChannelKey
     readonly property string key: root.channelMuteKey(workspaceId, channelId)
     readonly property bool roomSelected: channelId.length > 0
         && root.selectedChannelPrivate && !root.selectedChannelDirectMessage
-    readonly property var teammate: roomSelected ? findTeammate() : null
+    readonly property var routes: roomSelected ? availableRoutes() : []
+    readonly property var teammate: roomSelected ? (routes.find(function(route) {
+        return route.endpoint === routeSelections[key]
+    }) || routes[0] || findTeammateWithoutRoute()) : null
     readonly property string name: String((teammate && teammate.name) || "")
     readonly property string helper: name || "someone with this room’s history"
     readonly property string preferredAddress: String((teammate && teammate.endpoint) || "")
     readonly property string enteredAddress: String(addressDrafts[key] || "")
-    readonly property string address: enteredAddress.trim() || preferredAddress
+    readonly property string address: askingForAddress ? enteredAddress.trim() : preferredAddress
     readonly property bool keysMissing: root.selectedChannelKeyPending
         || root.selectedChannelLockedMessageCount > 0
     readonly property var result: results[key] || ({})
@@ -34,6 +38,12 @@ QtObject {
         return result.state || savedStep || "blocked"
     }
     readonly property bool askingForAddress: state === "address_requested" || state === "retry_address"
+        || state === "new_address"
+    readonly property bool choosingRoute: showAction && !root.workspaceOperationInFlight && !isCurrentAttempt
+        && (state === "retry" || state === "retry_address" || state === "new_address" || state === "ready")
+    readonly property bool canChooseTeammate: choosingRoute && routes.some(function(route) {
+        return askingForAddress || route.endpoint !== preferredAddress
+    })
     readonly property bool showInConversation: roomSelected && root.runtimeWorkReady
         && (keysMissing || state !== "blocked")
     readonly property bool showAction: showInConversation
@@ -48,20 +58,30 @@ QtObject {
         onTriggered: recovery.checkRoomContents()
     }
 
-    function findTeammate() {
-        var members = (root.selectedChannelAccessMembers || []).filter(function(member) {
+    function roomTeammates() {
+        return (root.selectedChannelAccessMembers || []).filter(function(member) {
             return member.deviceId !== chaftController.deviceId
         })
-        var routes = root.syncTeammateOptions().filter(function(route) {
-            return route.endpoint.length > 0 && members.some(function(member) { return member.deviceId === route.key })
-        })
-        var route = routes[0]
-        if (route) {
+    }
+
+    function availableRoutes() {
+        var members = roomTeammates()
+        var seen = new Set()
+        return root.syncTeammateOptions().filter(function(route) {
+            if (seen.has(route.endpoint) || !chaftController.peerAddressAvailableForSync(route.endpoint, false)
+                    || !members.some(function(member) { return member.deviceId === route.key })) return false
+            seen.add(route.endpoint)
+            return true
+        }).map(function(route) {
             return { name: route.label === "Unnamed teammate" ? "" : route.label, endpoint: route.endpoint }
-        }
+        })
+    }
+
+    function findTeammateWithoutRoute() {
         if (root.smokePrivateRoomRepairSavedAddressActive) {
             return { name: "", endpoint: root.preferredSyncPeerEndpoint() }
         }
+        var members = roomTeammates()
         var member = members.find(function(candidate) {
             return String(candidate.supportLabel || "").length === 0
         }) || members[0]
@@ -79,13 +99,18 @@ QtObject {
     }
 
     function detail() {
-        if (state === "fetching") return "Checking this room’s history with " + helper + "."
+        if (state === "fetching") return attempt.manual ? "Checking this room’s history at the address you entered."
+            : "Checking this room’s history with " + helper + "."
         if (state === "checking_keys") return "Chaft reached the address and is checking which messages can open on this device."
         if (state === "restored") return "Previously unavailable messages or keys can now be used on this device."
-        if (state === "retry_address") return "Check the address with " + helper + " and paste the latest one to try again."
+        if (state === "new_address") return "Ask a teammate with this room’s history for a Chaft address, then paste it here."
+        if (state === "retry_address") return result.reason === "incomplete"
+            ? "That teammate answered without the history this device needs. Try an address from another teammate."
+            : "Couldn’t reach that address. Ask for an updated address or try another teammate."
         if (askingForAddress) return "Send the copied request to " + helper + ", then paste the address here for one fetch."
-        if (state === "retry" && result.reason === "incomplete") return "The address answered. Ask " + helper + " to keep Chaft open, then try again."
-        if (state === "retry") return "Ask " + helper + " to keep Chaft open before trying again."
+        if (state === "retry" && result.reason === "incomplete") return helper.charAt(0).toUpperCase() + helper.slice(1)
+            + " answered without the history this device needs. Try another teammate if available."
+        if (state === "retry") return "Couldn’t fetch history from " + helper + ". Ask them to keep Chaft open, or use another address."
         if (address.length > 0) return "Fetch earlier messages from " + helper + " while Chaft is open on their device."
         return "Ask " + helper + " to open Chaft and share an address for this room."
     }
@@ -101,9 +126,25 @@ QtObject {
             return "Try again"
         }
         if (address.length > 0 || askingForAddress) {
-            return name ? "Fetch from " + name : "Fetch history"
+            return name && !askingForAddress ? "Fetch from " + name : "Fetch history"
         }
         return "Copy address request"
+    }
+
+    function chooseTeammate() {
+        if (!canChooseTeammate) return
+        var index = askingForAddress ? -1 : routes.findIndex(function(route) { return route.endpoint === preferredAddress })
+        var next = Object.assign({}, routeSelections)
+        next[key] = routes[(index + 1) % routes.length].endpoint
+        routeSelections = next
+        openFromRoomInfo()
+    }
+
+    function chooseAddress() {
+        if (!choosingRoute) return
+        var next = Object.assign({}, results)
+        next[key] = {state: "new_address"}
+        results = next
     }
 
     function openFromRoomInfo() {
@@ -138,8 +179,9 @@ QtObject {
             updateAddress("")
             return true
         }
-        var operation = { key: key, workspaceId: workspaceId, channelId: channelId }
-        if (address.length === 0) {
+        var operation = {key: key, workspaceId: workspaceId, channelId: channelId,
+            manual: askingForAddress, endpoint: address}
+        if (operation.endpoint.length === 0) {
             var greeting = name ? "Hi " + name + ", " : "Hi, "
             var note = greeting + "could you open Chaft and share an address so I can fetch history in #"
                 + root.selectedChannelDisplayName + " in " + root.workspaceDisplayName(root.workspaceSnapshot) + "?"
@@ -155,9 +197,9 @@ QtObject {
         }).map(function(item) { return item.eventId })
         operation.keyPendingBefore = root.selectedChannelKeyPending
         attempt = operation
-        if (!chaftController.pullPrivateRoomHistory(workspaceId, channelId, address)) {
+        if (!chaftController.pullPrivateRoomHistory(operation.workspaceId, operation.channelId, operation.endpoint)) {
             attempt = null
-            setResult(operation, askingForAddress ? "retry_address" : "retry", "connection")
+            setResult(operation, operation.manual ? "retry_address" : "retry", "connection")
             return false
         }
         chaftController.savePrivateRoomHistoryRecovery(workspaceId, channelId, "retry")
@@ -171,7 +213,7 @@ QtObject {
         if (outcome !== "checked") {
             var failed = attempt
             attempt = null
-            setResult(failed, String(addressDrafts[failed.key] || "").length > 0 ? "retry_address" : "retry",
+            setResult(failed, failed.manual ? "retry_address" : "retry",
                 outcome === "history_unavailable" ? "incomplete" : "connection")
             return
         }
@@ -198,7 +240,7 @@ QtObject {
         } else if (Date.now() - attempt.receivedAt >= 8000) {
             var incomplete = attempt
             attempt = null
-            setResult(incomplete, String(addressDrafts[incomplete.key] || "").length > 0 ? "retry_address" : "retry", "incomplete")
+            setResult(incomplete, incomplete.manual ? "retry_address" : "retry", "incomplete")
         }
     }
 }

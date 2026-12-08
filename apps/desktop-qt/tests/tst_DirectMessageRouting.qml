@@ -48,6 +48,8 @@ TestCase {
         return peerLogic.channelMemberDeviceIds(channel)
     }
 
+    function currentWorkspaceId() { return "workspace" }
+
     function selectChannelId(channelId, focusDraft) {
         selectedChannelId = channelId
         return true
@@ -75,6 +77,7 @@ TestCase {
         members = []
         selectedChannelId = ""
         chaftController.createdFor = ""
+        statusLogic.directMessageAttempt = ({})
     }
 
     function test_twinned_names_and_group_choose_exact_participants() {
@@ -106,6 +109,17 @@ TestCase {
         verify(statusLogic.startDirectMessage("dev_second", "Casey Lee"))
         compare(selectedChannelId, "")
         compare(chaftController.createdFor, "dev_second")
+    }
+
+    function test_async_failure_stays_with_target_for_retry() {
+        verify(statusLogic.startDirectMessage("dev_second", "Casey Lee"))
+        compare(statusLogic.directMessageAttempt.outcome, "opening")
+        statusLogic.finishDirectMessage("other-workspace", "dev_second", "", "failed")
+        compare(statusLogic.directMessageAttempt.outcome, "opening")
+        statusLogic.finishDirectMessage("workspace", "dev_second", "", "failed")
+        compare(statusLogic.directMessageAttempt.outcome, "failed")
+        compare(statusLogic.directMessageAttempt.deviceId, "dev_second")
+        compare(selectedChannelId, "")
     }
 
     function test_notes_use_the_device_scoped_projection() {

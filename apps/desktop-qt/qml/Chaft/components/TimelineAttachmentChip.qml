@@ -48,10 +48,13 @@ Rectangle {
         return "File"
     }
     readonly property string actionVerb: available ? "Save"
-        : (fetchState === "fetching" ? "Fetching" : (fetchState === "retry" ? "Retry" : "Fetch"))
+        : (fetchState === "fetching" ? "Fetching" : (fetchState === "alternate" ? "Try another teammate"
+            : (fetchState === "retry" ? "Retry" : "Fetch")))
     readonly property string detailText: friendlyMediaLabel + " · " + formattedSize
         + (available ? "" : (fetchState === "fetching"
-            ? " · checking for this file" : " · waiting for this file"))
+            ? " · checking for this file"
+            : (fetchState === "alternate" || fetchState === "retry") ? " · last check unsuccessful"
+            : " · waiting for this file"))
     signal saveRequested(string messageId, string selector, string displayName)
     signal previewRequested(string messageId)
     signal fetchRequested(string messageId, string selector, string displayName)

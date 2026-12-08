@@ -236,6 +236,10 @@ QtObject {
                 || root.timelineChannelId === normalizedChannelId) {
             return false
         }
+        if (chaftController.timelineLoadInFlight) {
+            root.controllerIdleWorkPending = true
+            return false
+        }
         return chaftController.loadChannelTimelineLatest(normalizedChannelId)
     }
 
@@ -352,6 +356,9 @@ QtObject {
             return root.demoTourActive || chaftController.rawEventStoreMode
                 ? "Searching loaded messages and conversations."
                 : "Unlock the workspace to search its history."
+        }
+        if (root.searchResultsPane.searchFailureText.length > 0) {
+            return root.searchResultsPane.searchFailureText
         }
         if (!root.indexedSearchHasTerms) {
             return "Showing loaded matches in this room. Workspace search needs letters or numbers."

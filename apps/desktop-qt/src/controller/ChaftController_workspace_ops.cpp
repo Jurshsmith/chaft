@@ -386,7 +386,7 @@ void ChaftController::runDirectMessageCreate(const QString &channelName,
     const auto identityFile = m_identityFile;
     const auto workspaceId = m_workspaceId;
     const auto timelineLimit = configuredTimelineLimit();
-    m_executor.submit(
+    const bool submitted = m_executor.submit(
         [guard, createFn, snapshotFn, snapshotLatestFn, freeString,
          runtimeDir, identityFile, workspaceId, channelName, memberDeviceId,
          generation, timelineLimit, operationId]() {
@@ -433,7 +433,7 @@ void ChaftController::runDirectMessageCreate(const QString &channelName,
           }
           QMetaObject::invokeMethod(
               guard.data(),
-              [guard, error, snapshotValue, snapshotError, workspaceId,
+              [guard, error, snapshotValue, snapshotError, workspaceId, memberDeviceId,
                channelId, provisioningState, provisioningError, generation,
                operationId]() {
                 if (guard.isNull()) {
@@ -445,7 +445,16 @@ void ChaftController::runDirectMessageCreate(const QString &channelName,
                         guard->finishSyncOperation(operationId);
                       }
                     });
-                if (error.isEmpty() && !channelId.isEmpty()) {
+                const bool created = error.isEmpty() && !channelId.isEmpty();
+                [[maybe_unused]] const auto openCompletion =
+                    qScopeGuard([guard, workspaceId, memberDeviceId, channelId, created]() {
+                      if (!guard.isNull()) {
+                        emit guard->directMessageOpenFinished(
+                            workspaceId, memberDeviceId, created ? channelId : QString(),
+                            created ? QStringLiteral("saved") : QStringLiteral("failed"));
+                      }
+                    });
+                if (created) {
                   guard->noteLocalWorkspaceMutationCommitted();
                 }
                 if (generation < guard->m_lastAppliedRuntimeWriteGeneration) {
@@ -458,6 +467,7 @@ void ChaftController::runDirectMessageCreate(const QString &channelName,
                   return;
                 }
                 if (snapshotValue.isEmpty()) {
+                  guard->queueRuntimeSnapshotRefreshIfCurrent(created, workspaceId);
                   guard->setSyncStatus(snapshotError);
                   return;
                 }
@@ -470,7 +480,6 @@ void ChaftController::runDirectMessageCreate(const QString &channelName,
 
                 guard->applyRuntimeSnapshot(snapshotValue, false);
                 guard->m_lastAppliedRuntimeWriteGeneration = generation;
-                guard->setLastCreatedChannelId(channelId);
                 if (provisioningState.isEmpty() ||
                     provisioningState == QStringLiteral("ready")) {
                   guard->setSyncStatus(
@@ -497,6 +506,11 @@ void ChaftController::runDirectMessageCreate(const QString &channelName,
               },
               Qt::QueuedConnection);
         });
+    if (!submitted) {
+      finishSyncOperation(operationId);
+      setSyncStatus(QStringLiteral("could not start direct message"));
+      emit directMessageOpenFinished(workspaceId, memberDeviceId, QString(), QStringLiteral("failed"));
+    }
   }
 
 void ChaftController::runDeviceProfileUpdate(const QString &displayName,

@@ -202,7 +202,8 @@ ApplicationWindow {
     readonly property bool searchResultsLoading: root.searchHasTerms
         && root.runtimeWorkReady
         && root.indexedSearchHasTerms
-        && (!root.runtimeSearchReady || !root.channelSearchReady)
+        && ((!root.runtimeSearchReady && !root.searchResultsPane.messageSearchFailed)
+            || (!root.channelSearchReady && !root.searchResultsPane.channelSearchFailed))
     readonly property var channelTimeline: timeline.filter(function(item) {
         return root.timelineItemInSelectedChannel(item)
     })
@@ -584,8 +585,8 @@ ApplicationWindow {
                 root.openPeopleAccess(true)
             } else if (id.indexOf("open-message-key-backup:") === 0) {
                 root.openMessageKeyBackup(decodeURIComponent(id.slice("open-message-key-backup:".length)))
-            } else if (id === "check-private-room-key") {
-                root.checkSelectedPrivateRoomKey()
+            } else if (id.indexOf("check-private-room-key:") === 0) {
+                lifecycleLogic.openPrivateRoomKeyCheck(id.slice("check-private-room-key:".length))
             } else if (id === "keep-open-during-workspace-export") {
                 root.closeAfterWorkspaceExport = false
             } else if (id.indexOf("reveal-saved-attachment:") === 0) {
@@ -641,7 +642,6 @@ ApplicationWindow {
         id: smokeTimers
         root: root
     }
-
 
     onWidthChanged: root.scheduleWindowGeometryPersist()
     onHeightChanged: root.scheduleWindowGeometryPersist()
@@ -835,7 +835,7 @@ ApplicationWindow {
     function channelDisplayName(channel) { return statusLogic.channelDisplayName(channel) }
     function directMessageParticipantLabel(channel) { return statusLogic.directMessageParticipantLabel(channel) }
     function directMessageParticipantDeviceLabel(channel) { return statusLogic.directMessageParticipantDeviceLabel(channel) }
-    function startDirectMessage(deviceId, displayLabel) { return statusLogic.startDirectMessage(deviceId, displayLabel) }
+    function startDirectMessage(deviceId, displayLabel, source) { return statusLogic.startDirectMessage(deviceId, displayLabel, source) }
     function titleCaseLabel(label) { return statusLogic.titleCaseLabel(label) }
     function existingDirectMessageChannel(deviceId) { return statusLogic.existingDirectMessageChannel(deviceId) }
     function syncStatusColor(status) { return statusLogic.syncStatusColor(status) }
@@ -845,10 +845,8 @@ ApplicationWindow {
     function workspaceRailUnreadCount(workspace) { return statusLogic.workspaceRailUnreadCount(workspace) }
     function windowUnreadCount() { return statusLogic.windowUnreadCount() }
     function unreadCountTitleLabel(count) { return statusLogic.unreadCountTitleLabel(count) }
-    function openNotificationTarget(workspaceId, channelId, messageId) {
-        statusLogic.openNotificationTarget(workspaceId, channelId, messageId)
-    }
-    function openPendingNotificationTarget() { statusLogic.openPendingNotificationTarget() }
+    function openNotificationTarget(workspaceId, channelId, messageId) { actionsLogic.openNotificationTarget(workspaceId, channelId, messageId) }
+    readonly property alias notificationNavigation: actionsLogic
     function canOpenNotificationTarget() {
         return !appDialogs.overlayHasFocus() && !root.composerContextChangeBlocked()
     }
@@ -1023,6 +1021,7 @@ ApplicationWindow {
     function selectedTimelineContainsMessageId(messageId) { return projectionLogic.selectedTimelineContainsMessageId(messageId) }
     function openTimelineMessageById(messageId) { return projectionLogic.openTimelineMessageById(messageId) }
     function dismissSelectedSendIssue() { projectionLogic.setSendIssue(root.selectedComposerDraftKey(), null) }
+    function showMessageSendFailure(workspaceId, channelId, message) { projectionLogic.showMessageSendFailure(workspaceId, channelId, message) }
     readonly property var selectedSendIssue: projectionLogic.sendIssues[root.selectedComposerDraftKey()] || null
     function clearTimelineMessageContext() { projectionLogic.messageContext = null }
     function returnToLatestTimeline() {
@@ -1254,8 +1253,8 @@ ApplicationWindow {
     function attachmentOverflowLabelForItem(item) { return lifecycleLogic.attachmentOverflowLabelForItem(item) }
     function openSaveAttachmentDialog(messageId, attachment) { return lifecycleLogic.openSaveAttachmentDialog(messageId, attachment) }
     function attachmentFetchState(messageId, selector) { return lifecycleLogic.attachmentFetchState(messageId, selector) }
-    function fetchAttachment(messageId, attachment) { return lifecycleLogic.fetchAttachment(messageId, attachment) }
-    function finishAttachmentFetch(workspaceId, outcome) { return lifecycleLogic.finishAttachmentFetch(workspaceId, outcome) }
+    function fetchAttachment(messageId, attachment, address, catalog) { return lifecycleLogic.fetchAttachment(messageId, attachment, address, catalog) }
+    function finishAttachmentFetch(workspaceId, outcome, receivedBlobHashes) { return lifecycleLogic.finishAttachmentFetch(workspaceId, outcome, receivedBlobHashes) }
     function showAttachmentSaveResult(outputPath, success, message) { return lifecycleLogic.showAttachmentSaveResult(outputPath, success, message) }
     function syncSelectedPeerIfReady() { return lifecycleLogic.syncSelectedPeerIfReady() }
     function scheduleImmediatePeerSync() { return lifecycleLogic.scheduleImmediatePeerSync() }

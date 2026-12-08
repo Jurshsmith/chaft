@@ -17,6 +17,24 @@ TestCase {
     property var lastNotificationUnreadSnapshot: ({ workspaceId: "", sources: {} })
     readonly property var notificationUnreadSnapshot: logic.unreadNotificationSnapshot()
     property AppStatusLogic logic: AppStatusLogic { root: testCase }
+    readonly property var workspaceStatus: logic
+    property AppActionsLogic navigation: AppActionsLogic { root: testCase }
+    property bool canNavigate: false
+    property bool conversationDestination: true
+    property bool searchHasTerms: false
+    property bool selectedChannelTimelineReady: true
+    property bool workspaceOperationInFlight: false
+    property string selectedChannelKey: "new-room"
+    property var timelineMessageContext: null
+    property string openedNotificationMessage: ""
+    readonly property int channelCount: channels.length
+    function canOpenNotificationTarget() { return canNavigate }
+    function hasChannelId(channelId) { return channels.some(function(channel) { return channel.channelId === channelId }) }
+    function openTimelineMessageById(messageId) {
+        openedNotificationMessage = messageId
+        return true
+    }
+
 
     property QtObject chaftController: QtObject {
         property string selectedWorkspaceId: "workspace-a"
@@ -45,6 +63,10 @@ TestCase {
     }
 
     function init() {
+        navigation.notificationTargets = []
+        navigation.openingNotification = null
+        canNavigate = false
+        openedNotificationMessage = ""
         chaftController.alerts = []
         chaftController.notificationPreviewEnabled = true
         chaftController.selectedWorkspaceId = "workspace-a"
@@ -54,6 +76,21 @@ TestCase {
         channels = [room("old-room", "Old room", [event("older", "Yuki", 80)]),
             room("new-room", "New room", [])]
         logic.updateUnreadNotificationBaseline()
+    }
+
+    function test_blocked_destinations_wait_for_explicit_resume_without_replacing_each_other() {
+        navigation.enqueueNotification("workspace-a", "new-room", "first")
+        navigation.enqueueNotification("workspace-a", "new-room", "second")
+        compare(navigation.notificationTargets.length, 2)
+        compare(navigation.notificationTargets[0].status, "blocked")
+        compare(navigation.openingNotification, null)
+        canNavigate = true
+        navigation.continueNotificationOpen()
+        compare(openedNotificationMessage, "")
+        navigation.resumeNotification(navigation.notificationTargets[0])
+        compare(openedNotificationMessage, "first")
+        compare(navigation.notificationTargets.length, 1)
+        compare(navigation.notificationTargets[0].messageId, "second")
     }
 
     function test_exact_event_survives_old_room_becoming_read() {

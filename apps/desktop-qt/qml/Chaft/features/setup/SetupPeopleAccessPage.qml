@@ -439,7 +439,12 @@ SetupSection {
                     owner: peopleMemberRow.member.role === "owner"
                     localDevice: deviceId === chaftController.deviceId
                     distinguishDevice: directoryRow.modelData.showDeviceCode
-                    canMessage: app.runtimeWorkReady
+                    readonly property var directMessageAttempt: {
+                        var attempt = app.workspaceStatus.directMessageAttempt
+                        return attempt.source === "people" && attempt.workspaceId === workspaceId
+                            && attempt.deviceId === deviceId ? attempt : ({})
+                    }
+                    canMessage: app.runtimeWorkReady && directMessageAttempt.outcome !== "opening"
                     showRoleEditor: app.canManageWorkspaceAccess() && !localDevice
                     canChangeRole: app.canChangeMemberRole(peopleMemberRow.member)
                     roleUnavailableReason: app.memberRoleUnavailableReason(peopleMemberRow.member)
@@ -451,7 +456,10 @@ SetupSection {
                         app.copyTextToClipboard(deviceId, "support code")
                     }
                     onMessageRequested: function(deviceId, displayLabel) {
-                        app.startDirectMessage(deviceId, displayLabel)
+                        if (!app.startDirectMessage(deviceId, displayLabel, "people")
+                                && !peopleMemberRow.directMessageAttempt.outcome) {
+                            app.toastHost.show("info", "Finish the current workspace update, then try opening this conversation.")
+                        }
                     }
                     onRoleChangeRequested: function(deviceId, role) {
                         app.confirmMemberRoleChange(
@@ -459,6 +467,32 @@ SetupSection {
                     }
                     onRemoveRequested: function(deviceId, displayLabel) {
                         app.confirmMemberRemoval(deviceId, displayLabel, peopleMemberRow.member)
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: ["opening", "failed", "saved"].includes(peopleMemberRow.directMessageAttempt.outcome)
+                    Text {
+                        Layout.fillWidth: true
+                        text: peopleMemberRow.directMessageAttempt.outcome === "opening" ? "Opening conversation…"
+                            : peopleMemberRow.directMessageAttempt.outcome === "saved" ? "Conversation saved."
+                            : "Couldn’t open this conversation."
+                        font.pixelSize: Tokens.fontSizeSm
+                        color: Tokens.textMuted
+                        wrapMode: Text.WordWrap
+                        Accessible.role: Accessible.StatusBar
+                    }
+                    Button {
+                        visible: peopleMemberRow.directMessageAttempt.outcome !== "opening"
+                        enabled: app.runtimeWorkReady && !app.workspaceOperationInFlight
+                        text: peopleMemberRow.directMessageAttempt.outcome === "saved" ? "Open conversation" : "Try again"
+                        onClicked: {
+                            if (!app.workspaceStatus.retryDirectMessage(peopleMemberRow.directMessageAttempt)
+                                    && peopleMemberRow.directMessageAttempt.outcome === "saved") {
+                                app.toastHost.show("info", "The conversation list is still updating. Try opening it again.")
+                            }
+                        }
                     }
                 }
             }

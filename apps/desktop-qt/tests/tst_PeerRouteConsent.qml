@@ -29,6 +29,10 @@ TestCase {
         property string sharedEventId: ""
         property string sharedEventEndpoint: ""
         property bool saveAllowed: true
+        property var privateRoomHistoryRecovery: ({})
+
+        function pullPrivateRoomHistory(_workspaceId, _channelId, endpoint) { return pullWorkspace(endpoint) }
+        function savePrivateRoomHistoryRecovery(_workspaceId, _channelId, _phase) { return true }
 
         function peerAddressAvailableForSync(endpoint, _discovered) {
             return endpoint.length > 0 && endpoint !== unavailableAddress
@@ -87,12 +91,31 @@ TestCase {
     property var backupPeerEndpointHints: []
     property var workspaceSnapshot: ({workspaceId: "workspace-one"})
     property var members: []
+    property var selectedChannelAccessMembers: []
+    property bool selectedChannelPrivate: true
+    property bool selectedChannelDirectMessage: false
+    property bool selectedChannelKeyPending: true
+    property int selectedChannelLockedMessageCount: 0
+    property bool selectedChannelTimelineReady: true
+    property string selectedChannelDisplayName: "Private room"
+    property string selectedChannelKey: "room-one"
+    property var channelTimeline: []
+    property bool compactInspectorVisible: false
     property string peerEndpointFormError: ""
     property string selectedWorkspace: "workspace-one"
     property string lastInfo: ""
 
     property AppPeerLogic peerLogic: AppPeerLogic { root: testCase }
     property AppLifecycleLogic lifecycleLogic: AppLifecycleLogic { root: testCase }
+    property PrivateRoomRecovery privateHistory: PrivateRoomRecovery { root: testCase }
+
+    function syncTeammateOptions() { return peerLogic.syncTeammateOptions() }
+    function preferredManualBackupPeerEndpoint() { return peerLogic.preferredManualBackupPeerEndpoint() }
+    function channelMuteKey(workspaceId, channelId) { return workspaceId + "/" + channelId }
+    function channelById(channelId) { return {channelId: channelId, isPrivate: true} }
+    function selectChannelId(channelId, _focus) { selectedChannelKey = channelId; return true }
+    function attachmentSelectorFor(file) { return file.attachmentId }
+    function timelineMessageItemById(_messageId) { return null }
 
     function supportedPeerEndpointRouteKind(endpoint) {
         return peerLogic.supportedPeerEndpointRouteKind(endpoint)
@@ -174,6 +197,14 @@ TestCase {
         selectedWorkspace = "workspace-one"
         workspaceSnapshot = {workspaceId: selectedWorkspace}
         members = []
+        selectedChannelAccessMembers = []
+        selectedChannelKey = "room-one"
+        privateHistory.results = ({})
+        privateHistory.addressDrafts = ({})
+        privateHistory.routeSelections = ({})
+        privateHistory.attempt = null
+        lifecycleLogic.attachmentFetchFailures = ({})
+        lifecycleLogic.attachmentFetchJob = ({})
         lastInfo = ""
         autoSyncEnabled = true
         pendingFirstHistory = ({})
@@ -184,6 +215,57 @@ TestCase {
         lifecycleLogic.firstHistoryRequestedWorkspaceId = ""
         lifecycleLogic.attemptedFirstHistoryEndpoints = []
         lifecycleLogic.firstHistoryRetryAt = 0
+    }
+
+    function test_room_history_alternate_routes_require_room_membership() {
+        selectedChannelAccessMembers = [
+            {deviceId: "mira", displayLabel: "Mira", supportLabel: ""},
+            {deviceId: "sam", displayLabel: "Sam", supportLabel: ""}
+        ]
+        peerEndpointHints = [
+            {deviceId: "mira", displayName: "Mira", endpoint: knownAddress, physicalMs: 3},
+            {deviceId: "outside", displayName: "Outside room", endpoint: savedAddress, physicalMs: 2},
+            {deviceId: "sam", displayName: "Sam", endpoint: backupAddress, physicalMs: 1}
+        ]
+        compare(privateHistory.address, knownAddress)
+        verify(privateHistory.runAction())
+        privateHistory.finishFetch("other-workspace", selectedChannelKey, "failed", [])
+        verify(privateHistory.isCurrentAttempt)
+        privateHistory.finishFetch(selectedWorkspace, selectedChannelKey, "failed", [])
+        verify(privateHistory.canChooseTeammate)
+        privateHistory.chooseTeammate()
+        compare(privateHistory.address, backupAddress)
+        privateHistory.chooseAddress()
+        compare(privateHistory.address, "")
+        verify(!privateHistory.actionEnabled)
+        privateHistory.updateAddress(draftAddress)
+        verify(privateHistory.runAction())
+        compare(chaftController.lastSyncEndpoint, draftAddress)
+    }
+
+    function test_file_fetch_uses_the_next_route_and_correlates_blob_arrival() {
+        let file = {attachmentId: "file-one", blobHash: "blob-one", displayName: "sample.txt", localBlobAvailable: false}
+        peerEndpointHints = [{deviceId: "mira", displayName: "Mira", endpoint: knownAddress}]
+        verify(lifecycleLogic.fetchAttachment("message-one", file))
+        compare(chaftController.lastSyncEndpoint, savedAddress)
+        lifecycleLogic.finishAttachmentFetch("other-workspace", "failed", [])
+        compare(lifecycleLogic.attachmentFetchState("message-one", "file-one"), "fetching")
+        lifecycleLogic.finishAttachmentFetch(selectedWorkspace, "failed", [])
+        compare(lifecycleLogic.attachmentFetchState("message-one", "file-one"), "alternate")
+        verify(lifecycleLogic.fetchAttachment("message-one", file))
+        compare(chaftController.lastSyncEndpoint, knownAddress)
+        lifecycleLogic.finishAttachmentFetch(selectedWorkspace, "checked", ["blob-one"])
+        compare(lifecycleLogic.attachmentFetchState("message-one", "file-one"), "")
+        verify(toastHost.lastMessage.includes("sample.txt is ready to save"))
+    }
+
+    function test_key_check_keeps_original_room_and_workspace_scope() {
+        verify(!lifecycleLogic.openPrivateRoomKeyCheck("other-workspace::original-room"))
+        compare(selectedChannelKey, "room-one")
+        compare(chaftController.lastSyncEndpoint, "")
+        verify(lifecycleLogic.openPrivateRoomKeyCheck("workspace-one::original-room"))
+        compare(selectedChannelKey, "original-room")
+        compare(chaftController.lastSyncEndpoint, savedAddress)
     }
 
     function test_preissued_access_retries_history_via_another_member() {

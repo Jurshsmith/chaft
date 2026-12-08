@@ -28,6 +28,7 @@ TestCase {
         }]
         property string selectedChannelId: ""
         property string openedMessageId: ""
+        function currentWorkspaceId() { return "workspace" }
         function channelById(id) { return { channelId: id, name: "Archive" } }
         function hasChannelId(id) { return id === "archive" }
         function channelDisplayName(room) { return room.name }
@@ -53,6 +54,7 @@ TestCase {
         app.openedMessageId = ""
         search.selectedKey = ""
         search.pendingActivationQuery = ""
+        search.clearSearchErrors()
     }
 
     function test_first_return_opens_the_top_exact_message() {
@@ -77,6 +79,29 @@ TestCase {
         wait(20)
         compare(app.openedMessageId, "")
         compare(search.pendingActivationQuery, "")
+    }
+
+    function test_search_error_keeps_partial_matches_and_cancels_deferred_open() {
+        app.searchResultsLoading = true
+        verify(search.activateSelection())
+        search.reportSearchError("other-workspace", app.trimmedSearchQuery, true, "stale")
+        search.reportSearchError("workspace", "old query", true, "stale")
+        verify(!search.channelSearchFailed)
+        search.reportSearchError("workspace", app.trimmedSearchQuery, true, "query failed")
+        verify(search.channelSearchFailed)
+        verify(search.searchFailureText.includes("Couldn’t search all rooms"))
+        app.searchResultsLoading = false
+        compare(search.rows.length, 1)
+        compare(app.openedMessageId, "")
+    }
+
+    function test_invalid_query_explains_how_to_continue() {
+        search.reportSearchError("workspace", app.trimmedSearchQuery, false, "search query exceeds 512 bytes")
+        verify(search.queryTooLong)
+        compare(search.searchFailureText, "That search is too long. Shorten it to continue.")
+        app.trimmedSearchQuery = "shorter"
+        verify(!search.queryTooLong)
+        compare(search.searchFailureText, "")
     }
 
     function test_match_highlighting_escapes_message_markup_and_retains_timestamp() {

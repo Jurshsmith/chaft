@@ -95,34 +95,11 @@ Item {
             } else if (id.indexOf("hide-first-sync-waiting:") === 0) {
                 root.clearJoinWaitingForPeer(id.slice("hide-first-sync-waiting:".length))
             } else if (id.indexOf("grant-unnamed-channel-device:") === 0) {
-                var grantTarget = id.slice("grant-unnamed-channel-device:".length).split("::")
-                if (grantTarget.length === 3
-                        && decodeURIComponent(grantTarget[0]) === root.currentWorkspaceId()
-                        && decodeURIComponent(grantTarget[1]) === root.selectedChannelKey
-                        && root.runtimeWorkReady && root.canManageWorkspaceAccess()) {
-                    var grantDeviceId = decodeURIComponent(grantTarget[2])
-                    var stillEligible = root.selectedChannelGrantCandidates.some(function(candidate) {
-                        return candidate.deviceId === grantDeviceId
-                    })
-                    if (stillEligible) chaftController.addChannelMember(root.selectedChannelKey, grantDeviceId)
-                }
+                root.workspaceStatus.confirmedRoomMembership(id.slice("grant-unnamed-channel-device:".length), true)
             } else if (id.indexOf("revoke-channel-member:") === 0) {
-                var revokeTarget = id.slice("revoke-channel-member:".length)
-                var revokeChannelId = root.selectedChannelKey
-                var revokeDeviceId = revokeTarget
-                var revokeSeparator = revokeTarget.indexOf("::")
-                if (revokeSeparator >= 0) {
-                    revokeChannelId = revokeTarget.slice(0, revokeSeparator)
-                    revokeDeviceId = revokeTarget.slice(revokeSeparator + 2)
-                }
-                chaftController.removeChannelMember(revokeChannelId, revokeDeviceId)
+                root.workspaceStatus.confirmedRoomMembership(id.slice("revoke-channel-member:".length), false)
             } else if (id.indexOf("leave-private-room:") === 0) {
-                var leaveChannelId = id.slice("leave-private-room:".length)
-                if (leaveChannelId.length > 0 && chaftController.deviceId.length > 0) {
-                    chaftController.removeChannelMember(
-                        leaveChannelId,
-                        chaftController.deviceId)
-                }
+                root.workspaceStatus.confirmedRoomMembership(id.slice("leave-private-room:".length), null)
             } else if (id === "rotate-keys") {
                 chaftController.rotateWorkspaceManualKeys()
             } else if (id.indexOf("rotate-channel-key:") === 0) {

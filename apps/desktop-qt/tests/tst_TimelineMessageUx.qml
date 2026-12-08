@@ -580,6 +580,7 @@ TestCase {
         inspectorPanel.setDraft(inspectorPanel.activeDraftKey, "Keep my draft")
         compare(inspectorPanel.submitInlineReply(), false)
         compare(replyField.text, "Keep my draft")
+        compare(inspectorPanel.replyStatus, "Couldn’t save this reply. Try again.")
 
         inspectorPanel.replyBlocked = true
         compare(replyField.enabled, false)

@@ -276,6 +276,10 @@ ColumnLayout {
             return chaftController.loadThreadReplyPage(
                 channelId, parentMessageId, beforeMessageId, requestId)
         }
+        replyDispatchErrorText: function() {
+            return panel.root.friendlyComposerFailure(
+                chaftController.syncStatus, "Couldn’t save this reply. Try again.")
+        }
         sendThreadReplyHandler: function(messageId, text) {
             if (panel.root.composerOperationPending || panel.root.selectedChannelKeyPending) {
                 return false

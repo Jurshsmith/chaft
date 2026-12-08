@@ -14,7 +14,57 @@ Rectangle {
         .slice(0, 20)
     property string selectedKey: ""
     property string pendingActivationQuery: ""
+    property string messageSearchError: ""
+    property string channelSearchError: ""
+    readonly property bool messageSearchFailed: messageSearchError.length > 0
+    readonly property bool channelSearchFailed: channelSearchError.length > 0
+    readonly property bool queryTooLong: (typeof chaftController !== "undefined"
+            && typeof chaftController.searchQueryWithinLimit === "function"
+            && !chaftController.searchQueryWithinLimit(app.trimmedSearchQuery))
+        || messageSearchError.includes("512 bytes") || channelSearchError.includes("512 bytes")
+    readonly property string searchFailureText: {
+        if (queryTooLong) {
+            return "That search is too long. Shorten it to continue."
+        }
+        if (messageSearchFailed && channelSearchFailed) {
+            return "Couldn’t search local history. Showing matches from this view."
+        }
+        if (messageSearchFailed) {
+            return "Couldn’t search all messages. Showing matches from this view."
+        }
+        return channelSearchFailed ? "Couldn’t search all rooms. Showing available matches." : ""
+    }
     color: Tokens.surfaceBase
+
+    function clearSearchErrors() {
+        messageSearchError = ""
+        channelSearchError = ""
+    }
+
+    function reportSearchError(workspaceId, query, channelSearch, detail) {
+        if (query !== app.trimmedSearchQuery || workspaceId !== app.currentWorkspaceId()) {
+            return
+        }
+        pendingActivationQuery = ""
+        var error = String(detail || "Search failed")
+        if (channelSearch) {
+            channelSearchError = error
+        } else {
+            messageSearchError = error
+        }
+    }
+
+    function runSearch() {
+        clearSearchErrors()
+        var query = app.trimmedSearchQuery
+        var workspaceId = app.currentWorkspaceId()
+        if (!chaftController.searchWorkspaceMessages(query)) {
+            reportSearchError(workspaceId, query, false, chaftController.syncStatus)
+        }
+        if (!chaftController.searchWorkspaceChannels(query)) {
+            reportSearchError(workspaceId, query, true, chaftController.syncStatus)
+        }
+    }
 
     function matchPattern() {
         const escaped = pane.highlightTerms.map(function(term) {
@@ -73,7 +123,8 @@ Rectangle {
             }
         })
         var messages = app.runtimeSearchReady ? app.runtimeSearchTimeline
-            : ((!app.runtimeWorkReady || !app.indexedSearchHasTerms) ? app.localSearchTimeline : [])
+            : ((!app.runtimeWorkReady || !app.indexedSearchHasTerms || messageSearchFailed)
+                ? app.localSearchTimeline : [])
         for (var i = 0; i < messages.length; ++i) {
             var message = messages[i]
             if (!message.messageId || !message.channelId || message.deleted) {
@@ -148,10 +199,18 @@ Rectangle {
     }
 
     Connections {
+        target: typeof chaftController !== "undefined" ? chaftController : null
+        function onWorkspaceSearchFailed(workspaceId, query, channelSearch, error) {
+            pane.reportSearchError(workspaceId, query, channelSearch, error)
+        }
+    }
+
+    Connections {
         target: pane.app
         function onTrimmedSearchQueryChanged() {
             pane.selectedKey = ""
             pane.pendingActivationQuery = ""
+            pane.clearSearchErrors()
         }
         function onSearchResultsLoadingChanged() { Qt.callLater(pane.activateWhenReady) }
     }
@@ -195,10 +254,18 @@ Rectangle {
             wrapMode: Text.WordWrap
         }
 
+        Button {
+            objectName: "retryWorkspaceSearch"
+            visible: pane.searchFailureText.length > 0 && !pane.queryTooLong
+                && !pane.app.searchResultsLoading
+            text: "Retry search"
+            onClicked: pane.runSearch()
+        }
+
         Text {
             Layout.fillWidth: true
             visible: pane.app.loadedSearchAvailable && pane.rows.length === 0
-                && !pane.app.searchResultsLoading
+                && pane.searchFailureText.length === 0 && !pane.app.searchResultsLoading
             text: "No matches in the available history. Try another search."
             color: Tokens.textMuted
             font.pixelSize: Tokens.fontSizeSm
