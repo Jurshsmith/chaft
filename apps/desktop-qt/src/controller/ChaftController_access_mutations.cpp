@@ -339,21 +339,6 @@ bool ChaftController::deleteWorkspace(const QString &workspaceId,
     return accepted;
   }
 
-bool ChaftController::retryWorkspaceClosureDelivery(const QString &workspaceId,
-                                                      const QStringList &closureRoutes) {
-    if (!ensureRuntimeAccessReady() || !workspaceIsDeleted(workspaceId) ||
-        m_workspaceClosureDeliveriesInFlight.contains(workspaceId)) {
-      return false;
-    }
-    auto routes = workspaceId == m_workspaceId ? closureRoutes : QStringList{};
-    const auto savedAddress = m_defaultPeerEndpointsByWorkspace.value(workspaceId).toString();
-    if (!savedAddress.isEmpty()) {
-      routes.append(savedAddress);
-    }
-    queueWorkspaceClosureDelivery(workspaceId, routes);
-    return true;
-  }
-
 void ChaftController::queueWorkspaceClosureDelivery(const QString &workspaceId,
                                                    const QStringList &closureRoutes) {
     if (m_publishWorkspaceJson == nullptr || m_freeString == nullptr) {
