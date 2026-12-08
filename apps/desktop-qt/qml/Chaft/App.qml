@@ -451,7 +451,6 @@ ApplicationWindow {
         }
         return count
     }
-
     readonly property string syncPillLabel: {
         if (chaftController.rawEventStoreMode) {
             return "Read-only history"
@@ -483,7 +482,8 @@ ApplicationWindow {
             if (state === "queued") {
                 return "Saved locally"
             }
-            return chaftController.peerHosting ? "Ready for incoming sync" : "Waiting for a teammate"
+            return chaftController.hostedPeerLoopbackOnly ? "This Mac only"
+                : (chaftController.peerHosting && !root.hostedDirectAddressUnavailable ? "Ready for incoming sync" : "No teammate address")
         }
         if (!root.autoSyncEnabled) {
             return "Updates paused"
@@ -495,7 +495,7 @@ ApplicationWindow {
             return "Update failed"
         }
         if (state === "up_to_date") {
-            return "Up to date"
+            return "History checked"
         }
         if (state === "shared") {
             return "Changes shared"
@@ -534,16 +534,15 @@ ApplicationWindow {
         if (detail.length > 0) {
             return detail
         }
-        if (chaftController.peerHosting
-                && root.preferredSyncPeerEndpoint().length === 0) {
-            return "Your address is available for incoming peer updates. No outbound teammate address is selected."
+        if (chaftController.peerHosting && root.preferredSyncPeerEndpoint().length === 0) {
+            return root.hostedDirectAddressUnavailable ? "The shared address has changed. Open connection settings."
+                : (chaftController.hostedPeerLoopbackOnly ? "The hosted address works only on this device." : "Your incoming address is active. Add a teammate address to check for updates.")
         }
         return String(chaftController.syncStatus
                       || root.workspaceSnapshot.syncStatus || "")
     }
 
     function syncDrawerSummaryText() { return statusLogic.syncDrawerSummaryText() }
-
     Timer {
         id: pendingDeleteTimer
         repeat: false
@@ -763,7 +762,7 @@ ApplicationWindow {
     function nativeIrohEndpointIdSyntaxIsValid(endpointId) { return peerLogic.nativeIrohEndpointIdSyntaxIsValid(endpointId) }
     function nativeIrohRelayUrlIsValid(relayUrl) { return peerLogic.nativeIrohRelayUrlIsValid(relayUrl) }
     function supportedPeerEndpointRouteKind(endpoint) { return peerLogic.supportedPeerEndpointRouteKind(endpoint) }
-    function preferredSyncPeerEndpoint() { return peerLogic.preferredSyncPeerEndpoint() }
+    function preferredSyncPeerEndpoint(unavailable) { return peerLogic.preferredSyncPeerEndpoint(unavailable) }
     function workspaceClosurePeerEndpoints(workspaceId) { return peerLogic.workspaceClosurePeerEndpoints(workspaceId) }
     function syncTeammateOptions() { return peerLogic.syncTeammateOptions() }
     function lastPeerContactLabel() { return peerLogic.lastPeerContactLabel() }

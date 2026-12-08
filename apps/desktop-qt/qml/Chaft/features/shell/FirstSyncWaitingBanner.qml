@@ -47,7 +47,7 @@ Rectangle {
 
         Button {
             text: banner.root.firstSyncWaitingActionLabel()
-            Layout.preferredWidth: 112
+            Layout.preferredWidth: Math.max(112, implicitWidth)
             highlighted: true
             enabled: banner.root.runtimeWorkReady
                 && !banner.root.workspaceOperationInFlight

@@ -735,11 +735,8 @@ bool ChaftController::startLocalIrohPeer() {
             ? parseEnabledFlag(
                   qEnvironmentVariable("CHAFT_IROH_ALLOW_PUBLIC_RELAYS"))
             : true;
-    const auto allowPublicDiscovery =
-        desktopPublicIrohDiscoveryPolicyExplicitlyConfigured
-            ? parseEnabledFlag(
-                  qEnvironmentVariable("CHAFT_IROH_ALLOW_PUBLIC_DISCOVERY"))
-            : true;
+    const auto allowPublicDiscovery = parseEnabledFlag(
+        qEnvironmentVariable("CHAFT_IROH_ALLOW_PUBLIC_DISCOVERY"));
     if (!allowPublicRelays) {
       setSyncStatus(
           QStringLiteral("public relay is disabled by desktop policy"));

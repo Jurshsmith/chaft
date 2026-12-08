@@ -310,6 +310,7 @@ public:
       const QString &peerEndpoint);
   Q_INVOKABLE void clearKeyTransferJson();
   Q_INVOKABLE bool hasWorkspaceInviteArtifact(const QString &inviteId) const;
+  Q_INVOKABLE bool finishWorkspaceInviteHandoff(const QString &inviteId);
   Q_INVOKABLE QVariantMap
   workspaceInviteArtifactSummary(const QString &inviteId) const;
   Q_INVOKABLE bool stageWorkspaceInviteArtifact(const QString &inviteId);
@@ -599,6 +600,9 @@ signals:
   void selectedWorkspaceChanged();
   void syncStatusChanged();
   void peerUpdateStateChanged();
+  void workspaceSyncRouteFinished(const QString &workspaceId,
+                                  const QString &peerEndpoint, bool reachedPeer);
+  void relayHostingFinished(bool success, const QString &detail);
   void lastPeerContactChanged();
   void hostedStoreRefreshPendingChanged();
   void localWorkspaceMutationCommitted();
@@ -1012,25 +1016,17 @@ private:
                                       const QString &resolution,
                                       const QString &responseDeliveryPeerEndpoint,
                                       quint64 generation);
-  void runWorkspaceInviteResolve(const QString &inviteId,
-                                 const QString &resolution,
+  void runWorkspaceInviteResolve(const QString &inviteId, const QString &resolution,
                                  quint64 generation);
-  void runMemberRoleUpdate(const QString &deviceId, const QString &role,
-                           quint64 generation);
+  void runMemberRoleUpdate(const QString &deviceId, const QString &role, quint64 generation);
   void runWorkspaceInvitePackage(const QString &deviceId, const QString &role,
-                                 const QString &peerEndpoint,
-                                 const QString &inviteeDisplayName,
-                                 const QString &expiresAt,
-                                 const QString &approvalPolicy,
-                                 const QString &requestId,
-                                 const QString &responseDeliveryPeerEndpoint,
+                                 const QString &peerEndpoint, const QString &inviteeDisplayName,
+                                 const QString &expiresAt, const QString &approvalPolicy,
+                                 const QString &requestId, const QString &responseDeliveryPeerEndpoint,
                                  quint64 generation);
-  void runClaimableWorkspaceInvite(const QString &inviteLabel,
-                                   const QString &role,
-                                   const QString &peerEndpoint,
-                                   const QString &expiresAt,
-                                   std::uint32_t maxClaims, bool peerShareable,
-                                   quint64 generation);
+  void runClaimableWorkspaceInvite(const QString &inviteLabel, const QString &role,
+                                   const QString &peerEndpoint, const QString &expiresAt,
+                                   std::uint32_t maxClaims, bool peerShareable, quint64 generation);
   void runWorkspaceInviteClaim(const QString &claimJson, quint64 generation);
   void runWorkspaceApprovalInvitePackage(const QString &deviceId,
                                          const QString &role,

@@ -15,6 +15,8 @@ Rectangle {
     property string addressRequestTeammateKey: ""
     property string copiedTeammateKey: ""
     property string actionError: ""
+    property string hostingError: ""
+    property bool triedSessionRelay: false
     readonly property var teammateOptions: visible ? panel.root.syncTeammateOptions() : []
     readonly property var syncRoutes: panel.teammateOptions.filter(function(option) { return option.endpoint.length > 0 })
     readonly property var teammatesWithoutAddresses: panel.teammateOptions.filter(function(option) { return option.endpoint.length === 0 })
@@ -31,6 +33,10 @@ Rectangle {
 
     Connections {
         target: chaftController
+        function onRelayHostingFinished(success, detail) {
+            panel.triedSessionRelay = success
+            panel.hostingError = success ? "" : String(detail || "Couldn’t enable a public relay. Try again.")
+        }
         function onSelectedWorkspaceChanged() {
             panel.selectedRoute = null
             panel.addressRequestTeammateKey = ""
@@ -454,10 +460,16 @@ Rectangle {
                             : "This device can still start a connection."
                     }
                     if (panel.root.hostedDirectAddressUnavailable) {
-                        return "This Mac no longer has the shared address. Open Addresses & options to stop sharing and choose a current address."
+                        return "This device no longer has the shared address. Stop sharing to choose a current address."
                     }
                     if (chaftController.hostedPeerLoopbackOnly) {
                         return "The current address works on this device only."
+                    }
+                    if (chaftController.peerHosting && panel.root.supportedPeerEndpointRouteKind(
+                            chaftController.hostedPeerEndpoint) === "iroh-relay") {
+                        return panel.triedSessionRelay
+                            ? "Public relay active for this session. Incoming connections stay on after relaunch."
+                            : "Public relay active under this device’s network settings."
                     }
                     return chaftController.peerHosting
                         ? (Qt.platform.os === "osx"
@@ -469,6 +481,32 @@ Rectangle {
                 font.pixelSize: Tokens.fontSizeXs
                 wrapMode: Text.WordWrap
             }
+        }
+
+        Button {
+            visible: panel.root.hostedDirectAddressUnavailable
+            text: "Stop sharing this address"
+            enabled: !chaftController.peerHostingInFlight
+            onClicked: {
+                panel.hostingError = ""
+                if (chaftController.stopLocalPeer()) {
+                    panel.root.syncAdvancedToolsOpen = true
+                    panel.root.customReachableAddressOpen = true
+                } else {
+                    panel.hostingError = String(chaftController.syncStatus || "Couldn’t stop sharing. Try again.")
+                }
+            }
+        }
+
+        Text {
+            Layout.fillWidth: true
+            visible: panel.hostingError.length > 0
+            text: panel.hostingError
+            textFormat: Text.PlainText
+            color: Tokens.warningText
+            font.pixelSize: Tokens.fontSizeXs
+            wrapMode: Text.WordWrap
+            Accessible.role: Accessible.AlertMessage
         }
 
         Flow {
@@ -535,11 +573,16 @@ Rectangle {
 
             Button {
                 visible: panel.root.syncAdvancedToolsOpen && !chaftController.peerHosting
-                text: "Use public relay"
+                text: "Use public relay this session"
                 enabled: panel.root.runtimeWorkReady && !chaftController.peerHostingInFlight
                 ToolTip.visible: hovered
-                ToolTip.text: "Allow incoming connections through a public relay. Discovery can share this address when enabled."
-                onClicked: chaftController.startLocalIrohPeer()
+                ToolTip.text: "Allow incoming connections through a public relay until you quit Chaft."
+                onClicked: {
+                    panel.hostingError = ""
+                    if (!chaftController.startLocalIrohPeer()) {
+                        panel.hostingError = String(chaftController.syncStatus || "Couldn’t enable a public relay. Try again.")
+                    }
+                }
             }
 
             Button {

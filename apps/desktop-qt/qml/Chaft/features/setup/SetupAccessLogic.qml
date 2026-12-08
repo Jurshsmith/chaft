@@ -722,12 +722,6 @@ QtObject {
         if (!setupScroll.joinRequestIsSecureClaim(request)) {
             return false
         }
-        if (String(chaftController.keyTransferJson || "").trim().length > 0) {
-            setupScroll.manualInviteClaimError = setupScroll.hasUnreturnedInviteResponse()
-                ? setupScroll.unreturnedInviteResponseReason()
-                : "Finish the current access handoff before approving this join request."
-            return false
-        }
         if (!setupScroll.secureClaimTargetsThisDevice(request)) {
             setupScroll.manualInviteClaimError =
                 "Open this join request on the device that created the invite."
@@ -742,6 +736,18 @@ QtObject {
             setupScroll.manualInviteClaimError = "Switch to "
                 + setupScroll.joinRequestWorkspaceLabel(request)
                 + " before approving this join request."
+            return false
+        }
+        // Older builds left created invites in the transfer slot even after Done.
+        if (setupScroll.invitePackageIsClaimable() && !chaftController.finishWorkspaceInviteHandoff(
+                String(setupScroll.invitePackageObject().inviteId || ""))) {
+            setupScroll.manualInviteClaimError = chaftController.syncStatus
+            return false
+        }
+        if (String(chaftController.keyTransferJson || "").trim().length > 0) {
+            setupScroll.manualInviteClaimError = setupScroll.hasUnreturnedInviteResponse()
+                ? setupScroll.unreturnedInviteResponseReason()
+                : "Finish the current access handoff before approving this join request."
             return false
         }
         setupScroll.manualInviteClaimError = ""
