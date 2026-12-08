@@ -702,6 +702,8 @@ SetupSection {
         title: "Primary ownership transfer"
         readonly property var transfer: management.ownership.primaryTransfer || ({})
         readonly property var proposals: transfer.proposals || []
+        property string handoffStatus: ""
+        onVisibleChanged: { if (!visible) handoffStatus = "" }
         readonly property bool quorumPossible: transfer.activeGuardianCount >= transfer.requiredGuardianCount
         readonly property var availableRecipients: (management.ownership.outgoing || []).filter(function (grant) {
             return grant.acknowledgementVerified
@@ -713,14 +715,51 @@ SetupSection {
         Text {
             Layout.fillWidth: true
             text: !primaryTransferSection.transfer.guardianPolicyConfigured
-                ? "A guardian policy must already be configured to transfer primary ownership."
+                ? "Set up a guardian policy before you can propose a transfer. Guardian setup and approval require the governance integration for this workspace."
                 : (!primaryTransferSection.quorumPossible
-                    ? "There are fewer active guardians than the workspace policy requires."
-                    : "Verify the co-owner’s acknowledgement and ask your guardians to approve the proposed transfer.")
+                    ? primaryTransferSection.transfer.activeGuardianCount + " active guardians are available. This workspace requires "
+                        + primaryTransferSection.transfer.requiredGuardianCount + ". Ask your governance operator to restore the required quorum."
+                    : "Verify the co-owner’s acknowledgement, then propose the transfer. Send the proposal reference to the guardians so they can approve it through the workspace’s governance integration.")
             color: Tokens.textMuted
             font.pixelSize: Tokens.fontSizeSm
             wrapMode: Text.WordWrap
         }
+        Flow {
+            Layout.fillWidth: true
+            spacing: Tokens.space2
+            visible: !primaryTransferSection.transfer.guardianPolicyConfigured
+                || !primaryTransferSection.quorumPossible
+
+            Button {
+                text: "Copy guardian setup request"
+                onClicked: {
+                    var request = "Primary ownership transfer for " + management.workspaceName
+                        + "\nWorkspace code: " + management.workspaceId
+                        + "\nPlease configure or restore the guardian policy through this workspace’s governance integration."
+                    primaryTransferSection.handoffStatus =
+                        management.app.copyTextToClipboard(request, "guardian setup request")
+                            ? "Request copied. Send it to your workspace’s governance operator."
+                            : "Couldn’t copy the request. Try again."
+                }
+            }
+
+            Button {
+                text: "Read about guardian setup"
+                onClicked: management.app.requestExternalLink(
+                    "https://chaft.ai/docs/getting-started/workspace-lifecycle/#transfer-primary-ownership")
+            }
+        }
+
+        Text {
+            Layout.fillWidth: true
+            visible: text.length > 0
+            text: primaryTransferSection.handoffStatus
+            color: Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeSm
+            wrapMode: Text.WordWrap
+            Accessible.role: Accessible.AlertMessage
+        }
+
         Repeater {
             model: primaryTransferSection.transfer.guardianPolicyConfigured && primaryTransferSection.quorumPossible
                 ? primaryTransferSection.availableRecipients : []
@@ -789,8 +828,8 @@ SetupSection {
             }
         }
         Button {
-            visible: primaryTransferSection.transfer.guardianPolicyConfigured === true
-            text: "Check synced approvals"
+            text: primaryTransferSection.transfer.guardianPolicyConfigured === true
+                ? "Check synced approvals" : "Check for a synced guardian policy"
             enabled: !management.busy
             onClicked: management.submit({ action: "status" })
         }
