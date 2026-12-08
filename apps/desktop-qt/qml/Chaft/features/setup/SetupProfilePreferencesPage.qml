@@ -7,6 +7,9 @@ ColumnLayout {
     id: profilePrefsRoot
     required property var setupScroll
     readonly property var app: setupScroll.app
+    property bool notificationSaveFailed: false
+    property bool linkSaveFailed: false
+    property bool motionSaveFailed: false
     property alias identityProfileSection: identityProfileSection
     property alias displayNameField: displayNameField
     property alias profileAvatarPicker: profileAvatarPicker
@@ -375,7 +378,10 @@ ColumnLayout {
         CheckBox {
             text: "Message notifications"
             checked: chaftController.notificationsEnabled
-            onToggled: chaftController.notificationsEnabled = checked
+            onToggled: {
+                profilePrefsRoot.notificationSaveFailed = !chaftController.setNotificationsEnabled(checked)
+                checked = Qt.binding(function() { return chaftController.notificationsEnabled })
+            }
             Accessible.name: "Message notifications"
             Accessible.description: app ? app.notificationScopeText() : "Show desktop notifications while Chaft is open"
         }
@@ -384,7 +390,10 @@ ColumnLayout {
             text: "Sound"
             enabled: chaftController.notificationsEnabled
             checked: chaftController.notificationSoundEnabled
-            onToggled: chaftController.notificationSoundEnabled = checked
+            onToggled: {
+                profilePrefsRoot.notificationSaveFailed = !chaftController.setNotificationSoundEnabled(checked)
+                checked = Qt.binding(function() { return chaftController.notificationSoundEnabled })
+            }
             Accessible.name: "Notification sound"
         }
 
@@ -392,8 +401,21 @@ ColumnLayout {
             text: "Show open-room names and senders"
             enabled: chaftController.notificationsEnabled
             checked: chaftController.notificationPreviewEnabled
-            onToggled: chaftController.notificationPreviewEnabled = checked
+            onToggled: {
+                profilePrefsRoot.notificationSaveFailed = !chaftController.setNotificationPreviewEnabled(checked)
+                checked = Qt.binding(function() { return chaftController.notificationPreviewEnabled })
+            }
             Accessible.name: text
+        }
+
+        Text {
+            Layout.fillWidth: true
+            visible: profilePrefsRoot.notificationSaveFailed
+            text: "Couldn’t save notification preferences. Try the change again."
+            color: Tokens.dangerText
+            font.pixelSize: Tokens.fontSizeSm
+            wrapMode: Text.WordWrap
+            Accessible.role: Accessible.AlertMessage
         }
 
         Text {
@@ -472,8 +494,21 @@ ColumnLayout {
         CheckBox {
             text: "Ask before opening links"
             checked: chaftController.externalLinkConfirmationEnabled
-            onToggled: chaftController.externalLinkConfirmationEnabled = checked
+            onToggled: {
+                profilePrefsRoot.linkSaveFailed = !chaftController.setExternalLinkConfirmationEnabled(checked)
+                checked = Qt.binding(function() { return chaftController.externalLinkConfirmationEnabled })
+            }
             Accessible.name: "Ask before opening external links"
+        }
+
+        Text {
+            Layout.fillWidth: true
+            visible: profilePrefsRoot.linkSaveFailed
+            text: "Couldn’t save the link preference. Try the change again."
+            color: Tokens.dangerText
+            font.pixelSize: Tokens.fontSizeSm
+            wrapMode: Text.WordWrap
+            Accessible.role: Accessible.AlertMessage
         }
 
         Text {
@@ -546,9 +581,22 @@ ColumnLayout {
         CheckBox {
             text: "Reduced motion"
             checked: chaftController.reducedMotionEnabled
-            onToggled: chaftController.reducedMotionEnabled = checked
+            onToggled: {
+                profilePrefsRoot.motionSaveFailed = !chaftController.setReducedMotionEnabled(checked)
+                checked = Qt.binding(function() { return chaftController.reducedMotionEnabled })
+            }
             Accessible.name: "Reduced motion"
             Accessible.description: "Disable interface animations"
+        }
+
+        Text {
+            Layout.fillWidth: true
+            visible: profilePrefsRoot.motionSaveFailed
+            text: "Couldn’t save the motion preference. Try the change again."
+            color: Tokens.dangerText
+            font.pixelSize: Tokens.fontSizeSm
+            wrapMode: Text.WordWrap
+            Accessible.role: Accessible.AlertMessage
         }
 
         Text {

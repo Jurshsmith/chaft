@@ -76,22 +76,20 @@ class ChaftController : public QObject {
   Q_PROPERTY(QString instanceLabel READ instanceLabel CONSTANT)
   Q_PROPERTY(bool inspectorPinned READ inspectorPinned WRITE setInspectorPinned
                  NOTIFY inspectorPinnedChanged)
-  Q_PROPERTY(bool reducedMotionEnabled READ reducedMotionEnabled WRITE
-                 setReducedMotionEnabled NOTIFY reducedMotionEnabledChanged)
+  Q_PROPERTY(bool reducedMotionEnabled READ reducedMotionEnabled NOTIFY
+                 reducedMotionEnabledChanged)
   Q_PROPERTY(int textSizePercent READ textSizePercent NOTIFY textSizePercentChanged)
-  Q_PROPERTY(bool notificationsEnabled READ notificationsEnabled WRITE
-                 setNotificationsEnabled NOTIFY notificationSettingsChanged)
-  Q_PROPERTY(bool notificationSoundEnabled READ notificationSoundEnabled WRITE
-                 setNotificationSoundEnabled NOTIFY notificationSettingsChanged)
-  Q_PROPERTY(bool notificationPreviewEnabled READ notificationPreviewEnabled WRITE
-                 setNotificationPreviewEnabled NOTIFY notificationSettingsChanged)
+  Q_PROPERTY(bool notificationsEnabled READ notificationsEnabled NOTIFY
+                 notificationSettingsChanged)
+  Q_PROPERTY(bool notificationSoundEnabled READ notificationSoundEnabled NOTIFY
+                 notificationSettingsChanged)
+  Q_PROPERTY(bool notificationPreviewEnabled READ notificationPreviewEnabled NOTIFY
+                 notificationSettingsChanged)
   Q_PROPERTY(QString notificationAuthorization READ notificationAuthorization NOTIFY
                  notificationSettingsChanged)
   Q_PROPERTY(QString openAtLoginStatus READ openAtLoginStatus NOTIFY openAtLoginStatusChanged)
-  Q_PROPERTY(bool externalLinkConfirmationEnabled READ
-                 externalLinkConfirmationEnabled WRITE
-                     setExternalLinkConfirmationEnabled NOTIFY
-                         externalLinkSettingsChanged)
+  Q_PROPERTY(bool externalLinkConfirmationEnabled READ externalLinkConfirmationEnabled NOTIFY
+                 externalLinkSettingsChanged)
   Q_PROPERTY(QVariantMap mutedChannels READ mutedChannels NOTIFY mutedChannelsChanged)
   Q_PROPERTY(QVariantMap composerDrafts READ composerDrafts NOTIFY composerDraftsChanged)
   Q_PROPERTY(bool composerDraftStoreChecked READ composerDraftStoreChecked
@@ -371,19 +369,18 @@ public:
   void setAutoBackupEnabled(bool autoBackupEnabled);
   void setThemeId(const QString &themeId);
   void setInspectorPinned(bool inspectorPinned);
-  void setReducedMotionEnabled(bool reducedMotionEnabled);
+  Q_INVOKABLE bool setReducedMotionEnabled(bool reducedMotionEnabled);
   Q_INVOKABLE bool setTextSizePercent(int textSizePercent);
   Q_INVOKABLE bool setRoomActivityPreference(const QString &channelId, const QString &preference,
                                              bool enabled);
-  void setNotificationsEnabled(bool notificationsEnabled);
-  void setNotificationSoundEnabled(bool notificationSoundEnabled);
-  void setNotificationPreviewEnabled(bool notificationPreviewEnabled);
+  Q_INVOKABLE bool setNotificationsEnabled(bool notificationsEnabled);
+  Q_INVOKABLE bool setNotificationSoundEnabled(bool notificationSoundEnabled);
+  Q_INVOKABLE bool setNotificationPreviewEnabled(bool notificationPreviewEnabled);
   Q_INVOKABLE bool openStartupSettings();
   QString openAtLoginStatus() const { return m_openAtLoginStatus; }
   Q_INVOKABLE void refreshOpenAtLoginStatus();
   Q_INVOKABLE bool setOpenAtLoginEnabled(bool enabled);
-  void setExternalLinkConfirmationEnabled(
-      bool externalLinkConfirmationEnabled);
+  Q_INVOKABLE bool setExternalLinkConfirmationEnabled(bool externalLinkConfirmationEnabled);
   Q_INVOKABLE bool setChannelMuted(const QString &workspaceId,
                                    const QString &channelId, bool muted);
   Q_INVOKABLE bool saveComposerDrafts(const QVariantMap &composerDrafts);
@@ -743,6 +740,7 @@ private:
   void clearStoredRuntimeUnlockPassphrase();
   void handleRuntimeUnlockFailure(const QString &error);
   void setRuntimeUnlockError(const QString &error);
+  bool persistBooleanPreference(bool &current, bool requested);
   QString m_runtimeUnlockError;
   void clearRuntimeSensitiveViewState();
   void loadPrivateComposerDrafts();
