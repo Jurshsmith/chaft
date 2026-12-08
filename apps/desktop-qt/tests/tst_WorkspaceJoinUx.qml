@@ -10,6 +10,7 @@ TestCase {
     readonly property string responseText: JSON.stringify({
         kind: "chaft.workspace-invite-response.v1",
         requestId: requestId,
+        inviteId: "original-invite",
         workspaceId: "join-target"
     })
     property string selectedWorkspace: ""
@@ -54,6 +55,8 @@ TestCase {
     property QtObject workspaceEntryDialog: QtObject {
         property bool visible: true
         property bool joinRequestPrepared: true
+        property bool requestAccessContext: false
+        property var claimableInvite: null
         property bool credentialImportPending: false
         property bool joinIdentityVisible: true
         property string credentialsText: testCase.responseText
@@ -144,6 +147,9 @@ TestCase {
         workspaceEntryDialog.credentialsText = responseText
         workspaceEntryDialog.importFailure = ""
         chaftController.keyTransferJson = responseText
+        chaftController.keyTransferFromJoinResponseInbox = true
+        workspaceEntryDialog.requestAccessContext = false
+        workspaceEntryDialog.claimableInvite = null
         workspaceEntryDialog.retryingPeerShareableRequestId = ""
         workspaceEntryDialog.visible = true
         workspaceEntryDialog.joinRequestPrepared = true
@@ -174,6 +180,34 @@ TestCase {
         compare(workspaceEntryDialog.joinRequestPreparedRequestId, "unrelated")
         compare(loadedCredential, "")
         compare(importCount, 0)
+    }
+
+    function test_reopened_invite_can_review_its_saved_approval_in_place() {
+        workspaceEntryDialog.joinRequestPrepared = false
+        workspaceEntryDialog.requestAccessContext = true
+        workspaceEntryDialog.claimableInvite = {inviteId: "original-invite", workspaceId: "join-target"}
+        compare(credentialLogic.readyApprovalRequestIdForInvite(workspaceEntryDialog.claimableInvite), requestId)
+        verify(!credentialLogic.openReceivedApprovalInvite(false, requestId))
+        verify(credentialLogic.openReceivedApprovalInvite(true, requestId, true))
+        compare(workspaceEntryDialog.presentedRequestId, requestId)
+        compare(loadedCredential, responseText)
+        compare(importCount, 0)
+        compare(acknowledgedReplies, 0)
+    }
+
+    function test_reopened_invite_cannot_review_another_approval_in_place() {
+        workspaceEntryDialog.joinRequestPrepared = false
+        workspaceEntryDialog.requestAccessContext = true
+        workspaceEntryDialog.claimableInvite = {inviteId: "another-invite", workspaceId: "join-target"}
+        compare(credentialLogic.readyApprovalRequestIdForInvite(workspaceEntryDialog.claimableInvite), "")
+        verify(!credentialLogic.openReceivedApprovalInvite(true, requestId, true))
+        workspaceEntryDialog.claimableInvite = {inviteId: "original-invite", workspaceId: "another-workspace"}
+        verify(!credentialLogic.openReceivedApprovalInvite(true, requestId, true))
+        workspaceEntryDialog.claimableInvite.workspaceId = "join-target"
+        chaftController.keyTransferFromJoinResponseInbox = false
+        compare(credentialLogic.readyApprovalRequestIdForInvite(workspaceEntryDialog.claimableInvite), "")
+        compare(loadedCredential, "")
+        compare(acknowledgedReplies, 0)
     }
 
     function test_response_for_another_workspace_cannot_auto_join() {
