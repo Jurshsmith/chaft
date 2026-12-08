@@ -824,7 +824,8 @@ QtObject {
                 root.friendlyComposerFailure(message, "Couldn’t save the edit.")
                     + " Resume the edit from its conversation.",
                 keyPending ? "Check for key" : "",
-                keyPending ? "check-private-room-key" : "",
+                keyPending ? "check-private-room-key:" + encodeURIComponent(workspaceId)
+                    + "::" + encodeURIComponent(channelId) : "",
                 8000)
         }
     }
@@ -872,7 +873,8 @@ QtObject {
                 root.pendingAttachmentName(failedPath) + " could not be sent."
                     + " Unsent files are still in the draft.",
                 keyPending ? "Check for key" : "",
-                keyPending ? "check-private-room-key" : "",
+                keyPending ? "check-private-room-key:" + encodeURIComponent(workspaceId)
+                    + "::" + encodeURIComponent(channelId) : "",
                 9000)
         }
         root.clearPendingComposerOperation()

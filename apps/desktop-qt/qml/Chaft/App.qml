@@ -586,8 +586,8 @@ ApplicationWindow {
                 root.openPeopleAccess(true)
             } else if (id.indexOf("open-message-key-backup:") === 0) {
                 root.openMessageKeyBackup(decodeURIComponent(id.slice("open-message-key-backup:".length)))
-            } else if (id === "check-private-room-key") {
-                root.checkSelectedPrivateRoomKey()
+            } else if (id.indexOf("check-private-room-key:") === 0) {
+                lifecycleLogic.openPrivateRoomKeyCheck(id.slice("check-private-room-key:".length))
             } else if (id === "keep-open-during-workspace-export") {
                 root.closeAfterWorkspaceExport = false
             } else if (id.indexOf("reveal-saved-attachment:") === 0) {

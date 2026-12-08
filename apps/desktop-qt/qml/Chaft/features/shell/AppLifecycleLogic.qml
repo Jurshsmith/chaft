@@ -1208,6 +1208,21 @@ QtObject {
             && chaftController.syncWorkspace(endpoint)
     }
 
+    function openPrivateRoomKeyCheck(payload) {
+        var target = payload.split("::").map(decodeURIComponent)
+        if (target.length !== 2 || !target[0] || !target[1]) return false
+        if (!root.runtimeWorkReady || root.currentWorkspaceId() !== target[0]) {
+            root.toastHost.show("info", "Open the workspace where this message failed, then check for the key from that room.")
+            return false
+        }
+        var channel = root.channelById(target[1])
+        if (!channel.isPrivate || !root.selectChannelId(target[1], false) || root.selectedChannelKey !== target[1]) {
+            root.toastHost.show("info", "Open the room where this message failed, then check for its key.")
+            return false
+        }
+        return checkSelectedPrivateRoomKey()
+    }
+
     function checkSelectedPrivateRoomKey() {
         var endpoint = root.preferredSyncPeerEndpoint()
         if (endpoint.length === 0) {
