@@ -29,11 +29,14 @@ ColumnLayout {
         objectName: "localProfilesSection"
         Layout.fillWidth: true
         visible: setupScroll.category === "backup"
-            && (hasPrevious || hasDefault)
         title: "Local profiles"
         collapsible: false
         readonly property string defaultDir: String(chaftController.defaultRuntimeProfileDir || "")
         readonly property string previousDir: String(chaftController.previousRuntimeProfileDir || "")
+        readonly property string restoredDir: String(chaftController.latestRestoredRuntimeProfileDir || "")
+        readonly property bool hasRestored: restoredDir.length > 0
+            && restoredDir !== chaftController.currentRuntimeProfileDir
+            && restoredDir !== defaultDir && restoredDir !== previousDir
         readonly property bool hasDefault: defaultDir.length > 0
         readonly property bool hasPrevious: previousDir.length > 0 && previousDir !== defaultDir
         property string restartError: ""
@@ -88,6 +91,45 @@ ColumnLayout {
                 })
                 localProfilesSection.restarting = localProfilesSection.restartError.length === 0
             }
+        }
+
+        Text {
+            Layout.fillWidth: true
+            visible: localProfilesSection.hasRestored
+            text: "Latest restored profile: " + localProfilesSection.restoredDir
+            textFormat: Text.PlainText
+            color: Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeXs
+            wrapMode: Text.WrapAnywhere
+        }
+
+        Button {
+            objectName: "openLatestRestoredProfileButton"
+            visible: localProfilesSection.hasRestored
+            text: "Restart with restored profile"
+            enabled: !localProfilesSection.restarting && !app.workspaceOperationInFlight
+                && !chaftController.encryptedBackupInFlight
+            onClicked: localProfilesSection.openProfile(localProfilesSection.restoredDir)
+        }
+
+        Button {
+            text: "Open another profile folder…"
+            enabled: !localProfilesSection.restarting && !app.workspaceOperationInFlight
+                && !chaftController.encryptedBackupInFlight
+            onClicked: existingProfileFolderDialog.open()
+        }
+
+        FolderDialog {
+            id: existingProfileFolderDialog
+            title: "Choose a Chaft profile folder"
+            onAccepted: localProfilesSection.openProfile(app.localPathFromUrl(selectedFolder))
+        }
+
+        function openProfile(path) {
+            restartError = backupSafetyRoot.restartProfile(function () {
+                return chaftController.restartWithRestoredRuntimeProfile(path)
+            })
+            restarting = restartError.length === 0
         }
 
         Text {
@@ -202,6 +244,33 @@ ColumnLayout {
         title: "Safety tools"
         collapsible: false
         danger: true
+        readonly property string workspaceId: app ? app.currentWorkspaceId() : ""
+        readonly property string pendingTransfer: String(chaftController.pendingSecurityTransferStatus || "")
+        property bool accessCheckRunning: false
+        property bool accessCheckNeedsAttention: false
+        property string accessCheckResult: ""
+
+        onWorkspaceIdChanged: {
+            accessCheckRunning = false
+            accessCheckNeedsAttention = false
+            accessCheckResult = ""
+        }
+
+        Connections {
+            target: chaftController
+            function onWorkspaceAccessCheckFinished(workspaceId, success, signalCount, status) {
+                if (!securityToolsSection.accessCheckRunning
+                        || workspaceId !== securityToolsSection.workspaceId) {
+                    return
+                }
+                securityToolsSection.accessCheckRunning = false
+                securityToolsSection.accessCheckNeedsAttention = !success || signalCount > 0
+                securityToolsSection.accessCheckResult = !success
+                    ? "Couldn’t check access. Try again. " + status
+                    : signalCount > 0 ? status
+                        : "No issues found in the access history available on this device."
+            }
+        }
 
         Text {
             Layout.fillWidth: true
@@ -236,7 +305,7 @@ ColumnLayout {
 
                 Text {
                     Layout.fillWidth: true
-                    text: "Can I keep chatting?"
+                    text: "Local storage and backups"
                     color: Tokens.textStrong
                     font.pixelSize: Tokens.fontSizeXs
                     font.weight: Font.DemiBold
@@ -289,12 +358,19 @@ ColumnLayout {
 
             Button {
                 Layout.fillWidth: true
-                text: "Check access"
+                text: securityToolsSection.accessCheckRunning ? "Checking access…" : "Check access"
                 enabled: app.runtimeWorkReady
                     && !chaftController.keyTransferInFlight
-                onClicked: chaftController.detectCompromise()
-                ToolTip.visible: hovered
-                ToolTip.text: "Check for suspicious access changes"
+                    && !chaftController.workspaceOperationInFlight
+                onClicked: {
+                    securityToolsSection.accessCheckResult = ""
+                    securityToolsSection.accessCheckRunning = chaftController.detectCompromise()
+                    if (!securityToolsSection.accessCheckRunning) {
+                        securityToolsSection.accessCheckNeedsAttention = true
+                        securityToolsSection.accessCheckResult =
+                            "Couldn’t start the access check. Try again. " + chaftController.syncStatus
+                    }
+                }
             }
 
             Button {
@@ -302,6 +378,7 @@ ColumnLayout {
                 text: "Protect future messages"
                 enabled: app.runtimeWorkReady
                     && !chaftController.keyTransferInFlight
+                    && securityToolsSection.pendingTransfer.length === 0
                 onClicked: app.confirmSetupAction(
                     "Protect future messages",
                     "Protect future messages with fresh access now? People "
@@ -318,214 +395,44 @@ ColumnLayout {
             visible: app.selectedChannelPrivate && !app.selectedChannelDirectMessage
             text: "Protect #" + app.selectedChannelDisplayName
             enabled: app.selectedChannelCanRefreshKey
+                && securityToolsSection.pendingTransfer.length === 0
             onClicked: app.confirmRefreshSelectedPrivateRoomKey()
             ToolTip.visible: hovered
             ToolTip.text: "Protect future messages in this private room"
         }
-    }
-
-    SetupSection {
-        id: encryptedFullBackupSection
-        objectName: "encryptedFullBackupSection"
-        Layout.fillWidth: true
-        visible: setupScroll.category === "backup"
-            && chaftController.hasRuntimeWorkspace
-        title: "Back up Chaft"
-        collapsible: false
-
-        property string backupStatusMessage: ""
-        property bool backupStatusError: false
-        property bool backupPassphraseVisible: false
-        property string savedBackupPath: ""
-        readonly property bool saving: backupSafetyRoot.encryptedBackupOperation === "export"
-
-        function saveEncryptedBackup(fileUrl, passphrase, includeBlobs) {
-            if (chaftController.encryptedBackupInFlight) {
-                return false
-            }
-            backupStatusMessage = ""
-            backupStatusError = false
-            savedBackupPath = ""
-            backupSafetyRoot.encryptedBackupOperation = "export"
-            var accepted = chaftController.exportEncryptedBackup(fileUrl, passphrase, includeBlobs)
-            if (!accepted) {
-                backupSafetyRoot.encryptedBackupOperation = ""
-            }
-            return accepted
-        }
 
         Text {
             Layout.fillWidth: true
-            text: "Save your identity, workspaces, locally available history, and settings in a passphrase-protected file for restoring or moving Chaft."
-            color: Tokens.textMuted
-            font.pixelSize: Tokens.fontSizeXs
-            wrapMode: Text.WordWrap
-        }
-
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: Tokens.space2
-            enabled: !chaftController.encryptedBackupInFlight
-
-            LabeledField {
-                id: fullBackupPassphraseField
-                Layout.fillWidth: true
-                label: "Backup passphrase"
-                placeholderText: "Enter a strong passphrase (at least 12 characters)"
-                requiredField: true
-                supportText: "Store this passphrase separately. It is required to restore the backup."
-                echoMode: encryptedFullBackupSection.backupPassphraseVisible
-                    ? TextInput.Normal
-                    : TextInput.Password
-                onAccepted: {
-                    if (text.trim().length >= 12) {
-                        fullBackupPassphraseConfirmField.forceFieldFocus()
-                    }
-                }
-            }
-
-            Button {
-                Layout.alignment: Qt.AlignBottom
-                Layout.bottomMargin: 18
-                flat: true
-                text: encryptedFullBackupSection.backupPassphraseVisible ? "Hide" : "Show"
-                onClicked: encryptedFullBackupSection.backupPassphraseVisible = !encryptedFullBackupSection.backupPassphraseVisible
-            }
-        }
-
-        LabeledField {
-            id: fullBackupPassphraseConfirmField
-            Layout.fillWidth: true
-            enabled: !chaftController.encryptedBackupInFlight
-            label: "Confirm backup passphrase"
-            placeholderText: "Enter the backup passphrase again"
-            requiredField: true
-            echoMode: encryptedFullBackupSection.backupPassphraseVisible
-                ? TextInput.Normal
-                : TextInput.Password
-            errorText: fullBackupPassphraseConfirmField.text.length > 0
-                && fullBackupPassphraseConfirmField.text !== fullBackupPassphraseField.text
-                ? "Passphrases do not match."
-                : ""
-        }
-
-        CheckBox {
-            id: fullBackupIncludeBlobsCheck
-            checked: true
-            enabled: !chaftController.encryptedBackupInFlight
-            text: "Include local attachments and media"
-        }
-
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: Tokens.space2
-
-            Button {
-                objectName: "saveEncryptedAppBackupButton"
-                highlighted: true
-                text: encryptedFullBackupSection.saving
-                    ? "Saving encrypted backup…"
-                    : "Save encrypted backup…"
-                enabled: !chaftController.encryptedBackupInFlight
-                    && !chaftController.runtimeLocked
-                    && !chaftController.runtimeUnlockRequired
-                    && fullBackupPassphraseField.text.trim().length >= 12
-                    && fullBackupPassphraseConfirmField.text === fullBackupPassphraseField.text
-                onClicked: {
-                    if (app) {
-                        fullBackupSaveDialog.selectedFile = app.suggestedFileUrl(
-                            "Chaft Backup " + Qt.formatDate(new Date(), "yyyy-MM-dd")
-                                + ".chaft-backup")
-                    }
-                    fullBackupSaveDialog.open()
-                }
-            }
-
-            BusyIndicator {
-                visible: encryptedFullBackupSection.saving
-                running: visible
-                Layout.preferredWidth: 24
-                Layout.preferredHeight: 24
-                Accessible.name: "Saving encrypted backup"
-            }
-        }
-
-        Text {
-            objectName: "encryptedAppBackupStatus"
-            Layout.fillWidth: true
-            visible: encryptedFullBackupSection.backupStatusMessage.length > 0
+            visible: text.length > 0
+            text: securityToolsSection.accessCheckResult
             textFormat: Text.PlainText
-            text: encryptedFullBackupSection.backupStatusMessage
-            color: encryptedFullBackupSection.backupStatusError
-                ? Tokens.warningText : Tokens.secure
+            color: securityToolsSection.accessCheckNeedsAttention ? Tokens.warningText : Tokens.textMuted
             font.pixelSize: Tokens.fontSizeSm
             wrapMode: Text.WordWrap
-            Accessible.role: encryptedFullBackupSection.backupStatusError
-                ? Accessible.AlertMessage : Accessible.StatusBar
+            Accessible.role: Accessible.AlertMessage
         }
 
         Text {
             Layout.fillWidth: true
-            visible: encryptedFullBackupSection.savedBackupPath.length > 0
-            textFormat: Text.PlainText
-            text: encryptedFullBackupSection.savedBackupPath
-            color: Tokens.textMuted
-            font.pixelSize: Tokens.fontSizeXs
-            elide: Text.ElideMiddle
+            visible: securityToolsSection.pendingTransfer.length > 0
+            text: "Finish the prepared item before refreshing access."
+            color: Tokens.warningText
+            font.pixelSize: Tokens.fontSizeSm
+            wrapMode: Text.WordWrap
         }
 
         Button {
-            visible: encryptedFullBackupSection.savedBackupPath.length > 0
-            text: Qt.platform.os === "osx" ? "Open folder in Finder" : "Open containing folder"
-            onClicked: {
-                if (!chaftController.openContainingFolder(encryptedFullBackupSection.savedBackupPath)) {
-                    encryptedFullBackupSection.backupStatusError = true
-                    encryptedFullBackupSection.backupStatusMessage = String(chaftController.syncStatus)
-                }
-            }
+            visible: securityToolsSection.pendingTransfer.length > 0
+            text: "Open Devices & keys"
+            onClicked: app.openSettings("devices")
         }
+    }
 
-        FileDialog {
-            id: fullBackupSaveDialog
-            title: "Save encrypted Chaft backup"
-            fileMode: FileDialog.SaveFile
-            defaultSuffix: "chaft-backup"
-            nameFilters: ["Chaft encrypted backup (*.chaft-backup)", "All files (*)"]
-            onAccepted: {
-                encryptedFullBackupSection.saveEncryptedBackup(
-                    fullBackupSaveDialog.selectedFile.toString(),
-                    fullBackupPassphraseField.text,
-                    fullBackupIncludeBlobsCheck.checked
-                )
-            }
-        }
-
-        Connections {
-            target: chaftController
-            function onRuntimeUnlockChanged() {
-                if (!chaftController.runtimeUnlocked) {
-                    fullBackupPassphraseField.text = ""
-                    fullBackupPassphraseConfirmField.text = ""
-                    encryptedFullBackupSection.backupPassphraseVisible = false
-                }
-            }
-            function onEncryptedBackupFinished(success, message, summary) {
-                backupSafetyRoot.encryptedBackupOperation = ""
-                encryptedFullBackupSection.backupStatusError = !success
-                encryptedFullBackupSection.backupStatusMessage = message
-                if (success) {
-                    encryptedFullBackupSection.savedBackupPath = String(summary.outputPath || "")
-                    var count = Number(summary.fileCount || 0)
-                    encryptedFullBackupSection.backupStatusMessage =
-                        "Encrypted backup saved " + new Date().toLocaleString()
-                        + " · " + count + (count === 1 ? " file" : " files")
-                        + (summary.includesBlobs ? " · Includes local media" : " · Local media excluded")
-                    fullBackupPassphraseField.text = ""
-                    fullBackupPassphraseConfirmField.text = ""
-                    encryptedFullBackupSection.backupPassphraseVisible = false
-                }
-            }
-        }
+    EncryptedAppBackupSection {
+        Layout.fillWidth: true
+        visible: setupScroll.category === "backup" && chaftController.encryptedBackupSourceAvailable
+        app: backupSafetyRoot.app
+        controller: chaftController
     }
 
     SetupSection {
@@ -550,8 +457,6 @@ ColumnLayout {
         function resetRestoreResult() {
             restoreStatusMessage = ""
             restoreStatusError = false
-            restoredTargetDir = ""
-            restoreReceipt = ""
         }
 
         onRestoreBackupPathChanged: resetRestoreResult()
@@ -732,7 +637,7 @@ ColumnLayout {
                 Text {
                     Layout.fillWidth: true
                     text: restoreEncryptedBackupSection.restoreReceipt
-                        + " Switch to your previous or default profile in Settings → Backup → Local profiles."
+                        + " You can open a profile from Local profiles in Backup."
                     color: Tokens.textMuted
                     font.pixelSize: Tokens.fontSizeXs
                     wrapMode: Text.WordWrap
@@ -760,7 +665,7 @@ ColumnLayout {
                             && !app.workspaceOperationInFlight && !chaftController.encryptedBackupInFlight
                         onClicked: {
                             var error = backupSafetyRoot.restartProfile(function () {
-                                return chaftController.switchRuntimeDirAndRestart(
+                                return chaftController.restartWithRestoredRuntimeProfile(
                                     restoreEncryptedBackupSection.restoredTargetDir)
                             })
                             restoreEncryptedBackupSection.restoreStatusError = error.length > 0
@@ -825,7 +730,10 @@ ColumnLayout {
                     restoreEncryptedBackupSection.restoreReceipt =
                         count + (count === 1 ? " file verified and restored." : " files verified and restored.")
                         + (summary.includesBlobs ? " Includes local media." : " Local media excluded.")
-                    restoreEncryptedBackupSection.restoreStatusMessage = ""
+                    restoreEncryptedBackupSection.restoreStatusError = summary.savedToLocalProfiles === false
+                    restoreEncryptedBackupSection.restoreStatusMessage = summary.savedToLocalProfiles === false
+                        ? "The backup is restored. Keep this folder path to open it again later."
+                        : ""
                     restorePassphraseField.text = ""
                     restoreEncryptedBackupSection.restorePassphraseVisible = false
                 }

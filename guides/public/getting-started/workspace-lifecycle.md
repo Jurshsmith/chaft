@@ -175,18 +175,36 @@ name preserved.
 
 Current role policy:
 
-- The root owner is immutable and cannot be removed or demoted.
-- Owners can create or remove privileged owner/admin roles, while the original
-  root owner remains immutable.
+- The current primary owner cannot be removed or demoted while holding that role.
+- Owners can manage privileged owner and admin roles according to the
+  workspace’s role policy.
 - Admins can invite members or guests, process join requests, manage normal
   member/guest roles, and remove normal members or guests.
 - Admins cannot create, demote, or remove other admins.
-- Root ownership transfer is not implemented in this phase.
 
 Use owner-only changes for privileged role transitions. Use admin actions for
 day-to-day member access. See the
 [workspace administration policy](https://github.com/Jurshsmith/chaft/blob/main/guides/workspace-admin-policy.md)
 for the full owner/admin/member policy.
+
+## Transfer primary ownership
+
+The primary owner starts the transfer in **Settings → General → Workspace
+management**. Grant the recipient co-owner access, ask them to acknowledge it,
+and verify that acknowledgement in Chaft. The workspace also needs a configured
+guardian policy and enough active guardians to meet its approval threshold.
+
+Guardian policy setup and guardian signatures use the workspace’s governance
+integration. Chaft for macOS can display the policy and the verified approvals
+after the signed changes sync. If your workspace has no governance integration,
+primary ownership transfer is unavailable. Arrange governance setup before
+retiring the primary owner’s device.
+
+After the policy is ready, propose the transfer to the verified co-owner and
+send the proposal reference to the guardians. After the guardians sign and the
+approvals sync, use **Check synced approvals** and review the transfer before
+confirming it. The current primary owner keeps that role until the signed
+transfer completes.
 
 ## Remove members and rotate access
 

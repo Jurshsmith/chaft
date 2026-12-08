@@ -95,6 +95,17 @@ void ChaftController::setUpdateSyncBlocked(bool blocked) {
   m_updateSyncBlocked = blocked;
 }
 
+bool ChaftController::encryptedBackupSourceAvailable() const {
+  if (!m_ffiReady || m_rawEventStoreMode || m_exportEncryptedBackupJson == nullptr ||
+      m_freeString == nullptr || !desktopPathWithinLimit(m_runtimeDir)) {
+    return false;
+  }
+  const auto path = m_identityFile.isEmpty()
+                        ? QDir(m_runtimeDir).filePath(QStringLiteral("device.json"))
+                        : m_identityFile;
+  return desktopPathWithinLimit(path) && QFileInfo(path).isFile();
+}
+
 bool ChaftController::exportEncryptedBackup(const QString &destinationPath,
                                             const QString &passphrase,
                                             bool includeBlobs) {
@@ -340,11 +351,15 @@ bool ChaftController::restoreEncryptedBackup(const QString &backupPath,
                 {});
             return;
           }
+          auto summary = value.toVariantMap();
+          const auto target = summary.value(QStringLiteral("targetDataDir"), normalizedTarget).toString();
+          summary.insert(QStringLiteral("savedToLocalProfiles"),
+                         guard->rememberRestoredRuntimeProfile(target));
           emit guard->encryptedBackupRestored(
               true,
               QStringLiteral("Backup verified and restored to %1.")
-                  .arg(QDir::toNativeSeparators(normalizedTarget)),
-              value.toVariantMap());
+                  .arg(QDir::toNativeSeparators(target)),
+              summary);
         },
         Qt::QueuedConnection);
   });

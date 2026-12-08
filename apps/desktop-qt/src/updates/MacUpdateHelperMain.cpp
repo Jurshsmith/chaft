@@ -3,11 +3,13 @@
 #include <cstdlib>
 #include <cstring>
 #include <dirent.h>
+#include <fcntl.h>
 #include <limits>
 #include <signal.h>
 #include <spawn.h>
 #include <string>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
 #include <vector>
@@ -142,6 +144,75 @@ bool waitForProcessExit(pid_t pid, int timeoutMs) {
   }
 }
 
+bool isResultPath(const std::string &path) {
+  constexpr auto prefix = "update-install-";
+  constexpr auto suffix = ".result";
+  if (!isAbsoluteCleanAppOrDirPath(path)) {
+    return false;
+  }
+  const auto name = path.substr(path.rfind('/') + 1);
+  if (name.size() != std::strlen(prefix) + 36 + std::strlen(suffix) ||
+      !name.starts_with(prefix) || !name.ends_with(suffix)) {
+    return false;
+  }
+  const auto id = name.substr(std::strlen(prefix), 36);
+  for (size_t index = 0; index < id.size(); ++index) {
+    const char ch = id[index];
+    if (index == 8 || index == 13 || index == 18 || index == 23) {
+      if (ch != '-') {
+        return false;
+      }
+    } else if (!(ch >= '0' && ch <= '9') && !(ch >= 'a' && ch <= 'f')) {
+      return false;
+    }
+  }
+  return true;
+}
+
+void writeResult(const std::string &path, const char *outcome) {
+  if (path.empty()) {
+    return;
+  }
+  const auto tempPath = path + ".tmp";
+  const int fd = ::open(tempPath.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
+  if (fd < 0) {
+    return;
+  }
+  const auto size = std::strlen(outcome);
+  const bool written =
+      ::write(fd, outcome, size) == static_cast<ssize_t>(size) && ::fsync(fd) == 0;
+  ::close(fd);
+  if (!written || ::rename(tempPath.c_str(), path.c_str()) != 0) {
+    ::unlink(tempPath.c_str());
+  }
+}
+
+bool reopenApp(const std::string &targetApp) {
+  pid_t launchedPid = 0;
+  const char *openPath = "/usr/bin/open";
+  std::vector<std::string> ownedArgs{openPath, "-n", targetApp};
+  std::vector<char *> childArgv{ownedArgs[0].data(), ownedArgs[1].data(),
+                                ownedArgs[2].data(), nullptr};
+  if (::posix_spawn(&launchedPid, openPath, nullptr, nullptr,
+                    childArgv.data(), environ) != 0) {
+    return false;
+  }
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+  int result = 0;
+  while (std::chrono::steady_clock::now() < deadline) {
+    const auto waited = ::waitpid(launchedPid, &result, WNOHANG);
+    if (waited == launchedPid) {
+      return WIFEXITED(result) && WEXITSTATUS(result) == 0;
+    }
+    if (waited < 0 && errno != EINTR) {
+      return false;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
+  (void)::kill(launchedPid, SIGTERM);
+  return false;
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -150,6 +221,7 @@ int main(int argc, char **argv) {
   std::string stagedApp;
   std::string backupApp;
   std::string stagingDir;
+  std::string resultPath;
   int waitTimeoutMs = 30000;
   bool relaunch = false;
 
@@ -194,12 +266,23 @@ int main(int argc, char **argv) {
       if (!parseWaitTimeoutMs(needValue("--wait-timeout-ms"), &waitTimeoutMs)) {
         return 2;
       }
+    } else if (arg == "--result") {
+      const char *value = needValue("--result");
+      if (value == nullptr || !isResultPath(value)) {
+        return 2;
+      }
+      resultPath = value;
     } else if (arg == "--relaunch") {
       relaunch = true;
     } else {
       return 2;
     }
   }
+
+  const auto finish = [&resultPath](const char *outcome, int exitCode) {
+    writeResult(resultPath, outcome);
+    return exitCode;
+  };
 
   if (parentPid <= 1 || !isAbsoluteCleanAppOrDirPath(targetApp) ||
       !isAbsoluteCleanAppOrDirPath(stagedApp) ||
@@ -211,35 +294,35 @@ int main(int argc, char **argv) {
       isPathAncestorOrEqual(backupApp, targetApp) ||
       isPathAncestorOrEqual(stagedApp, backupApp) ||
       isPathAncestorOrEqual(backupApp, stagedApp)) {
-    return 2;
+    return finish("invalid_paths", 2);
   }
 
   if (!stagingDir.empty()) {
     if (!isAbsoluteCleanAppOrDirPath(stagingDir) ||
         isPathAncestorOrEqual(stagingDir, targetApp) ||
         isPathAncestorOrEqual(targetApp, stagingDir)) {
-      return 2;
+      return finish("invalid_paths", 2);
     }
   }
 
   struct stat targetSt{};
   if (::lstat(targetApp.c_str(), &targetSt) != 0 || S_ISLNK(targetSt.st_mode) ||
       !S_ISDIR(targetSt.st_mode)) {
-    return 2;
+    return finish("invalid_paths", 2);
   }
 
   struct stat stagedSt{};
   if (::lstat(stagedApp.c_str(), &stagedSt) != 0 || S_ISLNK(stagedSt.st_mode) ||
       !S_ISDIR(stagedSt.st_mode)) {
-    return 2;
+    return finish("invalid_paths", 2);
   }
   if (targetSt.st_dev != stagedSt.st_dev) {
-    return 2;
+    return finish("invalid_paths", 2);
   }
 
   struct stat backupSt{};
   if (::lstat(backupApp.c_str(), &backupSt) == 0 || errno != ENOENT) {
-    return 2;
+    return finish("invalid_paths", 2);
   }
   const std::string backupParent = parentDirectory(backupApp);
   struct stat backupParentSt{};
@@ -247,21 +330,20 @@ int main(int argc, char **argv) {
       ::lstat(backupParent.c_str(), &backupParentSt) != 0 ||
       S_ISLNK(backupParentSt.st_mode) || !S_ISDIR(backupParentSt.st_mode) ||
       backupParentSt.st_dev != targetSt.st_dev) {
-    return 2;
+    return finish("invalid_paths", 2);
   }
 
   if (!waitForProcessExit(parentPid, waitTimeoutMs)) {
-    return 3;
+    return finish("shutdown_timeout", 3);
   }
 
   if (::rename(targetApp.c_str(), backupApp.c_str()) != 0) {
-    return 4;
+    return finish("replace_failed", 4);
   }
 
   if (::rename(stagedApp.c_str(), targetApp.c_str()) != 0) {
-    // Roll back to the original application bundle before failing.
-    (void)::rename(backupApp.c_str(), targetApp.c_str());
-    return 5;
+    const bool rolledBack = ::rename(backupApp.c_str(), targetApp.c_str()) == 0;
+    return rolledBack ? finish("replace_failed", 5) : finish("rollback_failed", 6);
   }
 
   (void)removeTreeNoFollow(backupApp);
@@ -269,19 +351,8 @@ int main(int argc, char **argv) {
     (void)removeTreeNoFollow(stagingDir);
   }
 
-  if (relaunch) {
-    pid_t launchedPid = 0;
-    const char *openPath = "/usr/bin/open";
-    std::vector<std::string> ownedArgs{openPath, "-n", targetApp};
-    std::vector<char *> childArgv{
-        ownedArgs[0].data(),
-        ownedArgs[1].data(),
-        ownedArgs[2].data(),
-        nullptr,
-    };
-    (void)::posix_spawn(&launchedPid, openPath, nullptr, nullptr,
-                        childArgv.data(), environ);
+  if (relaunch && !reopenApp(targetApp)) {
+    return finish("relaunch_failed", 7);
   }
-
-  return 0;
+  return finish("installed", 0);
 }

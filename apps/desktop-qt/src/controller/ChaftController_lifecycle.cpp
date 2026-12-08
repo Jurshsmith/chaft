@@ -904,6 +904,55 @@ QString ChaftController::defaultRuntimeProfileDir() const {
     return sameRuntimeProfile(profile.directory, m_runtimeDir) ? QString() : profile.directory;
 }
 
+QString ChaftController::latestRestoredRuntimeProfileDir() const {
+    const auto saved = m_latestRestoredRuntimeProfileDir.isEmpty()
+        ? normalizedDesktopPath(readRuntimeProfileSelection()
+              .value(QStringLiteral("latestRestoredRuntimeDir")).toString())
+        : m_latestRestoredRuntimeProfileDir;
+    return QFileInfo(saved).isAbsolute() ? saved : QString();
+}
+
+static bool writeRuntimeProfileSelection(const QString &path,
+                                         const QJsonObject &selection) {
+    QSaveFile file(path);
+    const auto bytes = QJsonDocument(selection).toJson(QJsonDocument::Compact) + '\n';
+    return file.open(QIODevice::WriteOnly) &&
+           file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner) &&
+           file.write(bytes) == static_cast<qint64>(bytes.size()) && file.commit();
+}
+
+bool ChaftController::rememberRestoredRuntimeProfile(const QString &targetDir) {
+    const auto canonical = QFileInfo(targetDir).canonicalFilePath();
+    if (canonical.isEmpty()) {
+      return false;
+    }
+    m_latestRestoredRuntimeProfileDir = canonical;
+    emit latestRestoredRuntimeProfileDirChanged();
+
+    const auto path = activeRuntimeDirPointerPath();
+    if (path.isEmpty() || !QDir().mkpath(QFileInfo(path).absolutePath())) {
+      return false;
+    }
+    QLockFile lock(path + QStringLiteral(".lock"));
+    if (!lock.tryLock()) {
+      return false;
+    }
+    auto selection = readRuntimeProfileSelection();
+    selection.insert(QStringLiteral("latestRestoredRuntimeDir"), canonical);
+    return writeRuntimeProfileSelection(path, selection);
+}
+
+bool ChaftController::restartWithRestoredRuntimeProfile(const QString &targetDir) {
+    const auto normalized = normalizedDesktopPath(targetDir);
+    const auto identity = QDir(normalized).absoluteFilePath(QStringLiteral("device.json"));
+    if (!QFileInfo(normalized).isAbsolute() || !QFileInfo(identity).isFile()) {
+      setSyncStatus(QStringLiteral("Choose a Chaft profile folder containing a device identity."));
+      return false;
+    }
+    return restartWithSavedRuntimeProfile(normalized, identity,
+        !loadSelectedWorkspaceId(normalized).isEmpty());
+}
+
 bool ChaftController::restartWithPreviousRuntimeProfile() {
     const auto profile = savedRuntimeProfile(selectionForRuntimeProfile(m_runtimeDir),
         u"previousRuntimeDir", u"previousIdentityFile", u"previousRequiresEventStore");
@@ -991,13 +1040,6 @@ bool ChaftController::restartWithRuntimeProfile(const QString &targetDir,
       return false;
     }
     const auto originalSelection = readRuntimeProfileSelection();
-    const auto saveSelection = [&pointerPath](const QJsonObject &selection) {
-      QSaveFile file(pointerPath);
-      const auto bytes = QJsonDocument(selection).toJson(QJsonDocument::Compact) + '\n';
-      return file.open(QIODevice::WriteOnly) &&
-             file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner) &&
-             file.write(bytes) == static_cast<qint64>(bytes.size()) && file.commit();
-    };
     QJsonObject selection = originalSelection;
     for (const auto &key : {"identityFile", "previousRuntimeDir", "previousIdentityFile",
                            "previousRequiresEventStore", "defaultIdentityFile"}) {
@@ -1031,7 +1073,7 @@ bool ChaftController::restartWithRuntimeProfile(const QString &targetDir,
         selection.insert(QStringLiteral("previousIdentityFile"), currentIdentity);
       }
     }
-    if (!saveSelection(selection)) {
+    if (!writeRuntimeProfileSelection(pointerPath, selection)) {
       setSyncStatus(QStringLiteral("Could not save the profile selection."));
       return false;
     }
@@ -1051,7 +1093,7 @@ bool ChaftController::restartWithRuntimeProfile(const QString &targetDir,
     }
     relaunch.setArguments(arguments);
     if (!relaunch.startDetached()) {
-      setSyncStatus(saveSelection(originalSelection)
+      setSyncStatus(writeRuntimeProfileSelection(pointerPath, originalSelection)
           ? QStringLiteral("Chaft could not restart. Your current profile is still selected.")
           : QStringLiteral("Profile selection saved. Open Chaft again to continue."));
       return false;

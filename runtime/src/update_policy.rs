@@ -241,6 +241,8 @@ pub struct UpdatePolicyDecision {
     pub cve: Option<String>,
     pub advisory_url: Option<String>,
     pub sunset_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_os_compatibility_reason: Option<String>,
     pub target_entry: Option<UpdateFeedTargetV2>,
 }
 
@@ -633,13 +635,38 @@ pub fn evaluate_update_policy(
         None => false,
     };
 
+    let target_os_compatibility_reason = if has_newer_target {
+        target_entry.as_ref().and_then(|entry| {
+            let minimum = entry.minimum_os_version.as_deref()?;
+            let compatibility = input
+                .current_os_version
+                .as_deref()
+                .and_then(|current| compare_os_versions(current, minimum).ok());
+            match compatibility {
+                Some(Ordering::Less) => Some(format!(
+                    "Chaft {} requires macOS {minimum} or later. Update macOS in System Settings, then check again.",
+                    entry.version
+                )),
+                None if matches!(input.target.as_str(), "macos-arm64" | "macos-x86_64") =>
+                    Some(format!(
+                        "Chaft {} requires macOS {minimum} or later. Chaft couldn’t verify this Mac’s macOS version.",
+                        entry.version
+                    )),
+                _ => None,
+            }
+        })
+    } else {
+        None
+    };
+    let compatible_update_available = has_newer_target && target_os_compatibility_reason.is_none();
+
     for rev in &feed.policy.revoked_versions {
         let revoked_ver = parse_semver(&rev.version, "policy.revokedVersions.version")?;
         if current == revoked_ver {
             return Ok(UpdatePolicyDecision {
                 state: UpdatePolicyState::SecurityRequired,
                 severity: UpdatePolicySeverity::Critical,
-                update_available: has_newer_target,
+                update_available: compatible_update_available,
                 update_required: true,
                 block_sync: rev.block_sync,
                 latest_version,
@@ -649,6 +676,7 @@ pub fn evaluate_update_policy(
                 cve: rev.cve.clone(),
                 advisory_url: rev.advisory_url.clone(),
                 sunset_at: None,
+                target_os_compatibility_reason,
                 target_entry,
             });
         }
@@ -664,7 +692,7 @@ pub fn evaluate_update_policy(
             return Ok(UpdatePolicyDecision {
                 state: UpdatePolicyState::SunsetRequired,
                 severity: UpdatePolicySeverity::Critical,
-                update_available: has_newer_target,
+                update_available: compatible_update_available,
                 update_required: true,
                 block_sync: false,
                 latest_version,
@@ -674,6 +702,7 @@ pub fn evaluate_update_policy(
                 cve: None,
                 advisory_url: None,
                 sunset_at: None,
+                target_os_compatibility_reason,
                 target_entry,
             });
         }
@@ -687,7 +716,7 @@ pub fn evaluate_update_policy(
                 return Ok(UpdatePolicyDecision {
                     state: UpdatePolicyState::SunsetRequired,
                     severity: UpdatePolicySeverity::Critical,
-                    update_available: has_newer_target,
+                    update_available: compatible_update_available,
                     update_required: true,
                     block_sync: false,
                     latest_version,
@@ -697,13 +726,14 @@ pub fn evaluate_update_policy(
                     cve: None,
                     advisory_url: rule.advisory_url.clone(),
                     sunset_at: Some(rule.sunset_at.clone()),
+                    target_os_compatibility_reason,
                     target_entry,
                 });
             }
             return Ok(UpdatePolicyDecision {
                 state: UpdatePolicyState::Deprecated,
                 severity: UpdatePolicySeverity::Warning,
-                update_available: has_newer_target,
+                update_available: compatible_update_available,
                 update_required: false,
                 block_sync: false,
                 latest_version,
@@ -713,17 +743,14 @@ pub fn evaluate_update_policy(
                 cve: None,
                 advisory_url: rule.advisory_url.clone(),
                 sunset_at: Some(rule.sunset_at.clone()),
+                target_os_compatibility_reason,
                 target_entry,
             });
         }
     }
 
     if has_newer_target && let Some(ref entry) = target_entry {
-        if let (Some(current_os), Some(min_os)) = (
-            input.current_os_version.as_deref(),
-            entry.minimum_os_version.as_deref(),
-        ) && compare_os_versions(current_os, min_os)? == Ordering::Less
-        {
+        if let Some(ref compatibility_reason) = target_os_compatibility_reason {
             return Ok(UpdatePolicyDecision {
                 state: UpdatePolicyState::OsUnsupported,
                 severity: UpdatePolicySeverity::Warning,
@@ -733,13 +760,11 @@ pub fn evaluate_update_policy(
                 latest_version,
                 recommended_version,
                 minimum_supported_version,
-                reason: Some(format!(
-                    "Chaft {} requires macOS {min_os} or newer (current: {current_os}).",
-                    entry.version
-                )),
+                reason: Some(compatibility_reason.clone()),
                 cve: None,
                 advisory_url: None,
                 sunset_at: None,
+                target_os_compatibility_reason,
                 target_entry,
             });
         }
@@ -763,6 +788,7 @@ pub fn evaluate_update_policy(
                 cve: None,
                 advisory_url: None,
                 sunset_at: None,
+                target_os_compatibility_reason,
                 target_entry,
             });
         }
@@ -780,6 +806,7 @@ pub fn evaluate_update_policy(
             cve: None,
             advisory_url: None,
             sunset_at: None,
+            target_os_compatibility_reason,
             target_entry,
         });
     }
@@ -797,6 +824,7 @@ pub fn evaluate_update_policy(
         cve: None,
         advisory_url: None,
         sunset_at: None,
+        target_os_compatibility_reason,
         target_entry,
     })
 }
