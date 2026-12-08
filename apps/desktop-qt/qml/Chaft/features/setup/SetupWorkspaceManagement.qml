@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Dialogs
 import QtQuick.Layouts
 import Chaft
 
@@ -49,6 +50,8 @@ SetupSection {
     property string visibilityStatus: ""
     property bool visibilityFailed: false
     property string departureStatus: ""
+    property string preparedDeparture: ""
+    property string departureOwnerId: ""
     property string departureError: ""
     property bool reviewingDeparture: false
     property var reviewedDeparture: null
@@ -135,11 +138,29 @@ SetupSection {
         })
     }
 
-    function copyDepartureRequest() {
-        if (!ready || isPrimaryOwner || primaryOwnerDeviceId.length === 0 || !app.localRole()) {
-            return
+    function prepareDepartureRequest() {
+        if (ready && !isPrimaryOwner && primaryOwnerDeviceId.length > 0 && app.localRole()) {
+            submit({ action: "prepareDeparture" })
         }
-        submit({ action: "prepareDeparture" })
+    }
+
+    function copyDepartureRequest() {
+        departureError = ""
+        if (preparedDeparture.length > 0 && departureOwnerId === primaryOwnerDeviceId
+                && app.copyTextToClipboard(preparedDeparture, "workspace leave request")) {
+            departureStatus = "Request copied. Send it to " + labelFor(departureOwnerId) + "."
+        } else {
+            departureError = "Couldn’t copy the request. Prepare it again and retry."
+        }
+    }
+
+    function verifiedDepartureMember() {
+        if (!ready || !isPrimaryOwner || !reviewedDeparture) {
+            return null
+        }
+        var member = app.memberByDeviceId(reviewedDeparture.deviceId)
+        return member && member.membershipEventId === reviewedDeparture.membershipEventId
+            && app.canRemoveMember(member) ? member : null
     }
 
     function verifyDepartureRequest() {
@@ -276,6 +297,11 @@ SetupSection {
         errorMessage = ""
         visibilityStatus = ""
         visibilityFailed = false
+        preparedDeparture = ""
+        departureOwnerId = ""
+        if (saveDepartureRequestFile) {
+            saveDepartureRequestFile.close()
+        }
         closeDepartureReview()
         if (workspaceVisibilityConfirm) {
             workspaceVisibilityConfirm.close()
@@ -302,6 +328,9 @@ SetupSection {
         refresh()
     }
     onIsPrimaryOwnerChanged: {
+        if (!isPrimaryOwner && reviewingDeparture) {
+            closeDepartureReview()
+        }
         if (!isPrimaryOwner && !deletionSubmitting && deleteWorkspaceConfirmation) {
             deleteWorkspaceConfirmation.close()
         }
@@ -370,17 +399,21 @@ SetupSection {
                 management.closeDepartureReview()
                 break
             case "prepareDeparture":
-                if (management.app.copyTextToClipboard(result.request, "workspace leave request")) {
-                    management.departureStatus = "Request copied. Send it to "
-                        + management.labelFor(result.primaryOwnerDeviceId) + "."
-                } else {
-                    management.departureError = "Couldn’t copy the request. Try again."
-                }
+                management.preparedDeparture = String(result.request || "")
+                management.departureOwnerId = String(result.primaryOwnerDeviceId || "")
+                management.departureStatus = "Request prepared. Send it to "
+                    + management.labelFor(management.departureOwnerId) + "."
                 break
             case "reviewDeparture":
                 if (management.reviewingDeparture && management.isPrimaryOwner) {
                     management.reviewedDeparture = result
-                    Qt.callLater(function () { findDepartureDeviceButton.forceActiveFocus() })
+                    Qt.callLater(function () {
+                        if (removeVerifiedDeviceButton.enabled && removeVerifiedDeviceButton.visible) {
+                            removeVerifiedDeviceButton.forceActiveFocus()
+                        } else {
+                            findDepartureDeviceButton.forceActiveFocus()
+                        }
+                    })
                 }
                 break
             case "grant":
@@ -947,6 +980,56 @@ SetupSection {
         }
     }
 
+    FileDialog {
+        id: saveDepartureRequestFile
+        property string scope: ""
+        property string request: ""
+        title: "Save workspace leave request"
+        fileMode: FileDialog.SaveFile
+        nameFilters: ["Text files (*.txt)"]
+        defaultSuffix: "txt"
+        onAccepted: {
+            if (scope !== management.sessionKey || request.length === 0
+                    || request !== management.preparedDeparture
+                    || management.departureOwnerId !== management.primaryOwnerDeviceId) {
+                return
+            }
+            management.departureError = ""
+            if (chaftController.saveTextFile(
+                        management.app.localPathFromUrl(selectedFile), request,
+                        "workspace leave request")) {
+                management.departureStatus = "Request saved. Send the file to "
+                    + management.labelFor(management.departureOwnerId) + "."
+            } else {
+                management.departureError = "Couldn’t save the request. Choose another location, or copy it."
+            }
+            request = ""
+        }
+        onRejected: request = ""
+    }
+
+    FileDialog {
+        id: openDepartureRequestFile
+        property string scope: ""
+        title: "Open workspace leave request"
+        fileMode: FileDialog.OpenFile
+        nameFilters: ["Text and JSON files (*.txt *.json)", "All files (*)"]
+        onAccepted: {
+            if (scope !== management.sessionKey || !management.reviewingDeparture
+                    || !management.isPrimaryOwner || management.busy) {
+                return
+            }
+            var request = chaftController.readCredentialFile(
+                management.app.localPathFromUrl(selectedFile))
+            if (request.length === 0 || request.length > departureRequestField.maximumLength) {
+                management.departureError = "Couldn’t read this leave request. Open the original file or paste the signed request."
+                return
+            }
+            departureRequestField.text = request
+            management.verifyDepartureRequest()
+        }
+    }
+
     SetupSection {
         objectName: "workspaceDepartureSection"
         Layout.fillWidth: true
@@ -963,18 +1046,45 @@ SetupSection {
                 }
                 return management.isPrimaryOwner
                     ? "Transfer primary ownership before removing this device."
-                    : "Send a signed request to the primary owner. This device keeps access until it’s removed. Other devices keep their access. Copies on this Mac stay here, and this device needs a new invitation to rejoin."
+                    : "Prepare a signed request and send it to the primary owner yourself. This device keeps access until the owner removes it and needs a new invitation to rejoin. Other devices keep their access. Existing local copies can remain."
             }
             color: Tokens.textMuted
             font.pixelSize: Tokens.fontSizeSm
             wrapMode: Text.WordWrap
         }
-        Button {
-            objectName: "copyWorkspaceDepartureRequest"
+        Flow {
+            Layout.fillWidth: true
+            spacing: Tokens.space2
             visible: management.primaryOwnerDeviceId.length > 0 && !management.isPrimaryOwner
-            enabled: management.ready && !management.busy && management.app.localRole() !== ""
-            text: management.departureBusy ? "Preparing request…" : "Copy leave request"
-            onClicked: management.copyDepartureRequest()
+                && management.ownership.action !== "accessRemoved"
+            readonly property bool requestReady: management.preparedDeparture.length > 0
+                && management.departureOwnerId === management.primaryOwnerDeviceId
+            Button {
+                objectName: "prepareWorkspaceDepartureRequest"
+                visible: !parent.requestReady
+                enabled: management.ready && !management.busy && management.app.localRole() !== ""
+                text: management.departureBusy ? "Preparing request…" : "Prepare leave request"
+                onClicked: management.prepareDepartureRequest()
+            }
+            Button {
+                objectName: "copyWorkspaceDepartureRequest"
+                visible: parent.requestReady
+                enabled: management.ready && !management.busy
+                text: "Copy leave request"
+                onClicked: management.copyDepartureRequest()
+            }
+            Button {
+                visible: parent.requestReady
+                enabled: management.ready && !management.busy
+                text: "Save request…"
+                onClicked: {
+                    saveDepartureRequestFile.scope = management.sessionKey
+                    saveDepartureRequestFile.request = management.preparedDeparture
+                    saveDepartureRequestFile.selectedFile =
+                        management.app.suggestedFileUrl("Chaft workspace leave request.txt")
+                    saveDepartureRequestFile.open()
+                }
+            }
         }
         Button {
             id: openDepartureReviewButton
@@ -1016,6 +1126,14 @@ SetupSection {
                 }
             }
             Button {
+                text: "Open request file…"
+                enabled: !management.busy
+                onClicked: {
+                    openDepartureRequestFile.scope = management.sessionKey
+                    openDepartureRequestFile.open()
+                }
+            }
+            Button {
                 objectName: "verifyWorkspaceDepartureRequest"
                 enabled: !management.busy && departureRequestField.text.trim().length > 0
                 text: management.departureBusy ? "Verifying…" : "Verify request"
@@ -1036,11 +1154,26 @@ SetupSection {
             visible: management.isPrimaryOwner && Boolean(management.reviewedDeparture)
             text: visible ? "Verified request from " + management.labelFor(management.reviewedDeparture.deviceId)
                 + " · Device " + management.app.shortDeviceId(management.reviewedDeparture.deviceId)
-                + ". Review this device in People to remove its access." : ""
+                + ". The device keeps access until you confirm removal." : ""
             textFormat: Text.PlainText
             color: Tokens.textStrong
             font.pixelSize: Tokens.fontSizeSm
             wrapMode: Text.WordWrap
+        }
+        Button {
+            id: removeVerifiedDeviceButton
+            objectName: "removeVerifiedWorkspaceDepartureDevice"
+            visible: management.isPrimaryOwner && Boolean(management.reviewedDeparture)
+            enabled: management.ready && !management.busy && Boolean(management.verifiedDepartureMember())
+            text: "Remove verified device…"
+            onClicked: {
+                var member = management.verifiedDepartureMember()
+                if (member) {
+                    management.app.confirmMemberRemoval(
+                        member.deviceId, management.labelFor(member.deviceId), member,
+                        management.reviewedDeparture.membershipEventId)
+                }
+            }
         }
         Button {
             id: findDepartureDeviceButton

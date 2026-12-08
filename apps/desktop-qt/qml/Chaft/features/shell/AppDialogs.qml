@@ -34,9 +34,18 @@ Item {
                 }
             } else if (id.indexOf("remove-member:") === 0) {
                 var memberTarget = id.slice("remove-member:".length).split("::")
-                if (memberTarget.length === 2
+                if ((memberTarget.length === 2 || memberTarget.length === 3)
                         && decodeURIComponent(memberTarget[0]) === root.currentWorkspaceId()) {
-                    chaftController.removeMember(decodeURIComponent(memberTarget[1]))
+                    var targetDevice = decodeURIComponent(memberTarget[1])
+                    if (memberTarget.length === 3) {
+                        var member = root.memberByDeviceId(targetDevice)
+                        if (!member || member.membershipEventId !== decodeURIComponent(memberTarget[2])) {
+                            root.toastHost.show("info", "The device’s access changed.",
+                                "Verify the leave request again before removing the device.", "", 5000)
+                            return
+                        }
+                    }
+                    chaftController.removeMember(targetDevice)
                 }
             } else if (id.indexOf("update-member-role:") === 0) {
                 var roleTarget = id.slice("update-member-role:".length).split("::")

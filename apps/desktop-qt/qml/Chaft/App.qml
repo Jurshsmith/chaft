@@ -1100,7 +1100,7 @@ ApplicationWindow {
     function memberRoleUnavailableReason(member) { return identityLogic.memberRoleUnavailableReason(member) }
     function canRemoveMember(member) { return identityLogic.canRemoveMember(member) }
     function memberRemovalUnavailableReason(member) { return identityLogic.memberRemovalUnavailableReason(member) }
-    function confirmMemberRemoval(deviceId, displayLabel, member) { return identityLogic.confirmMemberRemoval(deviceId, displayLabel, member) }
+    function confirmMemberRemoval(deviceId, displayLabel, member, expectedMembershipEventId) { return identityLogic.confirmMemberRemoval(deviceId, displayLabel, member, expectedMembershipEventId) }
     function confirmMemberRoleChange(deviceId, displayLabel, role, member) { return credentialLogic.confirmMemberRoleChange(deviceId, displayLabel, role, member) }
     function inviteExpiresAtIso(days) { return credentialLogic.inviteExpiresAtIso(days) }
     function inviteExpiryLabel(expiresAt) { return credentialLogic.inviteExpiryLabel(expiresAt) }
