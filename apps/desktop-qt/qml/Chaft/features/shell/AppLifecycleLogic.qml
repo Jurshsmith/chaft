@@ -3,7 +3,23 @@ import QtCore
 import Chaft
 
 QtObject {
+    id: lifecycle
     required property var root
+    property var unavailableSyncRoutes: new Map()
+    property Connections syncRouteEvents: Connections {
+        target: chaftController
+        function onSelectedWorkspaceChanged() { lifecycle.unavailableSyncRoutes.clear() }
+        function onWorkspaceSyncRouteFinished(workspaceId, endpoint, reachedPeer) {
+            if (workspaceId !== root.currentWorkspaceId()) {
+                return
+            }
+            if (reachedPeer) {
+                lifecycle.unavailableSyncRoutes.delete(endpoint)
+            } else {
+                lifecycle.unavailableSyncRoutes.set(endpoint, Date.now() + 30000)
+            }
+        }
+    }
     property var attachmentFetchJob: ({})
     property var lastAccessResponseEndpointByRequest: ({})
     property var lastPeerShareableRetryByRequest: ({})
@@ -778,6 +794,16 @@ QtObject {
         return updatePolicyController !== null && Boolean(updatePolicyController.syncBlocked)
     }
 
+    function nextAutomaticSyncEndpoint() {
+        var now = Date.now()
+        for (var [endpoint, retryAt] of unavailableSyncRoutes) {
+            if (retryAt <= now) {
+                unavailableSyncRoutes.delete(endpoint)
+            }
+        }
+        return root.preferredSyncPeerEndpoint(unavailableSyncRoutes)
+    }
+
     function syncSelectedPeerIfReady() {
         if (!root.workspaceTransportReady
                 || updateSyncBlockedByPolicy()
@@ -800,7 +826,7 @@ QtObject {
         if (!root.workspaceDeleted && firstHistoryBootstrapEndpoints().length > 0) {
             return
         }
-        var endpoint = root.preferredSyncPeerEndpoint()
+        var endpoint = nextAutomaticSyncEndpoint()
         if (endpoint.length > 0) {
             if (chaftController.syncWorkspaceIfIdle(endpoint)
                     && chaftController.peerHosting) {
@@ -828,7 +854,7 @@ QtObject {
         if (!root.immediateSyncPending) {
             return false
         }
-        var endpoint = root.preferredSyncPeerEndpoint()
+        var endpoint = nextAutomaticSyncEndpoint()
         if (!root.runtimeWorkReady || !root.autoSyncEnabled
                 || updateSyncBlockedByPolicy()
                 || endpoint.length === 0) {
@@ -922,11 +948,14 @@ QtObject {
         if (root.pendingJoinPullWorkspaceId === root.currentWorkspaceId()) {
             return "Checking for earlier messages with a teammate."
         }
+        if (chaftController.peerUpdateState === "history_unavailable") {
+            return "The last teammate checked had no workspace history. Try a different teammate."
+        }
+        if (chaftController.peerUpdateState === "failed") {
+            return "The last history check failed. Try another teammate or retry when they have Chaft open."
+        }
         if (root.autoSyncEnabled && firstHistoryBootstrapEndpoints().length > 0) {
             return "Chaft will fetch earlier messages when a teammate is reachable."
-        }
-        if (chaftController.peerUpdateState === "history_unavailable") {
-            return "This device did not have workspace history. Try another teammate’s address."
         }
         if (chaftController.peerUpdateState === "catching_up") {
             return "Earlier messages are still catching up."
@@ -947,9 +976,11 @@ QtObject {
         if (root.pendingJoinPullWorkspaceId === root.currentWorkspaceId()) {
             return "Checking…"
         }
-        if (firstHistoryBootstrapEndpoints().length === 0
-                && chaftController.peerUpdateState === "history_unavailable") {
-            return "Change address"
+        if (chaftController.peerUpdateState === "history_unavailable") {
+            return untriedFirstHistoryEndpoint().length > 0 ? "Try another teammate" : "Change address"
+        }
+        if (chaftController.peerUpdateState === "failed" && firstHistoryPeerEndpoint().length > 0) {
+            return untriedFirstHistoryEndpoint().length > 0 ? "Try another teammate" : "Retry history"
         }
         return firstHistoryPeerEndpoint().length > 0 ? "Fetch history" : "Add address"
     }
@@ -1013,18 +1044,35 @@ QtObject {
         return true
     }
 
+    function untriedFirstHistoryEndpoint() {
+        return firstHistoryBootstrapEndpoints().find(function(endpoint) {
+            return attemptedFirstHistoryEndpoints.indexOf(endpoint) < 0
+        }) || ""
+    }
+
+    function showFirstHistoryStartFailure() {
+        root.toastHost.show("warning", "Couldn’t start a history check. Try again, or choose another teammate address.")
+        return false
+    }
+
     function handleFirstSyncWaitingAction() {
+        var alternate = untriedFirstHistoryEndpoint()
+        if (chaftController.peerUpdateState === "history_unavailable" && !alternate) {
+            return root.focusPeerAddressField()
+        }
         if (firstHistoryBootstrapEndpoints().length > 0) {
             if (root.workspaceOperationInFlight) {
                 return false
             }
             firstHistoryRetryAt = 0
-            attemptedFirstHistoryEndpoints = []
+            if (!alternate) {
+                attemptedFirstHistoryEndpoints = []
+            }
             if (pullPendingJoinPeerIfReady(true)) {
                 firstHistoryRequestedWorkspaceId = root.currentWorkspaceId()
                 return true
             }
-            return false
+            return showFirstHistoryStartFailure()
         }
         var endpoint = firstHistoryPeerEndpoint()
         if (endpoint.length === 0
@@ -1033,7 +1081,7 @@ QtObject {
         }
         if (!root.runtimeWorkReady || root.workspaceOperationInFlight
                 || !chaftController.pullWorkspace(endpoint)) {
-            return false
+            return showFirstHistoryStartFailure()
         }
         var workspaceId = root.currentWorkspaceId()
         forgetPendingJoinPeerEndpoint(workspaceId)
@@ -1045,7 +1093,7 @@ QtObject {
         var history = root.pendingFirstHistory || ({})
         var routes = history.bootstrapRoutes || []
         var primary = String(history.primaryEndpoint || "").trim()
-        if (primary.length === 0 && routes.length === 0) {
+        if (!history.source && primary.length === 0 && routes.length === 0) {
             return []
         }
         var endpoints = []
@@ -1064,9 +1112,12 @@ QtObject {
                 endpoints.push(endpoint)
             }
         }
-        var discovered = root.preferredSyncPeerEndpoint()
-        if (discovered.length > 0 && endpoints.indexOf(discovered) < 0) {
+        var excluded = new Set(endpoints)
+        var discovered = root.preferredSyncPeerEndpoint(excluded)
+        while (discovered && !excluded.has(discovered)) {
             endpoints.push(discovered)
+            excluded.add(discovered)
+            discovered = root.preferredSyncPeerEndpoint(excluded)
         }
         return endpoints
     }
@@ -1094,9 +1145,7 @@ QtObject {
                 || (firstHistoryRetryAt > 0 && Date.now() >= firstHistoryRetryAt)) {
             return endpoints[0] || ""
         }
-        return endpoints.find(function(endpoint) {
-            return attemptedFirstHistoryEndpoints.indexOf(endpoint) < 0
-        }) || ""
+        return untriedFirstHistoryEndpoint()
     }
 
     function pendingJoinPeerEndpointTargetsCurrentWorkspace() {

@@ -659,13 +659,13 @@ QtObject {
         return root.directTcpAddressIsValid(normalized) ? "direct-tcp" : "unsupported"
     }
 
-    function preferredSyncPeerEndpoint() {
+    function preferredSyncPeerEndpoint(unavailable) {
         if (root.smokePrivateRoomRepairSavedAddressActive) {
             return "direct+tcp://127.0.0.1:44944"
         }
         var savedEndpoint = String(
             chaftController.defaultPeerEndpoint || "").trim()
-        if (savedEndpoint.length > 0
+        if (savedEndpoint.length > 0 && !(unavailable && unavailable.has(savedEndpoint))
                 && chaftController.peerAddressAvailableForSync(savedEndpoint, false)) {
             return savedEndpoint
         }
@@ -675,7 +675,8 @@ QtObject {
         for (var i = 0; i < root.peerEndpointHints.length; i++) {
             var peer = root.peerEndpointHints[i] || {}
             var endpoint = String(peer.endpoint || "").trim()
-            if (!chaftController.peerAddressAvailableForSync(endpoint, true)
+            if ((unavailable && unavailable.has(endpoint))
+                    || !chaftController.peerAddressAvailableForSync(endpoint, true)
                     || root.isPeerEndpointExpired(peer)) {
                 continue
             }

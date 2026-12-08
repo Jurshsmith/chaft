@@ -82,7 +82,6 @@ constexpr std::size_t kMaxTimelineLimit = 500;
 constexpr qsizetype kMaxTimelineLimitTextBytes = 16;
 
 extern bool desktopPublicIrohRelayPolicyExplicitlyConfigured;
-extern bool desktopPublicIrohDiscoveryPolicyExplicitlyConfigured;
 
 QStringList normalizedPeerEndpoints(QStringList endpoints);
 bool validateAttachmentFileForSend(const QString &filePath, QString *error);

@@ -295,7 +295,8 @@ bool nativeIrohRelayUrlIsValid(const QString &value) {
          !url.host().isEmpty();
 }
 
-PeerEndpointRoute supportedPeerEndpointRoute(const QString &endpoint) {
+static PeerEndpointRoute classifyPeerEndpoint(const QString &endpoint,
+                                                bool preferNativeDirect) {
   const auto normalized = endpoint.trimmed();
   if (normalized.isEmpty()) {
     return PeerEndpointRoute::Unsupported;
@@ -353,7 +354,7 @@ PeerEndpointRoute supportedPeerEndpointRoute(const QString &endpoint) {
       }
       hasDirectAddr = true;
     }
-    if (hasRelay) {
+    if (hasRelay && !(preferNativeDirect && hasDirectAddr)) {
       return PeerEndpointRoute::NativeIrohRelay;
     }
     return hasDirectAddr ? PeerEndpointRoute::NativeIrohDirect
@@ -366,6 +367,10 @@ PeerEndpointRoute supportedPeerEndpointRoute(const QString &endpoint) {
   return directTcpPeerEndpointAddressIsValid(normalized)
              ? PeerEndpointRoute::DirectTcp
              : PeerEndpointRoute::Unsupported;
+}
+
+PeerEndpointRoute supportedPeerEndpointRoute(const QString &endpoint) {
+  return classifyPeerEndpoint(endpoint, false);
 }
 
 bool peerEndpointRouteAllowsTransport(PeerEndpointRoute route,
@@ -390,10 +395,11 @@ bool peerEndpointRouteAllowsTransport(PeerEndpointRoute route,
 }
 
 bool peerEndpointIsSupportedForUse(const QString &endpoint) {
-  const auto route = supportedPeerEndpointRoute(endpoint);
+  const bool allowRelays = parseEnabledFlag(
+      qEnvironmentVariable("CHAFT_IROH_ALLOW_PUBLIC_RELAYS"));
+  const auto route = classifyPeerEndpoint(endpoint, !allowRelays);
   if (route == PeerEndpointRoute::NativeIrohRelay) {
-    return parseEnabledFlag(
-        qEnvironmentVariable("CHAFT_IROH_ALLOW_PUBLIC_RELAYS"));
+    return allowRelays;
   }
   if (route == PeerEndpointRoute::NativeIrohDiscovery) {
     return parseEnabledFlag(
@@ -1013,13 +1019,10 @@ bool developmentLoopbackFallbackEnabled() {
 }
 
 bool desktopPublicIrohRelayPolicyExplicitlyConfigured = false;
-bool desktopPublicIrohDiscoveryPolicyExplicitlyConfigured = false;
 
 void applyDesktopReachabilityDefaults() {
   desktopPublicIrohRelayPolicyExplicitlyConfigured =
       !qEnvironmentVariableIsEmpty("CHAFT_IROH_ALLOW_PUBLIC_RELAYS");
-  desktopPublicIrohDiscoveryPolicyExplicitlyConfigured =
-      !qEnvironmentVariableIsEmpty("CHAFT_IROH_ALLOW_PUBLIC_DISCOVERY");
   if (qEnvironmentVariableIsEmpty("CHAFT_IROH_ALLOW_PUBLIC_RELAYS")) {
     qputenv("CHAFT_IROH_ALLOW_PUBLIC_RELAYS", "0");
   }

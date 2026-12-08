@@ -449,6 +449,7 @@ pub(crate) fn parse_native_endpoint(
 
     let mut addrs = Vec::new();
     let mut reserved_ext_count = 0usize;
+    let mut relay_disabled = false;
     for pair in query.split('&').filter(|pair| !pair.is_empty()) {
         let (key, value) = pair.split_once('=').ok_or_else(|| {
             NetError::Protocol(format!("invalid native iroh endpoint query: {pair}"))
@@ -467,15 +468,14 @@ pub(crate) fn parse_native_endpoint(
                 addrs.push(TransportAddr::Ip(addr));
             }
             "relay" => {
-                if !config.allow_public_relays {
-                    return Err(NetError::Unavailable(
-                        "iroh public relay endpoints are disabled",
-                    ));
-                }
                 let relay = value.parse::<RelayUrl>().map_err(|error| {
                     NetError::Protocol(format!("invalid native iroh relay URL: {error}"))
                 })?;
-                addrs.push(TransportAddr::Relay(relay));
+                if config.allow_public_relays {
+                    addrs.push(TransportAddr::Relay(relay));
+                } else {
+                    relay_disabled = true;
+                }
             }
             other => match validate_reserved_native_iroh_query_param(
                 other,
@@ -491,6 +491,11 @@ pub(crate) fn parse_native_endpoint(
                 }
             },
         }
+    }
+    if addrs.is_empty() && relay_disabled {
+        return Err(NetError::Unavailable(
+            "iroh public relay endpoints are disabled",
+        ));
     }
     if addrs.is_empty() && !config.allow_public_discovery {
         return Err(NetError::Unavailable(

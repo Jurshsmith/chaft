@@ -44,39 +44,30 @@ class ChaftController : public QObject {
   Q_PROPERTY(QString selectedWorkspaceId READ selectedWorkspaceId NOTIFY
                  selectedWorkspaceChanged)
   Q_PROPERTY(QString syncStatus READ syncStatus NOTIFY syncStatusChanged)
-  Q_PROPERTY(QString peerUpdateState READ peerUpdateState NOTIFY
-                 peerUpdateStateChanged)
-  Q_PROPERTY(QString peerUpdateDetail READ peerUpdateDetail NOTIFY
-                 peerUpdateStateChanged)
+  Q_PROPERTY(QString peerUpdateState READ peerUpdateState NOTIFY peerUpdateStateChanged)
+  Q_PROPERTY(QString peerUpdateDetail READ peerUpdateDetail NOTIFY peerUpdateStateChanged)
   Q_PROPERTY(qint64 peerUpdateFinishedAtMs READ peerUpdateFinishedAtMs NOTIFY
                  peerUpdateStateChanged)
-  Q_PROPERTY(QVariantMap lastPeerContact READ lastPeerContact NOTIFY
-                 lastPeerContactChanged)
+  Q_PROPERTY(QVariantMap lastPeerContact READ lastPeerContact NOTIFY lastPeerContactChanged)
   Q_PROPERTY(bool hostedStoreRefreshPending READ hostedStoreRefreshPending NOTIFY
                  hostedStoreRefreshPendingChanged)
   Q_PROPERTY(int lastRecoveryImportedChannelCount READ
                  lastRecoveryImportedChannelCount NOTIFY
                      lastRecoveryImportedChannelCountChanged)
-  Q_PROPERTY(QString defaultPeerEndpoint READ defaultPeerEndpoint NOTIFY
-                 defaultPeerEndpointChanged)
+  Q_PROPERTY(QString defaultPeerEndpoint READ defaultPeerEndpoint NOTIFY defaultPeerEndpointChanged)
   Q_PROPERTY(QStringList backupPeerEndpoints READ backupPeerEndpoints NOTIFY
                  backupPeerEndpointsChanged)
   Q_PROPERTY(QVariantMap backupPeerStatuses READ backupPeerStatuses NOTIFY
                  backupPeerStatusesChanged)
-  Q_PROPERTY(QVariantMap backupOperation READ backupOperation NOTIFY
-                 backupOperationChanged)
-  Q_PROPERTY(
-      QVariantMap publishQueue READ publishQueue NOTIFY publishQueueChanged)
+  Q_PROPERTY(QVariantMap backupOperation READ backupOperation NOTIFY backupOperationChanged)
+  Q_PROPERTY(QVariantMap publishQueue READ publishQueue NOTIFY publishQueueChanged)
   Q_PROPERTY(QVariantMap workspaceStorageHealth READ workspaceStorageHealth
                  NOTIFY workspaceStorageHealthChanged)
   Q_PROPERTY(bool autoBackupEnabled READ autoBackupEnabled WRITE
                  setAutoBackupEnabled NOTIFY autoBackupEnabledChanged)
-  Q_PROPERTY(
-      QString themeId READ themeId WRITE setThemeId NOTIFY themeIdChanged)
-  Q_PROPERTY(QString themeMode READ themeMode WRITE setThemeMode NOTIFY
-                 themeModeChanged)
-  Q_PROPERTY(QString darkThemeId READ darkThemeId WRITE setDarkThemeId NOTIFY
-                 darkThemeIdChanged)
+  Q_PROPERTY(QString themeId READ themeId WRITE setThemeId NOTIFY themeIdChanged)
+  Q_PROPERTY(QString themeMode READ themeMode WRITE setThemeMode NOTIFY themeModeChanged)
+  Q_PROPERTY(QString darkThemeId READ darkThemeId WRITE setDarkThemeId NOTIFY darkThemeIdChanged)
   Q_PROPERTY(QString lightThemeId READ lightThemeId WRITE setLightThemeId
                  NOTIFY lightThemeIdChanged)
   Q_PROPERTY(QString smokeUiState READ smokeUiState CONSTANT)
@@ -600,6 +591,9 @@ signals:
   void selectedWorkspaceChanged();
   void syncStatusChanged();
   void peerUpdateStateChanged();
+  void workspaceSyncRouteFinished(const QString &workspaceId,
+                                  const QString &peerEndpoint, bool reachedPeer);
+  void relayHostingFinished(bool success, const QString &detail);
   void lastPeerContactChanged();
   void hostedStoreRefreshPendingChanged();
   void localWorkspaceMutationCommitted();

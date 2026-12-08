@@ -160,6 +160,38 @@ fn native_iroh_endpoint_without_route_requires_discovery_policy() {
 }
 
 #[test]
+fn mixed_native_iroh_endpoint_keeps_direct_addresses_when_relays_are_disabled() {
+    let endpoint_id = SecretKey::generate().public();
+    let direct = format!("iroh://{endpoint_id}?addr=127.0.0.1:4222");
+    let mixed = format!("{direct}&relay=https://relay.example.com/");
+    let relay_only = format!("iroh://{endpoint_id}?relay=https://relay.example.com/");
+    let policy = IrohTransportConfig::default();
+
+    assert_eq!(
+        parse_native_endpoint(&mixed, &policy).unwrap().endpoint,
+        direct
+    );
+    assert!(matches!(
+        parse_native_endpoint(&relay_only, &policy),
+        Err(NetError::Unavailable(
+            "iroh public relay endpoints are disabled"
+        ))
+    ));
+
+    let relay_policy = IrohTransportConfig {
+        allow_public_relays: true,
+        ..policy
+    };
+    let relay_route = parse_native_endpoint(&mixed, &relay_policy).unwrap();
+    assert!(
+        relay_route
+            .endpoint
+            .contains("relay=https://relay.example.com/")
+    );
+    assert!(relay_route.endpoint.contains("addr=127.0.0.1:4222"));
+}
+
+#[test]
 fn native_iroh_endpoint_rejects_zero_port_direct_address() {
     let endpoint_id = SecretKey::generate().public();
     let endpoint = format!("iroh://{endpoint_id}?addr=127.0.0.1:0");
