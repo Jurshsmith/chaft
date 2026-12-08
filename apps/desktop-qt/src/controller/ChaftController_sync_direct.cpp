@@ -525,6 +525,11 @@ bool ChaftController::runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
           receivedRoomCheckEventIds.append(eventId.toString());
         }
       }
+      QStringList receivedBlobHashes;
+      const auto fetchedBlobs = pulledValue.value(QStringLiteral("fetchedBlobHashes")).toArray();
+      for (const auto &blob : fetchedBlobs) {
+        receivedBlobHashes.append(blob.toString());
+      }
       const auto pendingHistoryCount = history.pendingEventCount;
       const auto fetchedCount = history.receivedEventCount;
       const auto historyOutcome = history.outcome;
@@ -543,7 +548,7 @@ bool ChaftController::runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
            fetchedBlobCount, pulledMissingBlobCount, pendingHistoryCount,
            pendingItemCount, historyOutcome, compromiseSummary, error, errorCode, snapshotError,
            mode, peerEndpoint, peerDeviceId, savedEndpoint, workspaceId, generation, updatesRuntime,
-           recoveryChannelId, receivedRoomCheckEventIds, provisioningOutcomes, operationId]() {
+           recoveryChannelId, receivedRoomCheckEventIds, receivedBlobHashes, provisioningOutcomes, operationId]() {
             if (guard.isNull()) {
               return;
             }
@@ -559,7 +564,7 @@ bool ChaftController::runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
                 });
             [[maybe_unused]] const auto historyCompletion =
                 qScopeGuard([guard, updatesRuntime, workspaceId, recoveryChannelId,
-                             historyOutcome, receivedRoomCheckEventIds]() {
+                             historyOutcome, receivedRoomCheckEventIds, receivedBlobHashes]() {
                   if (guard.isNull() || !updatesRuntime) {
                     return;
                   }
@@ -567,8 +572,7 @@ bool ChaftController::runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
                       !guard->dismissFirstHistory(workspaceId)) {
                     qWarning("Could not save first-history progress");
                   }
-                  emit guard->workspaceHistoryCheckFinished(workspaceId,
-                                                            historyOutcome);
+                  emit guard->workspaceHistoryCheckFinished(workspaceId, historyOutcome, receivedBlobHashes);
                   if (!recoveryChannelId.isEmpty()) {
                     emit guard->privateRoomHistoryCheckFinished(workspaceId, recoveryChannelId,
                                                                historyOutcome, receivedRoomCheckEventIds);

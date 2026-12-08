@@ -1255,8 +1255,8 @@ ApplicationWindow {
     function attachmentOverflowLabelForItem(item) { return lifecycleLogic.attachmentOverflowLabelForItem(item) }
     function openSaveAttachmentDialog(messageId, attachment) { return lifecycleLogic.openSaveAttachmentDialog(messageId, attachment) }
     function attachmentFetchState(messageId, selector) { return lifecycleLogic.attachmentFetchState(messageId, selector) }
-    function fetchAttachment(messageId, attachment) { return lifecycleLogic.fetchAttachment(messageId, attachment) }
-    function finishAttachmentFetch(workspaceId, outcome) { return lifecycleLogic.finishAttachmentFetch(workspaceId, outcome) }
+    function fetchAttachment(messageId, attachment, address, catalog) { return lifecycleLogic.fetchAttachment(messageId, attachment, address, catalog) }
+    function finishAttachmentFetch(workspaceId, outcome, receivedBlobHashes) { return lifecycleLogic.finishAttachmentFetch(workspaceId, outcome, receivedBlobHashes) }
     function showAttachmentSaveResult(outputPath, success, message) { return lifecycleLogic.showAttachmentSaveResult(outputPath, success, message) }
     function syncSelectedPeerIfReady() { return lifecycleLogic.syncSelectedPeerIfReady() }
     function scheduleImmediatePeerSync() { return lifecycleLogic.scheduleImmediatePeerSync() }

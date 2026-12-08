@@ -12,6 +12,7 @@ Dialog {
     property bool loading: false
     property bool appending: false
     property string loadError: ""
+    property var manualFetchFile: null
     readonly property string workspaceId: app.currentWorkspaceId()
     readonly property string channelId: app.selectedChannelId
 
@@ -30,6 +31,8 @@ Dialog {
     onChannelIdChanged: if (visible) close()
     onClosed: {
         requestId++
+        manualFetchFile = null
+        teammateAddress.clear()
         filterDebounce.stop()
         filenameFilter.clear()
         files = []
@@ -90,6 +93,14 @@ Dialog {
                 root.nextCursor = page.nextCursor || null
             }
         }
+        function onWorkspaceHistoryCheckFinished(workspaceId, outcome, receivedBlobHashes) {
+            if (!root.visible || workspaceId !== root.workspaceId || !receivedBlobHashes || !receivedBlobHashes.length) return
+            var received = new Set(receivedBlobHashes)
+            root.files = root.files.map(function(file) {
+                return received.has(file.blobHash) ? Object.assign({}, file, {localBlobAvailable: true}) : file
+            })
+            if (root.manualFetchFile && received.has(root.manualFetchFile.blobHash)) root.manualFetchFile = null
+        }
         function onRuntimeUnlockChanged() {
             if (chaftController.runtimeLocked && root.visible) {
                 root.close()
@@ -116,6 +127,7 @@ Dialog {
             Accessible.name: "Filter by filename"
             maximumLength: 256
             onTextEdited: {
+                root.manualFetchFile = null
                 root.requestId++
                 root.files = []
                 root.nextCursor = null
@@ -137,6 +149,26 @@ Dialog {
             Accessible.role: root.loadError.length > 0 ? Accessible.AlertMessage : Accessible.StatusBar
         }
 
+        RowLayout {
+            Layout.fillWidth: true
+            visible: root.manualFetchFile !== null
+            TextField {
+                id: teammateAddress
+                Layout.fillWidth: true
+                placeholderText: "Address of a teammate with this file"
+                Accessible.name: placeholderText
+            }
+            Button {
+                text: "Fetch file"
+                enabled: root.app.runtimeWorkReady && !root.app.workspaceOperationInFlight
+                    && chaftController.peerAddressAvailableForSync(teammateAddress.text.trim(), false)
+                onClicked: {
+                    var file = root.manualFetchFile
+                    root.app.fetchAttachment(file.messageId, file, teammateAddress.text.trim(), true)
+                }
+            }
+        }
+
         ListView {
             id: fileList
             objectName: "roomFileCatalogList"
@@ -156,7 +188,13 @@ Dialog {
                 selector: root.app.attachmentSelectorFor(modelData)
                 runtimeReady: root.app.runtimeWorkReady
                 previewAvailable: root.app.supportsAttachmentPreview(modelData)
-                fetchAvailable: false
+                fetchState: root.app.attachmentFetchState(messageId, selector)
+                onFetchRequested: function(messageId, attachment) {
+                    if (!root.app.fetchAttachment(messageId, attachment, "", true) && fetchState === "no_route") {
+                        root.manualFetchFile = attachment
+                        teammateAddress.forceActiveFocus()
+                    }
+                }
                 onPreviewRequested: function(messageId, attachment) {
                     root.app.showAttachmentPreview(messageId, attachment)
                 }

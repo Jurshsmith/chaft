@@ -175,9 +175,9 @@ Item {
         function onPrivateRoomHistoryCheckFinished(workspaceId, channelId, outcome, receivedEventIds) {
             root.privateRoomRecovery.finishFetch(workspaceId, channelId, outcome, receivedEventIds)
         }
-        function onWorkspaceHistoryCheckFinished(workspaceId, outcome) {
+        function onWorkspaceHistoryCheckFinished(workspaceId, outcome, receivedBlobHashes) {
             root.handleFirstHistoryCheckFinished(workspaceId, outcome)
-            root.finishAttachmentFetch(workspaceId, outcome)
+            root.finishAttachmentFetch(workspaceId, outcome, receivedBlobHashes)
         }
         function onWorkspaceCredentialImportFinished(source, workspaceId,
                                                      success, message, bootstrapRoutes, errorCode, profileReceipt) {

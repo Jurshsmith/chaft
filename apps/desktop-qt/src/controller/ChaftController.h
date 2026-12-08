@@ -633,8 +633,8 @@ signals:
   void recentMessageSharingChanged();
   void automaticSyncEnabledChanged();
   void incomingPeerConnectionsAllowedChanged();
-  void workspaceHistoryCheckFinished(const QString &workspaceId,
-                                     const QString &outcome);
+  void workspaceHistoryCheckFinished(const QString &workspaceId, const QString &outcome,
+                                     const QStringList &receivedBlobHashes);
   void windowGeometryChanged();
   void lastCreatedChannelChanged();
   void themeModeChanged();

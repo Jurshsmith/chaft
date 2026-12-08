@@ -19,9 +19,13 @@ Rectangle {
     readonly property bool missingLocalBlob: Boolean(attachment && attachment.localBlobAvailable === false)
     readonly property string actionVerb: !missingLocalBlob ? "Save"
         : (!fetchAvailable ? "View message" : (fetchState === "fetching" ? "Fetching…"
-            : (fetchState === "retry" ? "Retry" : "Fetch")))
+            : (fetchState === "alternate" ? "Try another teammate"
+                : (fetchState === "retry" ? "Retry" : "Fetch"))))
     readonly property string availabilityLabel: missingLocalBlob
-        ? (fetchState === "fetching" ? "Checking for this file" : "Waiting for this file")
+        ? (fetchState === "fetching" ? "Checking for this file"
+            : fetchState === "no_route" ? "A teammate address is needed"
+            : (fetchState === "alternate" || fetchState === "retry") ? "Last check did not fetch this file"
+            : "Waiting for this file")
         : "File is available on this device"
     readonly property string actionBlockedReason: {
         if (!runtimeReady)
@@ -71,7 +75,7 @@ Rectangle {
 
             Text {
                 Layout.fillWidth: true
-                text: root.detailText
+                text: root.detailText + (root.fetchState === "alternate" || root.fetchState === "retry" ? " · last check unsuccessful" : "")
                 color: root.missingLocalBlob ? Tokens.warningText : Tokens.textMuted
                 font.pixelSize: Tokens.fontSizeXs
                 elide: Text.ElideRight

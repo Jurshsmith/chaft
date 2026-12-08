@@ -5,6 +5,7 @@ import Chaft
 QtObject {
     required property var root
     property var attachmentFetchJob: ({})
+    property var attachmentFetchFailures: ({})
     property var lastAccessResponseEndpointByRequest: ({})
     property var lastPeerShareableRetryByRequest: ({})
     readonly property int peerShareableRetryInterval: 30000
@@ -696,75 +697,101 @@ QtObject {
             "reveal-saved-attachment:" + encodeURIComponent(outputPath), 10000)
     }
 
-    function attachmentFetchState(messageId, selector) {
-        var job = attachmentFetchJob
-        return job.workspaceId === root.currentWorkspaceId()
-            && job.messageId === messageId && job.selector === selector
-            ? job.state : ""
+    function attachmentFetchKey(workspaceId, messageId, selector) {
+        return JSON.stringify([workspaceId, messageId, selector])
     }
 
-    function fetchAttachment(messageId, attachment) {
+    function attachmentPeerRoutes() {
+        var options = root.syncTeammateOptions().map(function(route) {
+            return {endpoint: route.endpoint, name: route.label === "Saved address" ? "the saved teammate" : route.label}
+        })
+        options.push({endpoint: root.preferredSyncPeerEndpoint(), name: "the saved teammate"})
+        options.push({endpoint: root.preferredManualBackupPeerEndpoint(), name: "the backup teammate"})
+        var seen = new Set()
+        return options.filter(function(route) {
+            if (seen.has(route.endpoint) || !chaftController.peerAddressAvailableForSync(route.endpoint, false)) return false
+            seen.add(route.endpoint)
+            return true
+        })
+    }
+
+    function attachmentFetchState(messageId, selector) {
+        var key = attachmentFetchKey(root.currentWorkspaceId(), messageId, selector)
+        if (attachmentFetchJob.key === key) return "fetching"
+        var failure = attachmentFetchFailures[key]
+        if (!failure) return ""
+        var routes = attachmentPeerRoutes()
+        if (routes.length === 0) return "no_route"
+        return failure.attempted.length > 0 && routes.some(function(route) {
+            return !failure.attempted.includes(route.endpoint)
+        }) ? "alternate" : "retry"
+    }
+
+    function fetchAttachment(messageId, attachment, address, catalog) {
         var workspaceId = root.currentWorkspaceId()
         var selector = root.attachmentSelectorFor(attachment)
         if (!root.runtimeWorkReady || workspaceId.length === 0 || !messageId
                 || selector.length === 0 || attachment.localBlobAvailable !== false) {
             return false
         }
-        if (root.workspaceOperationInFlight || attachmentFetchJob.state === "fetching") {
+        if (root.workspaceOperationInFlight || attachmentFetchJob.key) {
             root.toastHost.show("info", "Wait for the current workspace check to finish before fetching this file.")
             return false
         }
-        var endpoint = root.preferredSyncPeerEndpoint()
-        if (endpoint.length === 0) {
-            endpoint = root.preferredManualBackupPeerEndpoint()
+        var key = attachmentFetchKey(workspaceId, messageId, selector)
+        var failure = attachmentFetchFailures[key] || ({attempted: []})
+        var attempted = failure.attempted
+        var routes = attachmentPeerRoutes()
+        var route = routes.find(function(candidate) { return !attempted.includes(candidate.endpoint) })
+        if (address) {
+            if (!chaftController.peerAddressAvailableForSync(address, false)) return false
+            route = {endpoint: address, name: "the teammate at this address"}
+        } else if (!route && routes.length > 0) {
+            route = routes[0]
+            attempted = []
         }
-        if (endpoint.length === 0) {
-            if (root.compactInspectorVisible) {
-                root.closeInspectorDetails()
+        if (!route) {
+            var failures = Object.assign({}, attachmentFetchFailures)
+            failures[key] = {attempted: attempted}
+            attachmentFetchFailures = failures
+            if (!catalog) {
+                if (root.compactInspectorVisible) root.closeInspectorDetails()
+                focusPeerAddressField("Add the address of a teammate who has this file, then try Fetch again.")
             }
-            focusPeerAddressField("Add the address of a teammate who has this file, then try Fetch again.")
             return false
         }
-        attachmentFetchJob = {
-            workspaceId: workspaceId,
-            messageId: messageId,
-            selector: selector,
-            displayName: attachmentFileName(attachment.displayName),
-            state: "fetching"
-        }
-        if (!chaftController.pullWorkspace(endpoint)) {
-            finishAttachmentFetch(workspaceId, "not_started")
+        attachmentFetchJob = {key: key, workspaceId: workspaceId, messageId: messageId, selector: selector,
+            blobHash: String(attachment.blobHash || ""), displayName: attachmentFileName(attachment.displayName),
+            peerName: route.name, attempted: attempted.concat(route.endpoint)}
+        if (!chaftController.pullWorkspace(route.endpoint)) {
+            finishAttachmentFetch(workspaceId, "not_started", [])
             return false
         }
         return true
     }
 
-    function finishAttachmentFetch(workspaceId, outcome) {
+    function finishAttachmentFetch(workspaceId, outcome, receivedBlobHashes) {
         var job = attachmentFetchJob
-        if (job.state !== "fetching" || job.workspaceId !== workspaceId) {
-            return
-        }
-        if (workspaceId !== root.currentWorkspaceId()) {
-            attachmentFetchJob = ({})
-            return
-        }
-        var item = root.timelineMessageItemById(job.messageId)
+        if (!job.key || job.workspaceId !== workspaceId) return
+        attachmentFetchJob = ({})
+        var failures = Object.assign({}, attachmentFetchFailures)
+        var item = workspaceId === root.currentWorkspaceId() ? root.timelineMessageItemById(job.messageId) : null
         var file = item && (item.attachments || []).find(function(attachment) {
             return root.attachmentSelectorFor(attachment) === job.selector
         })
-        if (file && file.localBlobAvailable === true) {
-            attachmentFetchJob = ({})
-            root.toastHost.show("success", job.displayName + " is ready to save.")
+        if ((file && file.localBlobAvailable === true) || (job.blobHash && Array.from(receivedBlobHashes || []).includes(job.blobHash))) {
+            delete failures[job.key]
+            if (workspaceId === root.currentWorkspaceId()) root.toastHost.show("success", job.displayName + " is ready to save.")
         } else {
-            attachmentFetchJob = Object.assign({}, job, { state: "retry" })
-            var message = outcome === "not_started"
-                ? "Could not start the file check. Try again."
-                : (outcome === "failed"
-                    ? "Could not reach the teammate. Try again when they have Chaft open."
-                    : (file ? "The file is still unavailable. Ask a teammate who has it to open Chaft."
-                        : "Check this conversation again to see if the file arrived."))
-            root.toastHost.show("info", message)
+            failures[job.key] = {attempted: job.attempted}
+            if (workspaceId === root.currentWorkspaceId()) {
+                var message = outcome === "not_started" ? "Couldn’t start checking for " + job.displayName + "."
+                    : outcome === "failed" ? "Couldn’t reach " + job.peerName + " to fetch " + job.displayName + "."
+                    : job.peerName + " didn’t provide " + job.displayName + "."
+                root.toastHost.show("info", message + " Try another teammate or check again later.")
+            }
         }
+        attachmentFetchFailures = failures
     }
 
     readonly property var updatePolicyController: typeof updateController === "undefined" ? null : updateController
