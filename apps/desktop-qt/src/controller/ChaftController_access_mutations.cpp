@@ -328,7 +328,7 @@ bool ChaftController::deleteWorkspace(const QString &workspaceId,
         }
         guard->queueWorkspaceSummariesRefresh();
         guard->queueRuntimeSnapshotRefreshIfCurrent(true, workspaceId);
-        guard->setSyncStatus(QStringLiteral("workspace deleted"));
+        guard->setSyncStatus(QStringLiteral("workspace deletion saved on this device"));
         guard->queueWorkspaceClosureDelivery(workspaceId, closureRoutes);
         emit guard->workspaceDeletionFinished(workspaceId, true, QString());
       }, Qt::QueuedConnection);
@@ -342,8 +342,16 @@ bool ChaftController::deleteWorkspace(const QString &workspaceId,
 void ChaftController::queueWorkspaceClosureDelivery(const QString &workspaceId,
                                                    const QStringList &closureRoutes) {
     if (m_publishWorkspaceJson == nullptr || m_freeString == nullptr) {
+      emit workspaceClosureDeliveryFinished(workspaceId, 0, 0);
       return;
     }
+    struct DeliveryAttempt {
+      int submitted = 0;
+      int remaining = 0;
+      int contacted = 0;
+    };
+    const auto attempt = std::make_shared<DeliveryAttempt>();
+    const QPointer<ChaftController> guard(this);
     const auto runtimeDir = m_runtimeDir.toUtf8();
     const auto identityFile = m_identityFile.toUtf8();
     const auto workspaceIdBytes = workspaceId.toUtf8();
@@ -360,21 +368,51 @@ void ChaftController::queueWorkspaceClosureDelivery(const QString &workspaceId,
       if (queuedRoutes.contains(endpoint) || !peerAddressAvailableForSync(endpoint, false)) {
         continue;
       }
-      queuedRoutes.append(endpoint);
       const auto endpointBytes = endpoint.toUtf8();
-      // Each route gets an independent attempt. The captured workspace and profile
-      // stay the same if the owner switches workspaces before these tasks run.
-      m_executor.submit([alive, runtimeDir, identityFile, workspaceIdBytes, endpointBytes,
-                         publishFn, freeString] {
-        if (!alive->load(std::memory_order_acquire)) {
-          return;
-        }
-        const auto response = wrapFfiString(
-            publishFn(runtimeDir.constData(),
-                      identityFile.isEmpty() ? nullptr : identityFile.constData(),
-                      workspaceIdBytes.constData(), endpointBytes.constData()),
-            freeString);
-      });
+      // Keep each attempt attached to the same workspace and profile even when
+      // the owner switches workspaces before the peer responds.
+      const bool accepted = m_executor.submit(
+          [guard, alive, attempt, runtimeDir, identityFile, workspaceId,
+           workspaceIdBytes, endpointBytes, publishFn, freeString] {
+            if (!alive->load(std::memory_order_acquire)) {
+              return;
+            }
+            QString error;
+            const auto response = takeWorkerFfiString(
+                publishFn(runtimeDir.constData(),
+                          identityFile.isEmpty() ? nullptr : identityFile.constData(),
+                          workspaceIdBytes.constData(), endpointBytes.constData()),
+                freeString, &error);
+            const auto value = resultValueFromWorkerJson(response, &error);
+            const bool contacted = value.value(QStringLiteral("workspaceId")).toString() == workspaceId;
+            if (guard.isNull()) {
+              return;
+            }
+            QMetaObject::invokeMethod(guard.data(), [guard, attempt, workspaceId, contacted] {
+              if (guard.isNull()) {
+                return;
+              }
+              if (contacted) {
+                ++attempt->contacted;
+              }
+              if (--attempt->remaining == 0) {
+                guard->m_workspaceClosureDeliveriesInFlight.remove(workspaceId);
+                emit guard->workspaceClosureDeliveryFinished(
+                    workspaceId, attempt->submitted, attempt->contacted);
+              }
+            }, Qt::QueuedConnection);
+          });
+      if (accepted) {
+        queuedRoutes.append(endpoint);
+        ++attempt->submitted;
+        ++attempt->remaining;
+      }
+    }
+    if (attempt->submitted > 0) {
+      m_workspaceClosureDeliveriesInFlight.insert(workspaceId);
+      emit workspaceClosureDeliveryStarted(workspaceId);
+    } else {
+      emit workspaceClosureDeliveryFinished(workspaceId, 0, 0);
     }
   }
 

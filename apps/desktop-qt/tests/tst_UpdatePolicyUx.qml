@@ -84,13 +84,16 @@ Item {
         property bool runtimeUnlockRequired: true
         property bool runtimeLocked: true
         property bool runtimeUnlocked: false
+        property string runtimeUnlockError: ""
         signal runtimeUnlockChanged()
         signal encryptedBackupFinished(bool success, string message, var summary)
 
         function unlockRuntime(passphrase) {
             if (passphrase !== "mock current passphrase") {
+                runtimeUnlockError = "Chaft couldn’t decrypt this local profile. Check its passphrase and try again."
                 return false
             }
+            runtimeUnlockError = ""
             runtimeUnlockRequired = false
             runtimeLocked = false
             runtimeUnlocked = true
@@ -310,7 +313,7 @@ Item {
             var unlockField = findChild(backupDialog.contentItem, "encryptedBackupRuntimePassphrase")
             unlockField.text = "wrong passphrase"
             unlockButton.clicked()
-            verify(unlockField.errorText.includes("could not unlock"))
+            compare(unlockField.errorText, mockBackupController.runtimeUnlockError)
             unlockField.text = "mock current passphrase"
             unlockButton.clicked()
             verify(!unlockButton.visible)

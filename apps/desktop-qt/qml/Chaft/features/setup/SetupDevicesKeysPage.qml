@@ -7,8 +7,6 @@ SetupSection {
     id: advancedAccessSection
     required property var setupScroll
     readonly property var app: setupScroll.app
-    readonly property bool hasPreparedMessageKeyBackup:
-        setupScroll.keyTransferIsCurrentWorkspaceRecoveryBundle()
     property alias addAnotherDeviceRecoveryPanel: addAnotherDeviceRecoveryPanel
     property alias addDeviceRecoveryPassphraseConfirmationField: addDeviceRecoveryPassphraseConfirmationField
     property alias addDeviceRecoveryPassphraseField: addDeviceRecoveryPassphraseField
@@ -23,6 +21,21 @@ SetupSection {
     collapsible: false
 
     property bool passphraseVisible: false
+    readonly property string pendingSecurityTransfer: String(chaftController.pendingSecurityTransferStatus || "")
+    readonly property var pastedCredential: workspaceKeyField.text.trim().length && app
+        ? app.parsedCredentialObject(workspaceKeyField.text) : null
+    readonly property bool pastedRoomKey: pastedCredential !== null
+        && Boolean(pastedCredential.channelId)
+        && (pastedCredential.aes256GcmSivKey !== undefined
+            || pastedCredential.aes_256_gcm_siv_key !== undefined)
+    readonly property bool pastedWorkspaceCredential: pastedCredential !== null && !pastedRoomKey && app
+        && !app.credentialImportSummary(workspaceKeyField.text, "", "").unsupported
+
+    function reviewPastedCredential() {
+        if (pastedWorkspaceCredential && app.openWorkspaceEntry("join", "join")) {
+            app.loadWorkspaceCredentialText(workspaceKeyField.text)
+        }
+    }
 
     Connections {
         target: chaftController
@@ -33,6 +46,74 @@ SetupSection {
                 recoveryPassphraseField.text = ""
                 recoveryPassphraseConfirmationField.text = ""
                 advancedAccessSection.passphraseVisible = false
+            }
+        }
+    }
+
+    ColumnLayout {
+        Layout.fillWidth: true
+        visible: advancedAccessSection.pendingSecurityTransfer.length > 0
+        spacing: Tokens.space2
+
+        Text {
+            Layout.fillWidth: true
+            text: setupScroll.keyTransferIsRecoveryBundle()
+                ? "A message key backup is ready to save."
+                : "An access response is ready to send."
+            color: Tokens.warningText
+            font.pixelSize: Tokens.fontSizeSm
+            wrapMode: Text.WordWrap
+            Accessible.role: Accessible.AlertMessage
+        }
+
+        Flow {
+            Layout.fillWidth: true
+            spacing: Tokens.space2
+
+            Button {
+                text: setupScroll.keyTransferIsRecoveryBundle()
+                    ? "Save prepared backup…" : "Save access response…"
+                enabled: !chaftController.keyTransferInFlight
+                onClicked: {
+                    if (setupScroll.keyTransferIsRecoveryBundle()) {
+                        var workspaceId = app.credentialWorkspaceId(chaftController.keyTransferJson)
+                        if (workspaceId !== app.currentWorkspaceId()) {
+                            if (app.selectWorkspaceId(workspaceId)) {
+                                app.toastHost.show("info", "Workspace switched. Save the prepared backup there.")
+                            } else {
+                                app.toastHost.show("warning", "Open the workspace that prepared this backup to save it.")
+                            }
+                            return
+                        }
+                    }
+                    app.openSaveKeyTransferDialog(setupScroll.keyTransferCopyLabel())
+                }
+            }
+
+            Button {
+                visible: setupScroll.keyTransferIsRecoveryBundle()
+                text: "Discard prepared backup…"
+                enabled: !chaftController.keyTransferInFlight
+                onClicked: discardPreparedBackup.ask("Discard this prepared backup?",
+                    "Create another backup whenever you need one.", "Discard backup",
+                    String(chaftController.keyTransferJson), true)
+            }
+
+            Button {
+                visible: !setupScroll.keyTransferIsRecoveryBundle()
+                text: "Review response"
+                onClicked: app.openPeopleAccess(false)
+            }
+        }
+    }
+
+    ConfirmDialog {
+        id: discardPreparedBackup
+        cancelFirst: true
+        onConfirmed: function (artifact) {
+            if (setupScroll.keyTransferIsRecoveryBundle()
+                    && !chaftController.keyTransferInFlight && chaftController.keyTransferJson === artifact) {
+                chaftController.clearKeyTransferJson()
             }
         }
     }
@@ -144,7 +225,7 @@ SetupSection {
                     Layout.minimumWidth: implicitWidth
                     text: "Create new backup…"
                     enabled: app && app.runtimeWorkReady
-                        && !setupScroll.hasUnreturnedInviteResponse()
+                        && advancedAccessSection.pendingSecurityTransfer.length === 0
                         && !chaftController.keyTransferInFlight
                         && !setupScroll.addAnotherDeviceOpenSaveWhenReady
                         && addDeviceRecoveryPassphraseField.text.trim().length > 0
@@ -164,25 +245,6 @@ SetupSection {
                         setupScroll.addAnotherDeviceGuideVisible = false
                     }
                 }
-            }
-
-            Text {
-                visible: advancedAccessSection.hasPreparedMessageKeyBackup
-                Layout.fillWidth: true
-                text: setupScroll.messageKeyBackupPreparedAtMs > 0
-                    ? "Unsaved point-in-time copy prepared "
-                        + new Date(setupScroll.messageKeyBackupPreparedAtMs).toLocaleString() + "."
-                    : "Unsaved point-in-time copy."
-                color: Tokens.textMuted
-                font.pixelSize: Tokens.fontSizeSm
-                wrapMode: Text.WordWrap
-            }
-
-            Button {
-                visible: advancedAccessSection.hasPreparedMessageKeyBackup
-                enabled: !chaftController.keyTransferInFlight
-                text: "Save prepared copy…"
-                onClicked: app.openSaveKeyTransferDialog("recovery key backup")
             }
 
             Text {
@@ -302,6 +364,7 @@ SetupSection {
         property string mode: "add"
         property string workspaceId: ""
         property bool checkedReplacement: false
+        property string handoffStatus: ""
         readonly property bool canInvite: app && app.canManageWorkspaceAccess()
         readonly property string deviceName: Qt.platform.os === "osx" ? "Mac" : "device"
         readonly property string workspaceName: app
@@ -321,6 +384,7 @@ SetupSection {
             mode = nextMode
             workspaceId = app.currentWorkspaceId()
             checkedReplacement = false
+            handoffStatus = ""
             open()
         }
 
@@ -337,6 +401,16 @@ SetupSection {
             } else {
                 app.openPeopleAccess(false)
             }
+        }
+
+        function copyLocalDeviceCode() {
+            if (app.currentWorkspaceId() !== workspaceId) {
+                close()
+                return
+            }
+            handoffStatus = app.copyTextToClipboard(chaftController.deviceId, "device support code")
+                ? "Code copied. Match it in People & Access on the device that will remove this one."
+                : "Couldn’t copy this device’s code. Try again."
         }
 
         contentItem: ScrollView {
@@ -398,8 +472,9 @@ SetupSection {
                 Text {
                     Layout.fillWidth: true
                     visible: deviceChangeGuide.mode === "retire"
-                    text: "From another authorized device, open People & Access in " + deviceChangeGuide.workspaceName
-                        + " and verify the old device’s code before removing it. An owner or admin may need to do this."
+                    text: "To retire this " + deviceChangeGuide.deviceName
+                        + ", copy its code. On another device with permission to remove members, open People & Access in "
+                        + deviceChangeGuide.workspaceName + " and match that code before removing it."
                     color: Tokens.textStrong
                     font.pixelSize: Tokens.fontSizeSm
                     wrapMode: Text.WordWrap
@@ -413,10 +488,38 @@ SetupSection {
                     onToggled: deviceChangeGuide.checkedReplacement = checked
                 }
 
-                RowLayout {
+                Text {
                     Layout.fillWidth: true
+                    visible: deviceChangeGuide.mode === "replace" && deviceChangeGuide.checkedReplacement
+                    text: "When you’re ready to remove this " + deviceChangeGuide.deviceName
+                        + ", match its code in People & Access on another device with permission to remove it."
+                    color: Tokens.textStrong
+                    font.pixelSize: Tokens.fontSizeSm
+                    wrapMode: Text.WordWrap
+                }
 
-                    Item { Layout.fillWidth: true }
+                Text {
+                    Layout.fillWidth: true
+                    visible: deviceChangeGuide.mode !== "add"
+                    text: "If this device is the primary owner, transfer primary ownership before removing it."
+                    color: Tokens.textMuted
+                    font.pixelSize: Tokens.fontSizeSm
+                    wrapMode: Text.WordWrap
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    visible: text.length > 0
+                    text: deviceChangeGuide.handoffStatus
+                    color: Tokens.textMuted
+                    font.pixelSize: Tokens.fontSizeSm
+                    wrapMode: Text.WordWrap
+                    Accessible.role: Accessible.AlertMessage
+                }
+
+                Flow {
+                    Layout.fillWidth: true
+                    spacing: Tokens.space2
 
                     Button {
                         text: "Close"
@@ -425,10 +528,18 @@ SetupSection {
 
                     Button {
                         objectName: "deviceGuideReviewAccess"
-                        visible: deviceChangeGuide.mode !== "add"
-                        text: "Review device access"
-                        enabled: deviceChangeGuide.mode === "retire" || deviceChangeGuide.checkedReplacement
+                        visible: deviceChangeGuide.mode === "retire" && deviceChangeGuide.canInvite
+                        text: "Find another device in People"
                         onClicked: deviceChangeGuide.navigate("access")
+                    }
+
+                    Button {
+                        objectName: "deviceGuideCopyThisDeviceCode"
+                        visible: deviceChangeGuide.mode !== "add"
+                        text: "Copy this " + deviceChangeGuide.deviceName + "’s code"
+                        enabled: chaftController.deviceId.length > 0
+                            && (deviceChangeGuide.mode === "retire" || deviceChangeGuide.checkedReplacement)
+                        onClicked: deviceChangeGuide.copyLocalDeviceCode()
                     }
                 }
             }
@@ -560,7 +671,7 @@ SetupSection {
         visible: !setupScroll.addAnotherDeviceGuideVisible
             && setupScroll.advancedAccessToolsOpen
         Layout.preferredHeight: 72
-        placeholderText: "Invite, decryption key kit, or access file"
+        placeholderText: "Invite link, access file contents, or message key backup"
         Accessible.name: "Paste support item"
         color: Tokens.textStrong
         placeholderTextColor: Tokens.textMuted
@@ -571,11 +682,22 @@ SetupSection {
         }
     }
 
+    Text {
+        Layout.fillWidth: true
+        visible: workspaceKeyField.visible && workspaceKeyField.text.trim().length > 0
+            && !advancedAccessSection.pastedWorkspaceCredential && !advancedAccessSection.pastedRoomKey
+        text: "Chaft couldn’t read this item. Paste a complete link or open the original file."
+        color: Tokens.warningText
+        font.pixelSize: Tokens.fontSizeXs
+        wrapMode: Text.WordWrap
+    }
+
     Flow {
         Layout.fillWidth: true
         visible: !setupScroll.addAnotherDeviceGuideVisible
             && setupScroll.advancedAccessToolsOpen
             && chaftController.keyTransferJson.length > 0
+            && advancedAccessSection.pendingSecurityTransfer.length === 0
         spacing: Tokens.space2
 
         Button {
@@ -646,21 +768,20 @@ SetupSection {
         Button {
             Layout.fillWidth: true
             visible: chaftController.hasRuntimeWorkspace
-            text: "Save access file"
+            text: "Prepare access file"
             enabled: app.runtimeWorkReady
-                && !setupScroll.hasUnreturnedInviteResponse()
+                && advancedAccessSection.pendingSecurityTransfer.length === 0
                 && !chaftController.keyTransferInFlight
             onClicked: chaftController.exportWorkspaceKey()
         }
 
         Button {
             Layout.fillWidth: true
-            text: "Apply access file"
-            enabled: workspaceKeyField.text.trim().length > 0
-                && app.runtimeAccessReady
-                && !chaftController.rawEventStoreMode
+            text: "Review pasted item…"
+            visible: workspaceKeyField.text.trim().length > 0 && !advancedAccessSection.pastedRoomKey
+            enabled: advancedAccessSection.pastedWorkspaceCredential && app.runtimeAccessReady
                 && !chaftController.keyTransferInFlight
-            onClicked: chaftController.importWorkspaceKey(workspaceKeyField.text)
+            onClicked: advancedAccessSection.reviewPastedCredential()
         }
     }
 
@@ -680,7 +801,7 @@ SetupSection {
                 && recoveryPassphraseConfirmationField.text
                     === recoveryPassphraseField.text
                 && app.runtimeWorkReady
-                && !setupScroll.hasUnreturnedInviteResponse()
+                && advancedAccessSection.pendingSecurityTransfer.length === 0
                 && !chaftController.keyTransferInFlight
             onClicked: {
                 if (chaftController.exportRecoveryBundle(
@@ -691,23 +812,7 @@ SetupSection {
             }
         }
 
-        Button {
-            Layout.fillWidth: true
-            text: "Import decryption keys"
-            enabled: workspaceKeyField.text.trim().length > 0
-                && recoveryPassphraseField.text.trim().length > 0
-                && app.runtimeAccessReady
-                && !chaftController.rawEventStoreMode
-                && !chaftController.keyTransferInFlight
-            onClicked: {
-                if (chaftController.importRecoveryBundle(
-                            workspaceKeyField.text,
-                            recoveryPassphraseField.text)) {
-                    recoveryPassphraseField.text = ""
-                    recoveryPassphraseConfirmationField.text = ""
-                }
-            }
-        }
+
     }
 
     Text {
@@ -729,7 +834,7 @@ SetupSection {
             && chaftController.hasRuntimeWorkspace
         text: "Export access record"
         enabled: app.runtimeWorkReady
-            && !setupScroll.hasUnreturnedInviteResponse()
+            && advancedAccessSection.pendingSecurityTransfer.length === 0
             && !chaftController.keyTransferInFlight
         onClicked: chaftController.exportTrustSnapshot()
         ToolTip.visible: hovered
@@ -740,16 +845,16 @@ SetupSection {
         Layout.fillWidth: true
         visible: !setupScroll.addAnotherDeviceGuideVisible
             && setupScroll.advancedAccessToolsOpen
-            && chaftController.hasRuntimeWorkspace
-            && app.selectedChannelPrivate
+            && (app.selectedChannelPrivate || advancedAccessSection.pastedRoomKey)
         spacing: Tokens.space2
 
         Button {
             Layout.fillWidth: true
-            text: "Save room access"
+            visible: app.selectedChannelPrivate
+            text: "Prepare room access"
             enabled: app.runtimeWorkReady
                 && app.selectedChannelKey.length > 0
-                && !setupScroll.hasUnreturnedInviteResponse()
+                && advancedAccessSection.pendingSecurityTransfer.length === 0
                 && !chaftController.keyTransferInFlight
             onClicked: chaftController.exportChannelKey(app.selectedChannelKey)
             ToolTip.visible: hovered
@@ -758,12 +863,17 @@ SetupSection {
 
         Button {
             Layout.fillWidth: true
-            text: "Apply room access"
-            enabled: workspaceKeyField.text.trim().length > 0
+            text: "Import room access"
+            visible: advancedAccessSection.pastedRoomKey
+            enabled: advancedAccessSection.pastedRoomKey
                 && app.runtimeWorkReady
                 && !chaftController.rawEventStoreMode
                 && !chaftController.keyTransferInFlight
-            onClicked: chaftController.importChannelKey(workspaceKeyField.text)
+            onClicked: {
+                if (!chaftController.importChannelKey(JSON.stringify(advancedAccessSection.pastedCredential))) {
+                    app.toastHost.show("warning", chaftController.syncStatus)
+                }
+            }
             ToolTip.visible: hovered
             ToolTip.text: "Advanced: import this private room's access"
         }

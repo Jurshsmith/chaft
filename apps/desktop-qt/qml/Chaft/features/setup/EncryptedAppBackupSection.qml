@@ -28,7 +28,7 @@ SetupSection {
     }
 
     function unlockForBackup() {
-        if (runtimePassphrase.text.trim().length === 0) {
+        if (controller.runtimeUnlockInFlight || runtimePassphrase.text.trim().length === 0) {
             return
         }
         unlockAttempted = true
@@ -36,7 +36,7 @@ SetupSection {
         if (controller.unlockRuntime(runtimePassphrase.text)) {
             runtimePassphrase.text = ""
         } else {
-            unlockStatus = "This passphrase could not unlock Chaft. Check it and try again."
+            unlockStatus = String(controller.runtimeUnlockError || "Couldn’t unlock this local profile. Try again.")
             runtimePassphrase.forceFieldFocus()
         }
     }
@@ -243,8 +243,11 @@ SetupSection {
             if (!encryptedFullBackupSection.controller.runtimeUnlocked) {
                 encryptedFullBackupSection.clearPassphrases()
                 if (encryptedFullBackupSection.unlockAttempted && encryptedFullBackupSection.locked) {
-                    encryptedFullBackupSection.unlockStatus =
-                        "This passphrase could not unlock Chaft. Check it and try again."
+                    encryptedFullBackupSection.unlockStatus = String(
+                        encryptedFullBackupSection.controller.runtimeUnlockError || "")
+                    if (encryptedFullBackupSection.unlockStatus) {
+                        runtimePassphrase.forceFieldFocus()
+                    }
                 }
             }
         }

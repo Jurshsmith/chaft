@@ -12,6 +12,7 @@ Item {
     property string workspaceName: ""
     property bool includeDirectMessages: false
     property bool includeAttachments: false
+    property string openFolderError: ""
     readonly property var exportJob: root.controller
         ? (root.controller.workspaceExportJob || ({ state: "idle" }))
         : ({ state: "idle" })
@@ -40,7 +41,10 @@ Item {
     property bool accessibilityAnnouncementsReady: false
     property string lastAnnouncedExportState: "idle"
 
-    onExportStateChanged: root.announceExportState()
+    onExportStateChanged: {
+        root.openFolderError = ""
+        root.announceExportState()
+    }
     onSelectedWorkspaceIdChanged: {
         root.includeDirectMessages = false
         root.includeAttachments = false
@@ -395,11 +399,20 @@ Item {
                         text: "Open containing folder"
                         Accessible.name: text
                         onClicked: {
-                            if (root.controller) {
-                                root.controller.openContainingFolder(
-                                    String(root.exportJob.outputPath || ""))
-                            }
+                            root.openFolderError = root.controller.openContainingFolder(
+                                String(root.exportJob.outputPath || "")) ? ""
+                                : "The export folder could not be opened. Check the save location in Finder."
                         }
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        visible: root.openFolderError.length > 0
+                        text: root.openFolderError
+                        color: Tokens.warningText
+                        font.pixelSize: Tokens.fontSizeSm
+                        wrapMode: Text.WordWrap
+                        Accessible.role: Accessible.AlertMessage
                     }
                 }
             }

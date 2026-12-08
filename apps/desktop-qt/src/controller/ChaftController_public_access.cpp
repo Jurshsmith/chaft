@@ -683,7 +683,13 @@ bool ChaftController::prepareApprovalInvitePackage(const QString &deviceId,
   }
 
 bool ChaftController::unlockRuntime(const QString &passphrase) {
+    if (m_runtimeUnlockInFlight) {
+      return false;
+    }
+    setRuntimeUnlockError({});
     if (!validateRuntimePathsForDispatch()) {
+      setRuntimeUnlockError(QStringLiteral(
+          "Chaft couldn’t open this local profile. Check that its folder is available, then try again."));
       setRuntimeUnlockRequired(true);
       return false;
     }
@@ -696,6 +702,7 @@ bool ChaftController::unlockRuntime(const QString &passphrase) {
     if (!validateMetadataTextForWrite(
             passphrase, kMaxPassphraseBytes, QStringLiteral("passphrase"),
             QStringLiteral("16 KB"), &metadataError)) {
+      setRuntimeUnlockError(metadataError);
       setRuntimeUnlockRequired(true);
       setSyncStatus(metadataError);
       return false;
@@ -706,17 +713,19 @@ bool ChaftController::unlockRuntime(const QString &passphrase) {
     }
     m_identityPassphrase = passphrase;
     m_identityPassphraseFromEnvironment = false;
-    m_runtimeAccessSuspendedUntilUnlock = false;
-    setRuntimeUnlockRequired(false);
+    m_runtimeUnlockInFlight = true;
+    setRuntimeUnlockRequired(true);
     emit runtimeUnlockChanged();
-
     setSyncStatus(QStringLiteral("unlocking workspace..."));
-    if (hasRuntimeWorkspace()) {
-      queueRuntimeHydration();
-    } else {
-      queueWorkspaceSummariesRefresh();
+    if (queueRuntimeHydration(true)) {
+      return true;
     }
-    return true;
+    m_runtimeUnlockInFlight = false;
+    clearStoredRuntimeUnlockPassphrase();
+    secureWipeString(m_identityPassphrase);
+    setRuntimeUnlockError(QStringLiteral(
+        "Chaft couldn’t start opening this local profile. Try again."));
+    return false;
   }
 
 void ChaftController::requestRuntimeUnlock() {
@@ -849,13 +858,25 @@ void ChaftController::setInspectorPinned(bool inspectorPinned) {
     emit inspectorPinnedChanged();
   }
 
-void ChaftController::setReducedMotionEnabled(bool reducedMotionEnabled) {
-    if (m_reducedMotionEnabled == reducedMotionEnabled) {
-      return;
+bool ChaftController::persistBooleanPreference(bool &current, bool requested) {
+    if (current == requested) {
+      return true;
     }
-    m_reducedMotionEnabled = reducedMotionEnabled;
-    persistDesktopConfig();
+    const bool previous = current;
+    current = requested;
+    if (persistDesktopConfig()) {
+      return true;
+    }
+    current = previous;
+    return false;
+  }
+
+bool ChaftController::setReducedMotionEnabled(bool reducedMotionEnabled) {
+    if (!persistBooleanPreference(m_reducedMotionEnabled, reducedMotionEnabled)) {
+      return false;
+    }
     emit reducedMotionEnabledChanged();
+    return true;
   }
 
 bool ChaftController::setTextSizePercent(int textSizePercent) {
@@ -875,31 +896,28 @@ bool ChaftController::setTextSizePercent(int textSizePercent) {
     return true;
 }
 
-void ChaftController::setNotificationsEnabled(bool notificationsEnabled) {
-    if (m_notificationsEnabled == notificationsEnabled) {
-      return;
+bool ChaftController::setNotificationsEnabled(bool notificationsEnabled) {
+    if (!persistBooleanPreference(m_notificationsEnabled, notificationsEnabled)) {
+      return false;
     }
-    m_notificationsEnabled = notificationsEnabled;
-    persistDesktopConfig();
     emit notificationSettingsChanged();
+    return true;
   }
 
-void ChaftController::setNotificationSoundEnabled(bool notificationSoundEnabled) {
-    if (m_notificationSoundEnabled == notificationSoundEnabled) {
-      return;
+bool ChaftController::setNotificationSoundEnabled(bool notificationSoundEnabled) {
+    if (!persistBooleanPreference(m_notificationSoundEnabled, notificationSoundEnabled)) {
+      return false;
     }
-    m_notificationSoundEnabled = notificationSoundEnabled;
-    persistDesktopConfig();
     emit notificationSettingsChanged();
+    return true;
   }
 
-void ChaftController::setNotificationPreviewEnabled(bool notificationPreviewEnabled) {
-    if (m_notificationPreviewEnabled == notificationPreviewEnabled) {
-      return;
+bool ChaftController::setNotificationPreviewEnabled(bool notificationPreviewEnabled) {
+    if (!persistBooleanPreference(m_notificationPreviewEnabled, notificationPreviewEnabled)) {
+      return false;
     }
-    m_notificationPreviewEnabled = notificationPreviewEnabled;
-    persistDesktopConfig();
     emit notificationSettingsChanged();
+    return true;
   }
 
 void ChaftController::refreshOpenAtLoginStatus() {
@@ -940,15 +958,12 @@ bool ChaftController::openStartupSettings() {
 #endif
   }
 
-void ChaftController::setExternalLinkConfirmationEnabled(
-      bool externalLinkConfirmationEnabled) {
-    if (m_externalLinkConfirmationEnabled ==
-        externalLinkConfirmationEnabled) {
-      return;
+bool ChaftController::setExternalLinkConfirmationEnabled(bool externalLinkConfirmationEnabled) {
+    if (!persistBooleanPreference(m_externalLinkConfirmationEnabled, externalLinkConfirmationEnabled)) {
+      return false;
     }
-    m_externalLinkConfirmationEnabled = externalLinkConfirmationEnabled;
-    persistDesktopConfig();
     emit externalLinkSettingsChanged();
+    return true;
   }
 
 bool ChaftController::setRoomActivityPreference(const QString &channelId,

@@ -34,9 +34,18 @@ Item {
                 }
             } else if (id.indexOf("remove-member:") === 0) {
                 var memberTarget = id.slice("remove-member:".length).split("::")
-                if (memberTarget.length === 2
+                if ((memberTarget.length === 2 || memberTarget.length === 3)
                         && decodeURIComponent(memberTarget[0]) === root.currentWorkspaceId()) {
-                    chaftController.removeMember(decodeURIComponent(memberTarget[1]))
+                    var targetDevice = decodeURIComponent(memberTarget[1])
+                    if (memberTarget.length === 3) {
+                        var member = root.memberByDeviceId(targetDevice)
+                        if (!member || member.membershipEventId !== decodeURIComponent(memberTarget[2])) {
+                            root.toastHost.show("info", "The device’s access changed.",
+                                "Verify the leave request again before removing the device.", "", 5000)
+                            return
+                        }
+                    }
+                    chaftController.removeMember(targetDevice)
                 }
             } else if (id.indexOf("update-member-role:") === 0) {
                 var roleTarget = id.slice("update-member-role:".length).split("::")
@@ -1193,18 +1202,29 @@ Item {
         visible: chaftController.runtimeUnlockRequired && !root.runtimeUnlockDismissed
             && !(typeof updateController !== "undefined" && updateController.updateRequired)
             && !updateBackupDialog.visible && !updateInstallRecoveryDialog.visible
-        closePolicy: Popup.CloseOnEscape
-        title: "Unlock workspace"
+        closePolicy: chaftController.runtimeUnlockInFlight ? Popup.NoAutoClose : Popup.CloseOnEscape
+        title: "Unlock Chaft"
+
+        Connections {
+            target: chaftController
+            function onRuntimeUnlockChanged() {
+                if (runtimeUnlockDialog.visible && chaftController.runtimeUnlockError.length > 0) {
+                    runtimeUnlockDialog.unlockError = chaftController.runtimeUnlockError
+                    runtimePassphraseField.forceFieldFocus()
+                }
+            }
+        }
 
         function attemptUnlock() {
-            if (runtimePassphraseField.text.trim().length === 0) {
+            if (chaftController.runtimeUnlockInFlight || runtimePassphraseField.text.trim().length === 0) {
                 return
             }
             if (chaftController.unlockRuntime(runtimePassphraseField.text)) {
                 runtimeUnlockDialog.unlockError = ""
                 runtimePassphraseField.text = ""
             } else {
-                runtimeUnlockDialog.unlockError = "Passphrase did not unlock this workspace. Check it and try again."
+                runtimeUnlockDialog.unlockError = chaftController.runtimeUnlockError
+                    || "Chaft couldn’t unlock this local profile. Try again."
                 runtimePassphraseField.forceFieldFocus()
             }
         }
@@ -1216,7 +1236,7 @@ Item {
 
             Text {
                 Layout.fillWidth: true
-                text: "Enter your workspace passphrase to read messages and manage access on this device."
+                text: "Enter the passphrase for this local profile to open your workspaces."
                 color: Tokens.textMuted
                 font.pixelSize: Tokens.fontSizeSm
                 wrapMode: Text.WordWrap
@@ -1229,8 +1249,9 @@ Item {
                 LabeledField {
                     id: runtimePassphraseField
                     Layout.fillWidth: true
-                    label: "Workspace passphrase"
+                    label: "Profile passphrase"
                     placeholderText: "Enter passphrase"
+                    enabled: !chaftController.runtimeUnlockInFlight
                     echoMode: runtimeUnlockDialog.showPassphrase
                         ? TextInput.Normal
                         : TextInput.Password
@@ -1265,7 +1286,8 @@ Item {
 
                 Button {
                     text: "Not now"
-                    Accessible.name: "Unlock workspace later"
+                    enabled: !chaftController.runtimeUnlockInFlight
+                    Accessible.name: "Unlock Chaft later"
                     onClicked: {
                         runtimePassphraseField.text = ""
                         runtimeUnlockDialog.unlockError = ""
@@ -1275,9 +1297,10 @@ Item {
 
                 Button {
                     highlighted: true
-                    text: "Unlock"
-                    enabled: runtimePassphraseField.text.trim().length > 0
-                    Accessible.name: "Unlock workspace"
+                    text: chaftController.runtimeUnlockInFlight ? "Unlocking…" : "Unlock"
+                    enabled: !chaftController.runtimeUnlockInFlight
+                        && runtimePassphraseField.text.trim().length > 0
+                    Accessible.name: "Unlock Chaft"
                     onClicked: runtimeUnlockDialog.attemptUnlock()
                 }
             }
@@ -1290,20 +1313,13 @@ Item {
         }
 
         onOpened: {
-            runtimeUnlockDialog.unlockError = ""
+            runtimeUnlockDialog.unlockError = chaftController.runtimeUnlockError
             runtimeUnlockDialog.showPassphrase = false
-            Qt.callLater(function() {
-                runtimePassphraseField.forceFieldFocus()
-            })
+            Qt.callLater(() => runtimePassphraseField.forceFieldFocus())
         }
 
         onVisibleChanged: {
-            if (visible) {
-                runtimeUnlockDialog.unlockError = ""
-                Qt.callLater(function() {
-                    runtimePassphraseField.forceFieldFocus()
-                })
-            } else {
+            if (!visible) {
                 runtimePassphraseField.text = ""
                 runtimeUnlockDialog.unlockError = ""
             }
@@ -1445,10 +1461,7 @@ Item {
                 root.localPathFromUrl(selectedFile),
                 root.keyTransferFileExtension(transferLabel)))
         }
-        onRejected: {
-            releaseMatchingRecoveryBundle()
-            resetTransfer()
-        }
+        onRejected: resetTransfer()
     }
 
     FileDialog {

@@ -16,6 +16,36 @@ Item {
     readonly property bool rawStoreMode: chaftController.rawEventStoreMode
     readonly property bool needsUnlock: chaftController.runtimeLocked
         || chaftController.runtimeUnlockRequired
+    readonly property string deletionWorkspaceId: app && app.workspaceDeleted
+        ? app.currentWorkspaceId() : ""
+    property bool deletionDeliveryRunning: false
+    property string deletionDeliveryStatus: ""
+    onDeletionWorkspaceIdChanged: {
+        deletionDeliveryRunning = false
+        deletionDeliveryStatus = ""
+    }
+
+    Connections {
+        target: chaftController
+        function onWorkspaceClosureDeliveryStarted(workspaceId) {
+            if (workspaceId === root.deletionWorkspaceId) {
+                root.deletionDeliveryRunning = true
+                root.deletionDeliveryStatus = ""
+            }
+        }
+        function onWorkspaceClosureDeliveryFinished(workspaceId, attempted, contacted) {
+            if (workspaceId !== root.deletionWorkspaceId) {
+                return
+            }
+            root.deletionDeliveryRunning = false
+            root.deletionDeliveryStatus = attempted === 0
+                ? "No saved routes are available. A teammate can still get the update from a reachable peer that has it."
+                : contacted === 0 ? "Sync couldn’t finish at any tried address. Try again when a teammate is reachable."
+                    : "Sync completed at " + contacted + " of " + attempted
+                        + " tried addresses. Delivery to every device is unconfirmed."
+        }
+    }
+
     readonly property var curatedThemeIds: [
         "chaft-signal",
         "chaft-canvas",
@@ -70,7 +100,7 @@ Item {
                 Layout.maximumWidth: 560
                 text: root.app && root.app.workspaceDeleted
                     ? "“" + root.app.workspaceDisplayName(root.app.workspaceSnapshot)
-                        + "” is closed. Copies already on this Mac can remain. Teammates learn it was deleted when they sync with a peer that has the change."
+                        + "” is closed on this device. Existing copies can remain. Teammates get the signed change when they sync with a peer that has it."
                     : (root.rawStoreMode ? "Choose a workspace folder to unlock the full app."
                         : "Messages sync directly between devices when teammates are reachable.")
                 textFormat: Text.PlainText
@@ -78,6 +108,35 @@ Item {
                 font.pixelSize: Tokens.fontSizeMd
                 lineHeight: 1.25
                 wrapMode: Text.WordWrap
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                visible: root.deletionWorkspaceId.length > 0 && !root.needsUnlock
+                spacing: Tokens.space3
+
+                Text {
+                    Layout.fillWidth: true
+                    text: root.deletionDeliveryRunning ? "Trying saved peer addresses…"
+                        : root.deletionDeliveryStatus || "Delivery to every device is unconfirmed."
+                    color: Tokens.textMuted
+                    font.pixelSize: Tokens.fontSizeSm
+                    wrapMode: Text.WordWrap
+                    Accessible.role: Accessible.AlertMessage
+                }
+
+                Button {
+                    objectName: "retryWorkspaceClosureDelivery"
+                    text: "Retry delivery"
+                    enabled: !root.deletionDeliveryRunning
+                    onClicked: {
+                        if (!chaftController.retryWorkspaceClosureDelivery(
+                                root.deletionWorkspaceId,
+                                root.app.workspaceClosurePeerEndpoints(root.deletionWorkspaceId))) {
+                            root.deletionDeliveryStatus = "Couldn’t start delivery. Try again when Chaft is ready."
+                        }
+                    }
+                }
             }
 
             RowLayout {

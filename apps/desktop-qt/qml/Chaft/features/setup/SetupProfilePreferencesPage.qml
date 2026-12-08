@@ -7,6 +7,9 @@ ColumnLayout {
     id: profilePrefsRoot
     required property var setupScroll
     readonly property var app: setupScroll.app
+    property bool notificationSaveFailed: false
+    property bool linkSaveFailed: false
+    property bool motionSaveFailed: false
     property alias identityProfileSection: identityProfileSection
     property alias displayNameField: displayNameField
     property alias profileAvatarPicker: profileAvatarPicker
@@ -212,15 +215,26 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: setupScroll.category === "workspace"
             && chaftController.hasRuntimeWorkspace
-        title: "Workspace lock"
+        id: chaftLockSection
+        readonly property bool locked: chaftController.runtimeLocked
+            || chaftController.runtimeUnlockRequired
+        readonly property string busyReason: chaftController.keyTransferInFlight
+            || chaftController.workspaceOperationInFlight
+            ? "Wait for the current access task to finish."
+            : (app && app.composerContextBusy ? "Wait for your message to finish saving." : "")
+        title: "Lock Chaft"
         collapsible: false
         defaultExpanded: true
 
         Text {
             Layout.fillWidth: true
-            text: chaftController.runtimeUnlocked
-                ? "Lock Chaft to clear the saved passphrase from memory until you unlock it again."
-                : "This workspace is currently locked."
+            text: chaftLockSection.locked
+                ? "Chaft is locked on this device."
+                : chaftController.runtimeUnlockClearable
+                    ? "Lock access to all workspaces in this local profile until you enter the passphrase again."
+                    : chaftController.runtimeUnlocked
+                        ? "This profile’s unlock is managed outside Chaft."
+                        : "Chaft is open. This profile has no saved passphrase to lock."
             color: Tokens.textMuted
             font.pixelSize: Tokens.fontSizeXs
             wrapMode: Text.WordWrap
@@ -228,33 +242,31 @@ ColumnLayout {
 
         Button {
             Layout.fillWidth: true
-            visible: chaftController.runtimeUnlocked
-            text: "Lock workspace"
-            enabled: chaftController.runtimeUnlockClearable
-                && !chaftController.keyTransferInFlight
-                && !chaftController.workspaceOperationInFlight
-                && setupScroll.app
-                && !setupScroll.app.composerContextBusy
-            onClicked: setupScroll.app.lockWorkspace()
-            ToolTip.visible: hovered
-            ToolTip.text: !chaftController.runtimeUnlockClearable
-                ? "Passphrase is provided by environment"
-                : (setupScroll.app
-                    && setupScroll.app.composerContextBusy
-                    ? "Finish the current message operation first"
-                    : "Forget the saved workspace passphrase")
+            visible: !chaftLockSection.locked && chaftController.runtimeUnlockClearable
+            text: "Lock Chaft"
+            enabled: app && chaftLockSection.busyReason.length === 0
+            onClicked: app.lockWorkspace()
         }
 
         Button {
             Layout.fillWidth: true
-            visible: chaftController.runtimeLocked
-            text: "Unlock workspace"
+            visible: chaftLockSection.locked
+            text: "Unlock Chaft"
             highlighted: true
-            enabled: !chaftController.keyTransferInFlight
-                && !chaftController.workspaceOperationInFlight
-            onClicked: chaftController.requestRuntimeUnlock()
-            ToolTip.visible: hovered
-            ToolTip.text: "Show the workspace passphrase prompt"
+            enabled: app && chaftLockSection.busyReason.length === 0
+            onClicked: {
+                app.runtimeUnlockDismissed = false
+                chaftController.requestRuntimeUnlock()
+            }
+        }
+
+        Text {
+            Layout.fillWidth: true
+            visible: text.length > 0
+            text: chaftLockSection.busyReason
+            color: Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeXs
+            wrapMode: Text.WordWrap
         }
     }
 
@@ -366,7 +378,10 @@ ColumnLayout {
         CheckBox {
             text: "Message notifications"
             checked: chaftController.notificationsEnabled
-            onToggled: chaftController.notificationsEnabled = checked
+            onToggled: {
+                profilePrefsRoot.notificationSaveFailed = !chaftController.setNotificationsEnabled(checked)
+                checked = Qt.binding(function() { return chaftController.notificationsEnabled })
+            }
             Accessible.name: "Message notifications"
             Accessible.description: app ? app.notificationScopeText() : "Show desktop notifications while Chaft is open"
         }
@@ -375,7 +390,10 @@ ColumnLayout {
             text: "Sound"
             enabled: chaftController.notificationsEnabled
             checked: chaftController.notificationSoundEnabled
-            onToggled: chaftController.notificationSoundEnabled = checked
+            onToggled: {
+                profilePrefsRoot.notificationSaveFailed = !chaftController.setNotificationSoundEnabled(checked)
+                checked = Qt.binding(function() { return chaftController.notificationSoundEnabled })
+            }
             Accessible.name: "Notification sound"
         }
 
@@ -383,8 +401,21 @@ ColumnLayout {
             text: "Show open-room names and senders"
             enabled: chaftController.notificationsEnabled
             checked: chaftController.notificationPreviewEnabled
-            onToggled: chaftController.notificationPreviewEnabled = checked
+            onToggled: {
+                profilePrefsRoot.notificationSaveFailed = !chaftController.setNotificationPreviewEnabled(checked)
+                checked = Qt.binding(function() { return chaftController.notificationPreviewEnabled })
+            }
             Accessible.name: text
+        }
+
+        Text {
+            Layout.fillWidth: true
+            visible: profilePrefsRoot.notificationSaveFailed
+            text: "Couldn’t save notification preferences. Try the change again."
+            color: Tokens.dangerText
+            font.pixelSize: Tokens.fontSizeSm
+            wrapMode: Text.WordWrap
+            Accessible.role: Accessible.AlertMessage
         }
 
         Text {
@@ -463,8 +494,21 @@ ColumnLayout {
         CheckBox {
             text: "Ask before opening links"
             checked: chaftController.externalLinkConfirmationEnabled
-            onToggled: chaftController.externalLinkConfirmationEnabled = checked
+            onToggled: {
+                profilePrefsRoot.linkSaveFailed = !chaftController.setExternalLinkConfirmationEnabled(checked)
+                checked = Qt.binding(function() { return chaftController.externalLinkConfirmationEnabled })
+            }
             Accessible.name: "Ask before opening external links"
+        }
+
+        Text {
+            Layout.fillWidth: true
+            visible: profilePrefsRoot.linkSaveFailed
+            text: "Couldn’t save the link preference. Try the change again."
+            color: Tokens.dangerText
+            font.pixelSize: Tokens.fontSizeSm
+            wrapMode: Text.WordWrap
+            Accessible.role: Accessible.AlertMessage
         }
 
         Text {
@@ -537,9 +581,22 @@ ColumnLayout {
         CheckBox {
             text: "Reduced motion"
             checked: chaftController.reducedMotionEnabled
-            onToggled: chaftController.reducedMotionEnabled = checked
+            onToggled: {
+                profilePrefsRoot.motionSaveFailed = !chaftController.setReducedMotionEnabled(checked)
+                checked = Qt.binding(function() { return chaftController.reducedMotionEnabled })
+            }
             Accessible.name: "Reduced motion"
             Accessible.description: "Disable interface animations"
+        }
+
+        Text {
+            Layout.fillWidth: true
+            visible: profilePrefsRoot.motionSaveFailed
+            text: "Couldn’t save the motion preference. Try the change again."
+            color: Tokens.dangerText
+            font.pixelSize: Tokens.fontSizeSm
+            wrapMode: Text.WordWrap
+            Accessible.role: Accessible.AlertMessage
         }
 
         Text {

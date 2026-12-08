@@ -1089,7 +1089,7 @@ QtObject {
         return "This device cannot be removed right now."
     }
 
-    function confirmMemberRemoval(deviceId, displayLabel, directoryMember) {
+    function confirmMemberRemoval(deviceId, displayLabel, directoryMember, expectedMembershipEventId) {
         var normalizedDeviceId = String(deviceId || "").trim()
         var workspaceId = root.currentWorkspaceId()
         var member = root.members.find(function(row) {
@@ -1098,7 +1098,8 @@ QtObject {
         if (!member && directoryMember && directoryMember.deviceId === normalizedDeviceId) {
             member = directoryMember
         }
-        if (workspaceId.length === 0 || !member || !root.canRemoveMember(member)) {
+        if (workspaceId.length === 0 || !member || !root.canRemoveMember(member)
+                || (expectedMembershipEventId && member.membershipEventId !== expectedMembershipEventId)) {
             return false
         }
         var label = String(displayLabel || "").trim() || "Unnamed teammate"
@@ -1110,7 +1111,8 @@ QtObject {
                 + "New messages are protected from this device after the access refresh completes.",
             "Remove device",
             "remove-member:" + encodeURIComponent(workspaceId)
-                + "::" + encodeURIComponent(normalizedDeviceId),
+                + "::" + encodeURIComponent(normalizedDeviceId)
+                + (expectedMembershipEventId ? "::" + encodeURIComponent(expectedMembershipEventId) : ""),
             true)
         return true
     }

@@ -339,16 +339,74 @@ Rectangle {
 
             Repeater {
                 model: addWorkspacePopup.showDeletedWorkspaces ? addWorkspacePopup.deletedWorkspaces : []
-                delegate: Text {
+                delegate: ColumnLayout {
+                    id: deletedWorkspaceRow
                     required property var modelData
+                    readonly property string workspaceId: String(modelData.workspaceId || "")
+                    property bool deliveryRunning: false
+                    property string deliveryStatus: ""
                     Layout.fillWidth: true
                     Layout.leftMargin: Tokens.space2
-                    text: root.workspaceDisplayName(modelData)
-                    textFormat: Text.PlainText
-                    color: Tokens.textMuted
-                    font.pixelSize: Tokens.fontSizeSm
-                    elide: Text.ElideRight
-                    Accessible.name: text + ", deleted"
+                    spacing: Tokens.space1
+
+                    Connections {
+                        target: chaftController
+                        function onWorkspaceClosureDeliveryStarted(workspaceId) {
+                            if (workspaceId === deletedWorkspaceRow.workspaceId) {
+                                deletedWorkspaceRow.deliveryRunning = true
+                                deletedWorkspaceRow.deliveryStatus = "Trying saved peer addresses…"
+                            }
+                        }
+                        function onWorkspaceClosureDeliveryFinished(workspaceId, attempted, contacted) {
+                            if (workspaceId === deletedWorkspaceRow.workspaceId) {
+                                deletedWorkspaceRow.deliveryRunning = false
+                                deletedWorkspaceRow.deliveryStatus = attempted === 0
+                                    ? "No saved routes for this workspace."
+                                    : contacted === 0 ? "Sync couldn’t finish at any tried address. Try again later."
+                                        : "Sync completed at " + contacted + " of " + attempted
+                                            + " tried addresses."
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Text {
+                            Layout.fillWidth: true
+                            text: root.workspaceDisplayName(deletedWorkspaceRow.modelData)
+                            textFormat: Text.PlainText
+                            color: Tokens.textMuted
+                            font.pixelSize: Tokens.fontSizeSm
+                            elide: Text.ElideRight
+                            Accessible.name: text + ", deleted"
+                        }
+
+                        Button {
+                            flat: true
+                            text: "Retry delivery"
+                            enabled: !deletedWorkspaceRow.deliveryRunning
+                            Accessible.description: "Try saved addresses for " + root.workspaceDisplayName(deletedWorkspaceRow.modelData)
+                            onClicked: {
+                                var workspaceId = deletedWorkspaceRow.workspaceId
+                                if (!chaftController.retryWorkspaceClosureDelivery(
+                                        workspaceId, root.workspaceClosurePeerEndpoints(workspaceId))) {
+                                    deletedWorkspaceRow.deliveryStatus = "Delivery is unavailable right now."
+                                }
+                            }
+                        }
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: deletedWorkspaceRow.deliveryStatus
+                            ? deletedWorkspaceRow.deliveryStatus + (deletedWorkspaceRow.deliveryRunning
+                                ? "" : " Delivery to every device is unconfirmed.")
+                            : "Delivery to every device is unconfirmed."
+                        color: Tokens.textMuted
+                        font.pixelSize: Tokens.fontSizeXs
+                        wrapMode: Text.WordWrap
+                        Accessible.role: Accessible.AlertMessage
+                    }
                 }
             }
 
