@@ -171,6 +171,8 @@ class ChaftController : public QObject {
   Q_PROPERTY(QObject *timelineModel READ timelineModel CONSTANT)
   Q_PROPERTY(QVariantMap storageFormatStatus READ storageFormatStatus NOTIFY
                  storageFormatStatusChanged)
+  Q_PROPERTY(bool encryptedBackupSourceAvailable READ encryptedBackupSourceAvailable
+                 NOTIFY deviceIdChanged)
   Q_PROPERTY(bool encryptedBackupInFlight READ encryptedBackupInFlight NOTIFY
                  encryptedBackupInFlightChanged)
   Q_PROPERTY(QString currentRuntimeProfileDir READ currentRuntimeProfileDir CONSTANT)
@@ -572,6 +574,7 @@ public:
   Q_INVOKABLE bool retryBlobTransfers(const QString &peerEndpoint);
   QObject *timelineModel();
   QVariantMap storageFormatStatus() const { return m_storageFormatStatus; }
+  bool encryptedBackupSourceAvailable() const;
   bool encryptedBackupInFlight() const { return m_encryptedBackupInFlight; }
   Q_INVOKABLE bool refreshStorageFormatStatus();
   Q_INVOKABLE bool prepareForUpgradeShutdown();

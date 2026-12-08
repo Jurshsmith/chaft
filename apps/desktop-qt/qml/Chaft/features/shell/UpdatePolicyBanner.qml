@@ -79,15 +79,13 @@ Rectangle {
                     if (banner.updater === null) {
                         return ""
                     }
-                    if (banner.updater.policyState === "os_unsupported") {
-                        return "Your local chats continue to work, but Chaft "
-                            + banner.updater.latestVersion
-                            + " requires a newer macOS version."
+                    if (banner.updater.updateCompatibilityMessage?.length > 0) {
+                        return banner.updater.updateCompatibilityMessage
                     }
                     if (banner.updater.policyReason.length > 0) {
                         return banner.updater.policyReason
                     }
-                    if (banner.updater.installMode === "homebrew") {
+                    if (banner.updater.installMode === "homebrew" && banner.updater.updateAvailable) {
                         return "Installed via Homebrew Cask. Run: "
                             + banner.updater.homebrewUpgradeCommand
                     }
@@ -117,10 +115,10 @@ Rectangle {
                 if (banner.updater.policyState === "os_unsupported") {
                     return "Release notes"
                 }
-                if (banner.updater.installMode === "homebrew") {
+                if (banner.updater.installMode === "homebrew" && banner.updater.updateAvailable) {
                     return "Copy brew command"
                 }
-                return banner.updater.policyState === "deprecated" ? "Update now" : "Update…"
+                return banner.updater.updateAvailable ? "Update…" : "Software updates"
             }
             onClicked: {
                 if (banner.updater === null) {
@@ -130,7 +128,7 @@ Rectangle {
                     banner.updater.applyStagedUpdateAndRestart()
                 } else if (banner.updater.policyState === "os_unsupported") {
                     banner.updater.openReleaseNotes()
-                } else if (banner.updater.installMode === "homebrew") {
+                } else if (banner.updater.installMode === "homebrew" && banner.updater.updateAvailable) {
                     banner.copyCommandRequested(banner.updater.homebrewUpgradeCommand)
                 } else {
                     banner.openUpdatesRequested()

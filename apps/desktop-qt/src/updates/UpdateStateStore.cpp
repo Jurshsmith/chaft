@@ -61,6 +61,10 @@ UpdateStateSnapshot parseUpdateStateObject(const QJsonObject &obj) {
       obj.value(QStringLiteral("enforcedAdvisoryUrl")).toString().trimmed();
   state.enforcedLatestVersion =
       obj.value(QStringLiteral("enforcedLatestVersion")).toString().trimmed();
+  state.installAttemptId = obj.value(QStringLiteral("installAttemptId")).toString();
+  state.installAttemptVersion = obj.value(QStringLiteral("installAttemptVersion")).toString();
+  state.installAttemptStartedAt =
+      obj.value(QStringLiteral("installAttemptStartedAt")).toInteger(0);
   return state;
 }
 
@@ -73,6 +77,17 @@ QString updateStatePath(const QString &runtimeDir) {
   }
   const auto path =
       QDir(trimmed).filePath(QStringLiteral("update-state.json"));
+  return desktopPathWithinLimit(path) ? path : QString();
+}
+
+QString updateInstallResultPath(const QString &runtimeDir, const QString &attemptId) {
+  const auto stateFile = updateStatePath(runtimeDir);
+  if (stateFile.isEmpty() || attemptId.size() != 36 ||
+      QUuid::fromString(attemptId).isNull()) {
+    return {};
+  }
+  const auto path = QFileInfo(stateFile).absoluteDir().filePath(
+      QStringLiteral("update-install-%1.result").arg(attemptId));
   return desktopPathWithinLimit(path) ? path : QString();
 }
 
@@ -165,6 +180,12 @@ bool saveUpdateState(const QString &runtimeDir,
              merged.enforcedAdvisoryUrl.trimmed());
   obj.insert(QStringLiteral("enforcedLatestVersion"),
              merged.enforcedLatestVersion.trimmed());
+
+  if (!merged.installAttemptId.isEmpty()) {
+    obj.insert(QStringLiteral("installAttemptId"), merged.installAttemptId);
+    obj.insert(QStringLiteral("installAttemptVersion"), merged.installAttemptVersion);
+    obj.insert(QStringLiteral("installAttemptStartedAt"), merged.installAttemptStartedAt);
+  }
 
   QSaveFile file(path);
   if (!file.open(QIODevice::WriteOnly)) {

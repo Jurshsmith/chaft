@@ -57,11 +57,16 @@ class UpdateController : public QObject {
   Q_PROPERTY(QString latestReleasePageUrl READ latestReleasePageUrl NOTIFY stateChanged)
   Q_PROPERTY(QString latestSha256 READ latestSha256 NOTIFY stateChanged)
   Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY stateChanged)
+  Q_PROPERTY(QString updateCheckError READ updateCheckError NOTIFY stateChanged)
+  Q_PROPERTY(QString updateCompatibilityMessage READ updateCompatibilityMessage NOTIFY stateChanged)
   Q_PROPERTY(bool updateImageVerificationAvailable READ updateImageVerificationAvailable NOTIFY stateChanged)
   Q_PROPERTY(bool verifyingUpdateImage READ verifyingUpdateImage NOTIFY stateChanged)
   Q_PROPERTY(bool updateImageVerified READ updateImageVerified NOTIFY stateChanged)
   Q_PROPERTY(bool updateImageError READ updateImageError NOTIFY stateChanged)
   Q_PROPERTY(QString updateImageStatus READ updateImageStatus NOTIFY stateChanged)
+  Q_PROPERTY(QString updateInstallResult READ updateInstallResult NOTIFY stateChanged)
+  Q_PROPERTY(bool updateInstallResultError READ updateInstallResultError NOTIFY stateChanged)
+  Q_PROPERTY(bool updateInstallResultPending READ updateInstallResultPending NOTIFY stateChanged)
   Q_PROPERTY(bool downloadingUpdate READ downloadingUpdate NOTIFY stateChanged)
   Q_PROPERTY(double downloadProgress READ downloadProgress NOTIFY stateChanged)
   Q_PROPERTY(bool stagedUpdateReady READ stagedUpdateReady NOTIFY stateChanged)
@@ -99,11 +104,16 @@ public:
   QString latestReleasePageUrl() const { return m_latestReleasePageUrl; }
   QString latestSha256() const { return m_latestSha256; }
   QString statusMessage() const { return m_statusMessage; }
+  QString updateCheckError() const { return m_updateCheckError; }
+  QString updateCompatibilityMessage() const { return m_updateCompatibilityMessage; }
   bool updateImageVerificationAvailable() const;
   bool verifyingUpdateImage() const { return m_verifyingUpdateImage; }
   bool updateImageVerified() const { return !m_verifiedUpdatePath.isEmpty(); }
   bool updateImageError() const { return m_updateImageError; }
   QString updateImageStatus() const { return m_updateImageStatus; }
+  QString updateInstallResult() const { return m_updateInstallResult; }
+  bool updateInstallResultError() const { return m_updateInstallResultError; }
+  bool updateInstallResultPending() const { return m_updateInstallResultPending; }
   bool downloadingUpdate() const { return m_downloadingUpdate; }
   double downloadProgress() const { return m_downloadProgress; }
   bool stagedUpdateReady() const { return !m_stagedAppPath.isEmpty(); }
@@ -120,6 +130,7 @@ public:
   Q_INVOKABLE void cancelUpdateDownload();
   Q_INVOKABLE bool applyStagedUpdateAndRestart();
   Q_INVOKABLE void snoozeCurrentUpdate();
+  Q_INVOKABLE void dismissUpdateInstallResult();
 
   void setRuntimeDir(const QString &runtimeDir);
   void setFeedVerifier(std::function<QString(const QString &)> verifier);
@@ -159,6 +170,9 @@ private:
   void clearImageVerification();
   void clearStagedBundle();
   void clearPolicyMetadata();
+  void refreshUpdateInstallResult();
+  void clearUpdateInstallAttempt();
+  void offerManualUpdateAfterInstallFailure(const QString &explanation);
   void beginImageVerification(const QString &localPath, bool deleteDownloadAfter);
   void startDownloadRequest(const QUrl &url, int redirectDepth);
   void abortDownloadInternal();
@@ -213,7 +227,13 @@ private:
   QString m_latestSha256;
   qint64 m_latestSizeBytes = 0;
   QString m_statusMessage;
+  QString m_updateCheckError;
+  QString m_updateCompatibilityMessage;
   QString m_updateImageStatus;
+  QString m_updateInstallResult;
+  bool m_updateInstallResultError = false;
+  bool m_manualInstallFallback = false;
+  bool m_updateInstallResultPending = false;
   QString m_verifiedUpdatePath;
   QString m_stagedBundleDir;
   QString m_stagedAppPath;

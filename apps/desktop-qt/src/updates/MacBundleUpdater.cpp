@@ -110,6 +110,7 @@ detectMacInstallContext(const QString &executablePathOverride) {
 bool launchMacBundleSwap(const MacInstallContext &context,
                          const QString &stagedBundleDir,
                          const QString &stagedAppPath,
+                         const QString &resultPath,
                          QString *errorMessage) {
   auto fail = [errorMessage](const QString &msg) {
     if (errorMessage != nullptr) {
@@ -158,6 +159,8 @@ bool launchMacBundleSwap(const MacInstallContext &context,
       backupAppPath,
       QStringLiteral("--staging-dir"),
       stagedBundleDir,
+      QStringLiteral("--result"),
+      resultPath,
       QStringLiteral("--relaunch"),
   };
 

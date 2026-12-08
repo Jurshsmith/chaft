@@ -452,18 +452,58 @@ Item {
     UpdateRequiredOverlay {
         id: updateRequiredOverlay
         updater: typeof updateController === "undefined" ? null : updateController
-        onExportBackupRequested: root.openSettings("backup")
+        backupEscapeActive: updateBackupDialog.visible
+        onExportBackupRequested: updateBackupDialog.open()
         onCopyCommandRequested: function(command) {
             root.copyTextToClipboard(command, "Homebrew upgrade command")
         }
         onVerifyImageRequested: updateDiskImagePicker.open()
     }
 
-    Connections {
-        target: root
-        function onMainDestinationChanged() {
-            if (!root.settingsDestination && updateRequiredOverlay.backupEscapeActive) {
-                updateRequiredOverlay.backupEscapeActive = false
+    UpdateBackupDialog {
+        id: updateBackupDialog
+        app: root
+        controller: chaftController
+    }
+
+    Dialog {
+        id: updateInstallRecoveryDialog
+        objectName: "updateInstallRecoveryDialog"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        width: Math.min(460, parent.width - Tokens.space4 * 2)
+        visible: typeof updateController !== "undefined"
+            && !updateController.updateRequired
+            && updateController.updateInstallResult.length > 0
+            && !softwareUpdatesDialog.visible
+        title: updateController.updateInstallResultError ? "Update stopped" : "Update installed"
+        closePolicy: Popup.NoAutoClose
+
+        contentItem: ColumnLayout {
+            Text {
+                Layout.fillWidth: true
+                text: updateController.updateInstallResult
+                textFormat: Text.PlainText
+                color: Tokens.textStrong
+                font.pixelSize: Tokens.fontSizeSm
+                wrapMode: Text.WordWrap
+            }
+
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+
+                Button {
+                    text: "Dismiss"
+                    onClicked: updateController.dismissUpdateInstallResult()
+                }
+
+                Button {
+                    visible: updateController.updateInstallResultError
+                    highlighted: true
+                    text: "Software updates"
+                    onClicked: softwareUpdatesDialog.open()
+                }
             }
         }
     }
@@ -552,10 +592,33 @@ Item {
 
             Text {
                 Layout.fillWidth: true
+                id: menuUpdateStatus
                 text: updateController.checking ? "Checking for updates…" : updateController.statusMessage
                 visible: text.length > 0
                 textFormat: Text.PlainText
                 color: Tokens.textMuted
+                font.pixelSize: Tokens.fontSizeSm
+                wrapMode: Text.WordWrap
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: updateController.updateInstallResultPending
+                    ? "Checking the previous update’s result…"
+                    : updateController.updateInstallResult
+                visible: text.length > 0
+                textFormat: Text.PlainText
+                color: updateController.updateInstallResultError ? Tokens.warningText : Tokens.textMuted
+                font.pixelSize: Tokens.fontSizeSm
+                wrapMode: Text.WordWrap
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: updateController.updateCompatibilityMessage
+                visible: text.length > 0 && menuUpdateStatus.text !== text
+                textFormat: Text.PlainText
+                color: Tokens.warningText
                 font.pixelSize: Tokens.fontSizeSm
                 wrapMode: Text.WordWrap
             }
@@ -722,6 +785,7 @@ Item {
                         && !updateController.verifyingUpdateImage
                         && !updateController.downloadingUpdate
                         && !updateController.installingUpdate
+                        && !updateController.updateInstallResultPending
                     onClicked: {
                         softwareUpdatesDialog.handoffError = ""
                         if (updateController.stagedUpdateReady) {
@@ -1136,6 +1200,8 @@ Item {
         width: Math.min(root.width - 48, 420)
         height: Math.min(implicitHeight, Math.max(220, root.height - Tokens.space6))
         visible: chaftController.runtimeUnlockRequired && !root.runtimeUnlockDismissed
+            && !(typeof updateController !== "undefined" && updateController.updateRequired)
+            && !updateBackupDialog.visible && !updateInstallRecoveryDialog.visible
         closePolicy: chaftController.runtimeUnlockInFlight ? Popup.NoAutoClose : Popup.CloseOnEscape
         title: "Unlock Chaft"
 
@@ -1249,18 +1315,11 @@ Item {
         onOpened: {
             runtimeUnlockDialog.unlockError = chaftController.runtimeUnlockError
             runtimeUnlockDialog.showPassphrase = false
-            Qt.callLater(function() {
-                runtimePassphraseField.forceFieldFocus()
-            })
+            Qt.callLater(() => runtimePassphraseField.forceFieldFocus())
         }
 
         onVisibleChanged: {
-            if (visible) {
-                runtimeUnlockDialog.unlockError = chaftController.runtimeUnlockError
-                Qt.callLater(function() {
-                    runtimePassphraseField.forceFieldFocus()
-                })
-            } else {
+            if (!visible) {
                 runtimePassphraseField.text = ""
                 runtimeUnlockDialog.unlockError = ""
             }

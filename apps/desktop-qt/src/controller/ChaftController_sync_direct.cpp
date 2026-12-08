@@ -1233,7 +1233,8 @@ bool ChaftController::runRuntimeHydration(quint64 generation, quint64 summariesG
     const auto deviceFn = m_deviceIdJson;
     const auto listFn = m_listWorkspacesJson;
     const auto listPageFn = m_listWorkspacePageJson;
-    const auto respondCompromiseFn = m_respondCompromiseJson;
+    const bool backupOnlyUnlock = unlockAttempt && m_updateSyncBlocked;
+    const auto respondCompromiseFn = m_updateSyncBlocked ? nullptr : m_respondCompromiseJson;
     const auto snapshotFn = m_runtimeSnapshotJson;
     const auto snapshotLatestFn = m_runtimeSnapshotLatestJson;
     const auto freeString = m_freeString;
@@ -1243,7 +1244,8 @@ bool ChaftController::runRuntimeHydration(quint64 generation, quint64 summariesG
     return m_executor.submit([guard, deviceFn, listFn, listPageFn,
                               respondCompromiseFn, snapshotFn, snapshotLatestFn,
                               freeString, runtimeDir, identityFile, requestedWorkspaceId,
-                              generation, summariesGeneration, timelineLimit, unlockAttempt]() {
+                              generation, summariesGeneration, timelineLimit, unlockAttempt,
+                              backupOnlyUnlock]() {
       const auto runtimeDirBytes = runtimeDir.toUtf8();
       const auto identityFileBytes = identityFile.toUtf8();
 
@@ -1267,7 +1269,7 @@ bool ChaftController::runRuntimeHydration(quint64 generation, quint64 summariesG
           &summariesError);
 
       auto selectedWorkspaceId = requestedWorkspaceId;
-      if (selectedWorkspaceId.isEmpty() && !summaries.isEmpty()) {
+      if (!backupOnlyUnlock && selectedWorkspaceId.isEmpty() && !summaries.isEmpty()) {
         selectedWorkspaceId = summaries.first()
                                   .toMap()
                                   .value(QStringLiteral("workspaceId"))
@@ -1278,7 +1280,7 @@ bool ChaftController::runRuntimeHydration(quint64 generation, quint64 summariesG
       QString snapshotError;
       QString compromiseSummary;
       QString compromiseError;
-      if (!selectedWorkspaceId.isEmpty()) {
+      if (!backupOnlyUnlock && !selectedWorkspaceId.isEmpty()) {
         const auto workspaceIdBytes = selectedWorkspaceId.toUtf8();
         if (respondCompromiseFn != nullptr) {
           char *raw = respondCompromiseFn(runtimeDirBytes.constData(),
@@ -1305,7 +1307,8 @@ bool ChaftController::runRuntimeHydration(quint64 generation, quint64 summariesG
           guard.data(),
           [guard, deviceValue, deviceError, summaries, summariesError,
            selectedWorkspaceId, snapshotValue, snapshotError, compromiseSummary,
-           compromiseError, requestedWorkspaceId, generation, summariesGeneration, unlockAttempt]() {
+           compromiseError, requestedWorkspaceId, generation, summariesGeneration, unlockAttempt,
+           backupOnlyUnlock]() {
             if (guard.isNull() || (!unlockAttempt && guard->m_runtimeUnlockInFlight)) {
               return;
             }
@@ -1316,7 +1319,8 @@ bool ChaftController::runRuntimeHydration(quint64 generation, quint64 summariesG
             if (unlockAttempt) {
               guard->m_runtimeUnlockInFlight = false;
               if (!hydrationStillCurrent || deviceValue.isEmpty() ||
-                  (!selectedWorkspaceId.isEmpty() && snapshotValue.isEmpty())) {
+                  !summariesError.isEmpty() || (!backupOnlyUnlock &&
+                      !selectedWorkspaceId.isEmpty() && snapshotValue.isEmpty())) {
                 const bool decryptionFailed = isRuntimeUnlockError(deviceError) ||
                     isRuntimeUnlockError(snapshotError) || isRuntimeUnlockError(summariesError);
                 guard->clearStoredRuntimeUnlockPassphrase();
@@ -1337,6 +1341,13 @@ bool ChaftController::runRuntimeHydration(quint64 generation, quint64 summariesG
                 guard->m_deviceId = deviceId;
                 emit guard->deviceIdChanged();
               }
+            }
+            if (backupOnlyUnlock) {
+              guard->setSyncStatus(QStringLiteral("Local profile available for encrypted backup."));
+              if (!guard->m_updateSyncBlocked) {
+                guard->queueRuntimeHydration();
+              }
+              return;
             }
             guard->startRuntimeBackgroundServices();
 
