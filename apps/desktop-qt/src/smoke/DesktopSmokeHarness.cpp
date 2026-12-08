@@ -348,16 +348,16 @@ bool desktopSmokeSnapshotContainsText(const QVariantMap &snapshot,
 bool desktopSmokeSnapshotSettled(ChaftController *controller,
                                  const QVariantMap &snapshot,
                                  const QString &expectedText,
-                                 const QString &expectedChannelId) {
+                                 const QString &expectedChannelId,
+                                 const QString &directMessageChannelId) {
   if (controller == nullptr || controller->workspaceOperationInFlight() ||
       controller->timelineLoadInFlight()) {
     return false;
   }
   if (controller->smokeUiState() == QStringLiteral("direct-message")) {
-    const auto channelId = controller->lastCreatedChannelId().trimmed();
-    return !channelId.isEmpty() &&
+    return !directMessageChannelId.isEmpty() &&
            snapshot.value(QStringLiteral("timelineChannelId")).toString() ==
-               channelId;
+               directMessageChannelId;
   }
   if (!desktopSmokeSnapshotContainsText(snapshot, expectedText)) {
     return false;
@@ -634,13 +634,15 @@ void configureDesktopSmoke(QCoreApplication *app,
       std::make_shared<bool>(controller->syncInFlight());
   const auto observedSyncCompletion =
       std::make_shared<bool>(!readyRequiresSync);
+  const auto directMessageChannelId = std::make_shared<QString>();
 
   const auto checkSnapshot = [app, controller, engine, expectedText,
                               expectedChannelId, readyFilePath, readyText,
                               readyFileWritten, observedSyncCompletion,
                               screenshotPath, expectNoWorkspace, completed,
                               screenshotDelayMs, expectReachable,
-                              expectedReachabilityRoute, timeoutTimer]() {
+                              expectedReachabilityRoute, timeoutTimer,
+                              directMessageChannelId]() {
     if (*completed) {
       return;
     }
@@ -648,7 +650,8 @@ void configureDesktopSmoke(QCoreApplication *app,
     if (!*readyFileWritten) {
       if (!*observedSyncCompletion ||
           !desktopSmokeSnapshotSettled(controller, snapshot, readyText,
-                                       expectedChannelId) ||
+                                       expectedChannelId,
+                                       *directMessageChannelId) ||
           (expectReachable && !desktopSmokeReachabilityMatches(
                                   controller, expectedReachabilityRoute))) {
         return;
@@ -673,7 +676,8 @@ void configureDesktopSmoke(QCoreApplication *app,
         return;
       }
     } else if (!desktopSmokeSnapshotSettled(
-                   controller, snapshot, expectedText, expectedChannelId)) {
+                   controller, snapshot, expectedText, expectedChannelId,
+                   *directMessageChannelId)) {
       return;
     }
     if (expectReachable && !desktopSmokeReachabilityMatches(
@@ -753,8 +757,22 @@ void configureDesktopSmoke(QCoreApplication *app,
   QObject::connect(controller,
                    &ChaftController::workspaceOperationInFlightChanged, app,
                    checkSnapshot, Qt::QueuedConnection);
-  QObject::connect(controller, &ChaftController::lastCreatedChannelChanged, app,
-                   checkSnapshot, Qt::QueuedConnection);
+  if (controller->smokeUiState() == QStringLiteral("direct-message")) {
+    QObject::connect(
+        controller, &ChaftController::directMessageOpenFinished, app,
+        [controller, directMessageChannelId, checkSnapshot](
+            const QString &workspaceId, const QString &deviceId,
+            const QString &channelId, const QString &outcome) {
+          if (workspaceId != controller->selectedWorkspaceId() ||
+              deviceId != QStringLiteral("dev_visual_smoke_member") ||
+              outcome != QStringLiteral("saved")) {
+            return;
+          }
+          *directMessageChannelId = channelId;
+          checkSnapshot();
+        },
+        Qt::QueuedConnection);
+  }
   QObject::connect(controller, &ChaftController::hostedPeerChanged, app,
                    checkSnapshot, Qt::QueuedConnection);
   QTimer::singleShot(0, app, checkSnapshot);
