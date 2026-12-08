@@ -7,6 +7,11 @@ SetupSection {
     id: advancedAccessSection
     required property var setupScroll
     readonly property var app: setupScroll.app
+    property alias addAnotherDeviceRecoveryPanel: addAnotherDeviceRecoveryPanel
+    property alias addDeviceRecoveryPassphraseConfirmationField: addDeviceRecoveryPassphraseConfirmationField
+    property alias addDeviceRecoveryPassphraseField: addDeviceRecoveryPassphraseField
+    property alias recoveryPassphraseConfirmationField: recoveryPassphraseConfirmationField
+    property alias recoveryPassphraseField: recoveryPassphraseField
     property alias workspaceKeyField: workspaceKeyField
     Layout.fillWidth: true
     visible: setupScroll.category === "devices"

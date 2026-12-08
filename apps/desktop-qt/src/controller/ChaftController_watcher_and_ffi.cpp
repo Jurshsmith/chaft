@@ -336,7 +336,7 @@ bool ChaftController::storeRuntimeUnlockPassphrase(const QString &passphrase) {
                                  passphraseBytes.constData())) {
       setRuntimeUnlockRequired(true);
       setRuntimeUnlockError(QStringLiteral(
-          "Chaft couldn’t unlock access to the local profile. Check that the profile folder is available and writable, then try again."));
+          "Chaft couldn’t prepare the local profile unlock. Restart Chaft and try again."));
       setSyncStatus(QStringLiteral("local profile unlock failed"));
       return false;
     }
