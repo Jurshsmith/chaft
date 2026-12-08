@@ -1,10 +1,120 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Window
 import QtCore
 import Chaft
 
 QtObject {
+    id: actions
     required property var root
+    property var notificationTargets: []
+    property var openingNotification: null
+    property Timer notificationOpenTimer: Timer {
+        interval: 250
+        repeat: true
+        running: actions.openingNotification !== null
+        onTriggered: actions.continueNotificationOpen()
+    }
+
+    function openNotificationTarget(workspaceId, channelId, messageId) {
+        if (!workspaceId || !channelId || !messageId) return
+        if (root.visibility === Window.Minimized) root.showNormal()
+        else if (!root.visible) root.show()
+        root.raise()
+        root.requestActivate()
+        enqueueNotification(workspaceId, channelId, messageId)
+    }
+
+    function enqueueNotification(workspaceId, channelId, messageId) {
+        var key = JSON.stringify([workspaceId, channelId, messageId])
+        var target = notificationTargets.find(function(item) { return item.key === key })
+        if (!target) {
+            target = {key: key, workspaceId: workspaceId, channelId: channelId, messageId: messageId, status: ""}
+            notificationTargets = notificationTargets.concat(target)
+        }
+        if (!openingNotification) resumeNotification(target)
+    }
+
+    function resumeNotification(target) {
+        if (!target || openingNotification || target.status === "deleted") return
+        if (chaftController.runtimeUnlockRequired) {
+            root.runtimeUnlockDismissed = false
+            return
+        }
+        openingNotification = Object.assign({}, target, {deadline: Date.now() + 20000, stage: ""})
+        continueNotificationOpen()
+    }
+
+    function deferNotification(status) {
+        var target = openingNotification
+        if (!target) return
+        notificationTargets = notificationTargets.map(function(item) {
+            return item.key === target.key ? Object.assign({}, item, {status: status}) : item
+        })
+        openingNotification = null
+    }
+
+    function dismissNotification(target) {
+        if (openingNotification && openingNotification.key === target.key) openingNotification = null
+        notificationTargets = notificationTargets.filter(function(item) { return item.key !== target.key })
+    }
+
+    function notificationStatusText(target) {
+        if (!target) return ""
+        if (openingNotification && openingNotification.key === target.key) return "Opening notification message…"
+        if (chaftController.runtimeUnlockRequired) return "Unlock the workspace to open the notification message."
+        if (target.status === "deleted") return "The workspace for this notification was deleted."
+        if (target.status === "workspace") return "The workspace for this notification is unavailable on this Mac."
+        if (target.status === "room") return "This notification’s conversation is unavailable on this Mac."
+        if (target.status === "message") return "Couldn’t load this message. Check for new history, then try again."
+        if (target.status === "blocked") {
+            return root.canOpenNotificationTarget() ? "A notification message is waiting to open."
+                : "Finish the current action to open the notification message."
+        }
+        if (target.status === "timeout") return "This message took too long to open. Try again when the workspace has loaded."
+        return "A notification message is waiting to open."
+    }
+
+    function continueNotificationOpen() {
+        var target = openingNotification
+        if (!target) return
+        if (root.workspaceStatus.workspaceIsDeleted(target.workspaceId)) return deferNotification("deleted")
+        if (!root.canOpenNotificationTarget() || !root.runtimeWorkReady) return deferNotification("blocked")
+        if (Date.now() >= target.deadline) return deferNotification("timeout")
+        if (target.workspaceId !== root.currentWorkspaceId()) {
+            if (target.stage) return deferNotification("blocked")
+            if (!(chaftController.workspaceSummaries || []).some(function(item) {
+                return item.workspaceId === target.workspaceId
+            }) || !root.selectWorkspaceId(target.workspaceId)) return deferNotification("workspace")
+            openingNotification = Object.assign({}, target, {stage: "workspace"})
+            return
+        }
+        if (target.workspaceId !== String(root.workspaceSnapshot.workspaceId || "")) return
+        if (!root.hasChannelId(target.channelId) && root.channelCount <= root.channels.length) {
+            if (root.selectedChannelTimelineReady || root.channels.length > 0) return deferNotification("room")
+            return
+        }
+        if (root.selectedChannelKey !== target.channelId || !root.conversationDestination || root.searchHasTerms) {
+            if (target.stage === "room" || target.stage === "message") return deferNotification("blocked")
+            if (!root.selectChannelId(target.channelId, false)) return deferNotification("room")
+            openingNotification = Object.assign({}, target, {stage: "room"})
+            return
+        }
+        if (!root.selectedChannelTimelineReady || root.workspaceOperationInFlight) return
+        if (target.stage !== "message" && !root.openTimelineMessageById(target.messageId)) {
+            return deferNotification("message")
+        }
+        var context = root.timelineMessageContext
+        if (context && context.workspaceId === target.workspaceId && context.channelId === target.channelId
+                && context.messageId === target.messageId) {
+            if (context.state === "failed") return deferNotification("message")
+            if (context.state === "loading") {
+                if (target.stage !== "message") openingNotification = Object.assign({}, target, {stage: "message"})
+                return
+            }
+        }
+        dismissNotification(target)
+    }
 
     function setKeyKitReminder(workspaceId, pending) {
         var normalizedWorkspaceId = String(workspaceId || "").trim()

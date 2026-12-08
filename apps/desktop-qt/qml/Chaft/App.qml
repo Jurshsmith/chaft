@@ -847,9 +847,9 @@ ApplicationWindow {
     function windowUnreadCount() { return statusLogic.windowUnreadCount() }
     function unreadCountTitleLabel(count) { return statusLogic.unreadCountTitleLabel(count) }
     function openNotificationTarget(workspaceId, channelId, messageId) {
-        statusLogic.openNotificationTarget(workspaceId, channelId, messageId)
+        actionsLogic.openNotificationTarget(workspaceId, channelId, messageId)
     }
-    function openPendingNotificationTarget() { statusLogic.openPendingNotificationTarget() }
+    readonly property alias notificationNavigation: actionsLogic
     function canOpenNotificationTarget() {
         return !appDialogs.overlayHasFocus() && !root.composerContextChangeBlocked()
     }

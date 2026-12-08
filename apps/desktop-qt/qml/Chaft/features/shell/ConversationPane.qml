@@ -260,9 +260,51 @@ Rectangle {
         }
     }
 
+    Rectangle {
+        id: notificationContinuation
+        anchors.top: parent.top
+        anchors.left: parent.left
+        anchors.right: parent.right
+        readonly property var navigation: pane.root.notificationNavigation
+        readonly property var target: navigation.notificationTargets[0] || null
+        visible: target !== null
+        height: visible ? notificationContinuationRow.implicitHeight + Tokens.space2 * 2 : 0
+        color: Tokens.surfaceRaised
+
+        RowLayout {
+            id: notificationContinuationRow
+            anchors.fill: parent
+            anchors.margins: Tokens.space2
+            spacing: Tokens.space2
+            Text {
+                Layout.fillWidth: true
+                text: notificationContinuation.navigation.notificationStatusText(notificationContinuation.target)
+                textFormat: Text.PlainText
+                color: Tokens.textStrong
+                font.pixelSize: Tokens.fontSizeXs
+                wrapMode: Text.WordWrap
+                Accessible.role: Accessible.StatusBar
+                Accessible.name: text
+            }
+            Button {
+                visible: notificationContinuation.target && notificationContinuation.target.status !== "deleted"
+                enabled: !notificationContinuation.navigation.openingNotification
+                    && (chaftController.runtimeUnlockRequired || root.canOpenNotificationTarget())
+                text: chaftController.runtimeUnlockRequired ? "Unlock workspace" : "Open message"
+                onClicked: notificationContinuation.navigation.resumeNotification(notificationContinuation.target)
+            }
+            Button {
+                flat: true
+                text: "Dismiss"
+                onClicked: notificationContinuation.navigation.dismissNotification(notificationContinuation.target)
+            }
+        }
+    }
+
     ColumnLayout {
         id: conversationView
         anchors.fill: parent
+        anchors.topMargin: notificationContinuation.height
         visible: root.conversationDestination && !root.searchHasTerms
         spacing: 0
 
@@ -801,6 +843,7 @@ Rectangle {
     WorkspaceSearchPane {
         id: searchResults
         anchors.fill: parent
+        anchors.topMargin: notificationContinuation.height
         visible: root.conversationDestination && root.searchHasTerms
         app: pane.root
     }
@@ -808,6 +851,7 @@ Rectangle {
     SettingsView {
         id: setupPanel
         anchors.fill: parent
+        anchors.topMargin: notificationContinuation.height
         visible: root.settingsDestination
             || (root.peopleAccessDestination && chaftController.hasRuntimeWorkspace)
         app: root

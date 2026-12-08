@@ -25,7 +25,6 @@ QtObject {
     readonly property bool hasWorkspaceContent: root.demoTourActive === true || (hasRuntimeController
         && ((chaftController.hasRuntimeWorkspace === true && !workspaceDeleted)
             || chaftController.rawEventStoreMode === true))
-    property var pendingNotificationTarget: null
     property var directMessageAttempt: ({})
     property var roomMembershipAttempts: ({})
     property Connections roomMembershipConnection: Connections {
@@ -60,13 +59,6 @@ QtObject {
             demoMessage("4", "demo-design", "sam", "Sam Rivera", 290, "The updated room layout is ready for review. Take a look when you have a moment.")
         ]
     })
-    property Timer notificationOpenTimer: Timer {
-        interval: 300
-        repeat: true
-        running: statusLogicRoot.pendingNotificationTarget !== null
-        onTriggered: statusLogicRoot.openPendingNotificationTarget()
-    }
-
     function channelAccessHistoryToggleText(limit, expanded) {
         var rows = root.selectedChannelAccessHistory || []
         if (expanded) {
@@ -814,75 +806,6 @@ QtObject {
         chaftController.showDesktopNotification("Chaft", message,
             chaftController.notificationSoundEnabled, source.workspaceId, source.channelId,
             newest.messageId, newest.eventId)
-    }
-
-    function openNotificationTarget(workspaceId, channelId, messageId) {
-        if (!workspaceId || !channelId || !messageId) {
-            return
-        }
-        if (root.visibility === Window.Minimized) {
-            root.showNormal()
-        } else if (!root.visible) {
-            root.show()
-        }
-        root.raise()
-        root.requestActivate()
-        statusLogicRoot.pendingNotificationTarget = {
-            workspaceId: workspaceId, channelId: channelId, messageId: messageId,
-            expiresAt: Date.now() + 20000
-        }
-        statusLogicRoot.openPendingNotificationTarget()
-    }
-
-    function openPendingNotificationTarget() {
-        var target = statusLogicRoot.pendingNotificationTarget
-        if (target === null) {
-            return
-        }
-        if (Date.now() >= target.expiresAt) {
-            statusLogicRoot.pendingNotificationTarget = null
-            root.toastHost.show("info", "Open the conversation from the workspace to see this message.")
-            return
-        }
-        if (statusLogicRoot.workspaceIsDeleted(target.workspaceId)) {
-            statusLogicRoot.pendingNotificationTarget = null
-            root.toastHost.show("info", "This workspace has been deleted.")
-            return
-        }
-        if (!root.runtimeWorkReady || !root.canOpenNotificationTarget()) {
-            return
-        }
-        if (target.workspaceId !== root.currentWorkspaceId()) {
-            if (!(chaftController.workspaceSummaries || []).some(function(item) {
-                    return item.workspaceId === target.workspaceId
-                })
-                    || !root.selectWorkspaceId(target.workspaceId)) {
-                statusLogicRoot.pendingNotificationTarget = null
-                root.toastHost.show("info", "This workspace is unavailable.")
-            }
-            return
-        }
-        if (target.workspaceId !== String(root.workspaceSnapshot.workspaceId || "")
-                || root.channels.length === 0) {
-            return
-        }
-        if (!root.hasChannelId(target.channelId)) {
-            if (root.channelCount > root.channels.length && root.selectChannelId(target.channelId, false)) {
-                return
-            }
-            statusLogicRoot.pendingNotificationTarget = null
-            root.toastHost.show("info", "This conversation is unavailable.")
-            return
-        }
-        if (root.selectedChannelKey !== target.channelId || !root.conversationDestination || root.searchHasTerms) {
-            root.selectChannelId(target.channelId, false)
-            return
-        }
-        if (!root.selectedChannelTimelineReady || root.workspaceOperationInFlight) {
-            return
-        }
-        statusLogicRoot.pendingNotificationTarget = null
-        root.openTimelineMessageById(target.messageId)
     }
 
     function screenAvailableWidthLimit() {
