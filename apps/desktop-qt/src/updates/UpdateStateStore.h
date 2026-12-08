@@ -21,9 +21,13 @@ struct UpdateStateSnapshot {
   QString enforcedCve;
   QString enforcedAdvisoryUrl;
   QString enforcedLatestVersion;
+  QString installAttemptId;
+  QString installAttemptVersion;
+  qint64 installAttemptStartedAt = 0;
 };
 
 QString updateStatePath(const QString &runtimeDir);
+QString updateInstallResultPath(const QString &runtimeDir, const QString &attemptId);
 
 UpdateStateSnapshot loadUpdateState(const QString &runtimeDir);
 

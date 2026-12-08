@@ -546,7 +546,7 @@ class InviteFormContracts(unittest.TestCase):
     def test_message_refresh_does_not_depend_on_a_receiver_action(self) -> None:
         auto_sync = function_body(self.app, "syncSelectedPeerIfReady")
         reconcile_due = auto_sync.index("hostedRuntimeReconcileDue")
-        network_endpoint = auto_sync.index("preferredSyncPeerEndpoint()")
+        network_endpoint = auto_sync.index("nextAutomaticSyncEndpoint()")
         self.assertLess(reconcile_due, network_endpoint)
 
         hosted_timer = object_block(self.app, "Timer", "hostedRuntimeReconcileTimer")

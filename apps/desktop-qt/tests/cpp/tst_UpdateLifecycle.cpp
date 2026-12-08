@@ -6,6 +6,7 @@
 #include "ffi/FfiJsonHelpers.h"
 #include "ffi/FfiTypes.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -15,6 +16,7 @@
 #include <QProcess>
 #include <QSignalSpy>
 #include <QTemporaryDir>
+#include <QUuid>
 #include <QtTest/QtTest>
 
 namespace {
@@ -25,6 +27,7 @@ using chaft::desktop::UpdateStateSnapshot;
 using chaft::desktop::VerifyUpdateFeedV2ResultJsonFn;
 using chaft::desktop::loadUpdateState;
 using chaft::desktop::saveUpdateState;
+using chaft::desktop::updateInstallResultPath;
 
 struct SignedTestFixtures {
   QByteArray trustStore;
@@ -317,6 +320,57 @@ private slots:
 #endif
   }
 
+  void helperOutcomeIsVisibleAcrossRestartUntilDismissed() {
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    UpdateController current;
+    UpdateStateSnapshot state;
+    state.enforcedForVersion = current.currentVersion();
+    state.enforcedState = QStringLiteral("security_required");
+    state.enforcedSyncBlocked = true;
+    state.installAttemptId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    state.installAttemptVersion = QStringLiteral("9.9.9");
+    state.installAttemptStartedAt = QDateTime::currentSecsSinceEpoch();
+    QVERIFY(saveUpdateState(temp.path(), state));
+
+    const auto path = updateInstallResultPath(temp.path(), state.installAttemptId);
+    QVERIFY(!path.isEmpty());
+    {
+      QFile result(path);
+      QVERIFY(result.open(QIODevice::WriteOnly));
+      QCOMPARE(result.write("replace_failed"), 14);
+    }
+    const auto restarted = [&temp] {
+      auto updater = std::make_unique<UpdateController>();
+      updater->setRuntimeDir(temp.path());
+      return updater;
+    };
+    auto before = restarted();
+    QVERIFY(before->updateRequired());
+    QVERIFY(before->syncBlocked());
+    QVERIFY(before->updateInstallResultError());
+    QVERIFY(before->updateInstallResult().contains(QStringLiteral("could not replace")));
+    auto after = restarted();
+    QCOMPARE(before->updateInstallResult(), after->updateInstallResult());
+    after->dismissUpdateInstallResult();
+    auto dismissed = restarted();
+    QVERIFY(dismissed->updateInstallResult().isEmpty());
+    QVERIFY(dismissed->updateRequired());
+    QVERIFY(!QFile::exists(path));
+
+    state.installAttemptId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    state.installAttemptVersion = current.currentVersion();
+    QVERIFY(saveUpdateState(temp.path(), state));
+    {
+      QFile result(updateInstallResultPath(temp.path(), state.installAttemptId));
+      QVERIFY(result.open(QIODevice::WriteOnly));
+      QCOMPARE(result.write("relaunch_failed"), 15);
+    }
+    auto updated = restarted();
+    QVERIFY(!updated->updateInstallResultError());
+    QVERIFY(updated->updateInstallResult().contains(QStringLiteral("automatic restart")));
+  }
+
   void macUpdateHelperPerformsAtomicBundleSwapAndValidation() {
 #if defined(Q_OS_MACOS) && defined(CHAFT_TEST_UPDATE_HELPER_PATH)
     const QString helperPath = QStringLiteral(CHAFT_TEST_UPDATE_HELPER_PATH);
@@ -328,6 +382,8 @@ private slots:
     const QString stagingDir = temp.filePath(QStringLiteral(".Chaft-update-stage"));
     const QString stagedApp = stagingDir + QStringLiteral("/Chaft.app");
     const QString backupApp = temp.filePath(QStringLiteral(".Chaft-backup.app"));
+    const QString resultPath = updateInstallResultPath(
+        temp.path(), QUuid::createUuid().toString(QUuid::WithoutBraces));
     QVERIFY(QDir().mkpath(targetApp + QStringLiteral("/Contents/MacOS")));
     QVERIFY(QDir().mkpath(stagedApp + QStringLiteral("/Contents/MacOS")));
 
@@ -351,10 +407,17 @@ private slots:
                                   stagedApp,
                                   QStringLiteral("--backup-app"),
                                   backupApp,
+                                  QStringLiteral("--result"),
+                                  resultPath,
                               });
     QVERIFY(badProc.waitForFinished(5000));
     QVERIFY(badProc.exitCode() != 0);
     QVERIFY(QFileInfo::exists(targetApp + QStringLiteral("/Contents/old.txt")));
+    {
+      QFile result(resultPath);
+      QVERIFY(result.open(QIODevice::ReadOnly));
+      QCOMPARE(result.readAll(), QByteArray("invalid_paths"));
+    }
 
     // 2. Spawn short-lived child process, let helper wait for exit and swap bundles atomically.
     QProcess sleeper;
@@ -377,6 +440,8 @@ private slots:
                                    stagingDir,
                                    QStringLiteral("--wait-timeout-ms"),
                                    QStringLiteral("10000"),
+                                   QStringLiteral("--result"),
+                                   resultPath,
                                });
     QVERIFY(sleeper.waitForFinished(5000));
     QVERIFY(swapProc.waitForFinished(5000));
@@ -386,6 +451,30 @@ private slots:
     QVERIFY(QFileInfo::exists(targetApp + QStringLiteral("/Contents/new.txt")));
     QVERIFY(!QFileInfo::exists(backupApp));
     QVERIFY(!QFileInfo::exists(stagingDir));
+    {
+      QFile result(resultPath);
+      QVERIFY(result.open(QIODevice::ReadOnly));
+      QCOMPARE(result.readAll(), QByteArray("installed"));
+    }
+
+    // A running parent is left untouched when it does not exit in time.
+    QVERIFY(QDir().mkpath(stagedApp));
+    QProcess timeoutProc;
+    timeoutProc.start(helperPath, {
+        QStringLiteral("--parent-pid"),
+        QString::number(QCoreApplication::applicationPid()),
+        QStringLiteral("--target-app"), targetApp,
+        QStringLiteral("--staged-app"), stagedApp,
+        QStringLiteral("--backup-app"), backupApp,
+        QStringLiteral("--wait-timeout-ms"), QStringLiteral("100"),
+        QStringLiteral("--result"), resultPath,
+    });
+    QVERIFY(timeoutProc.waitForFinished(5000));
+    QCOMPARE(timeoutProc.exitCode(), 3);
+    QVERIFY(QFileInfo::exists(targetApp + QStringLiteral("/Contents/new.txt")));
+    QFile result(resultPath);
+    QVERIFY(result.open(QIODevice::ReadOnly));
+    QCOMPARE(result.readAll(), QByteArray("shutdown_timeout"));
 #endif
   }
 };

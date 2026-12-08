@@ -353,7 +353,7 @@ void ChaftController::runWorkspaceCompromiseRotation(quint64 generation) {
     });
   }
 
-void ChaftController::runWorkspaceCompromiseDetection() {
+bool ChaftController::runWorkspaceCompromiseDetection() {
     setKeyTransferInFlight(true);
     const QPointer<ChaftController> guard(this);
     const auto detectFn = m_detectCompromiseJson;
@@ -361,8 +361,8 @@ void ChaftController::runWorkspaceCompromiseDetection() {
     const auto runtimeDir = m_runtimeDir;
     const auto identityFile = m_identityFile;
     const auto workspaceId = m_workspaceId;
-    m_executor.submit([guard, detectFn, freeString, runtimeDir,
-                                    identityFile, workspaceId]() {
+    const bool accepted = m_executor.submit([guard, detectFn, freeString, runtimeDir,
+                                              identityFile, workspaceId]() {
       const auto runtimeDirBytes = runtimeDir.toUtf8();
       const auto identityFileBytes = identityFile.toUtf8();
       const auto workspaceIdBytes = workspaceId.toUtf8();
@@ -374,32 +374,35 @@ void ChaftController::runWorkspaceCompromiseDetection() {
                    workspaceIdBytes.constData()),
           freeString, &error);
       const auto value = resultValueFromWorkerJson(json, &error);
-      const auto status =
-          value.isEmpty() ? error : compromiseReportSummaryText(value);
+      const bool success = value.value(QStringLiteral("signalCount")).isDouble();
+      const int signalCount = value.value(QStringLiteral("signalCount")).toInt();
+      const auto status = success
+          ? compromiseReportSummaryText(value)
+          : (error.isEmpty() ? QStringLiteral("security review failed") : error);
 
       if (guard.isNull()) {
         return;
       }
       QMetaObject::invokeMethod(
           guard.data(),
-          [guard, status, workspaceId]() {
+          [guard, status, workspaceId, runtimeDir, success, signalCount]() {
             if (guard.isNull()) {
               return;
             }
             guard->setKeyTransferInFlight(false);
-            if (status.isEmpty()) {
-              guard->setSyncStatus(QStringLiteral("security review failed"));
-              return;
-            }
-            if (guard->m_workspaceId != workspaceId) {
-              guard->setSyncStatus(QStringLiteral(
-                  "security review finished after switching workspaces"));
+            if (guard->m_workspaceId != workspaceId || guard->m_runtimeDir != runtimeDir) {
               return;
             }
             guard->setSyncStatus(status);
+            emit guard->workspaceAccessCheckFinished(workspaceId, success, signalCount, status);
           },
           Qt::QueuedConnection);
     });
+    if (!accepted) {
+      setKeyTransferInFlight(false);
+      setSyncStatus(QStringLiteral("could not start the security review"));
+    }
+    return accepted;
   }
 
 void ChaftController::runWorkspaceKeyImport(RuntimeImportWorkspaceKeyResultJsonFn importFn,

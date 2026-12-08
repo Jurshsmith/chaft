@@ -17,6 +17,7 @@ detectMacInstallContext(const QString &executablePathOverride = {});
 bool launchMacBundleSwap(const MacInstallContext &context,
                          const QString &stagedBundleDir,
                          const QString &stagedAppPath,
+                         const QString &resultPath,
                          QString *errorMessage = nullptr);
 
 } // namespace chaft::desktop

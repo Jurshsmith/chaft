@@ -616,6 +616,10 @@ bool ChaftController::runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
               }
               return;
             }
+            if (mode == DirectSyncMode::Sync) {
+              emit guard->workspaceSyncRouteFinished(workspaceId, peerEndpoint,
+                                                      !value.isEmpty());
+            }
             if (mode == DirectSyncMode::Publish || mode == DirectSyncMode::Sync) {
               guard->rememberSharedMessageEvents(workspaceId, publishedValue);
             }
@@ -1245,25 +1249,25 @@ void ChaftController::runWorkspaceMemberPageLoad(std::size_t startIndex, std::si
     });
   }
 
-void ChaftController::runRuntimeHydration(quint64 generation, quint64 summariesGeneration,
-                           const QString &requestedWorkspaceId) {
+bool ChaftController::runRuntimeHydration(quint64 generation, quint64 summariesGeneration,
+                           const QString &requestedWorkspaceId, bool unlockAttempt) {
     const QPointer<ChaftController> guard(this);
     const auto deviceFn = m_deviceIdJson;
     const auto listFn = m_listWorkspacesJson;
     const auto listPageFn = m_listWorkspacePageJson;
-    const auto respondCompromiseFn = m_respondCompromiseJson;
+    const bool backupOnlyUnlock = unlockAttempt && m_updateSyncBlocked;
+    const auto respondCompromiseFn = m_updateSyncBlocked ? nullptr : m_respondCompromiseJson;
     const auto snapshotFn = m_runtimeSnapshotJson;
     const auto snapshotLatestFn = m_runtimeSnapshotLatestJson;
     const auto freeString = m_freeString;
     const auto runtimeDir = m_runtimeDir;
     const auto identityFile = m_identityFile;
     const auto timelineLimit = configuredTimelineLimit();
-    m_executor.submit([guard, deviceFn, listFn, listPageFn,
-                                    respondCompromiseFn, snapshotFn,
-                                    snapshotLatestFn, freeString, runtimeDir,
-                                    identityFile, requestedWorkspaceId,
-                                    generation, summariesGeneration,
-                                    timelineLimit]() {
+    return m_executor.submit([guard, deviceFn, listFn, listPageFn,
+                              respondCompromiseFn, snapshotFn, snapshotLatestFn,
+                              freeString, runtimeDir, identityFile, requestedWorkspaceId,
+                              generation, summariesGeneration, timelineLimit, unlockAttempt,
+                              backupOnlyUnlock]() {
       const auto runtimeDirBytes = runtimeDir.toUtf8();
       const auto identityFileBytes = identityFile.toUtf8();
 
@@ -1287,7 +1291,7 @@ void ChaftController::runRuntimeHydration(quint64 generation, quint64 summariesG
           &summariesError);
 
       auto selectedWorkspaceId = requestedWorkspaceId;
-      if (selectedWorkspaceId.isEmpty() && !summaries.isEmpty()) {
+      if (!backupOnlyUnlock && selectedWorkspaceId.isEmpty() && !summaries.isEmpty()) {
         selectedWorkspaceId = summaries.first()
                                   .toMap()
                                   .value(QStringLiteral("workspaceId"))
@@ -1298,7 +1302,7 @@ void ChaftController::runRuntimeHydration(quint64 generation, quint64 summariesG
       QString snapshotError;
       QString compromiseSummary;
       QString compromiseError;
-      if (!selectedWorkspaceId.isEmpty()) {
+      if (!backupOnlyUnlock && !selectedWorkspaceId.isEmpty()) {
         const auto workspaceIdBytes = selectedWorkspaceId.toUtf8();
         if (respondCompromiseFn != nullptr) {
           char *raw = respondCompromiseFn(runtimeDirBytes.constData(),
@@ -1325,10 +1329,32 @@ void ChaftController::runRuntimeHydration(quint64 generation, quint64 summariesG
           guard.data(),
           [guard, deviceValue, deviceError, summaries, summariesError,
            selectedWorkspaceId, snapshotValue, snapshotError, compromiseSummary,
-           compromiseError, requestedWorkspaceId, generation,
-           summariesGeneration]() {
-            if (guard.isNull()) {
+           compromiseError, requestedWorkspaceId, generation, summariesGeneration, unlockAttempt,
+           backupOnlyUnlock]() {
+            if (guard.isNull() || (!unlockAttempt && guard->m_runtimeUnlockInFlight)) {
               return;
+            }
+            const auto hydrationStillCurrent =
+                guard->m_workspaceId == requestedWorkspaceId &&
+                generation >= guard->m_lastAppliedRuntimeWriteGeneration;
+
+            if (unlockAttempt) {
+              guard->m_runtimeUnlockInFlight = false;
+              if (!hydrationStillCurrent || deviceValue.isEmpty() ||
+                  !summariesError.isEmpty() || (!backupOnlyUnlock &&
+                      !selectedWorkspaceId.isEmpty() && snapshotValue.isEmpty())) {
+                const bool decryptionFailed = isRuntimeUnlockError(deviceError) ||
+                    isRuntimeUnlockError(snapshotError) || isRuntimeUnlockError(summariesError);
+                guard->clearStoredRuntimeUnlockPassphrase();
+                secureWipeString(guard->m_identityPassphrase);
+                guard->setRuntimeUnlockError(decryptionFailed
+                    ? QStringLiteral("Chaft couldn’t decrypt this local profile. Check its passphrase and try again.")
+                    : QStringLiteral("Chaft couldn’t read this local profile. Check that its folder and storage are available, then try again."));
+                guard->setSyncStatus(QStringLiteral("local profile unlock failed"));
+                return;
+              }
+              guard->m_runtimeAccessSuspendedUntilUnlock = false;
+              guard->setRuntimeUnlockRequired(false);
             }
             if (!deviceValue.isEmpty()) {
               const auto deviceId =
@@ -1338,11 +1364,14 @@ void ChaftController::runRuntimeHydration(quint64 generation, quint64 summariesG
                 emit guard->deviceIdChanged();
               }
             }
+            if (backupOnlyUnlock) {
+              guard->setSyncStatus(QStringLiteral("Local profile available for encrypted backup."));
+              if (!guard->m_updateSyncBlocked) {
+                guard->queueRuntimeHydration();
+              }
+              return;
+            }
             guard->startRuntimeBackgroundServices();
-
-            const auto hydrationStillCurrent =
-                guard->m_workspaceId == requestedWorkspaceId &&
-                generation >= guard->m_lastAppliedRuntimeWriteGeneration;
 
             if (hydrationStillCurrent && !deviceValue.isEmpty()) {
               guard->loadPrivateComposerDrafts();

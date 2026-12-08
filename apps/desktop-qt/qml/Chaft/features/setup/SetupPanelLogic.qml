@@ -32,7 +32,7 @@ QtObject {
 
     function createAddAnotherDeviceRecoveryKit() {
         if (!setupScroll.app || !setupScroll.app.runtimeWorkReady
-                || setupScroll.hasUnreturnedInviteResponse()
+                || String(chaftController.pendingSecurityTransferStatus || "").length > 0
                 || chaftController.keyTransferInFlight
                 || setupScroll.addAnotherDeviceOpenSaveWhenReady) {
             return false

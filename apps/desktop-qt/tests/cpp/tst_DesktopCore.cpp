@@ -886,6 +886,10 @@ private slots:
         QStringLiteral("iroh://0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef?relay=https://relay.example"),
         &policyErr));
     QVERIFY(policyErr.contains(QStringLiteral("policy"), Qt::CaseInsensitive));
+    QString mixedErr;
+    QVERIFY(validatePeerEndpointForUse(
+        QStringLiteral("iroh://0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef?relay=https://relay.example&addr=192.0.2.1:4100"),
+        &mixedErr));
 
     QString syntaxErr;
     QVERIFY(!validatePeerEndpointForUse(QStringLiteral("ftp://bad.host"),

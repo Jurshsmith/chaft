@@ -9,6 +9,8 @@ Dialog {
     required property var updater
     property bool backupEscapeActive: false
     property string handoffError: ""
+    readonly property bool homebrewUpdateAvailable:
+        updater !== null && updater.installMode === "homebrew" && updater.updateAvailable
 
     signal exportBackupRequested()
     signal copyCommandRequested(string command)
@@ -50,11 +52,12 @@ Dialog {
                 Text {
                     objectName: "updateRequiredHeadline"
                     Layout.fillWidth: true
-                    text: overlay.updater !== null && overlay.updater.policyCve.length > 0
-                        ? "Update to " + overlay.updater.latestVersion + " (" + overlay.updater.policyCve + ")"
-                        : (overlay.updater !== null && overlay.updater.latestVersion.length > 0
-                            ? "Update to Chaft " + overlay.updater.latestVersion
-                            : "A required update must be installed")
+                    text: {
+                        const version = overlay.updater === null ? "" : overlay.updater.latestVersion
+                        const cve = overlay.updater === null ? "" : overlay.updater.policyCve
+                        const headline = version.length > 0 ? "Update to Chaft " + version : "Update Chaft to continue"
+                        return cve.length > 0 ? headline + " (" + cve + ")" : headline
+                    }
                     color: Tokens.dangerText
                     font.pixelSize: Tokens.fontSizeMd
                     font.weight: Font.DemiBold
@@ -86,12 +89,12 @@ Dialog {
 
         ColumnLayout {
             Layout.fillWidth: true
-            visible: overlay.updater !== null && overlay.updater.installMode === "homebrew"
+            visible: overlay.homebrewUpdateAvailable
             spacing: Tokens.space2
 
             Text {
                 Layout.fillWidth: true
-                text: "This installation is managed by Homebrew Cask. Upgrade using Terminal, then check again:"
+                text: "Run this command in Terminal. When Homebrew finishes upgrading, quit and reopen Chaft."
                 color: Tokens.textMuted
                 font.pixelSize: Tokens.fontSizeSm
                 wrapMode: Text.WordWrap
@@ -119,6 +122,31 @@ Dialog {
                     wrapMode: Text.WrapAnywhere
                 }
             }
+        }
+
+        Text {
+            objectName: "updateRequiredCompatibilityMessage"
+            Layout.fillWidth: true
+            text: String(overlay.updater?.updateCompatibilityMessage ?? "")
+            visible: text.length > 0
+            textFormat: Text.PlainText
+            color: Tokens.warningText
+            font.pixelSize: Tokens.fontSizeSm
+            wrapMode: Text.WordWrap
+            Accessible.role: Accessible.AlertMessage
+        }
+
+        Text {
+            objectName: "updateRequiredCheckStatus"
+            Layout.fillWidth: true
+            text: overlay.updater?.checking
+                ? "Checking for updates…" : String(overlay.updater?.updateCheckError ?? "")
+            visible: text.length > 0
+            textFormat: Text.PlainText
+            color: overlay.updater?.checking ? Tokens.textMuted : Tokens.dangerText
+            font.pixelSize: Tokens.fontSizeSm
+            wrapMode: Text.WordWrap
+            Accessible.role: overlay.updater?.checking ? Accessible.StatusBar : Accessible.AlertMessage
         }
 
         ColumnLayout {
@@ -160,6 +188,21 @@ Dialog {
         }
 
         Text {
+            objectName: "updateRequiredInstallResult"
+            Layout.fillWidth: true
+            text: overlay.updater?.updateInstallResultPending
+                ? "Checking the previous update’s result…"
+                : String(overlay.updater?.updateInstallResult ?? "")
+            visible: text.length > 0
+            textFormat: Text.PlainText
+            color: overlay.updater?.updateInstallResultError ? Tokens.dangerText : Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeSm
+            wrapMode: Text.WordWrap
+            Accessible.role: overlay.updater?.updateInstallResultError
+                ? Accessible.AlertMessage : Accessible.StatusBar
+        }
+
+        Text {
             Layout.fillWidth: true
             visible: overlay.handoffError.length > 0
             text: overlay.handoffError
@@ -168,7 +211,7 @@ Dialog {
             wrapMode: Text.WordWrap
         }
 
-        RowLayout {
+        Flow {
             Layout.fillWidth: true
             spacing: Tokens.space2
 
@@ -176,10 +219,9 @@ Dialog {
                 objectName: "updateRequiredBackupButton"
                 flat: true
                 text: "Export encrypted backup"
-                onClicked: {
-                    overlay.backupEscapeActive = true
-                    overlay.exportBackupRequested()
-                }
+                enabled: !overlay.updater?.installingUpdate
+                    && !overlay.updater?.downloadingUpdate && !overlay.updater?.verifyingUpdateImage
+                onClicked: overlay.exportBackupRequested()
             }
 
             Button {
@@ -194,7 +236,21 @@ Dialog {
                 }
             }
 
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: Tokens.space2
+
             Item { Layout.fillWidth: true }
+
+            Button {
+                objectName: "updateRequiredCheckAgainButton"
+                visible: overlay.homebrewUpdateAvailable
+                enabled: !overlay.updater?.checking
+                text: "Check again"
+                onClicked: overlay.updater.checkForUpdates()
+            }
 
             Button {
                 objectName: "updateRequiredVerifyDmgButton"
@@ -202,7 +258,7 @@ Dialog {
                     && overlay.updater.installMode === "manual_dmg"
                     && overlay.updater.updateImageVerificationAvailable
                 enabled: !overlay.updater.verifyingUpdateImage
-                text: "Verify DMG…"
+                text: "Verify downloaded DMG…"
                 onClicked: overlay.verifyImageRequested()
             }
 
@@ -213,6 +269,7 @@ Dialog {
                     && !overlay.updater.checking
                     && !overlay.updater.verifyingUpdateImage
                     && !overlay.updater.installingUpdate
+                    && !overlay.updater?.updateInstallResultPending
                 text: {
                     if (overlay.updater === null) {
                         return "Check for updates"
@@ -226,8 +283,8 @@ Dialog {
                     if (overlay.updater.updateImageVerified) {
                         return "Open verified disk image"
                     }
-                    if (overlay.updater.installMode === "homebrew") {
-                        return "Copy brew command"
+                    if (overlay.homebrewUpdateAvailable) {
+                        return "Copy Homebrew command"
                     }
                     if (overlay.updater.installMode === "atomic_bundle"
                             && overlay.updater.updateImageVerificationAvailable) {
@@ -248,7 +305,7 @@ Dialog {
                         overlay.updater.applyStagedUpdateAndRestart()
                     } else if (overlay.updater.updateImageVerified) {
                         overlay.updater.openVerifiedUpdateImage()
-                    } else if (overlay.updater.installMode === "homebrew") {
+                    } else if (overlay.homebrewUpdateAvailable) {
                         overlay.copyCommandRequested(overlay.updater.homebrewUpgradeCommand)
                     } else if (overlay.updater.installMode === "atomic_bundle"
                             && overlay.updater.updateImageVerificationAvailable) {

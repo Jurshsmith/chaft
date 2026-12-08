@@ -406,6 +406,80 @@ fn update_policy_evaluator_covers_all_seven_lifecycle_states() {
     assert_eq!(d6.severity, UpdatePolicySeverity::Warning);
     assert!(!d6.update_available);
 
+    // Compatibility disables installation without overriding a lifecycle rule.
+    for (version, now, operating_system, expected_state, required, block_sync) in [
+        (
+            "0.1.2",
+            NOW,
+            Some("11.7"),
+            UpdatePolicyState::SecurityRequired,
+            true,
+            true,
+        ),
+        (
+            "0.1.2",
+            NOW,
+            None,
+            UpdatePolicyState::SecurityRequired,
+            true,
+            true,
+        ),
+        (
+            "0.0.9",
+            NOW,
+            Some("unknown"),
+            UpdatePolicyState::SunsetRequired,
+            true,
+            false,
+        ),
+        (
+            "0.1.1",
+            NOW + 86_400,
+            Some("11.7"),
+            UpdatePolicyState::SunsetRequired,
+            true,
+            false,
+        ),
+        (
+            "0.1.1",
+            NOW,
+            Some("11.7"),
+            UpdatePolicyState::Deprecated,
+            false,
+            false,
+        ),
+        (
+            "0.1.9",
+            NOW,
+            None,
+            UpdatePolicyState::OsUnsupported,
+            false,
+            false,
+        ),
+    ] {
+        let decision = evaluate_update_policy(
+            &base_feed,
+            &UpdatePolicyEvaluationInput {
+                current_version: version.to_owned(),
+                target: "macos-arm64".to_owned(),
+                current_os_version: operating_system.map(str::to_owned),
+                install_bucket: Some("b1".to_owned()),
+                now_unix_secs: Some(now),
+            },
+        )
+        .unwrap();
+        assert_eq!(decision.state, expected_state);
+        assert_eq!(decision.update_required, required);
+        assert_eq!(decision.block_sync, block_sync);
+        assert!(!decision.update_available);
+        assert!(
+            decision
+                .target_os_compatibility_reason
+                .unwrap()
+                .contains("macOS 12.0")
+        );
+    }
+
     // 7. RolloutDeferred
     let mut staged_feed = base_feed;
     staged_feed.policy.rollout = Some(UpdateRolloutPolicy {

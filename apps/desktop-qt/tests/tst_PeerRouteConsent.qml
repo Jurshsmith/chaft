@@ -15,6 +15,8 @@ TestCase {
         property string text: ""
     }
     property QtObject chaftController: QtObject {
+        signal selectedWorkspaceChanged
+        signal workspaceSyncRouteFinished(string workspaceId, string endpoint, bool reachedPeer)
         property string deviceId: "local-device"
         property string defaultPeerEndpoint: ""
         property string shareableHostedPeerEndpoint: ""
@@ -143,8 +145,8 @@ TestCase {
         return peerLogic.isPeerEndpointExpired(peer)
     }
 
-    function preferredSyncPeerEndpoint() {
-        return peerLogic.preferredSyncPeerEndpoint()
+    function preferredSyncPeerEndpoint(unavailable) {
+        return peerLogic.preferredSyncPeerEndpoint(unavailable)
     }
 
     function preferredBackupPeerEndpoint() {
@@ -347,6 +349,21 @@ TestCase {
         verify(!runtimeWorkReady)
         lifecycleLogic.syncSelectedPeerIfReady()
         compare(chaftController.lastSyncEndpoint, savedAddress)
+    }
+
+    function test_automatic_sync_tries_a_teammate_after_saved_address_fails() {
+        lifecycleLogic.unavailableSyncRoutes.clear()
+        peerEndpointHints = [{ deviceId: "teammate", endpoint: knownAddress }]
+        lifecycleLogic.syncSelectedPeerIfReady()
+        compare(chaftController.lastSyncEndpoint, savedAddress)
+        chaftController.workspaceSyncRouteFinished("other-workspace", savedAddress, false)
+        lifecycleLogic.syncSelectedPeerIfReady()
+        compare(chaftController.lastSyncEndpoint, savedAddress)
+        chaftController.workspaceSyncRouteFinished(selectedWorkspace, savedAddress, false)
+        lifecycleLogic.syncSelectedPeerIfReady()
+        compare(chaftController.lastSyncEndpoint, knownAddress)
+        compare(peerLogic.preferredSyncPeerEndpoint(), savedAddress)
+        lifecycleLogic.unavailableSyncRoutes.clear()
     }
 
     function test_sync_and_backup_use_saved_addresses_while_editing() {

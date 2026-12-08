@@ -10,9 +10,14 @@ TestCase {
     readonly property string requestArtifact: JSON.stringify({
         kind: "chaft.workspace-invite-claim.v1",
         requestId: requestId,
-        workspaceId: "workspace-one"
+        workspaceId: "workspace-one",
+        deviceId: "local-device",
+        inviteId: "invite-one"
     })
     property QtObject chaftController: QtObject {
+        signal selectedWorkspaceChanged
+        signal workspaceSyncRouteFinished(string workspaceId, string endpoint, bool reachedPeer)
+        property string deviceId: "local-device"
         property var pendingJoinRequests: ({})
         property string keyTransferJson: ""
         property int writes: 0
@@ -20,7 +25,13 @@ TestCase {
         property var offeredEndpoints: []
         property var pulls: []
         property var requeues: []
+        property var submits: []
         property bool joinRequestSubmitInFlight: false
+
+        function submitWorkspaceJoinRequestDirect(endpoint, workspaceId, artifact) {
+            submits = submits.concat([{endpoint: endpoint, workspaceId: workspaceId, artifact: artifact}])
+            return true
+        }
 
         function queueWorkspaceJoinRequestOutbox(endpoint, workspaceId, artifact, quiet) {
             requeues = requeues.concat([{endpoint: endpoint, workspaceId: workspaceId,
@@ -46,6 +57,12 @@ TestCase {
     }
     property QtObject entry: QtObject {
         property var app: testCase
+        property bool visible: false
+        property bool incomingAccessRequestForAnotherWorkspace: false
+        property bool canReviewIncomingAccessRequest: false
+        property bool requestAccessContext: false
+        property bool secureInviteClaim: true
+        property var claimableInvite: ({workspaceId: "workspace-one", inviteId: "invite-one"})
         property string joinRequestPreparedRequestId: testCase.requestId
         property string stagedJoinRequestId: testCase.requestId
         property string joinRequestPreparedAction: "sent"
@@ -61,9 +78,15 @@ TestCase {
     property WorkspaceEntryLogic entryLogic: WorkspaceEntryLogic { root: entry }
     property var toastHost: ({ show: function() {} })
     property bool approvalStaged: false
+    property string pendingAccessRequestSendingKey: ""
     property var pendingAccessRequests: []
     property string pendingAccessRequestSentUnpersistedKey: ""
 
+    function readyApprovalRequestIdForInvite(_invite) { return "" }
+
+    function updatePendingAccessRequestStatus(row, status, error) {
+        return lifecycleLogic.updatePendingAccessRequestStatus(row, status, error)
+    }
     function copyMap(value) { return Object.assign({}, value) }
     function parsedCredentialObject(text) { return JSON.parse(text) }
     function pendingAccessRequestPayload(row) { return parsedCredentialObject(row.artifact) }
@@ -98,6 +121,9 @@ TestCase {
         chaftController.offeredEndpoints = []
         chaftController.pulls = []
         chaftController.requeues = []
+        chaftController.submits = []
+        pendingAccessRequestSendingKey = ""
+        entry.requestAccessContext = false
         chaftController.joinRequestSubmitInFlight = false
         pendingAccessRequests = []
         lifecycleLogic.lastAccessResponseEndpointByRequest = ({})
@@ -115,6 +141,35 @@ TestCase {
             resolvedAt: "2026-03-01T12:00:00Z"
         }
         chaftController.pendingJoinRequests = requests
+    }
+
+    function test_reopeningInviteOnlyResumesItsOwnSavedClaim() {
+        entry.requestAccessContext = true
+        var row = {
+            requestId: requestId, workspaceId: "workspace-one", sourceInviteId: "invite-one",
+            sourceType: "invite_claim", status: "sent", artifact: requestArtifact
+        }
+        pendingAccessRequests = [Object.assign({}, row, {sourceInviteId: "other"})]
+        compare(entryLogic.savedInviteRequest, null)
+        pendingAccessRequests = [Object.assign({}, row, {artifact: JSON.stringify(
+            Object.assign({}, JSON.parse(requestArtifact), {deviceId: "different-device"}))})]
+        compare(entryLogic.savedInviteRequest, null)
+        pendingAccessRequests = [row]
+        compare(entryLogic.savedInviteRequest.requestId, requestId)
+        compare(entryLogic.joinResponseRecoveryAction, "Resume join")
+        compare(chaftController.writes, 0)
+    }
+
+    function test_manualSendUsesSignedRoutesWithoutAnOldAddress() {
+        trackRequest("ready_to_send")
+        var row = Object.assign(pendingAccessRequestRowByKey(requestId), {
+            canSendDirect: true, deliveryPeerEndpoint: "", workspaceId: "workspace-one"
+        })
+        chaftController.offeredEndpoints = ["signed-teammate"]
+        verify(lifecycleLogic.sendPendingAccessRequest(row))
+        compare(chaftController.submits.length, 1)
+        compare(chaftController.submits[0].workspaceId, row.workspaceId)
+        compare(JSON.parse(chaftController.submits[0].artifact).requestId, requestId)
     }
 
     function test_releaseRequiresTheExactDurablyTrackedArtifact() {

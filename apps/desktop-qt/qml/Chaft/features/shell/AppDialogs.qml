@@ -34,9 +34,18 @@ Item {
                 }
             } else if (id.indexOf("remove-member:") === 0) {
                 var memberTarget = id.slice("remove-member:".length).split("::")
-                if (memberTarget.length === 2
+                if ((memberTarget.length === 2 || memberTarget.length === 3)
                         && decodeURIComponent(memberTarget[0]) === root.currentWorkspaceId()) {
-                    chaftController.removeMember(decodeURIComponent(memberTarget[1]))
+                    var targetDevice = decodeURIComponent(memberTarget[1])
+                    if (memberTarget.length === 3) {
+                        var member = root.memberByDeviceId(targetDevice)
+                        if (!member || member.membershipEventId !== decodeURIComponent(memberTarget[2])) {
+                            root.toastHost.show("info", "The device’s access changed.",
+                                "Verify the leave request again before removing the device.", "", 5000)
+                            return
+                        }
+                    }
+                    chaftController.removeMember(targetDevice)
                 }
             } else if (id.indexOf("update-member-role:") === 0) {
                 var roleTarget = id.slice("update-member-role:".length).split("::")
@@ -420,18 +429,58 @@ Item {
     UpdateRequiredOverlay {
         id: updateRequiredOverlay
         updater: typeof updateController === "undefined" ? null : updateController
-        onExportBackupRequested: root.openSettings("backup")
+        backupEscapeActive: updateBackupDialog.visible
+        onExportBackupRequested: updateBackupDialog.open()
         onCopyCommandRequested: function(command) {
             root.copyTextToClipboard(command, "Homebrew upgrade command")
         }
         onVerifyImageRequested: updateDiskImagePicker.open()
     }
 
-    Connections {
-        target: root
-        function onMainDestinationChanged() {
-            if (!root.settingsDestination && updateRequiredOverlay.backupEscapeActive) {
-                updateRequiredOverlay.backupEscapeActive = false
+    UpdateBackupDialog {
+        id: updateBackupDialog
+        app: root
+        controller: chaftController
+    }
+
+    Dialog {
+        id: updateInstallRecoveryDialog
+        objectName: "updateInstallRecoveryDialog"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        width: Math.min(460, parent.width - Tokens.space4 * 2)
+        visible: typeof updateController !== "undefined"
+            && !updateController.updateRequired
+            && updateController.updateInstallResult.length > 0
+            && !softwareUpdatesDialog.visible
+        title: updateController.updateInstallResultError ? "Update stopped" : "Update installed"
+        closePolicy: Popup.NoAutoClose
+
+        contentItem: ColumnLayout {
+            Text {
+                Layout.fillWidth: true
+                text: updateController.updateInstallResult
+                textFormat: Text.PlainText
+                color: Tokens.textStrong
+                font.pixelSize: Tokens.fontSizeSm
+                wrapMode: Text.WordWrap
+            }
+
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+
+                Button {
+                    text: "Dismiss"
+                    onClicked: updateController.dismissUpdateInstallResult()
+                }
+
+                Button {
+                    visible: updateController.updateInstallResultError
+                    highlighted: true
+                    text: "Software updates"
+                    onClicked: softwareUpdatesDialog.open()
+                }
             }
         }
     }
@@ -520,10 +569,33 @@ Item {
 
             Text {
                 Layout.fillWidth: true
+                id: menuUpdateStatus
                 text: updateController.checking ? "Checking for updates…" : updateController.statusMessage
                 visible: text.length > 0
                 textFormat: Text.PlainText
                 color: Tokens.textMuted
+                font.pixelSize: Tokens.fontSizeSm
+                wrapMode: Text.WordWrap
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: updateController.updateInstallResultPending
+                    ? "Checking the previous update’s result…"
+                    : updateController.updateInstallResult
+                visible: text.length > 0
+                textFormat: Text.PlainText
+                color: updateController.updateInstallResultError ? Tokens.warningText : Tokens.textMuted
+                font.pixelSize: Tokens.fontSizeSm
+                wrapMode: Text.WordWrap
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: updateController.updateCompatibilityMessage
+                visible: text.length > 0 && menuUpdateStatus.text !== text
+                textFormat: Text.PlainText
+                color: Tokens.warningText
                 font.pixelSize: Tokens.fontSizeSm
                 wrapMode: Text.WordWrap
             }
@@ -690,6 +762,7 @@ Item {
                         && !updateController.verifyingUpdateImage
                         && !updateController.downloadingUpdate
                         && !updateController.installingUpdate
+                        && !updateController.updateInstallResultPending
                     onClicked: {
                         softwareUpdatesDialog.handoffError = ""
                         if (updateController.stagedUpdateReady) {
@@ -1104,18 +1177,31 @@ Item {
         width: Math.min(root.width - 48, 420)
         height: Math.min(implicitHeight, Math.max(220, root.height - Tokens.space6))
         visible: chaftController.runtimeUnlockRequired && !root.runtimeUnlockDismissed
-        closePolicy: Popup.CloseOnEscape
-        title: "Unlock workspace"
+            && !(typeof updateController !== "undefined" && updateController.updateRequired)
+            && !updateBackupDialog.visible && !updateInstallRecoveryDialog.visible
+        closePolicy: chaftController.runtimeUnlockInFlight ? Popup.NoAutoClose : Popup.CloseOnEscape
+        title: "Unlock Chaft"
+
+        Connections {
+            target: chaftController
+            function onRuntimeUnlockChanged() {
+                if (runtimeUnlockDialog.visible && chaftController.runtimeUnlockError.length > 0) {
+                    runtimeUnlockDialog.unlockError = chaftController.runtimeUnlockError
+                    runtimePassphraseField.forceFieldFocus()
+                }
+            }
+        }
 
         function attemptUnlock() {
-            if (runtimePassphraseField.text.trim().length === 0) {
+            if (chaftController.runtimeUnlockInFlight || runtimePassphraseField.text.trim().length === 0) {
                 return
             }
             if (chaftController.unlockRuntime(runtimePassphraseField.text)) {
                 runtimeUnlockDialog.unlockError = ""
                 runtimePassphraseField.text = ""
             } else {
-                runtimeUnlockDialog.unlockError = "Passphrase did not unlock this workspace. Check it and try again."
+                runtimeUnlockDialog.unlockError = chaftController.runtimeUnlockError
+                    || "Chaft couldn’t unlock this local profile. Try again."
                 runtimePassphraseField.forceFieldFocus()
             }
         }
@@ -1127,7 +1213,7 @@ Item {
 
             Text {
                 Layout.fillWidth: true
-                text: "Enter your workspace passphrase to read messages and manage access on this device."
+                text: "Enter the passphrase for this local profile to open your workspaces."
                 color: Tokens.textMuted
                 font.pixelSize: Tokens.fontSizeSm
                 wrapMode: Text.WordWrap
@@ -1140,8 +1226,9 @@ Item {
                 LabeledField {
                     id: runtimePassphraseField
                     Layout.fillWidth: true
-                    label: "Workspace passphrase"
+                    label: "Profile passphrase"
                     placeholderText: "Enter passphrase"
+                    enabled: !chaftController.runtimeUnlockInFlight
                     echoMode: runtimeUnlockDialog.showPassphrase
                         ? TextInput.Normal
                         : TextInput.Password
@@ -1176,7 +1263,8 @@ Item {
 
                 Button {
                     text: "Not now"
-                    Accessible.name: "Unlock workspace later"
+                    enabled: !chaftController.runtimeUnlockInFlight
+                    Accessible.name: "Unlock Chaft later"
                     onClicked: {
                         runtimePassphraseField.text = ""
                         runtimeUnlockDialog.unlockError = ""
@@ -1186,9 +1274,10 @@ Item {
 
                 Button {
                     highlighted: true
-                    text: "Unlock"
-                    enabled: runtimePassphraseField.text.trim().length > 0
-                    Accessible.name: "Unlock workspace"
+                    text: chaftController.runtimeUnlockInFlight ? "Unlocking…" : "Unlock"
+                    enabled: !chaftController.runtimeUnlockInFlight
+                        && runtimePassphraseField.text.trim().length > 0
+                    Accessible.name: "Unlock Chaft"
                     onClicked: runtimeUnlockDialog.attemptUnlock()
                 }
             }
@@ -1201,20 +1290,13 @@ Item {
         }
 
         onOpened: {
-            runtimeUnlockDialog.unlockError = ""
+            runtimeUnlockDialog.unlockError = chaftController.runtimeUnlockError
             runtimeUnlockDialog.showPassphrase = false
-            Qt.callLater(function() {
-                runtimePassphraseField.forceFieldFocus()
-            })
+            Qt.callLater(() => runtimePassphraseField.forceFieldFocus())
         }
 
         onVisibleChanged: {
-            if (visible) {
-                runtimeUnlockDialog.unlockError = ""
-                Qt.callLater(function() {
-                    runtimePassphraseField.forceFieldFocus()
-                })
-            } else {
+            if (!visible) {
                 runtimePassphraseField.text = ""
                 runtimeUnlockDialog.unlockError = ""
             }
@@ -1356,10 +1438,7 @@ Item {
                 root.localPathFromUrl(selectedFile),
                 root.keyTransferFileExtension(transferLabel)))
         }
-        onRejected: {
-            releaseMatchingRecoveryBundle()
-            resetTransfer()
-        }
+        onRejected: resetTransfer()
     }
 
     FileDialog {

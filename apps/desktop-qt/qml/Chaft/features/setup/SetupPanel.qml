@@ -58,7 +58,6 @@ ScrollView {
     property bool addAnotherDeviceOpenSaveWhenReady: false
     property double messageKeyBackupPreparedAtMs: 0
     property string messageKeyBackupError: ""
-    property string autoLoadedKeyTransferText: ""
     property string profileSaveError: ""
     property string profileDraftWorkspaceId: ""
     property string profileDraftAvatarId: ""
@@ -419,7 +418,6 @@ ScrollView {
         function onRuntimeUnlockChanged() {
             if (!chaftController.runtimeUnlocked) {
                 workspaceKeyField.text = ""
-                setupScroll.autoLoadedKeyTransferText = ""
                 recoveryPassphraseField.text = ""
                 recoveryPassphraseConfirmationField.text = ""
                 addDeviceRecoveryPassphraseField.text = ""
@@ -434,19 +432,8 @@ ScrollView {
         function onKeyTransferJsonChanged() {
             setupScroll.outgoingAccessResponseToFinish = ""
             setupScroll.outgoingAccessResponseCopied = false
-            var transferText = String(chaftController.keyTransferJson || "")
             setupScroll.messageKeyBackupPreparedAtMs =
                 setupScroll.keyTransferIsRecoveryBundle() ? Date.now() : 0
-            if (transferText.length > 0) {
-                workspaceKeyField.text = transferText
-                setupScroll.autoLoadedKeyTransferText = transferText
-            } else {
-                if (String(workspaceKeyField.text || "").trim()
-                        === setupScroll.autoLoadedKeyTransferText.trim()) {
-                    workspaceKeyField.text = ""
-                }
-                setupScroll.autoLoadedKeyTransferText = ""
-            }
             if (setupScroll.addAnotherDeviceOpenSaveWhenReady
                     && setupScroll.keyTransferIsCurrentWorkspaceRecoveryBundle()) {
                 setupScroll.addAnotherDeviceOpenSaveWhenReady = false
@@ -528,6 +515,7 @@ ScrollView {
         roleOptions: setupScroll.inviteRoleOptions()
         expiryOptions: setupScroll.standardInviteExpiryOptions
         pendingAccessResponse: setupScroll.hasUnreturnedInviteResponse()
+        peerEndpointHints: setupScroll.app ? setupScroll.app.peerEndpointHints : []
         onReviewAccessResponseRequested: {
             if (!setupScroll.hasUnreturnedInviteResponse()) {
                 return
