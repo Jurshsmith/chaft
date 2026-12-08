@@ -17,6 +17,7 @@
 #include <QNetworkRequest>
 #include <QRegularExpression>
 #include <QSysInfo>
+#include <QVersionNumber>
 #include <QTemporaryDir>
 
 #include <algorithm>
@@ -321,8 +322,11 @@ QString UpdateController::installMode() const {
     return m_overrideInstallMode;
   }
 #if defined(Q_OS_MACOS)
-  return m_installContext.mode.isEmpty() ? QStringLiteral("manual_dmg")
-                                         : m_installContext.mode;
+  return m_installContext.mode.isEmpty() ||
+                 (m_installContext.mode == QStringLiteral("atomic_bundle") &&
+                  (m_manualInstallFallback || m_updateInstallResultError))
+             ? QStringLiteral("manual_dmg")
+             : m_installContext.mode;
 #else
   return QStringLiteral("manual_dmg");
 #endif
@@ -384,6 +388,7 @@ void UpdateController::setRuntimeDir(const QString &runtimeDir) {
     emit stateChanged();
   }
   saveUpdateState(m_runtimeDir, m_state);
+  refreshUpdateInstallResult();
 }
 
 void UpdateController::setFeedVerifier(
@@ -471,8 +476,11 @@ void UpdateController::checkForUpdates() {
   }
   const QUrl url(configuredFeedUrl());
   if (!isAllowedUpdateFeedUrl(url)) {
-    clearLatestReleaseMetadata();
-    m_statusMessage = QStringLiteral("Invalid or untrusted update feed URL.");
+    if (!m_updateRequired) {
+      clearLatestReleaseMetadata();
+    }
+    m_updateCheckError = QStringLiteral("Chaft could not use the update feed address.");
+    m_statusMessage = m_updateCheckError;
     emit stateChanged();
     return;
   }
@@ -480,6 +488,7 @@ void UpdateController::checkForUpdates() {
   m_checking = true;
   m_responseBuffer.clear();
   m_responseTooLarge = false;
+  m_updateCheckError.clear();
   m_statusMessage = QStringLiteral("Checking for updates...");
   emit stateChanged();
 
@@ -535,6 +544,7 @@ void UpdateController::checkForUpdates() {
         clearLatestReleaseMetadata();
       }
       m_statusMessage = msg;
+      m_updateCheckError = QStringLiteral("Could not check for updates. %1").arg(msg);
       emit stateChanged();
     };
 
@@ -612,6 +622,7 @@ void UpdateController::clearPolicyMetadata() {
   m_policyState = QStringLiteral("up_to_date");
   m_policySeverity = QStringLiteral("none");
   m_policyReason.clear();
+  m_updateCompatibilityMessage.clear();
   m_policyCve.clear();
   m_policyAdvisoryUrl.clear();
   m_policySunsetAt.clear();
@@ -675,7 +686,7 @@ bool UpdateController::applyUpdateFeedPayload(const QByteArray &jsonBytes,
     return applySignedUpdateFeedV2(jsonBytes, trustStoreJson, errorMessage);
   }
 
-  if (hasActiveRoots) {
+  if (hasActiveRoots || (m_updateRequired && m_feedSignatureVerified)) {
     return fail(QStringLiteral("Update feed must be cryptographically signed."));
   }
 
@@ -792,6 +803,8 @@ bool UpdateController::applySignedUpdateFeedV2(const QByteArray &jsonBytes,
   m_updateRequired =
       decision.value(QStringLiteral("updateRequired")).toBool(false);
   m_syncBlocked = decision.value(QStringLiteral("blockSync")).toBool(false);
+  m_updateCompatibilityMessage =
+      decision.value(QStringLiteral("targetOsCompatibilityReason")).toString();
   m_feedSignatureVerified = true;
   m_policyReason =
       decision.value(QStringLiteral("reason")).toString().trimmed();
@@ -834,9 +847,13 @@ bool UpdateController::applySignedUpdateFeedV2(const QByteArray &jsonBytes,
   const bool hasTrustedDownload = isTrustedUpdateHost(QUrl(m_latestDownloadUrl));
   m_updateAvailable =
       decision.value(QStringLiteral("updateAvailable")).toBool(false) &&
-      hasTrustedDownload;
-  m_statusMessage = statusForPolicyDecision(m_policyState, m_currentVersion,
-                                            m_latestVersion, m_policyReason);
+      hasTrustedDownload && m_updateCompatibilityMessage.isEmpty();
+  if (!m_updateCompatibilityMessage.isEmpty() && !m_updateRequired) {
+    m_statusMessage = m_updateCompatibilityMessage;
+  } else {
+    m_statusMessage = statusForPolicyDecision(m_policyState, m_currentVersion,
+                                              m_latestVersion, m_policyReason);
+  }
 
   const qint64 delegationVersion =
       verified.value(QStringLiteral("delegationVersion")).toInteger(0);
@@ -944,11 +961,39 @@ bool UpdateController::applyUnsignedUpdateFeedV2(const QJsonObject &root,
   m_latestReleasePageUrl = releasePageUrl;
   m_latestSha256 = entry.value(QStringLiteral("sha256")).toString().trimmed();
   m_latestSizeBytes = entry.value(QStringLiteral("sizeBytes")).toInteger(0);
-  m_updateAvailable = cmp < 0 && hasTrustedDownload;
-  m_policyState = m_updateAvailable ? QStringLiteral("update_available")
-                                    : QStringLiteral("up_to_date");
-  m_policySeverity =
-      m_updateAvailable ? QStringLiteral("info") : QStringLiteral("none");
+  const auto minimumOs = entry.value(QStringLiteral("minimumOsVersion"));
+  if (cmp < 0 && m_releaseTarget.startsWith(QStringLiteral("macos-")) &&
+      !minimumOs.isUndefined() && !minimumOs.isNull()) {
+    const auto requiredOs = minimumOs.toString().trimmed();
+    const auto currentOs = m_currentOsVersionOverride.isEmpty()
+                               ? QSysInfo::productVersion()
+                               : m_currentOsVersionOverride;
+    qsizetype requiredSuffix = 0;
+    qsizetype currentSuffix = 0;
+    const auto required = QVersionNumber::fromString(requiredOs, &requiredSuffix);
+    const auto current = QVersionNumber::fromString(currentOs, &currentSuffix);
+    if (required.isNull() || requiredSuffix != requiredOs.size()) {
+      m_updateCompatibilityMessage = QStringLiteral(
+          "Chaft could not verify the macOS requirement for this release.");
+    } else if (current.isNull() || currentSuffix != currentOs.size()) {
+      m_updateCompatibilityMessage = QStringLiteral(
+          "Chaft %1 requires macOS %2 or later. Chaft couldn’t verify this Mac’s macOS version.")
+                                         .arg(version, requiredOs);
+    } else if (current.normalized() < required.normalized()) {
+      m_updateCompatibilityMessage = QStringLiteral(
+          "Chaft %1 requires macOS %2 or later. Update macOS in System Settings, then check again.")
+                                         .arg(version, requiredOs);
+    }
+  }
+  m_updateAvailable = cmp < 0 && hasTrustedDownload &&
+                      m_updateCompatibilityMessage.isEmpty();
+  if (!m_updateCompatibilityMessage.isEmpty()) {
+    m_policyState = QStringLiteral("os_unsupported");
+    m_policySeverity = QStringLiteral("warning");
+  } else if (m_updateAvailable) {
+    m_policyState = QStringLiteral("update_available");
+    m_policySeverity = QStringLiteral("info");
+  }
 
   const auto policyObj = root.value(QStringLiteral("policy")).toObject();
   m_minimumSupportedVersion =
@@ -959,7 +1004,9 @@ bool UpdateController::applyUnsignedUpdateFeedV2(const QJsonObject &root,
                              .toString()
                              .trimmed();
 
-  if (m_updateAvailable) {
+  if (!m_updateCompatibilityMessage.isEmpty()) {
+    m_statusMessage = m_updateCompatibilityMessage;
+  } else if (m_updateAvailable) {
     m_statusMessage =
         QStringLiteral("Version %1 is available.").arg(m_latestVersion);
   } else if (cmp > 0) {

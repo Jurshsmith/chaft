@@ -5,6 +5,7 @@
 #endif
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
@@ -13,6 +14,7 @@
 #include <QNetworkRequest>
 #include <QRegularExpression>
 #include <QTemporaryDir>
+#include <QUuid>
 
 #include <algorithm>
 #include <utility>
@@ -399,30 +401,44 @@ void UpdateController::finishDownloadCleanup() {
 
 bool UpdateController::applyStagedUpdateAndRestart() {
 #if defined(Q_OS_MACOS)
-  if (!stagedUpdateReady() || m_installingUpdate ||
-      installMode() != QStringLiteral("atomic_bundle")) {
+  if (!m_updateAvailable || !stagedUpdateReady() || m_installingUpdate ||
+      m_updateInstallResultPending || installMode() != QStringLiteral("atomic_bundle")) {
     return false;
   }
   if (m_upgradeShutdownHandler && !m_upgradeShutdownHandler()) {
-    m_updateImageError = true;
-    m_updateImageStatus =
-        QStringLiteral("Could not safely close local storage before updating.");
-    emit stateChanged();
+    offerManualUpdateAfterInstallFailure(
+        QStringLiteral("Could not safely close local storage before updating."));
+    return false;
+  }
+
+  const auto previousState = m_state;
+  m_state.installAttemptId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+  m_state.installAttemptVersion = m_latestVersion;
+  m_state.installAttemptStartedAt = QDateTime::currentSecsSinceEpoch();
+  const QString resultPath = updateInstallResultPath(m_runtimeDir, m_state.installAttemptId);
+  if (resultPath.isEmpty() || !saveUpdateState(m_runtimeDir, m_state)) {
+    m_state = previousState;
+    offerManualUpdateAfterInstallFailure(
+        QStringLiteral("Could not save the updater’s recovery record."));
     return false;
   }
 
   QString swapError;
   if (!launchMacBundleSwap(m_installContext, m_stagedBundleDir, m_stagedAppPath,
-                           &swapError)) {
-    m_updateImageError = true;
-    m_updateImageStatus =
-        swapError.isEmpty()
-            ? QStringLiteral("Could not start the Chaft update installer.")
-            : swapError;
-    emit stateChanged();
+                           resultPath, &swapError)) {
+    m_state = previousState;
+    saveUpdateState(m_runtimeDir, m_state);
+    offerManualUpdateAfterInstallFailure(
+        swapError.isEmpty() ? QStringLiteral("Could not start the Chaft update installer.")
+                            : swapError);
     return false;
   }
 
+  const auto previousResultPath =
+      updateInstallResultPath(m_runtimeDir, previousState.installAttemptId);
+  if (!previousResultPath.isEmpty()) {
+    QFile::remove(previousResultPath);
+  }
   // Hand ownership of m_stagedBundleDir to the detached ChaftUpdateHelper process.
   m_stagedBundleDir.clear();
   m_installingUpdate = true;
@@ -440,6 +456,102 @@ bool UpdateController::applyStagedUpdateAndRestart() {
 #else
   return false;
 #endif
+}
+
+void UpdateController::offerManualUpdateAfterInstallFailure(const QString &explanation) {
+  clearStagedBundle();
+  m_manualInstallFallback = true;
+  m_updateImageError = true;
+  m_updateImageStatus =
+      explanation + QStringLiteral(" Download a new copy of Chaft to install the update.");
+  emit stateChanged();
+}
+
+void UpdateController::refreshUpdateInstallResult() {
+  const auto path = updateInstallResultPath(m_runtimeDir, m_state.installAttemptId);
+  if (path.isEmpty()) {
+    return;
+  }
+  QByteArray outcome;
+  const QFileInfo info(path);
+  QFile file(path);
+  if (info.isFile() && !info.isSymLink() && info.size() <= 32 &&
+      file.open(QIODevice::ReadOnly)) {
+    outcome = file.read(32);
+  }
+
+  const auto now = QDateTime::currentSecsSinceEpoch();
+  const auto startedAt = m_state.installAttemptStartedAt;
+  const bool wasPending = m_updateInstallResultPending;
+  m_updateInstallResultPending = outcome.isEmpty() && startedAt > 0 &&
+                                 startedAt <= now && now - startedAt < 45;
+  if (m_updateInstallResultPending) {
+    if (!wasPending) {
+      emit stateChanged();
+    }
+    const auto attemptId = m_state.installAttemptId;
+    QTimer::singleShot(1000, this, [this, attemptId] {
+      if (m_state.installAttemptId == attemptId) {
+        refreshUpdateInstallResult();
+      }
+    });
+    return;
+  }
+
+  if (outcome == "installed" && m_currentVersion == m_state.installAttemptVersion) {
+    clearUpdateInstallAttempt();
+    if (wasPending) {
+      emit stateChanged();
+    }
+    return;
+  }
+  if (outcome == "relaunch_failed" ||
+      (outcome.isEmpty() && m_currentVersion == m_state.installAttemptVersion)) {
+    m_updateInstallResult = QStringLiteral(
+        "The update was installed. Chaft could not confirm the automatic restart.");
+    m_updateInstallResultError = false;
+  } else {
+    QString explanation;
+    if (outcome == "shutdown_timeout") {
+      explanation = QStringLiteral("Chaft did not quit in time to install the update.");
+    } else if (outcome == "invalid_paths") {
+      explanation = QStringLiteral("The installer could not use the staged update.");
+    } else if (outcome == "replace_failed") {
+      explanation = QStringLiteral("The installer could not replace the Chaft app.");
+    } else if (outcome == "rollback_failed") {
+      explanation = QStringLiteral("The installer could not restore the previous Chaft app.");
+    } else {
+      explanation = QStringLiteral("Chaft could not confirm that the last update finished.");
+    }
+    m_updateInstallResult = explanation + QStringLiteral(
+        " Download a fresh disk image and replace Chaft in Applications.");
+    m_updateInstallResultError = true;
+  }
+  emit stateChanged();
+}
+
+void UpdateController::clearUpdateInstallAttempt() {
+  const auto path = updateInstallResultPath(m_runtimeDir, m_state.installAttemptId);
+  auto nextState = m_state;
+  nextState.installAttemptId.clear();
+  nextState.installAttemptVersion.clear();
+  nextState.installAttemptStartedAt = 0;
+  if (saveUpdateState(m_runtimeDir, nextState)) {
+    m_state = nextState;
+    if (!path.isEmpty()) {
+      QFile::remove(path);
+    }
+  }
+}
+
+void UpdateController::dismissUpdateInstallResult() {
+  if (m_updateInstallResult.isEmpty()) {
+    return;
+  }
+  clearUpdateInstallAttempt();
+  m_updateInstallResult.clear();
+  m_updateInstallResultError = false;
+  emit stateChanged();
 }
 
 bool UpdateController::openVerifiedUpdateImage() {

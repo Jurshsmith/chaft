@@ -711,7 +711,11 @@ bool ChaftController::unlockRuntime(const QString &passphrase) {
     emit runtimeUnlockChanged();
 
     setSyncStatus(QStringLiteral("unlocking workspace..."));
-    queueRuntimeHydration();
+    if (hasRuntimeWorkspace()) {
+      queueRuntimeHydration();
+    } else {
+      queueWorkspaceSummariesRefresh();
+    }
     return true;
   }
 

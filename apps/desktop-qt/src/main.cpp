@@ -310,10 +310,6 @@ int main(int argc, char *argv[]) {
   updateController.setFeedVerifier([&chaftController](const QString &requestJson) {
     return chaftController.verifyUpdateFeedV2Json(requestJson);
   });
-  updateController.setUpgradeShutdownHandler([&chaftController]() {
-    chaftController.shutdown();
-    return true;
-  });
   QObject::connect(&updateController, &UpdateController::stateChanged,
                    &chaftController, [&chaftController, &updateController]() {
                      chaftController.setUpdateSyncBlocked(
@@ -382,6 +378,8 @@ int main(int argc, char *argv[]) {
   QObject::connect(
       &engine, &QQmlApplicationEngine::objectCreationFailed, &app,
       []() { QCoreApplication::exit(-1); }, Qt::QueuedConnection);
+  // Keep the runtime usable if scheduling an update fails. The helper waits
+  // for this process to exit, including the storage checkpoint on quit.
   QObject::connect(&app, &QCoreApplication::aboutToQuit, &chaftController,
                    [&chaftController]() { chaftController.shutdown(); });
 

@@ -33,6 +33,12 @@ Item {
         property string policyAdvisoryUrl: ""
         property string policySunsetAt: ""
         property string statusMessage: ""
+        property string updateCheckError: ""
+        property string updateCompatibilityMessage: ""
+        property string updateInstallResult: ""
+        property bool updateInstallResultError: false
+        property bool updateInstallResultPending: false
+        property int checkCount: 0
         property string updateImageStatus: ""
         property string installMode: "atomic_bundle"
         property string homebrewUpgradeCommand: "brew upgrade --cask chaft"
@@ -68,7 +74,35 @@ Item {
         function openUpdateDownload() { return true }
         function openVerifiedUpdateImage() { return true }
         function cancelUpdateDownload() {}
-        function checkForUpdates() {}
+        function checkForUpdates() { checkCount += 1 }
+    }
+
+    QtObject {
+        id: mockBackupController
+        property bool encryptedBackupSourceAvailable: true
+        property bool encryptedBackupInFlight: false
+        property bool runtimeUnlockRequired: true
+        property bool runtimeLocked: true
+        property bool runtimeUnlocked: false
+        signal runtimeUnlockChanged()
+        signal encryptedBackupFinished(bool success, string message, var summary)
+
+        function unlockRuntime(passphrase) {
+            if (passphrase !== "mock current passphrase") {
+                return false
+            }
+            runtimeUnlockRequired = false
+            runtimeLocked = false
+            runtimeUnlocked = true
+            runtimeUnlockChanged()
+            return true
+        }
+
+        function exportEncryptedBackup(fileUrl, passphrase, includeBlobs) {
+            encryptedBackupFinished(true, "", {"outputPath": "/tmp/disposable.chaft-backup", "fileCount": 2,
+                                                "includesBlobs": includeBlobs})
+            return true
+        }
     }
 
     property int openUpdatesCount: 0
@@ -90,8 +124,19 @@ Item {
         id: overlay
         parent: testRoot
         updater: mockUpdater
-        onExportBackupRequested: testRoot.exportBackupCount += 1
+        backupEscapeActive: backupDialog.visible
+        onExportBackupRequested: {
+            testRoot.exportBackupCount += 1
+            backupDialog.open()
+        }
         onCopyCommandRequested: function(cmd) { testRoot.copiedCommand = cmd }
+    }
+
+    UpdateBackupDialog {
+        id: backupDialog
+        parent: testRoot
+        app: null
+        controller: mockBackupController
     }
 
     TestCase {
@@ -113,12 +158,22 @@ Item {
             mockUpdater.policyAdvisoryUrl = ""
             mockUpdater.policySunsetAt = ""
             mockUpdater.installMode = "atomic_bundle"
+            mockUpdater.checking = false
+            mockUpdater.updateCheckError = ""
+            mockUpdater.updateCompatibilityMessage = ""
+            mockUpdater.checkCount = 0
+            mockUpdater.updateInstallResult = ""
+            mockUpdater.updateInstallResultError = false
+            mockBackupController.encryptedBackupSourceAvailable = true
+            mockBackupController.runtimeUnlockRequired = true
+            mockBackupController.runtimeLocked = true
+            mockBackupController.runtimeUnlocked = false
             mockUpdater.snoozeCount = 0
             mockUpdater.downloadCount = 0
             mockUpdater.applyCount = 0
             mockUpdater.advisoryCount = 0
             mockUpdater.releaseNotesCount = 0
-            overlay.backupEscapeActive = false
+            backupDialog.close()
             testRoot.openUpdatesCount = 0
             testRoot.exportBackupCount = 0
             testRoot.copiedCommand = ""
@@ -205,9 +260,38 @@ Item {
             mockUpdater.stagedUpdateReady = false
             mockUpdater.installMode = "homebrew"
             wait(0)
-            compare(primaryBtn.text, "Copy brew command")
+            compare(primaryBtn.text, "Copy Homebrew command")
             primaryBtn.clicked()
             compare(testRoot.copiedCommand, "brew upgrade --cask chaft")
+
+            var checkAgain = findChild(overlay.contentItem, "updateRequiredCheckAgainButton")
+            verify(checkAgain.visible)
+            checkAgain.clicked()
+            compare(mockUpdater.checkCount, 1)
+
+            var checkStatus = findChild(overlay.contentItem, "updateRequiredCheckStatus")
+            mockUpdater.checking = true
+            verify(checkStatus.visible)
+            compare(checkStatus.text, "Checking for updates…")
+            mockUpdater.checking = false
+            mockUpdater.updateCheckError = "Could not check for updates. Try again."
+            compare(checkStatus.text, mockUpdater.updateCheckError)
+            verify(primaryBtn.enabled)
+
+            mockUpdater.updateInstallResult = "The installer could not replace the Chaft app."
+            mockUpdater.updateInstallResultError = true
+            var installOutcome = findChild(overlay.contentItem, "updateRequiredInstallResult")
+            verify(installOutcome.visible)
+            compare(installOutcome.text, mockUpdater.updateInstallResult)
+
+            mockUpdater.updateAvailable = false
+            mockUpdater.updateCompatibilityMessage = "Chaft 0.2.0 requires macOS 12.0 or later."
+            compare(primaryBtn.text, "Check for updates")
+            verify(!checkAgain.visible)
+            var compatibility = findChild(overlay.contentItem, "updateRequiredCompatibilityMessage")
+            verify(compatibility.visible)
+            primaryBtn.clicked()
+            compare(mockUpdater.checkCount, 2)
 
             var backupBtn = findChild(overlay.contentItem, "updateRequiredBackupButton")
             verify(backupBtn !== null)
@@ -216,6 +300,38 @@ Item {
             compare(testRoot.exportBackupCount, 1)
             compare(overlay.backupEscapeActive, true)
             compare(overlay.visible, false)
+            compare(mockUpdater.syncBlocked, true)
+            var backupSection = findChild(backupDialog.contentItem, "encryptedFullBackupSection")
+            var unlockButton = findChild(backupDialog.contentItem, "unlockForEncryptedBackupButton")
+            var saveButton = findChild(backupDialog.contentItem, "saveEncryptedAppBackupButton")
+            verify(unlockButton.visible)
+            verify(!saveButton.visible)
+
+            var unlockField = findChild(backupDialog.contentItem, "encryptedBackupRuntimePassphrase")
+            unlockField.text = "wrong passphrase"
+            unlockButton.clicked()
+            verify(unlockField.errorText.includes("could not unlock"))
+            unlockField.text = "mock current passphrase"
+            unlockButton.clicked()
+            verify(!unlockButton.visible)
+            verify(saveButton.visible)
+            verify(backupSection.saveEncryptedBackup("file:///tmp/disposable.chaft-backup",
+                                                     "mock backup passphrase", true))
+            var status = findChild(backupDialog.contentItem, "encryptedAppBackupStatus")
+            verify(status.text.includes("Encrypted backup saved"))
+            var backButton = findChild(backupDialog.footer, "returnToRequiredUpdateButton")
+            backButton.clicked()
+            tryCompare(overlay, "visible", true)
+            compare(mockUpdater.updateRequired, true)
+            compare(mockUpdater.syncBlocked, true)
+
+            mockBackupController.encryptedBackupSourceAvailable = false
+            backupBtn.clicked()
+            tryCompare(backupDialog, "visible", true)
+            verify(!saveButton.visible)
+            verify(!unlockButton.visible)
+            backButton.clicked()
+            tryCompare(overlay, "visible", true)
         }
     }
 }

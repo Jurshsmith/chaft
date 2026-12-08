@@ -494,6 +494,7 @@ qt_add_qml_module(ChaftDesktop
         qml/Chaft/features/palette/ShortcutOverlay.qml
         qml/Chaft/features/setup/SetupAccessLogic.qml
         qml/Chaft/features/setup/SetupBackupSafetyPage.qml
+        qml/Chaft/features/setup/EncryptedAppBackupSection.qml
         qml/Chaft/features/setup/SetupDevicesKeysPage.qml
         qml/Chaft/features/setup/SetupPanel.qml
         qml/Chaft/features/setup/SetupPanelLogic.qml
@@ -526,6 +527,7 @@ qt_add_qml_module(ChaftDesktop
         qml/Chaft/features/shell/SyncStatusPopover.qml
         qml/Chaft/features/shell/UpdatePolicyBanner.qml
         qml/Chaft/features/shell/UpdateRequiredOverlay.qml
+        qml/Chaft/features/shell/UpdateBackupDialog.qml
         qml/Chaft/features/shell/WorkspaceRailPane.qml
         qml/Chaft/features/setup/InvitePeopleDialog.qml
         qml/Chaft/features/setup/ReviewAccessRequestDialog.qml
