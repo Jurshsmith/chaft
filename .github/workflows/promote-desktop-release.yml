@@ -390,7 +390,7 @@ jobs:
           persist-credentials: false
 
       - name: Download the staged Windows x86-64 package
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-windows-x86_64-input
           path: ${{ runner.temp }}/windows-x86_64-package
@@ -440,7 +440,7 @@ jobs:
           persist-credentials: false
 
       - name: Download the staged macOS Intel package
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-macos-x86_64-input
           path: ${{ runner.temp }}/macos-x86_64-package
@@ -494,7 +494,7 @@ jobs:
           persist-credentials: false
 
       - name: Download the staged macOS Apple Silicon package
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-macos-arm64-input
           path: ${{ runner.temp }}/macos-arm64-package
@@ -550,7 +550,7 @@ jobs:
 
       - name: Download the staged Linux x86-64 package
         if: needs.prepare.outputs.linux_x86_64_signed == 'true'
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-linux-x86_64-input
           path: ${{ runner.temp }}/linux-x86_64-package
@@ -626,7 +626,7 @@ jobs:
           persist-credentials: false
 
       - name: Download staged platform inputs
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: release-*-input
           path: ${{ runner.temp }}/release-staged
@@ -634,7 +634,7 @@ jobs:
           digest-mismatch: error
 
       - name: Download public release receipts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-public-receipts
           path: ${{ runner.temp }}/public-receipts
@@ -642,7 +642,7 @@ jobs:
 
       - name: Download trusted Windows receipt
         if: needs.prepare.outputs.has_windows_x86_64 == 'true'
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: trusted-windows-x86_64-receipt
           path: ${{ runner.temp }}/trusted-receipts
@@ -650,7 +650,7 @@ jobs:
 
       - name: Download trusted macOS Intel receipt
         if: needs.prepare.outputs.has_macos_x86_64 == 'true'
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: trusted-macos-x86_64-receipt
           path: ${{ runner.temp }}/trusted-receipts
@@ -658,7 +658,7 @@ jobs:
 
       - name: Download trusted macOS Apple Silicon receipt
         if: needs.prepare.outputs.has_macos_arm64 == 'true'
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: trusted-macos-arm64-receipt
           path: ${{ runner.temp }}/trusted-receipts
@@ -666,7 +666,7 @@ jobs:
 
       - name: Download trusted Linux x86-64 receipt
         if: needs.prepare.outputs.has_linux_x86_64 == 'true' && needs.prepare.outputs.linux_x86_64_signed == 'true'
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: trusted-linux-x86_64-receipt
           path: ${{ runner.temp }}/trusted-receipts
@@ -837,7 +837,7 @@ jobs:
           persist-credentials: false
 
       - name: Download the validated promotion payload
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: website-release-data
           path: ${{ runner.temp }}/website-release-data
