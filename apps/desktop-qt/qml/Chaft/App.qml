@@ -836,7 +836,7 @@ ApplicationWindow {
     function channelDisplayName(channel) { return statusLogic.channelDisplayName(channel) }
     function directMessageParticipantLabel(channel) { return statusLogic.directMessageParticipantLabel(channel) }
     function directMessageParticipantDeviceLabel(channel) { return statusLogic.directMessageParticipantDeviceLabel(channel) }
-    function startDirectMessage(deviceId, displayLabel) { return statusLogic.startDirectMessage(deviceId, displayLabel) }
+    function startDirectMessage(deviceId, displayLabel, source) { return statusLogic.startDirectMessage(deviceId, displayLabel, source) }
     function titleCaseLabel(label) { return statusLogic.titleCaseLabel(label) }
     function existingDirectMessageChannel(deviceId) { return statusLogic.existingDirectMessageChannel(deviceId) }
     function syncStatusColor(status) { return statusLogic.syncStatusColor(status) }

@@ -26,10 +26,14 @@ QtObject {
         && ((chaftController.hasRuntimeWorkspace === true && !workspaceDeleted)
             || chaftController.rawEventStoreMode === true))
     property var pendingNotificationTarget: null
+    property var directMessageAttempt: ({})
     property var roomMembershipAttempts: ({})
     property Connections roomMembershipConnection: Connections {
         target: statusLogicRoot.hasRuntimeController ? chaftController : null
         ignoreUnknownSignals: true
+        function onDirectMessageOpenFinished(workspaceId, deviceId, channelId, outcome) {
+            statusLogicRoot.finishDirectMessage(workspaceId, deviceId, channelId, outcome)
+        }
         function onRoomMembershipChangeFinished(workspaceId, channelId, deviceId, adding, outcome) {
             statusLogicRoot.finishRoomMembership(workspaceId, channelId, deviceId, adding, outcome)
         }
@@ -537,7 +541,7 @@ QtObject {
         return ""
     }
 
-    function startDirectMessage(deviceId, displayLabel) {
+    function startDirectMessage(deviceId, displayLabel, source) {
         var normalizedDeviceId = String(deviceId || "").trim()
         var localDeviceId = String(chaftController.deviceId || "").trim()
         var normalizedDisplayLabel = normalizedDeviceId.length > 0
@@ -548,9 +552,36 @@ QtObject {
         if (String(existing.channelId || "").length > 0) {
             return root.selectChannelId(existing.channelId, true)
         }
-        return root.runtimeWorkReady
-            && chaftController.createDirectMessage(
-                normalizedDeviceId, normalizedDisplayLabel)
+        if (directMessageAttempt.outcome === "opening") return false
+        var workspaceId = root.currentWorkspaceId()
+        directMessageAttempt = {workspaceId: workspaceId, deviceId: normalizedDeviceId,
+            label: normalizedDisplayLabel, source: source || "", outcome: "opening"}
+        if (root.runtimeWorkReady && !root.workspaceOperationInFlight
+                && chaftController.createDirectMessage(normalizedDeviceId, normalizedDisplayLabel)) {
+            return true
+        }
+        finishDirectMessage(workspaceId, normalizedDeviceId, "", "failed")
+        return false
+    }
+
+    function finishDirectMessage(workspaceId, deviceId, channelId, outcome) {
+        var attempt = directMessageAttempt
+        if (attempt.outcome !== "opening" || workspaceId !== attempt.workspaceId || deviceId !== attempt.deviceId) return
+        if (outcome === "saved" && workspaceId === root.currentWorkspaceId() && root.runtimeWorkReady
+                && (attempt.source === "" || (attempt.source === "people" && root.peopleAccessDestination)
+                    || (attempt.source === "palette" && root.commandPalette.visible
+                        && root.commandPalette.directMessageTarget.deviceId === deviceId))
+                && root.selectChannelId(channelId, true)) {
+            directMessageAttempt = Object.assign({}, attempt, {outcome: "opened"})
+        } else {
+            directMessageAttempt = Object.assign({}, attempt, {outcome: outcome, channelId: channelId})
+        }
+    }
+
+    function retryDirectMessage(attempt) {
+        if (attempt.workspaceId !== root.currentWorkspaceId()) return false
+        return attempt.outcome === "saved" ? root.selectChannelId(attempt.channelId, true)
+            : root.startDirectMessage(attempt.deviceId, attempt.label, attempt.source)
     }
 
     function titleCaseLabel(label) {

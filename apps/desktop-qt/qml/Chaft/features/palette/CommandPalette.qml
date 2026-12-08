@@ -17,6 +17,18 @@ Popup {
     property bool peopleOnly: false
     property string selectedRowId: ""
     property string activationError: ""
+    property var directMessageTarget: ({})
+    readonly property var directMessageAttempt: {
+        var attempt = app && app.workspaceStatus ? app.workspaceStatus.directMessageAttempt : ({})
+        return attempt.source === "palette" && attempt.workspaceId === directMessageTarget.workspaceId
+            && attempt.deviceId === directMessageTarget.deviceId ? attempt : ({})
+    }
+    onDirectMessageAttemptChanged: if (opened && directMessageAttempt.outcome === "opened") finishActivation()
+
+    function finishActivation() {
+        activatedResult = true
+        close()
+    }
 
     readonly property string trimmedQuery: queryField.text.trim()
     property int selectedIndex: 0
@@ -41,6 +53,7 @@ Popup {
         palette.previousFocusItem = palette.app ? palette.app.activeFocusItem : null
         palette.activatedResult = false
         palette.activationError = ""
+        palette.directMessageTarget = ({})
         palette.selectedRowId = ""
         queryField.text = ""
     }
@@ -439,19 +452,23 @@ Popup {
             return
         }
         if (row.kind === "person") {
+            if (palette.directMessageAttempt.outcome === "opening") return
             if (row.workspaceId !== String(palette.app.currentWorkspaceId() || "")
                     || !palette.app.memberByDeviceId(row.deviceId)) {
                 palette.activationError = "This teammate is no longer available in this workspace."
                 return
             }
-            if (!palette.app.startDirectMessage(row.deviceId, row.displayName)) {
-                palette.activationError = "Couldn’t open this conversation. Try again."
+            var existing = palette.app.existingDirectMessageChannel(row.deviceId)
+            palette.directMessageTarget = row
+            if (!palette.app.startDirectMessage(row.deviceId, row.displayName, "palette")) {
+                if (palette.directMessageAttempt.outcome === "failed") return
+                palette.activationError = palette.app.workspaceOperationInFlight
+                    ? "A workspace update is in progress. Try again when it finishes."
+                    : "Couldn’t open this conversation. Try again."
                 return
             }
-            var existing = palette.app.existingDirectMessageChannel(row.deviceId)
-            if (existing.channelId) {
-                Qt.callLater(palette.app.focusComposer)
-            }
+            if (!existing.channelId) return
+            Qt.callLater(palette.app.focusComposer)
         } else if (row.action && row.action.id === "new-dm") {
             palette.openForPeople()
             return
@@ -540,6 +557,35 @@ Popup {
             font.pixelSize: Tokens.fontSizeSm
             wrapMode: Text.WordWrap
             Accessible.role: Accessible.AlertMessage
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            visible: ["opening", "failed", "saved"].includes(palette.directMessageAttempt.outcome)
+            Text {
+                Layout.fillWidth: true
+                text: palette.directMessageAttempt.outcome === "opening" ? "Opening conversation…"
+                    : palette.directMessageAttempt.outcome === "saved" ? "Conversation saved. Open it when ready."
+                    : "Couldn’t start this conversation."
+                color: Tokens.textMuted
+                font.pixelSize: Tokens.fontSizeSm
+                wrapMode: Text.WordWrap
+                Accessible.role: Accessible.StatusBar
+            }
+            Button {
+                visible: palette.directMessageAttempt.outcome !== "opening"
+                enabled: palette.app && !palette.app.workspaceOperationInFlight
+                text: palette.directMessageAttempt.outcome === "saved" ? "Open conversation" : "Try again"
+                onClicked: {
+                    palette.activationError = ""
+                    var attempt = palette.directMessageAttempt
+                    if (palette.app.workspaceStatus.retryDirectMessage(attempt) && attempt.outcome === "saved") {
+                        palette.finishActivation()
+                    } else if (attempt.outcome === "saved") {
+                        palette.activationError = "The conversation list is still updating. Try opening it again."
+                    }
+                }
+            }
         }
 
         ListView {
