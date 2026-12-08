@@ -18,8 +18,9 @@ Rectangle {
     property string channelSearchError: ""
     readonly property bool messageSearchFailed: messageSearchError.length > 0
     readonly property bool channelSearchFailed: channelSearchError.length > 0
-    readonly property bool queryTooLong: messageSearchError.includes("512 bytes")
-        || channelSearchError.includes("512 bytes")
+    readonly property bool queryTooLong: (typeof chaftController.searchQueryWithinLimit === "function"
+            && !chaftController.searchQueryWithinLimit(app.trimmedSearchQuery))
+        || messageSearchError.includes("512 bytes") || channelSearchError.includes("512 bytes")
     readonly property string searchFailureText: {
         if (queryTooLong) {
             return "That search is too long. Shorten it to continue."

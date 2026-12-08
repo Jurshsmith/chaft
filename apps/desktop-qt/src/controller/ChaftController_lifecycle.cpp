@@ -451,12 +451,13 @@ bool ChaftController::hasRuntimeWorkspace() const {
 
 bool ChaftController::rawEventStoreMode() const { return m_rawEventStoreMode; }
 
+bool ChaftController::searchQueryWithinLimit(const QString &query) const {
+    return query.trimmed().toUtf8().size() <= kMaxSearchQueryBytes;
+  }
+
 bool ChaftController::searchQueryHasTerms(const QString &query) const {
     const auto normalizedQuery = query.trimmed();
-    if (normalizedQuery.toUtf8().size() > kMaxSearchQueryBytes) {
-      return false;
-    }
-    return queryHasSearchTerms(normalizedQuery);
+    return searchQueryWithinLimit(normalizedQuery) && queryHasSearchTerms(normalizedQuery);
   }
 
 bool ChaftController::copyText(const QString &text,

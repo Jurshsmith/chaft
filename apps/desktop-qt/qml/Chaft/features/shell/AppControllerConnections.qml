@@ -38,7 +38,7 @@ Item {
                 root.pendingDraftRestoreWorkspaceId = ""
             }
             root.handleAccessRequestNotification()
-            Qt.callLater(root.openPendingNotificationTarget)
+            Qt.callLater(root.notificationNavigation.continueNotificationOpen)
             root.scheduleMarkSelectedChannelRead()
             root.restorePendingEntryDisplayNameFromRequests()
             root.applyPendingEntryDisplayName()

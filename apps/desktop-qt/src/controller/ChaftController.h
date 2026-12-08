@@ -277,6 +277,7 @@ public:
   bool hasRuntimeWorkspace() const;
   bool rawEventStoreMode() const;
   Q_INVOKABLE bool searchQueryHasTerms(const QString &query) const;
+  Q_INVOKABLE bool searchQueryWithinLimit(const QString &query) const;
   Q_INVOKABLE bool copyText(const QString &text,
                             const QString &label = QString());
   Q_INVOKABLE bool showDesktopNotification(const QString &title, const QString &message,
