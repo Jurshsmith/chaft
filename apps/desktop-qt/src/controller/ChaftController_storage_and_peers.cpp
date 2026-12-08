@@ -1112,7 +1112,8 @@ void ChaftController::runIrohPeerStart(bool allowPublicRelays,
                                               startWithPolicyFn, stopFn,
                                               freeString, runtimeDir,
                                               identityFile, allowPublicRelays,
-                                              allowPublicDiscovery]() {
+                                              allowPublicDiscovery,
+                                              requireExplicitPolicy]() {
       if (!alive->load(std::memory_order_acquire)) {
         return;
       }
@@ -1159,7 +1160,7 @@ void ChaftController::runIrohPeerStart(bool allowPublicRelays,
       const bool posted = QMetaObject::invokeMethod(
           guard.data(),
           [alive, guard, stopFn, freeString, registeredPendingPeer, value,
-           error, peerId, endpoint]() {
+           error, peerId, endpoint, requireExplicitPolicy]() {
             if (guard.isNull() || guard->m_shutDown ||
                 !alive->load(std::memory_order_acquire)) {
               if (registeredPendingPeer && !guard.isNull() &&
@@ -1173,7 +1174,11 @@ void ChaftController::runIrohPeerStart(bool allowPublicRelays,
               if (registeredPendingPeer && guard->takePendingStartedPeer(peerId)) {
                 stopWorkerPeer(stopFn, freeString, peerId);
               }
-              guard->setSyncStatus(QStringLiteral("Incoming peer connections are off."));
+              const auto detail = QStringLiteral("Incoming peer connections are off.");
+              guard->setSyncStatus(detail);
+              if (requireExplicitPolicy) {
+                emit guard->relayHostingFinished(false, detail);
+              }
               return;
             }
             if (value.isEmpty()) {
@@ -1191,6 +1196,9 @@ void ChaftController::runIrohPeerStart(bool allowPublicRelays,
               }
               guard->m_backgroundReachabilityFallbackPending = false;
               guard->setSyncStatus(error);
+              if (requireExplicitPolicy) {
+                emit guard->relayHostingFinished(false, guard->syncStatus());
+              }
               return;
             }
             if (peerId.isEmpty() || endpoint.isEmpty()) {
@@ -1208,8 +1216,11 @@ void ChaftController::runIrohPeerStart(bool allowPublicRelays,
                 return;
               }
               guard->m_backgroundReachabilityFallbackPending = false;
-              guard->setSyncStatus(
-                  QStringLiteral("relay did not return a sharing address"));
+              const auto detail = QStringLiteral("The relay did not return a sharing address.");
+              guard->setSyncStatus(detail);
+              if (requireExplicitPolicy) {
+                emit guard->relayHostingFinished(false, detail);
+              }
               return;
             }
 
@@ -1230,6 +1241,9 @@ void ChaftController::runIrohPeerStart(bool allowPublicRelays,
                 QStringLiteral("sharing address %1").arg(endpoint));
             guard->queueJoinRequestInboxRefresh(false);
             guard->scheduleJoinRequestInboxPoll();
+            if (requireExplicitPolicy) {
+              emit guard->relayHostingFinished(true, {});
+            }
           },
           Qt::QueuedConnection);
       if (!posted && registeredPendingPeer && !guard.isNull() &&
@@ -1239,6 +1253,9 @@ void ChaftController::runIrohPeerStart(bool allowPublicRelays,
     });
     if (!submitted) {
       setPeerHostingInFlight(false);
+      if (requireExplicitPolicy) {
+        emit relayHostingFinished(false, QStringLiteral("Could not start a relay address. Try again."));
+      }
     }
   }
 

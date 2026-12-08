@@ -360,8 +360,17 @@ ColumnLayout {
 
                         MenuItem {
                             text: "Close"
+                            enabled: !chaftController.keyTransferInFlight
                             onTriggered: {
-                                chaftController.clearKeyTransferJson()
+                                if (setupScroll.invitePackageIsClaimable()) {
+                                    if (!chaftController.finishWorkspaceInviteHandoff(
+                                            String(setupScroll.invitePackageObject().inviteId || ""))) {
+                                        app.toastHost.show("warning", chaftController.syncStatus)
+                                        return
+                                    }
+                                } else {
+                                    chaftController.clearKeyTransferJson()
+                                }
                                 setupScroll.inviteReadyDismissed = true
                             }
                         }

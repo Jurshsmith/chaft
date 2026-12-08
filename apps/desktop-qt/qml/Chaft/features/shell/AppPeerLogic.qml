@@ -247,6 +247,7 @@ QtObject {
         var label = String((row && row.deliveryLabel) || "an owner or admin")
         var secureClaim = String((row && row.sourceType) || "").trim()
             === "invite_claim"
+        var manualRecipient = row.peerShareableHandoff ? "the device that created the invite" : label
         if (status === "approved") {
             if (row.peerShareableHandoff) {
                 return "Open the reply to verify it and finish joining."
@@ -274,7 +275,7 @@ QtObject {
             if (row.peerShareableHandoff) {
                 return row.deliveryHasAddress
                     ? "Chaft checks with listed teammates while it’s open and resumes after you reopen it."
-                    : "The listed addresses are no longer usable. Ask for a fresh invite or send the request to a teammate."
+                    : "The listed addresses are no longer usable. Ask for a fresh invite or send the request to the device that created it."
             }
             if (secureClaim) {
                 return "Join request delivered to " + label
@@ -292,7 +293,7 @@ QtObject {
         }
         if (status === "send_failed") {
             if (row.peerShareableHandoff && row.autoJoin && row.deliveryHasAddress) {
-                return "No listed teammate answered. Chaft retries while it’s open. You can also send the request directly to a teammate."
+                return "No listed teammate answered. Chaft retries while it’s open. You can also send the request to the device that created the invite."
             }
             if (secureClaim) {
                 return "Could not reach " + label
@@ -303,14 +304,14 @@ QtObject {
         }
         if (status === "copied") {
             return secureClaim
-                ? "Send the copied join request to " + label
+                ? "Send the copied join request to " + manualRecipient
                     + ", then open the encrypted access response here."
                 : "Send the copied request link to " + label
                     + ". Check after they approve, then open the invite here."
         }
         if (status === "file_ready") {
             return secureClaim
-                ? "Send the saved join request to " + label
+                ? "Send the saved join request to " + manualRecipient
                     + ", then open the encrypted access response here."
                 : "Save or send the request file to " + label
                     + ". Check after they approve, then open the invite here."
@@ -320,9 +321,9 @@ QtObject {
                 return "This link has no usable teammate address. Send the join request to your inviter or ask for a fresh invite."
             }
             return row.canSendDirect
-                ? "Send the join request now, or copy or save it for " + label
+                ? "Send the join request now, or copy or save it for " + manualRecipient
                     + ". Open the encrypted access response here when it arrives."
-                : "Copy or save the join request, then send it to " + label
+                : "Copy or save the join request, then send it to " + manualRecipient
                     + ". Open the encrypted access response here when it arrives."
         }
         return row.canSendDirect
@@ -658,13 +659,13 @@ QtObject {
         return root.directTcpAddressIsValid(normalized) ? "direct-tcp" : "unsupported"
     }
 
-    function preferredSyncPeerEndpoint() {
+    function preferredSyncPeerEndpoint(unavailable) {
         if (root.smokePrivateRoomRepairSavedAddressActive) {
             return "direct+tcp://127.0.0.1:44944"
         }
         var savedEndpoint = String(
             chaftController.defaultPeerEndpoint || "").trim()
-        if (savedEndpoint.length > 0
+        if (savedEndpoint.length > 0 && !(unavailable && unavailable.has(savedEndpoint))
                 && chaftController.peerAddressAvailableForSync(savedEndpoint, false)) {
             return savedEndpoint
         }
@@ -674,7 +675,8 @@ QtObject {
         for (var i = 0; i < root.peerEndpointHints.length; i++) {
             var peer = root.peerEndpointHints[i] || {}
             var endpoint = String(peer.endpoint || "").trim()
-            if (!chaftController.peerAddressAvailableForSync(endpoint, true)
+            if ((unavailable && unavailable.has(endpoint))
+                    || !chaftController.peerAddressAvailableForSync(endpoint, true)
                     || root.isPeerEndpointExpired(peer)) {
                 continue
             }

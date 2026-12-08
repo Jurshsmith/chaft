@@ -1143,6 +1143,12 @@ QtObject {
                     && String(row.workspaceId || "").trim().length > 0
                     && row.status !== "ready_to_send"
                     && row.status !== "sending"
+                var deliveredAt = Date.parse(row.sentAt || row.lastAttemptAt || row.createdAt || "")
+                row.replyUnconfirmedAt = secureClaim && row.status === "sent" && isFinite(deliveredAt)
+                    ? deliveredAt + 120000 : 0
+                row.unconfirmedReplyMessage = row.deliveryHasAddress
+                    ? "A peer accepted delivery. Chaft hasn’t received encrypted access. Check again or ask the inviter for a fresh invite."
+                    : "Chaft hasn’t received encrypted access and these addresses are no longer usable. Ask the inviter for a fresh invite."
                 row.statusMessage = root.pendingAccessRequestStatusMessage(row)
                 row.receiptLabel = root.pendingAccessRequestReceiptLabel(row)
                 rows.push(row)

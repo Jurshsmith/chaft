@@ -598,6 +598,10 @@ bool ChaftController::runDirectSync(RuntimeDirectSyncResultJsonFn syncFn,
               }
               return;
             }
+            if (mode == DirectSyncMode::Sync) {
+              emit guard->workspaceSyncRouteFinished(workspaceId, peerEndpoint,
+                                                      !value.isEmpty());
+            }
             if (mode == DirectSyncMode::Publish || mode == DirectSyncMode::Sync) {
               guard->rememberSharedMessageEvents(workspaceId, publishedValue);
             }

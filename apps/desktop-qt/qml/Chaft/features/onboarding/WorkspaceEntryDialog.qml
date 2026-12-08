@@ -121,7 +121,7 @@ Dialog {
     readonly property bool joinResponseRecoveryVisible: root.joinResponseRecoveryAction.length > 0
     readonly property bool receivedApprovalCredential:
         root.credentialApprovalContext.recognized === true
-    readonly property bool joinIdentityVisible: !root.createMode
+    readonly property bool joinIdentityVisible: !root.createMode && !root.joinResponseRecoveryVisible
         && !root.credentialIsRecoveryBundle
         && root.credentialSummaryVisible
         && (!root.receivedApprovalCredential
@@ -142,8 +142,8 @@ Dialog {
     readonly property bool peerEndpointInputVisible: !root.createMode
         && root.credentialSummaryVisible
         && !root.requestOnlyCredential
-        && !root.approvalInviteNeedsRequest
-        && (root.restoreCredentialSelected
+        && !root.approvalInviteNeedsRequest && !root.secureInviteClaim
+        && !root.incomingAccessRequest && (root.restoreCredentialSelected
             || root.credentialEmbeddedPeerEndpoint.length === 0)
     property bool joinRequestPrepared: false
     property string joinRequestPreparedAction: "prepared"
@@ -939,8 +939,8 @@ Dialog {
 
                         Text {
                             Layout.fillWidth: true
-                            visible: root.incomingAccessRequestForAnotherWorkspace
-                            text: "This request belongs to another workspace. Switch to that workspace and reopen the request to review it."
+                            visible: root.incomingAccessRequest && text.length > 0
+                            text: entryLogic.incomingAccessReviewMessage
                             color: Tokens.warningText
                             font.pixelSize: Tokens.fontSizeXs
                             wrapMode: Text.WordWrap
@@ -1351,10 +1351,10 @@ Dialog {
             EntryPrimaryButton {
                 id: joinWorkspacePrimary
                 objectName: root.incomingAccessRequest ? "reviewIncomingAccessRequest" : "joinWorkspacePrimary"
-                visible: root.incomingAccessRequest ? root.canReviewIncomingAccessRequest
+                visible: root.incomingAccessRequest ? (root.canReviewIncomingAccessRequest || entryLogic.canSwitchToRequestWorkspace)
                     : !root.requestAccessContext || root.workspaceCardAllowsRequests
                         || root.joinResponseRecoveryVisible
-                text: root.incomingAccessRequest ? "Review request"
+                text: root.incomingAccessRequest ? (entryLogic.canSwitchToRequestWorkspace ? "Switch workspace" : "Review request")
                     : root.joinResponseRecoveryVisible ? root.joinResponseRecoveryAction
                     : root.credentialImportPending
                     ? (root.keyKitMode
@@ -1369,7 +1369,7 @@ Dialog {
                             : (root.keyKitMode
                                 ? "Import keys"
                                 : "Join workspace")))
-                enabled: root.incomingAccessRequest ? root.canReviewIncomingAccessRequest
+                enabled: root.incomingAccessRequest ? (root.canReviewIncomingAccessRequest || entryLogic.canSwitchToRequestWorkspace)
                     : root.joinResponseRecoveryVisible
                     ? (!root.handoffOperationPending && !chaftController.keyTransferInFlight
                         && (entryLogic.outgoingAccessResponseBlocksJoin || root.app.runtimeAccessReady))
@@ -1391,10 +1391,7 @@ Dialog {
                                 recoveryPassphraseField.text)))
                 onClicked: {
                     if (root.incomingAccessRequest) {
-                        if (root.canReviewIncomingAccessRequest
-                                && root.app.setupPanel.reviewIncomingAccessRequest(credentialsArea.text)) {
-                            root.close()
-                        }
+                        entryLogic.reviewIncomingAccessRequest()
                     } else if (root.requestAccessContext) {
                         root.startWorkspaceAccess()
                     } else if (root.joinRequestPrepared) {
@@ -1406,7 +1403,7 @@ Dialog {
                         } else if (root.joinRequestPreparedAction === "save-failed") {
                             root.savePreparedJoinRequest()
                         } else if (root.joinRequestPreparedAction === "send-failed"
-                                || root.joinRequestCanSendDirect()) {
+                                || root.joinRequestPreparedAction === "storage-failed" || root.joinRequestCanSendDirect()) {
                             root.sendPreparedJoinRequest()
                         } else {
                             root.copyPreparedJoinRequest()

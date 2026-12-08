@@ -503,7 +503,8 @@ bool ChaftController::prepareWorkspaceInviteClaim(
     }
     const auto identityPath =
         identityFileBytes.isEmpty() ? nullptr : identityFileBytes.constData();
-    auto *raw = peerShareable
+    // Let the local claim receipt carry the chosen avatar for every modern invite.
+    auto *raw = m_prepareWorkspaceInviteClaimWithAvatarJson != nullptr
         ? m_prepareWorkspaceInviteClaimWithAvatarJson(
               runtimeDirBytes.constData(), identityPath, artifactBytes.constData(),
               displayNameBytes.constData(), noteBytes.constData(),
