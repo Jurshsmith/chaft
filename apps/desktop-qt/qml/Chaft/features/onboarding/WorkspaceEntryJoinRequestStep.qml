@@ -39,11 +39,24 @@ ColumnLayout {
         }
     }
 
+    Text {
+        objectName: "joinAccessResponseNotice"
+        Layout.fillWidth: true
+        visible: root.joinResponseRecoveryVisible
+        text: root.joinResponseRecoveryMessage
+        color: Tokens.textStrong
+        font.pixelSize: Tokens.fontSizeSm
+        wrapMode: Text.WordWrap
+        Accessible.role: Accessible.AlertMessage
+        Accessible.name: text
+    }
+
     ColumnLayout {
         Layout.fillWidth: true
         visible: !root.joinRequestPrepared
             && root.joinRequestHasContext
             && root.workspaceCardAllowsRequests
+            && !root.joinResponseRecoveryVisible
         spacing: Tokens.space2
 
         Text {
@@ -123,6 +136,7 @@ ColumnLayout {
         visible: !root.joinRequestPrepared
             && root.joinRequestHasContext
             && !root.workspaceCardAllowsRequests
+            && !root.joinResponseRecoveryVisible
         spacing: Tokens.space2
 
         Text {

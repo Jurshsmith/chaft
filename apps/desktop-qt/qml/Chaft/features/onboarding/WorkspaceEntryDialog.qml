@@ -3,10 +3,6 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Chaft
 
-// Workspace create/join flow in the First Light card language: glyph-tile
-// header, segmented mode switch, labeled fields, accent primary action.
-// Field text is exposed through aliases so the App root submit handlers own
-// all runtime behavior; this file is presentation only.
 Dialog {
     id: root
     property var app
@@ -120,6 +116,9 @@ Dialog {
     readonly property bool requestAccessContext: !root.restoreMode
         && !root.joinRequestPrepared
         && root.joinRequestHasContext
+    readonly property string joinResponseRecoveryAction: entryLogic.joinResponseRecoveryAction
+    readonly property string joinResponseRecoveryMessage: entryLogic.joinResponseRecoveryMessage
+    readonly property bool joinResponseRecoveryVisible: root.joinResponseRecoveryAction.length > 0
     readonly property bool receivedApprovalCredential:
         root.credentialApprovalContext.recognized === true
     readonly property bool joinIdentityVisible: !root.createMode
@@ -265,6 +264,8 @@ Dialog {
     function focusInitialField() {
         if (root.createMode) {
             createNameField.forceFieldFocus()
+        } else if (root.joinResponseRecoveryVisible) {
+            joinWorkspacePrimary.forceActiveFocus()
         } else if (root.displayNameEditorVisible) {
             displayNameField.forceFieldFocus()
         } else {
@@ -1348,10 +1349,13 @@ Dialog {
             }
 
             EntryPrimaryButton {
+                id: joinWorkspacePrimary
                 objectName: root.incomingAccessRequest ? "reviewIncomingAccessRequest" : "joinWorkspacePrimary"
                 visible: root.incomingAccessRequest ? root.canReviewIncomingAccessRequest
                     : !root.requestAccessContext || root.workspaceCardAllowsRequests
+                        || root.joinResponseRecoveryVisible
                 text: root.incomingAccessRequest ? "Review request"
+                    : root.joinResponseRecoveryVisible ? root.joinResponseRecoveryAction
                     : root.credentialImportPending
                     ? (root.keyKitMode
                         ? "Importing keys..."
@@ -1366,6 +1370,9 @@ Dialog {
                                 ? "Import keys"
                                 : "Join workspace")))
                 enabled: root.incomingAccessRequest ? root.canReviewIncomingAccessRequest
+                    : root.joinResponseRecoveryVisible
+                    ? (!root.handoffOperationPending && !chaftController.keyTransferInFlight
+                        && (entryLogic.outgoingAccessResponseBlocksJoin || root.app.runtimeAccessReady))
                     : root.requestAccessContext
                     ? (root.app.runtimeAccessReady
                         && root.displayNameReady
@@ -1466,6 +1473,7 @@ Dialog {
     onCredentialSummaryVisibleChanged: {
         root.synchronizeCredentialMode()
         if (root.credentialSummaryVisible
+                && !root.joinResponseRecoveryVisible
                 && root.joinIdentityVisible
                 && !root.displayNameReady) {
             root.displayNameEditing = true

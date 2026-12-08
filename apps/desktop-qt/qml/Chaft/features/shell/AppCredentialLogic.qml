@@ -324,7 +324,24 @@ QtObject {
         return true
     }
 
-    function openReceivedApprovalInvite(forceOpen, expectedRequestId) {
+    function readyApprovalRequestIdForInvite(invite) {
+        if (!invite || !chaftController.keyTransferFromJoinResponseInbox
+                || !root.keyTransferIsInviteResponse()) {
+            return ""
+        }
+        var response = root.parsedCredentialObject(chaftController.keyTransferJson)
+        if (!response || !invite.inviteId || !invite.workspaceId
+                || response.inviteId !== invite.inviteId
+                || response.workspaceId !== invite.workspaceId) {
+            return ""
+        }
+        var requestId = String(response.requestId || "").trim()
+        var request = root.pendingAccessRequestRowByRequestId(requestId)
+        return request.status === "approved" && request.workspaceId === invite.workspaceId
+            ? requestId : ""
+    }
+
+    function openReceivedApprovalInvite(forceOpen, expectedRequestId, fromInviteForm) {
         var inviteText = String(chaftController.keyTransferJson || "").trim()
         if (inviteText.length === 0
                 || !chaftController.keyTransferFromJoinResponseInbox
@@ -349,7 +366,10 @@ QtObject {
             && ((entry.joinRequestPrepared
                     && entry.joinRequestPreparedRequestId === responseRequestId)
                 || entry.retryingPeerShareableRequestId === responseRequestId)
-        var entryAvailable = !entry.visible || matchesEntry
+        var requestedFromMatchingInvite = forceOpen === true && fromInviteForm === true
+            && entry.visible && entry.requestAccessContext
+            && readyApprovalRequestIdForInvite(entry.claimableInvite) === responseRequestId
+        var entryAvailable = !entry.visible || matchesEntry || requestedFromMatchingInvite
         var autoJoin = forceOpen !== true && pendingRequest.autoJoin === true
             && pendingRequest.sourceType === "invite_claim"
             && root.keyTransferIsInviteResponse()
