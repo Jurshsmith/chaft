@@ -320,6 +320,8 @@ bool ChaftController::ensureNotificationTrayIcon() {
 bool ChaftController::storeRuntimeUnlockPassphrase(const QString &passphrase) {
     if (m_setIdentityPassphrase == nullptr) {
       setRuntimeUnlockRequired(true);
+      setRuntimeUnlockError(QStringLiteral(
+          "Chaft’s local unlock service is unavailable. Restart Chaft and try again."));
       setSyncStatus(QStringLiteral("saved unlock unavailable"));
       return false;
     }
@@ -333,7 +335,9 @@ bool ChaftController::storeRuntimeUnlockPassphrase(const QString &passphrase) {
     if (!m_setIdentityPassphrase(runtimeDirBytes.constData(),
                                  passphraseBytes.constData())) {
       setRuntimeUnlockRequired(true);
-      setSyncStatus(QStringLiteral("workspace unlock failed"));
+      setRuntimeUnlockError(QStringLiteral(
+          "Chaft couldn’t unlock access to the local profile. Check that the profile folder is available and writable, then try again."));
+      setSyncStatus(QStringLiteral("local profile unlock failed"));
       return false;
     }
     return true;
@@ -349,11 +353,23 @@ void ChaftController::clearStoredRuntimeUnlockPassphrase() {
     }
   }
 
+void ChaftController::setRuntimeUnlockError(const QString &error) {
+    if (m_runtimeUnlockError != error) {
+      m_runtimeUnlockError = error;
+      emit runtimeUnlockChanged();
+    }
+  }
+
 void ChaftController::handleRuntimeUnlockFailure(const QString &error) {
     if (!isRuntimeUnlockError(error)) {
       return;
     }
 
+    if (error.contains(QStringLiteral("authenticated decryption failed"),
+                       Qt::CaseInsensitive)) {
+      setRuntimeUnlockError(QStringLiteral(
+          "Chaft couldn’t decrypt this local profile. Check its passphrase and try again."));
+    }
     clearStoredRuntimeUnlockPassphrase();
     if (!m_identityPassphrase.isEmpty()) {
       secureWipeString(m_identityPassphrase);

@@ -362,6 +362,8 @@ public:
                                                 const QString &peerEndpoint,
                                                 const QString &inviteeDisplayName,
                                                 const QString &expiresAt);
+  Q_PROPERTY(QString runtimeUnlockError READ runtimeUnlockError NOTIFY runtimeUnlockChanged)
+  QString runtimeUnlockError() const { return m_runtimeUnlockError; }
   Q_INVOKABLE bool unlockRuntime(const QString &passphrase);
   Q_INVOKABLE void requestRuntimeUnlock();
   Q_INVOKABLE void clearRuntimeUnlock();
@@ -740,6 +742,8 @@ private:
   bool storeRuntimeUnlockPassphrase(const QString &passphrase);
   void clearStoredRuntimeUnlockPassphrase();
   void handleRuntimeUnlockFailure(const QString &error);
+  void setRuntimeUnlockError(const QString &error);
+  QString m_runtimeUnlockError;
   void clearRuntimeSensitiveViewState();
   void loadPrivateComposerDrafts();
   void startQueuedComposerDraftSave();

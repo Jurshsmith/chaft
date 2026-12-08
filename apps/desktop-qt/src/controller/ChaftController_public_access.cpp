@@ -683,7 +683,10 @@ bool ChaftController::prepareApprovalInvitePackage(const QString &deviceId,
   }
 
 bool ChaftController::unlockRuntime(const QString &passphrase) {
+    setRuntimeUnlockError({});
     if (!validateRuntimePathsForDispatch()) {
+      setRuntimeUnlockError(QStringLiteral(
+          "Chaft couldn’t open this local profile. Check that its folder is available, then try again."));
       setRuntimeUnlockRequired(true);
       return false;
     }
@@ -696,6 +699,7 @@ bool ChaftController::unlockRuntime(const QString &passphrase) {
     if (!validateMetadataTextForWrite(
             passphrase, kMaxPassphraseBytes, QStringLiteral("passphrase"),
             QStringLiteral("16 KB"), &metadataError)) {
+      setRuntimeUnlockError(metadataError);
       setRuntimeUnlockRequired(true);
       setSyncStatus(metadataError);
       return false;

@@ -1128,7 +1128,7 @@ Item {
         height: Math.min(implicitHeight, Math.max(220, root.height - Tokens.space6))
         visible: chaftController.runtimeUnlockRequired && !root.runtimeUnlockDismissed
         closePolicy: Popup.CloseOnEscape
-        title: "Unlock workspace"
+        title: "Unlock Chaft"
 
         function attemptUnlock() {
             if (runtimePassphraseField.text.trim().length === 0) {
@@ -1138,7 +1138,8 @@ Item {
                 runtimeUnlockDialog.unlockError = ""
                 runtimePassphraseField.text = ""
             } else {
-                runtimeUnlockDialog.unlockError = "Passphrase did not unlock this workspace. Check it and try again."
+                runtimeUnlockDialog.unlockError = chaftController.runtimeUnlockError
+                    || "Chaft couldn’t unlock this local profile. Try again."
                 runtimePassphraseField.forceFieldFocus()
             }
         }
@@ -1150,7 +1151,7 @@ Item {
 
             Text {
                 Layout.fillWidth: true
-                text: "Enter your workspace passphrase to read messages and manage access on this device."
+                text: "Enter the passphrase for this local profile to open your workspaces."
                 color: Tokens.textMuted
                 font.pixelSize: Tokens.fontSizeSm
                 wrapMode: Text.WordWrap
@@ -1163,7 +1164,7 @@ Item {
                 LabeledField {
                     id: runtimePassphraseField
                     Layout.fillWidth: true
-                    label: "Workspace passphrase"
+                    label: "Profile passphrase"
                     placeholderText: "Enter passphrase"
                     echoMode: runtimeUnlockDialog.showPassphrase
                         ? TextInput.Normal
@@ -1199,7 +1200,7 @@ Item {
 
                 Button {
                     text: "Not now"
-                    Accessible.name: "Unlock workspace later"
+                    Accessible.name: "Unlock Chaft later"
                     onClicked: {
                         runtimePassphraseField.text = ""
                         runtimeUnlockDialog.unlockError = ""
@@ -1211,7 +1212,7 @@ Item {
                     highlighted: true
                     text: "Unlock"
                     enabled: runtimePassphraseField.text.trim().length > 0
-                    Accessible.name: "Unlock workspace"
+                    Accessible.name: "Unlock Chaft"
                     onClicked: runtimeUnlockDialog.attemptUnlock()
                 }
             }
@@ -1224,7 +1225,7 @@ Item {
         }
 
         onOpened: {
-            runtimeUnlockDialog.unlockError = ""
+            runtimeUnlockDialog.unlockError = chaftController.runtimeUnlockError
             runtimeUnlockDialog.showPassphrase = false
             Qt.callLater(function() {
                 runtimePassphraseField.forceFieldFocus()
@@ -1233,7 +1234,7 @@ Item {
 
         onVisibleChanged: {
             if (visible) {
-                runtimeUnlockDialog.unlockError = ""
+                runtimeUnlockDialog.unlockError = chaftController.runtimeUnlockError
                 Qt.callLater(function() {
                     runtimePassphraseField.forceFieldFocus()
                 })

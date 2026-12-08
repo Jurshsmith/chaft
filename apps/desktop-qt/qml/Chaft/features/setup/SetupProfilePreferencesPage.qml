@@ -212,15 +212,26 @@ ColumnLayout {
         Layout.fillWidth: true
         visible: setupScroll.category === "workspace"
             && chaftController.hasRuntimeWorkspace
-        title: "Workspace lock"
+        id: chaftLockSection
+        readonly property bool locked: chaftController.runtimeLocked
+            || chaftController.runtimeUnlockRequired
+        readonly property string busyReason: chaftController.keyTransferInFlight
+            || chaftController.workspaceOperationInFlight
+            ? "Wait for the current access task to finish."
+            : (app && app.composerContextBusy ? "Wait for your message to finish saving." : "")
+        title: "Lock Chaft"
         collapsible: false
         defaultExpanded: true
 
         Text {
             Layout.fillWidth: true
-            text: chaftController.runtimeUnlocked
-                ? "Lock Chaft to clear the saved passphrase from memory until you unlock it again."
-                : "This workspace is currently locked."
+            text: chaftLockSection.locked
+                ? "Chaft is locked on this device."
+                : chaftController.runtimeUnlockClearable
+                    ? "Lock access to all workspaces in this local profile until you enter the passphrase again."
+                    : chaftController.runtimeUnlocked
+                        ? "This profile’s unlock is managed outside Chaft."
+                        : "Chaft is open. This profile has no saved passphrase to lock."
             color: Tokens.textMuted
             font.pixelSize: Tokens.fontSizeXs
             wrapMode: Text.WordWrap
@@ -228,33 +239,31 @@ ColumnLayout {
 
         Button {
             Layout.fillWidth: true
-            visible: chaftController.runtimeUnlocked
-            text: "Lock workspace"
-            enabled: chaftController.runtimeUnlockClearable
-                && !chaftController.keyTransferInFlight
-                && !chaftController.workspaceOperationInFlight
-                && setupScroll.app
-                && !setupScroll.app.composerContextBusy
-            onClicked: setupScroll.app.lockWorkspace()
-            ToolTip.visible: hovered
-            ToolTip.text: !chaftController.runtimeUnlockClearable
-                ? "Passphrase is provided by environment"
-                : (setupScroll.app
-                    && setupScroll.app.composerContextBusy
-                    ? "Finish the current message operation first"
-                    : "Forget the saved workspace passphrase")
+            visible: !chaftLockSection.locked && chaftController.runtimeUnlockClearable
+            text: "Lock Chaft"
+            enabled: app && chaftLockSection.busyReason.length === 0
+            onClicked: app.lockWorkspace()
         }
 
         Button {
             Layout.fillWidth: true
-            visible: chaftController.runtimeLocked
-            text: "Unlock workspace"
+            visible: chaftLockSection.locked
+            text: "Unlock Chaft"
             highlighted: true
-            enabled: !chaftController.keyTransferInFlight
-                && !chaftController.workspaceOperationInFlight
-            onClicked: chaftController.requestRuntimeUnlock()
-            ToolTip.visible: hovered
-            ToolTip.text: "Show the workspace passphrase prompt"
+            enabled: app && chaftLockSection.busyReason.length === 0
+            onClicked: {
+                app.runtimeUnlockDismissed = false
+                chaftController.requestRuntimeUnlock()
+            }
+        }
+
+        Text {
+            Layout.fillWidth: true
+            visible: text.length > 0
+            text: chaftLockSection.busyReason
+            color: Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeXs
+            wrapMode: Text.WordWrap
         }
     }
 
