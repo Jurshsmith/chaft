@@ -357,14 +357,14 @@ QtObject {
                 ? "Searching loaded messages and conversations."
                 : "Unlock the workspace to search its history."
         }
+        if (root.searchResultsPane.searchFailureText.length > 0) {
+            return root.searchResultsPane.searchFailureText
+        }
         if (!root.indexedSearchHasTerms) {
             return "Showing loaded matches in this room. Workspace search needs letters or numbers."
         }
         if (root.searchResultsLoading) {
             return "Searching local workspace history…"
-        }
-        if (root.searchResultsPane.searchFailureText.length > 0) {
-            return root.searchResultsPane.searchFailureText
         }
         var messageCount = root.messageSearchHitCountLabel()
         var conversationCount = root.filteredChannels.length
