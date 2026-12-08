@@ -21,6 +21,19 @@ Dialog {
     property bool customClaimLimitTouched: false
     property var createdInvite: ({})
     property string createdInviteLink: ""
+    property string inviteSaveToken: ""
+    property string savedInvitePath: ""
+    property var peerEndpointHints: []
+    readonly property bool noExpectedTeammateRoute: root.peerShareableInvite && root.app
+        && !root.peerEndpointHints.some(function(peer) {
+            var member = root.app.memberByDeviceId(peer.deviceId)
+            return !peer.isBackupPeer && peer.deviceId !== chaftController.deviceId
+                && Number(peer.expiresAtMs) > Date.now()
+                && chaftController.peerAddressAvailableForSync(peer.endpoint, true)
+                && member && ["owner", "admin", "member"].includes(member.role)
+        })
+    readonly property bool noExpectedPeerRoute: root.noExpectedTeammateRoute
+        && !root.app.preferredInvitePeerEndpoint()
     property string inviteMode: "single"
     readonly property bool formEditable: !root.creationPending
         && !chaftController.keyTransferInFlight
@@ -93,9 +106,22 @@ Dialog {
     x: parent ? Math.round((parent.width - width) / 2) : 0
     y: parent ? Math.max(16, Math.round((parent.height - height) / 2)) : 0
     padding: Tokens.space4
-    closePolicy: root.creationPending
-        ? Popup.NoAutoClose
-        : Popup.CloseOnEscape
+    closePolicy: root.creationPending || root.createdStepActive
+        ? Popup.NoAutoClose : Popup.CloseOnEscape
+
+    Shortcut {
+        sequence: "Escape"
+        enabled: root.visible && root.createdStepActive && !chaftController.keyTransferInFlight
+        onActivated: root.finishCreatedInvite()
+    }
+
+    function finishCreatedInvite() {
+        if (chaftController.finishWorkspaceInviteHandoff(String(root.createdInvite.inviteId || ""))) {
+            root.close()
+        } else {
+            root.creationError = chaftController.syncStatus
+        }
+    }
 
     property var requestedPeerShareableLabel: null
 
@@ -116,6 +142,8 @@ Dialog {
         root.createdInviteCopied = false
         root.createdInvite = ({})
         root.createdInviteLink = ""
+        root.inviteSaveToken = ""
+        root.savedInvitePath = ""
         highRiskConfirmation.checked = false
         peerShareableCompatibilityConfirmation.checked = false
     }
@@ -289,9 +317,14 @@ Dialog {
         var endpoint = String(root.createdInvite.peerEndpoint || "")
         if (root.createdInvite.peerSharing) {
             var routes = chaftController.accessHandoffPeerEndpoints(root.createdInvite, endpoint)
-            return routes.length > 0
-                ? "Recipients can join while a listed teammate is online. Chaft checks the available addresses automatically."
-                : "This link has no usable teammate address. Recipients can still send you a join request link or file."
+            if (routes.length === 0) {
+                return "This link has no usable teammate address. Recipients can still send you a join request link or file."
+            }
+            var teammate = (root.createdInvite.peerSharing.routes || []).some(function(route) {
+                return route.deviceId !== root.createdInvite.inviterDeviceId && routes.includes(route.endpoint)
+            })
+            return teammate ? "Recipients can join while you or a listed teammate is reachable."
+                : "This link can join automatically while this Mac is reachable. Create a new link after a teammate shares an address to enable joining when you’re away."
         }
         return endpoint.length > 0
             ? "The recipient can join automatically while this Mac is reachable. If it’s offline or unreachable, they can send you a join request link or file."
@@ -302,13 +335,31 @@ Dialog {
         var inviteId = String(root.createdInvite.inviteId || "")
         var stagedInvite = root.app.keyTransferObject()
         var stagedInviteId = String((stagedInvite && stagedInvite.inviteId) || "")
+        var token = root.app.nextKeyTransferFileSaveToken()
         if (inviteId.length === 0 || (stagedInviteId !== inviteId
                 && !chaftController.stageWorkspaceInviteArtifact(inviteId))
-                || !root.app.openSaveKeyTransferDialog("invite")) {
+                || !root.app.openSaveKeyTransferDialog("invite", token)) {
             root.creationError = "Could not prepare this invite file. Try again or copy the link."
             return
         }
+        root.inviteSaveToken = token
         root.creationError = ""
+    }
+
+    Connections {
+        target: root.app
+
+        function onKeyTransferFileSaveFinished(success, label, kind, token, writtenPath) {
+            if (!root.visible || !root.createdStepActive || !root.inviteSaveToken
+                    || token !== root.inviteSaveToken || label !== "invite"
+                    || kind !== "chaft.workspace-invite.v2") {
+                return
+            }
+            root.inviteSaveToken = ""
+            root.savedInvitePath = success ? writtenPath : ""
+            root.creationError = success ? ""
+                : "Couldn’t save this invite. Choose another location or copy the link."
+        }
     }
 
     Connections {
@@ -725,6 +776,17 @@ Dialog {
             wrapMode: Text.WordWrap
         }
 
+        Text {
+            Layout.fillWidth: true
+            visible: !root.createdStepActive && root.noExpectedTeammateRoute
+            text: root.noExpectedPeerRoute
+                ? "No usable address is available. Recipients may need to send you a join request."
+                : "This link can use your address. Have a teammate share an address before creating it if people need to join while you’re away."
+            color: Tokens.warningText
+            font.pixelSize: Tokens.fontSizeXs
+            wrapMode: Text.WordWrap
+        }
+
         CheckBox {
             id: peerShareableCompatibilityConfirmation
             objectName: "peerShareableCompatibilityConfirmation"
@@ -792,13 +854,24 @@ Dialog {
             Button {
                 visible: root.createdStepActive
                 text: "Done"
-                onClicked: root.close()
+                enabled: !chaftController.keyTransferInFlight
+                onClicked: root.finishCreatedInvite()
             }
 
             Button {
                 visible: root.createdStepActive
                 text: "Save invite file"
                 onClicked: root.saveCreatedInvite()
+            }
+
+            Button {
+                visible: root.createdStepActive && root.savedInvitePath.length > 0
+                text: Qt.platform.os === "osx" ? "Show in Finder" : "Open folder"
+                onClicked: {
+                    if (!chaftController.revealSavedAttachment(root.savedInvitePath)) {
+                        root.creationError = String(chaftController.syncStatus || "Couldn’t show the saved file.")
+                    }
+                }
             }
 
             Button {
@@ -829,7 +902,7 @@ Dialog {
                 highlighted: true
                 text: root.creationPending || chaftController.keyTransferInFlight
                     ? "Creating..."
-                    : "Create invite"
+                    : root.noExpectedPeerRoute ? "Create anyway" : "Create invite"
                 enabled: !root.accessResponseBlocksCreation
                     && root.app && root.app.runtimeWorkReady
                     && root.app.canManageWorkspaceAccess()

@@ -528,6 +528,7 @@ ScrollView {
         roleOptions: setupScroll.inviteRoleOptions()
         expiryOptions: setupScroll.standardInviteExpiryOptions
         pendingAccessResponse: setupScroll.hasUnreturnedInviteResponse()
+        peerEndpointHints: setupScroll.app ? setupScroll.app.peerEndpointHints : []
         onReviewAccessResponseRequested: {
             if (!setupScroll.hasUnreturnedInviteResponse()) {
                 return

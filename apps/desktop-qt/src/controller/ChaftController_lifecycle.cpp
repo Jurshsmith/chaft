@@ -1117,6 +1117,26 @@ bool ChaftController::hasWorkspaceInviteArtifact(const QString &inviteId) const 
            m_workspaceInviteArtifacts.contains(normalizedInviteId);
   }
 
+bool ChaftController::finishWorkspaceInviteHandoff(const QString &inviteId) {
+    const auto staged = m_keyTransferJson.trimmed();
+    const auto document = QJsonDocument::fromJson(staged.toUtf8());
+    const auto invite = document.object();
+    if (inviteId.isEmpty() || keyTransferFromJoinResponseInbox() ||
+        invite.value(QStringLiteral("kind")).toString() !=
+            QStringLiteral("chaft.workspace-invite.v2") ||
+        invite.value(QStringLiteral("inviteId")).toString() != inviteId) {
+      return true;
+    }
+    const auto saved = m_workspaceInviteArtifacts.value(inviteId).toString();
+    if ((saved != staged || m_workspaceInviteArtifactStoreDirty) &&
+        !rememberWorkspaceInviteArtifact(staged)) {
+      setSyncStatus(QStringLiteral("Could not save the invite to this Mac. Copy or save it before closing."));
+      return false;
+    }
+    clearKeyTransferJson();
+    return true;
+  }
+
 QVariantMap ChaftController::workspaceInviteArtifactSummary(const QString &inviteId) const {
     const auto normalizedInviteId = inviteId.trimmed();
     const auto artifactText =

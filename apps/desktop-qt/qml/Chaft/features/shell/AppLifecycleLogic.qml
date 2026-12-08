@@ -232,7 +232,12 @@ QtObject {
         var key = String((row && row.key) || (row && row.workspaceId) || "").trim()
         var endpoint = String((row && row.deliveryPeerEndpoint) || "").trim()
         var payload = root.pendingAccessRequestPayload(row)
-        if (key.length === 0 || endpoint.length === 0 || payload === null) {
+        if (key.length === 0 || payload === null) {
+            return false
+        }
+        var endpoints = chaftController.accessHandoffPeerEndpoints(payload, endpoint)
+        if (endpoints.length === 0) {
+            root.toastHost.show("warning", "No teammate address is usable. Ask for a fresh invite or send the request to your inviter.")
             return false
         }
         if (chaftController.joinRequestSubmitInFlight) {

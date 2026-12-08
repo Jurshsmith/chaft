@@ -310,6 +310,7 @@ public:
       const QString &peerEndpoint);
   Q_INVOKABLE void clearKeyTransferJson();
   Q_INVOKABLE bool hasWorkspaceInviteArtifact(const QString &inviteId) const;
+  Q_INVOKABLE bool finishWorkspaceInviteHandoff(const QString &inviteId);
   Q_INVOKABLE QVariantMap
   workspaceInviteArtifactSummary(const QString &inviteId) const;
   Q_INVOKABLE bool stageWorkspaceInviteArtifact(const QString &inviteId);

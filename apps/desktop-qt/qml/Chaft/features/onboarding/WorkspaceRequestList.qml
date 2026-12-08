@@ -9,7 +9,16 @@ ColumnLayout {
     required property var rows
     property bool showHeading: false
     signal inviteOpened
+    property double replyClockMs: Date.now()
     spacing: Tokens.space2
+
+    Timer {
+        interval: 5000
+        repeat: true
+        running: root.visible && root.rows.some(function(row) { return row.replyUnconfirmedAt > 0 })
+        triggeredOnStart: true
+        onTriggered: root.replyClockMs = Date.now()
+    }
 
     Text {
         Layout.fillWidth: true
@@ -30,6 +39,8 @@ ColumnLayout {
             required property var modelData
             readonly property bool secureClaim: String(
                 modelData.sourceType || "").trim() === "invite_claim"
+            readonly property bool replyUnconfirmed: modelData.replyUnconfirmedAt > 0
+                && root.replyClockMs >= modelData.replyUnconfirmedAt
 
             Layout.fillWidth: true
             implicitHeight: pendingRequestContent.implicitHeight + Tokens.space3 * 2
@@ -61,7 +72,8 @@ ColumnLayout {
                         Text {
                             id: statusBadgeText
                             anchors.centerIn: parent
-                            text: pendingRequestCard.modelData.statusBadgeLabel
+                            text: pendingRequestCard.replyUnconfirmed ? "Unconfirmed"
+                                : pendingRequestCard.modelData.statusBadgeLabel
                             color: Tokens.textStrong
                             font.pixelSize: Tokens.fontSizeXs
                             font.weight: Font.DemiBold
@@ -74,7 +86,8 @@ ColumnLayout {
 
                         Text {
                             Layout.fillWidth: true
-                            text: pendingRequestCard.modelData.statusTitle
+                            text: pendingRequestCard.replyUnconfirmed ? "Access still unconfirmed"
+                                : pendingRequestCard.modelData.statusTitle
                             color: Tokens.textStrong
                             font.pixelSize: Tokens.fontSizeSm
                             font.weight: Font.DemiBold
@@ -83,7 +96,8 @@ ColumnLayout {
 
                         Text {
                             Layout.fillWidth: true
-                            text: pendingRequestCard.modelData.statusMessage
+                            text: pendingRequestCard.replyUnconfirmed ? pendingRequestCard.modelData.unconfirmedReplyMessage
+                                : pendingRequestCard.modelData.statusMessage
                             color: Tokens.textMuted
                             font.pixelSize: Tokens.fontSizeXs
                             wrapMode: Text.WordWrap

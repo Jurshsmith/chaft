@@ -217,6 +217,7 @@ ColumnLayout {
                 text: "Copy request"
                 visible: !root.preparedAccessResponseReceived
                     && (root.joinRequestPreparedAction === "send-failed"
+                        || root.joinRequestPreparedAction === "storage-failed"
                         || root.joinRequestPreparedAction === "save-failed")
                 enabled: root.app.runtimeAccessReady
                     && !chaftController.joinRequestSubmitInFlight
@@ -228,6 +229,7 @@ ColumnLayout {
                 text: "Save request file"
                 visible: !root.preparedAccessResponseReceived
                     && (root.joinRequestPreparedAction === "send-failed"
+                        || root.joinRequestPreparedAction === "storage-failed"
                         || root.joinRequestPreparedAction === "copied"
                         || (root.joinRequestPreparedAction === "prepared"
                             && !root.joinRequestCanSendDirect()))
