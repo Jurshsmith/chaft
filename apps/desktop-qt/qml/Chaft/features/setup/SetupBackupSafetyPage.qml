@@ -244,6 +244,33 @@ ColumnLayout {
         title: "Safety tools"
         collapsible: false
         danger: true
+        readonly property string workspaceId: app ? app.currentWorkspaceId() : ""
+        readonly property string pendingTransfer: String(chaftController.pendingSecurityTransferStatus || "")
+        property bool accessCheckRunning: false
+        property bool accessCheckNeedsAttention: false
+        property string accessCheckResult: ""
+
+        onWorkspaceIdChanged: {
+            accessCheckRunning = false
+            accessCheckNeedsAttention = false
+            accessCheckResult = ""
+        }
+
+        Connections {
+            target: chaftController
+            function onWorkspaceAccessCheckFinished(workspaceId, success, signalCount, status) {
+                if (!securityToolsSection.accessCheckRunning
+                        || workspaceId !== securityToolsSection.workspaceId) {
+                    return
+                }
+                securityToolsSection.accessCheckRunning = false
+                securityToolsSection.accessCheckNeedsAttention = !success || signalCount > 0
+                securityToolsSection.accessCheckResult = !success
+                    ? "Couldn’t check access. Try again. " + status
+                    : signalCount > 0 ? status
+                        : "No issues found in the access history available on this device."
+            }
+        }
 
         Text {
             Layout.fillWidth: true
@@ -278,7 +305,7 @@ ColumnLayout {
 
                 Text {
                     Layout.fillWidth: true
-                    text: "Can I keep chatting?"
+                    text: "Local storage and backups"
                     color: Tokens.textStrong
                     font.pixelSize: Tokens.fontSizeXs
                     font.weight: Font.DemiBold
@@ -331,12 +358,19 @@ ColumnLayout {
 
             Button {
                 Layout.fillWidth: true
-                text: "Check access"
+                text: securityToolsSection.accessCheckRunning ? "Checking access…" : "Check access"
                 enabled: app.runtimeWorkReady
                     && !chaftController.keyTransferInFlight
-                onClicked: chaftController.detectCompromise()
-                ToolTip.visible: hovered
-                ToolTip.text: "Check for suspicious access changes"
+                    && !chaftController.workspaceOperationInFlight
+                onClicked: {
+                    securityToolsSection.accessCheckResult = ""
+                    securityToolsSection.accessCheckRunning = chaftController.detectCompromise()
+                    if (!securityToolsSection.accessCheckRunning) {
+                        securityToolsSection.accessCheckNeedsAttention = true
+                        securityToolsSection.accessCheckResult =
+                            "Couldn’t start the access check. Try again. " + chaftController.syncStatus
+                    }
+                }
             }
 
             Button {
@@ -344,6 +378,7 @@ ColumnLayout {
                 text: "Protect future messages"
                 enabled: app.runtimeWorkReady
                     && !chaftController.keyTransferInFlight
+                    && securityToolsSection.pendingTransfer.length === 0
                 onClicked: app.confirmSetupAction(
                     "Protect future messages",
                     "Protect future messages with fresh access now? People "
@@ -360,9 +395,36 @@ ColumnLayout {
             visible: app.selectedChannelPrivate && !app.selectedChannelDirectMessage
             text: "Protect #" + app.selectedChannelDisplayName
             enabled: app.selectedChannelCanRefreshKey
+                && securityToolsSection.pendingTransfer.length === 0
             onClicked: app.confirmRefreshSelectedPrivateRoomKey()
             ToolTip.visible: hovered
             ToolTip.text: "Protect future messages in this private room"
+        }
+
+        Text {
+            Layout.fillWidth: true
+            visible: text.length > 0
+            text: securityToolsSection.accessCheckResult
+            textFormat: Text.PlainText
+            color: securityToolsSection.accessCheckNeedsAttention ? Tokens.warningText : Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeSm
+            wrapMode: Text.WordWrap
+            Accessible.role: Accessible.AlertMessage
+        }
+
+        Text {
+            Layout.fillWidth: true
+            visible: securityToolsSection.pendingTransfer.length > 0
+            text: "Finish the prepared item before refreshing access."
+            color: Tokens.warningText
+            font.pixelSize: Tokens.fontSizeSm
+            wrapMode: Text.WordWrap
+        }
+
+        Button {
+            visible: securityToolsSection.pendingTransfer.length > 0
+            text: "Open Devices & keys"
+            onClicked: app.openSettings("devices")
         }
     }
 

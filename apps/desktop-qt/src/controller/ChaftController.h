@@ -582,6 +582,8 @@ public:
   bool updateSyncBlocked() const { return m_updateSyncBlocked; }
 
 signals:
+  void workspaceAccessCheckFinished(const QString &workspaceId, bool success,
+                                    int signalCount, const QString &status);
   void workspaceSnapshotChanged();
   void workspaceSummariesChanged();
   void selectedWorkspaceChanged();
@@ -930,7 +932,7 @@ private:
   void runRecoveryBundleExport(const QString &passphrase,
                                const QString &successStatus);
   void runWorkspaceCompromiseRotation(quint64 generation);
-  void runWorkspaceCompromiseDetection();
+  bool runWorkspaceCompromiseDetection();
   void runWorkspaceKeyImport(RuntimeImportWorkspaceKeyResultJsonFn importFn,
                              const QString &keyJson,
                              const QString &previousWorkspaceId,

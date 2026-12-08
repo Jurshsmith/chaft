@@ -260,7 +260,7 @@ bool ChaftController::detectCompromise() {
     if (!ensureRuntimeWorkspace()) {
       return false;
     }
-    if (workspaceOperationInFlight()) {
+    if (workspaceOperationInFlight() || keyTransferInFlight()) {
       setSyncStatus(QStringLiteral("access handoff already running"));
       return false;
     }
@@ -270,8 +270,7 @@ bool ChaftController::detectCompromise() {
     }
 
     setSyncStatus(QStringLiteral("reviewing security..."));
-    runWorkspaceCompromiseDetection();
-    return true;
+    return runWorkspaceCompromiseDetection();
   }
 
 bool ChaftController::importWorkspaceKey(const QString &keyJson) {
