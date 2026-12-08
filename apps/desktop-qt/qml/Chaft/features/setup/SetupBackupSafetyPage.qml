@@ -29,11 +29,14 @@ ColumnLayout {
         objectName: "localProfilesSection"
         Layout.fillWidth: true
         visible: setupScroll.category === "backup"
-            && (hasPrevious || hasDefault)
         title: "Local profiles"
         collapsible: false
         readonly property string defaultDir: String(chaftController.defaultRuntimeProfileDir || "")
         readonly property string previousDir: String(chaftController.previousRuntimeProfileDir || "")
+        readonly property string restoredDir: String(chaftController.latestRestoredRuntimeProfileDir || "")
+        readonly property bool hasRestored: restoredDir.length > 0
+            && restoredDir !== chaftController.currentRuntimeProfileDir
+            && restoredDir !== defaultDir && restoredDir !== previousDir
         readonly property bool hasDefault: defaultDir.length > 0
         readonly property bool hasPrevious: previousDir.length > 0 && previousDir !== defaultDir
         property string restartError: ""
@@ -88,6 +91,45 @@ ColumnLayout {
                 })
                 localProfilesSection.restarting = localProfilesSection.restartError.length === 0
             }
+        }
+
+        Text {
+            Layout.fillWidth: true
+            visible: localProfilesSection.hasRestored
+            text: "Latest restored profile: " + localProfilesSection.restoredDir
+            textFormat: Text.PlainText
+            color: Tokens.textMuted
+            font.pixelSize: Tokens.fontSizeXs
+            wrapMode: Text.WrapAnywhere
+        }
+
+        Button {
+            objectName: "openLatestRestoredProfileButton"
+            visible: localProfilesSection.hasRestored
+            text: "Restart with restored profile"
+            enabled: !localProfilesSection.restarting && !app.workspaceOperationInFlight
+                && !chaftController.encryptedBackupInFlight
+            onClicked: localProfilesSection.openProfile(localProfilesSection.restoredDir)
+        }
+
+        Button {
+            text: "Open another profile folder…"
+            enabled: !localProfilesSection.restarting && !app.workspaceOperationInFlight
+                && !chaftController.encryptedBackupInFlight
+            onClicked: existingProfileFolderDialog.open()
+        }
+
+        FolderDialog {
+            id: existingProfileFolderDialog
+            title: "Choose a Chaft profile folder"
+            onAccepted: localProfilesSection.openProfile(app.localPathFromUrl(selectedFolder))
+        }
+
+        function openProfile(path) {
+            restartError = backupSafetyRoot.restartProfile(function () {
+                return chaftController.restartWithRestoredRuntimeProfile(path)
+            })
+            restarting = restartError.length === 0
         }
 
         Text {
@@ -550,8 +592,6 @@ ColumnLayout {
         function resetRestoreResult() {
             restoreStatusMessage = ""
             restoreStatusError = false
-            restoredTargetDir = ""
-            restoreReceipt = ""
         }
 
         onRestoreBackupPathChanged: resetRestoreResult()
@@ -732,7 +772,7 @@ ColumnLayout {
                 Text {
                     Layout.fillWidth: true
                     text: restoreEncryptedBackupSection.restoreReceipt
-                        + " Switch to your previous or default profile in Settings → Backup → Local profiles."
+                        + " You can open a profile from Local profiles in Backup."
                     color: Tokens.textMuted
                     font.pixelSize: Tokens.fontSizeXs
                     wrapMode: Text.WordWrap
@@ -760,7 +800,7 @@ ColumnLayout {
                             && !app.workspaceOperationInFlight && !chaftController.encryptedBackupInFlight
                         onClicked: {
                             var error = backupSafetyRoot.restartProfile(function () {
-                                return chaftController.switchRuntimeDirAndRestart(
+                                return chaftController.restartWithRestoredRuntimeProfile(
                                     restoreEncryptedBackupSection.restoredTargetDir)
                             })
                             restoreEncryptedBackupSection.restoreStatusError = error.length > 0
@@ -825,7 +865,10 @@ ColumnLayout {
                     restoreEncryptedBackupSection.restoreReceipt =
                         count + (count === 1 ? " file verified and restored." : " files verified and restored.")
                         + (summary.includesBlobs ? " Includes local media." : " Local media excluded.")
-                    restoreEncryptedBackupSection.restoreStatusMessage = ""
+                    restoreEncryptedBackupSection.restoreStatusError = summary.savedToLocalProfiles === false
+                    restoreEncryptedBackupSection.restoreStatusMessage = summary.savedToLocalProfiles === false
+                        ? "The backup is restored. Keep this folder path to open it again later."
+                        : ""
                     restorePassphraseField.text = ""
                     restoreEncryptedBackupSection.restorePassphraseVisible = false
                 }

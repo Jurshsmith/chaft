@@ -340,11 +340,15 @@ bool ChaftController::restoreEncryptedBackup(const QString &backupPath,
                 {});
             return;
           }
+          auto summary = value.toVariantMap();
+          const auto target = summary.value(QStringLiteral("targetDataDir"), normalizedTarget).toString();
+          summary.insert(QStringLiteral("savedToLocalProfiles"),
+                         guard->rememberRestoredRuntimeProfile(target));
           emit guard->encryptedBackupRestored(
               true,
               QStringLiteral("Backup verified and restored to %1.")
-                  .arg(QDir::toNativeSeparators(normalizedTarget)),
-              value.toVariantMap());
+                  .arg(QDir::toNativeSeparators(target)),
+              summary);
         },
         Qt::QueuedConnection);
   });

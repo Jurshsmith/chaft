@@ -44,14 +44,11 @@ class ChaftController : public QObject {
   Q_PROPERTY(QString selectedWorkspaceId READ selectedWorkspaceId NOTIFY
                  selectedWorkspaceChanged)
   Q_PROPERTY(QString syncStatus READ syncStatus NOTIFY syncStatusChanged)
-  Q_PROPERTY(QString peerUpdateState READ peerUpdateState NOTIFY
-                 peerUpdateStateChanged)
-  Q_PROPERTY(QString peerUpdateDetail READ peerUpdateDetail NOTIFY
-                 peerUpdateStateChanged)
+  Q_PROPERTY(QString peerUpdateState READ peerUpdateState NOTIFY peerUpdateStateChanged)
+  Q_PROPERTY(QString peerUpdateDetail READ peerUpdateDetail NOTIFY peerUpdateStateChanged)
   Q_PROPERTY(qint64 peerUpdateFinishedAtMs READ peerUpdateFinishedAtMs NOTIFY
                  peerUpdateStateChanged)
-  Q_PROPERTY(QVariantMap lastPeerContact READ lastPeerContact NOTIFY
-                 lastPeerContactChanged)
+  Q_PROPERTY(QVariantMap lastPeerContact READ lastPeerContact NOTIFY lastPeerContactChanged)
   Q_PROPERTY(bool hostedStoreRefreshPending READ hostedStoreRefreshPending NOTIFY
                  hostedStoreRefreshPendingChanged)
   Q_PROPERTY(int lastRecoveryImportedChannelCount READ
@@ -63,18 +60,14 @@ class ChaftController : public QObject {
                  backupPeerEndpointsChanged)
   Q_PROPERTY(QVariantMap backupPeerStatuses READ backupPeerStatuses NOTIFY
                  backupPeerStatusesChanged)
-  Q_PROPERTY(QVariantMap backupOperation READ backupOperation NOTIFY
-                 backupOperationChanged)
-  Q_PROPERTY(
-      QVariantMap publishQueue READ publishQueue NOTIFY publishQueueChanged)
+  Q_PROPERTY(QVariantMap backupOperation READ backupOperation NOTIFY backupOperationChanged)
+  Q_PROPERTY( QVariantMap publishQueue READ publishQueue NOTIFY publishQueueChanged)
   Q_PROPERTY(QVariantMap workspaceStorageHealth READ workspaceStorageHealth
                  NOTIFY workspaceStorageHealthChanged)
   Q_PROPERTY(bool autoBackupEnabled READ autoBackupEnabled WRITE
                  setAutoBackupEnabled NOTIFY autoBackupEnabledChanged)
-  Q_PROPERTY(
-      QString themeId READ themeId WRITE setThemeId NOTIFY themeIdChanged)
-  Q_PROPERTY(QString themeMode READ themeMode WRITE setThemeMode NOTIFY
-                 themeModeChanged)
+  Q_PROPERTY( QString themeId READ themeId WRITE setThemeId NOTIFY themeIdChanged)
+  Q_PROPERTY(QString themeMode READ themeMode WRITE setThemeMode NOTIFY themeModeChanged)
   Q_PROPERTY(QString darkThemeId READ darkThemeId WRITE setDarkThemeId NOTIFY
                  darkThemeIdChanged)
   Q_PROPERTY(QString lightThemeId READ lightThemeId WRITE setLightThemeId
@@ -94,16 +87,13 @@ class ChaftController : public QObject {
                  setNotificationPreviewEnabled NOTIFY notificationSettingsChanged)
   Q_PROPERTY(QString notificationAuthorization READ notificationAuthorization NOTIFY
                  notificationSettingsChanged)
-  Q_PROPERTY(QString openAtLoginStatus READ openAtLoginStatus NOTIFY
-                 openAtLoginStatusChanged)
+  Q_PROPERTY(QString openAtLoginStatus READ openAtLoginStatus NOTIFY openAtLoginStatusChanged)
   Q_PROPERTY(bool externalLinkConfirmationEnabled READ
                  externalLinkConfirmationEnabled WRITE
                      setExternalLinkConfirmationEnabled NOTIFY
                          externalLinkSettingsChanged)
-  Q_PROPERTY(QVariantMap mutedChannels READ mutedChannels NOTIFY
-                 mutedChannelsChanged)
-  Q_PROPERTY(QVariantMap composerDrafts READ composerDrafts NOTIFY
-                 composerDraftsChanged)
+  Q_PROPERTY(QVariantMap mutedChannels READ mutedChannels NOTIFY mutedChannelsChanged)
+  Q_PROPERTY(QVariantMap composerDrafts READ composerDrafts NOTIFY composerDraftsChanged)
   Q_PROPERTY(bool composerDraftStoreChecked READ composerDraftStoreChecked
                  NOTIFY composerDraftsChanged)
   Q_PROPERTY(bool composerDraftStoreAvailable READ composerDraftStoreAvailable
@@ -130,26 +120,20 @@ class ChaftController : public QObject {
                  setWindowGeometry NOTIFY windowGeometryChanged)
   Q_PROPERTY(QString lastCreatedChannelId READ lastCreatedChannelId NOTIFY
                  lastCreatedChannelChanged)
-  Q_PROPERTY(bool hasRuntimeWorkspace READ hasRuntimeWorkspace NOTIFY
-                 runtimeWorkspaceChanged)
+  Q_PROPERTY(bool hasRuntimeWorkspace READ hasRuntimeWorkspace NOTIFY runtimeWorkspaceChanged)
   Q_PROPERTY(bool rawEventStoreMode READ rawEventStoreMode CONSTANT)
   Q_PROPERTY(QString deviceId READ deviceId NOTIFY deviceIdChanged)
   Q_PROPERTY(QVariantList messageSearchHits READ messageSearchHits NOTIFY
                  messageSearchChanged)
-  Q_PROPERTY(QString messageSearchQuery READ messageSearchQuery NOTIFY
-                 messageSearchChanged)
-  Q_PROPERTY(int messageSearchHitCount READ messageSearchHitCount NOTIFY
-                 messageSearchChanged)
+  Q_PROPERTY(QString messageSearchQuery READ messageSearchQuery NOTIFY messageSearchChanged)
+  Q_PROPERTY(int messageSearchHitCount READ messageSearchHitCount NOTIFY messageSearchChanged)
   Q_PROPERTY(bool messageSearchHasMoreHits READ messageSearchHasMoreHits NOTIFY
                  messageSearchChanged)
   Q_PROPERTY(QVariantList channelSearchResults READ channelSearchResults NOTIFY
                  channelSearchChanged)
-  Q_PROPERTY(QString channelSearchQuery READ channelSearchQuery NOTIFY
-                 channelSearchChanged)
-  Q_PROPERTY(QString hostedPeerEndpoint READ hostedPeerEndpoint NOTIFY
-                 hostedPeerChanged)
-  Q_PROPERTY(bool hostedPeerLoopbackOnly READ hostedPeerLoopbackOnly NOTIFY
-                 hostedPeerChanged)
+  Q_PROPERTY(QString channelSearchQuery READ channelSearchQuery NOTIFY channelSearchChanged)
+  Q_PROPERTY(QString hostedPeerEndpoint READ hostedPeerEndpoint NOTIFY hostedPeerChanged)
+  Q_PROPERTY(bool hostedPeerLoopbackOnly READ hostedPeerLoopbackOnly NOTIFY hostedPeerChanged)
   Q_PROPERTY(QString shareableHostedPeerEndpoint READ shareableHostedPeerEndpoint
                  NOTIFY hostedPeerChanged)
   Q_PROPERTY(bool peerHosting READ peerHosting NOTIFY hostedPeerChanged)
@@ -166,15 +150,13 @@ class ChaftController : public QObject {
                  workspaceExportJobChanged)
   Q_PROPERTY(bool runtimeUnlockRequired READ runtimeUnlockRequired NOTIFY
                  runtimeUnlockChanged)
-  Q_PROPERTY(
-      bool runtimeUnlocked READ runtimeUnlocked NOTIFY runtimeUnlockChanged)
+  Q_PROPERTY( bool runtimeUnlocked READ runtimeUnlocked NOTIFY runtimeUnlockChanged)
   Q_PROPERTY(bool runtimeLocked READ runtimeLocked NOTIFY runtimeUnlockChanged)
   Q_PROPERTY(bool runtimeUnlockClearable READ runtimeUnlockClearable NOTIFY
                  runtimeUnlockChanged)
   Q_PROPERTY(QString pendingSecurityTransferStatus READ pendingSecurityTransferStatus
              NOTIFY keyTransferJsonChanged)
-  Q_PROPERTY(QString keyTransferJson READ keyTransferJson NOTIFY
-                 keyTransferJsonChanged)
+  Q_PROPERTY(QString keyTransferJson READ keyTransferJson NOTIFY keyTransferJsonChanged)
   Q_PROPERTY(bool keyTransferFromJoinResponseInbox READ
                  keyTransferFromJoinResponseInbox NOTIFY keyTransferJsonChanged)
   Q_PROPERTY(bool keyTransferInFlight READ keyTransferInFlight NOTIFY
@@ -196,6 +178,8 @@ class ChaftController : public QObject {
   Q_PROPERTY(QString currentRuntimeProfileDir READ currentRuntimeProfileDir CONSTANT)
   Q_PROPERTY(QString previousRuntimeProfileDir READ previousRuntimeProfileDir CONSTANT)
   Q_PROPERTY(QString defaultRuntimeProfileDir READ defaultRuntimeProfileDir CONSTANT)
+  Q_PROPERTY(QString latestRestoredRuntimeProfileDir READ latestRestoredRuntimeProfileDir
+             NOTIFY latestRestoredRuntimeProfileDirChanged)
 
 public:
   explicit ChaftController(QVariantMap fallbackSnapshot,
@@ -305,6 +289,8 @@ public:
   QString currentRuntimeProfileDir() const;
   QString previousRuntimeProfileDir() const;
   QString defaultRuntimeProfileDir() const;
+  QString latestRestoredRuntimeProfileDir() const;
+  Q_INVOKABLE bool restartWithRestoredRuntimeProfile(const QString &targetDir);
   Q_INVOKABLE bool switchRuntimeDirAndRestart(const QString &targetDir);
   Q_INVOKABLE bool restartWithPreviousRuntimeProfile();
   Q_INVOKABLE bool restartWithDefaultRuntimeProfile();
@@ -722,6 +708,7 @@ signals:
                                           const QString &message);
   void storageFormatStatusChanged();
   void encryptedBackupInFlightChanged();
+  void latestRestoredRuntimeProfileDirChanged();
   void encryptedBackupFinished(bool success, const QString &message,
                                const QVariantMap &summary);
   void encryptedBackupRestored(bool success, const QString &message,
@@ -1488,6 +1475,8 @@ private:
   bool m_encryptedBackupInFlight = false;
   bool m_updateSyncBlocked = false;
   bool m_profileRestartPending = false;
+  QString m_latestRestoredRuntimeProfileDir;
+  bool rememberRestoredRuntimeProfile(const QString &targetDir);
   bool m_shutDown = false;
 };
 
