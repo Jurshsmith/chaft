@@ -27,6 +27,7 @@ ColumnLayout {
     property bool replySending: false
     property bool replyBlocked: false
     property var sendThreadReplyHandler: null
+    property var replyDispatchErrorText: null
     property string workspaceId: ""
     property string messageId: ""
     property bool messageDeleted: false
@@ -246,6 +247,8 @@ ColumnLayout {
         root.replyStatus = ""
         if (typeof root.sendThreadReplyHandler !== "function"
                 || !root.sendThreadReplyHandler(root.messageId, rawText)) {
+            root.replyStatus = typeof root.replyDispatchErrorText === "function"
+                ? root.replyDispatchErrorText() : "Couldn’t save this reply. Try again."
             return false
         }
         root.sendThreadReplyRequested(root.messageId, rawText)

@@ -716,6 +716,9 @@ QtObject {
                 + "Check for updates from a teammate, then try again."
         }
         var normalized = String(message || "").trim()
+        if (normalized.toLowerCase().includes("message is too large")) {
+            return "Message is too long. Shorten it or split it into messages."
+        }
         return normalized.length > 0 ? normalized : String(fallback || "Try again.")
     }
 
@@ -741,6 +744,14 @@ QtObject {
             delete next[draftKey]
         }
         sendIssues = next
+    }
+
+    function showMessageSendFailure(workspaceId, channelId, message) {
+        setSendIssue(root.composerDraftKey(workspaceId, channelId), {
+            text: root.friendlyComposerFailure(message, "Couldn’t save this message.")
+                + " Your draft is still here.",
+            keyPending: root.rememberPrivateRoomKeyPending(workspaceId, channelId, message)
+        })
     }
 
     function completePendingMessageSend(workspaceId, channelId,
@@ -785,13 +796,7 @@ QtObject {
                 }
             }
         } else {
-            var keyPending = root.rememberPrivateRoomKeyPending(
-                workspaceId, channelId, message)
-            setSendIssue(draftKey, {
-                text: root.friendlyComposerFailure(message, "Message could not be saved.")
-                    + " Your draft is still here.",
-                keyPending: keyPending
-            })
+            showMessageSendFailure(workspaceId, channelId, message)
         }
         root.clearPendingComposerOperation()
     }

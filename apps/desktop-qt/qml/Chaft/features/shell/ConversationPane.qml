@@ -671,6 +671,8 @@ Rectangle {
                         "",
                         text,
                         "")
+                } else {
+                    root.showMessageSendFailure(workspaceId, channelId, chaftController.syncStatus)
                 }
             }
             onAttachRequested: {

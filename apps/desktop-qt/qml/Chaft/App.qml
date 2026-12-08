@@ -1024,6 +1024,7 @@ ApplicationWindow {
     function selectedTimelineContainsMessageId(messageId) { return projectionLogic.selectedTimelineContainsMessageId(messageId) }
     function openTimelineMessageById(messageId) { return projectionLogic.openTimelineMessageById(messageId) }
     function dismissSelectedSendIssue() { projectionLogic.setSendIssue(root.selectedComposerDraftKey(), null) }
+    function showMessageSendFailure(workspaceId, channelId, message) { projectionLogic.showMessageSendFailure(workspaceId, channelId, message) }
     readonly property var selectedSendIssue: projectionLogic.sendIssues[root.selectedComposerDraftKey()] || null
     function clearTimelineMessageContext() { projectionLogic.messageContext = null }
     function returnToLatestTimeline() {
