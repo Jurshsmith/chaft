@@ -45,7 +45,7 @@
   "devDependencies": {
     "@astrojs/check": "0.9.12",
     "@axe-core/playwright": "4.14.1",
-    "@lhci/cli": "0.16.1",
+    "@lhci/cli": "0.17.0",
     "@playwright/test": "1.65.2",
     "@types/node": "26.6.11",
     "@typescript/native": "npm:typescript@7.0.2",
